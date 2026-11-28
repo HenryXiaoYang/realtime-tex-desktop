@@ -41,15 +41,19 @@ impl Workspace {
             let id = item.id.to_string();
             let guides = indent_guides(entry.depth(), cx);
             if id.ends_with(PLACEHOLDER) {
-                return ListItem::new(ix).px(px(TREE_PAD)).children(guides).child(
-                    div()
-                        .text_sm()
-                        .whitespace_nowrap()
-                        .italic()
-                        .text_color(cx.theme().muted_foreground)
-                        .pl(px(entry.depth() as f32 * TREE_INDENT + TREE_INDENT))
-                        .child(item.label.clone()),
-                );
+                return ListItem::new(ix)
+                    .px(px(TREE_PAD))
+                    .py(px(TREE_PAD_Y))
+                    .children(guides)
+                    .child(
+                        div()
+                            .text_sm()
+                            .whitespace_nowrap()
+                            .italic()
+                            .text_color(cx.theme().muted_foreground)
+                            .pl(px(entry.depth() as f32 * TREE_INDENT + TREE_INDENT))
+                            .child(item.label.clone()),
+                    );
             }
             let field = renaming
                 .as_ref()
@@ -74,6 +78,7 @@ impl Workspace {
             let weak = weak.clone();
             ListItem::new(ix)
                 .px(px(TREE_PAD))
+                .py(px(TREE_PAD_Y))
                 .children(guides)
                 .child(
                     div()
@@ -419,6 +424,9 @@ const TREE_INDENT: f32 = 14.0;
 /// A file tree row's padding on its left and right, in px.
 const TREE_PAD: f32 = 6.0;
 
+/// A file tree row's padding above and below its 20 px line, in px: 22 px rows, as VS Code's.
+const TREE_PAD_Y: f32 = 1.0;
+
 /// A tree row's indent guides: a thin line under each folder it is in, from that folder's
 /// arrow down, running the row's height so the rows' lines join up (as VS Code draws them).
 fn indent_guides(depth: usize, cx: &App) -> Vec<AnyElement> {
@@ -426,10 +434,10 @@ fn indent_guides(depth: usize, cx: &App) -> Vec<AnyElement> {
         .map(|level| {
             // from the row's content (an absolute child sits in its parent, inside the row's
             // padding): under the middle of the folder's arrow (12 px wide); through the row's
-            // padding above and below (4 px)
+            // padding above and below
             guide_line(level as f32 * TREE_INDENT + 5.5, cx)
-                .top(px(-4.0))
-                .bottom(px(-4.0))
+                .top(px(-TREE_PAD_Y))
+                .bottom(px(-TREE_PAD_Y))
                 .into_any_element()
         })
         .collect()
