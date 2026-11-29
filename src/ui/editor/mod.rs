@@ -533,6 +533,8 @@ pub struct Doc {
     resizing: Option<image_resize::Resizing>,
     /// The round handle of the selected figure's picture held, turning it.
     turning: Option<image_resize::Turning>,
+    /// The size last written to a picture, until the page is typeset with it.
+    image_pending: Option<image_resize::Pending>,
     /// A line of the selected table's, held to size its column or row.
     line_drag: Option<table_handles::LineDrag>,
     /// A dot of the TikZ editor's canvas held, being dragged.
@@ -704,6 +706,7 @@ impl Doc {
             dragging: false,
             resizing: None,
             turning: None,
+            image_pending: None,
             line_drag: None,
             pointing: None,
             tikz_ui: Default::default(),

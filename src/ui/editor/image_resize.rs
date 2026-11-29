@@ -125,6 +125,13 @@ impl Turning {
     }
 }
 
+/// A size just written, while the page has not been typeset with it yet: where the picture will
+/// be, shown until a layout that has caught up with the source comes back.
+pub(super) struct Pending {
+    page: u32,
+    rect: [f64; 4],
+}
+
 /// How far the round handle stands from the picture's edge, in px.
 const TURN_REACH: f32 = 28.0;
 
@@ -210,6 +217,12 @@ impl Doc {
         })
     }
 
+    /// Whether a size was written and the page has not come back typeset with it.
+    #[cfg(test)]
+    pub(super) fn size_pending(&self) -> bool {
+        self.image_pending.is_some()
+    }
+
     /// The handle on page `n` (and, while dragging, the new size outlined).
     pub(super) fn render_image_handle(&self, n: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (img, percent, height) = match (&self.resizing, &self.turning) {
@@ -224,13 +237,23 @@ impl Doc {
         if img.page != n {
             return None;
         }
-        let [l, t, r, b] = img.sized(percent, height).map(|v| page_px(v, self.zoom));
+        // a size written and not typeset yet: its outline, and the handles wait for the page
+        let waiting = self
+            .image_pending
+            .as_ref()
+            .filter(|p| p.page == n)
+            .map(|p| p.rect);
+        let [l, t, r, b] = match waiting {
+            Some(rect) => rect,
+            None => img.sized(percent, height),
+        }
+        .map(|v| page_px(v, self.zoom));
         let accent = palette::marks(self.dark_pages(cx), cx).accent;
         let size = 10.0;
-        let dragging = self.resizing.is_some();
+        let dragging = self.resizing.is_some() || waiting.is_some();
         let turning = self.turning.as_ref().map(|t| t.angle);
         // a turned picture has its round handle only: its box is no longer the one the source sizes
-        let grips = img.angle == 0.0 && turning.is_none();
+        let grips = img.angle == 0.0 && turning.is_none() && waiting.is_none();
         let start = img.clone();
         let angle = turning.unwrap_or(img.angle);
         // the round handle, on the line from the middle through the picture's top, turned
@@ -239,6 +262,7 @@ impl Doc {
         let cw = (-angle).to_radians() as f32;
         let (hx, hy) = (mx + reach * cw.sin(), my - reach * cw.cos());
         let turn_start = img.clone();
+        let wait = waiting.is_some();
         Some(
             div()
                 .absolute()
@@ -262,7 +286,10 @@ impl Doc {
                             .top(px(b + 4.0))
                             .text_xs()
                             .text_color(accent)
-                            .child(format!("{percent:.0}% × {:.1} cm", height / CM)),
+                            .child(match waiting {
+                                Some(_) => "Typesetting the new size…".to_string(),
+                                None => format!("{percent:.0}% × {:.1} cm", height / CM),
+                            }),
                     )
                 })
                 .when(grips, |d| {
@@ -325,6 +352,9 @@ impl Doc {
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
+                                if wait {
+                                    return;
+                                }
                                 this.turning = Some(Turning {
                                     angle: turn_start.angle,
                                     img: turn_start.clone(),
@@ -460,6 +490,10 @@ impl Doc {
         }
         if !fields.is_empty() {
             self.set_element_fields(&fields, cx);
+            self.image_pending = Some(Pending {
+                page: r.img.page,
+                rect: r.img.sized(r.percent, r.height),
+            });
         }
         cx.notify();
     }

@@ -56,6 +56,8 @@ fn the_image_handle(cx: &mut TestAppContext) {
         d.resize_end(cx);
     });
     assert!(src(cx).contains("width=0.8\\linewidth"), "{}", src(cx));
+    // until the page is typeset with the new size, its outline stays; then it goes
+    assert!(cx.read(|cx| doc.read(cx).size_pending()));
     calm(cx, &doc);
     // (the page may still hold the old picture a moment after the typeset settles: wait for the
     // height the new width gives)
@@ -76,6 +78,10 @@ fn the_image_handle(cx: &mut TestAppContext) {
     }
     let (hn, hw) = (now.rect[3] - now.rect[1], want[3] - want[1]);
     assert!((hn - hw).abs() < tol, "{:?} vs {want:?}", now.rect);
+    assert!(
+        !cx.read(|cx| doc.read(cx).size_pending()),
+        "the outline goes"
+    );
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     assert_eq!(src(cx), DOC);
 }

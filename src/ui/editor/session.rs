@@ -60,6 +60,7 @@ impl Doc {
                 // a full run that caught up with the source
                 if stale_since.is_none() {
                     self.quit_run_done();
+                    self.image_pending = None;
                 }
                 if std::mem::take(&mut self.typeset_failed) {
                     self.typeset_notice = None;
@@ -113,6 +114,7 @@ impl Doc {
                 self.compiling = false;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
+                self.image_pending = None;
             }
             engine::Msg::Compiling => self.compiling = true,
             engine::Msg::Exported { path, ok } => {
