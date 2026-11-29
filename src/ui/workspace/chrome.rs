@@ -206,14 +206,15 @@ impl Workspace {
         let option = |id: &'static str, icon: &'static str, on: bool, to: bool| {
             Button::new(id)
                 .icon(Icon::default().path(icon))
+                .label(if to { "Source" } else { "Visual" })
                 .xsmall()
                 .ghost()
                 .selected(on)
-                .tip(if to {
+                .tooltip(crate::ui::keys_in(if to {
                     "Source: edit the LaTeX file (⌘⇧E)"
                 } else {
                     "Visual: edit on the typeset pages (⌘⇧E)"
-                })
+                }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.with_doc(cx, |d, cx| d.set_source_mode(to, window, cx))
                 }))
@@ -741,7 +742,8 @@ mod e2e {
 
     /// One row on top: the open files' tabs in the title bar, the first just past the project
     /// panel's border (or past the traffic lights with the panel hidden), Export after the view
-    /// switch; a click on a tab closes the source box of the file it leaves.
+    /// switch, which reads Visual and Source; a click on a tab closes the source box of the file
+    /// it leaves.
     /// `cargo test --release tabs_sit_in_the_title_bar -- --ignored --nocapture` (opens a
     /// document with rtex).
     #[gpui_kit::test]
@@ -792,6 +794,15 @@ mod e2e {
                 "the active tab reaches the ribbon"
             );
             let switch = window.find("mode-source").bounds();
+            for name in ["Visual", "Source"] {
+                let label = window.find_all_by_label(name);
+                assert_eq!(label.len(), 1, "the view switch reads {name}");
+                let b = label[0].bounds();
+                assert!(
+                    b.top() >= bar.top() && b.bottom() <= bar.bottom(),
+                    "{name} {b:?} in the title bar"
+                );
+            }
             let export = window.find("export").bounds();
             assert!(
                 export.left() >= switch.right(),
