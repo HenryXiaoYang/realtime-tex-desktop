@@ -342,22 +342,11 @@ impl Welcome {
             .flex()
             .items_center()
             .gap_3()
-            .cursor_pointer()
             .role(Role::ListBoxOption)
             .aria_label(spoken)
             .aria_description("Return opens it; Command-Delete removes it from the list")
             .aria_selected(selected)
             .when(selected, |d| d.aria_active_descendant())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.selected = ix;
-                let root = root.clone();
-                if root.is_dir() {
-                    cx.defer(move |cx| projects::open(&root, cx));
-                } else {
-                    this.missing.insert(root.clone());
-                    this.ask_to_forget(root, window, cx);
-                }
-            }))
             .child(avatar(&name, there))
             .child(
                 div()
@@ -390,14 +379,28 @@ impl Welcome {
                             }),
                     ),
             );
+        // the whole row, as lit on hover, opens the project; the × beside stops the click
         div()
+            .id(("project-row", ix))
             .group("project-row")
             .flex()
             .items_center()
             .gap_1()
             .h(px(52.0))
-            .px_2()
+            .pl_2()
+            .pr_3()
             .rounded_md()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.selected = ix;
+                let root = root.clone();
+                if root.is_dir() {
+                    cx.defer(move |cx| projects::open(&root, cx));
+                } else {
+                    this.missing.insert(root.clone());
+                    this.ask_to_forget(root, window, cx);
+                }
+            }))
             // the keys' place: a ring round the project at hand while the list has them
             .border_1()
             .border_color(if selected && in_list {

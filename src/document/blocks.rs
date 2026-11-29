@@ -110,6 +110,13 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         .collect();
     let mut rows: Vec<Vec<PlacedRow>> = spans.iter().map(|sp| preview.unit_rows(sp.id)).collect();
     give_unplaced_rows(&mut rows, preview.unplaced_rows());
+    // a span that only \input's prints nothing itself, so unplaced lines are the input files'
+    // (rtex places none of theirs when the main file is in a folder of the project)
+    for (r, sp) in rows.iter_mut().zip(&spans) {
+        if only_inputs(&src[sp.range.start..sp.range.end]) {
+            r.clear();
+        }
+    }
     let mut out = vec![];
     for (sp, rows) in spans.into_iter().zip(rows) {
         let whole = trim(src, sp.range.start..sp.range.end);
@@ -149,6 +156,29 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         }
     }
     out
+}
+
+/// Whether `text` is only `\input`/`\include` commands, bare or in `\IfFileExists`, and comments:
+/// it typesets nothing of its own.
+fn only_inputs(text: &str) -> bool {
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '{' || c == '}');
+        if rest.is_empty() {
+            return true;
+        }
+        let skip = if rest.starts_with('%') {
+            rest.find('\n')
+        } else if ["\\input{", "\\include{", "\\IfFileExists{"]
+            .iter()
+            .any(|c| rest.starts_with(c))
+        {
+            rest.find('}')
+        } else {
+            return false;
+        };
+        rest = skip.map_or("", |i| &rest[i + 1..]);
+    }
 }
 
 /// Spans without rows (not placed by the layout) get the unplaced page lines between their placed
@@ -195,6 +225,16 @@ fn give_unplaced_rows(rows: &mut [Vec<PlacedRow>], free: Vec<PlacedRow>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_inputs_prints_nothing_of_its_own() {
+        assert!(only_inputs(
+            "\\input{topic21}\n% next\n\\IfFileExists{topic22.tex}{\\input{topic22}}{}\n\\include{c}"
+        ));
+        assert!(!only_inputs("\\input{a}\nSome words."));
+        assert!(!only_inputs("\\IfFileExists{a.tex}{\\input{a}}{Missing.}"));
+        assert!(!only_inputs("\\section{Inputs}"));
+    }
 
     #[test]
     fn trim_survives_a_stale_range() {

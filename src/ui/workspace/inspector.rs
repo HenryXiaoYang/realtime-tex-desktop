@@ -92,9 +92,11 @@ impl Workspace {
                 Button::new("inspector-advanced")
                     .ghost()
                     .small()
-                    // flush with the fields' labels
+                    // its padding pulled out to the left, so its icon stays flush with the
+                    // fields' labels
                     .self_start()
-                    .px_0()
+                    .px_1p5()
+                    .ml(px(-6.0))
                     .icon(Icon::default().path(if advanced {
                         "icons/chevron-down.svg"
                     } else {
@@ -130,6 +132,7 @@ impl Workspace {
                     .items_center()
                     .justify_between()
                     .h_9()
+                    .debug_selector(|| "inspector-header".into())
                     .px_3()
                     .border_b_1()
                     .border_color(theme.border)
@@ -153,6 +156,7 @@ impl Workspace {
                             .icon(Icon::default().path("icons/x.svg"))
                             .ghost()
                             .xsmall()
+                            .debug_selector(|| "inspector-close".into())
                             .tip("Hide the sidebar (⌘⌥\\)")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_right(cx))),
                     ),
@@ -260,7 +264,7 @@ impl Workspace {
             // a float's placement: each letter on or off
             FieldInput::Text if key == "placement" => {
                 let now = f.value.clone();
-                let mut row = div().flex().gap_0p5();
+                let mut row = div().flex().gap_1();
                 for (i, (c, tip)) in [
                     ('h', "Here"),
                     ('t', "Top of a page"),

@@ -87,25 +87,31 @@ impl Workspace {
             .flex_1()
             .selected_index(tab_ix);
         for (name, t) in [("Home", RibbonTab::Home), ("Insert", RibbonTab::Insert)] {
-            bar = bar.child(Tab::new().label(name).on_click(cx.listener(
-                move |this, ev: &ClickEvent, _, cx| {
-                    // a double-click folds it or opens it again; a click on a folded one
-                    // (or another tab) opens it
-                    let folded = settings::AppSettings::get(cx).ribbon_collapsed;
-                    if ev.click_count() >= 2 || folded {
-                        settings::AppSettings::set(cx, |s| s.ribbon_collapsed = !folded);
-                    }
-                    this.ribbon_tab = t;
-                    cx.notify();
-                },
-            )));
+            bar = bar.child(
+                Tab::new()
+                    .label(name)
+                    .debug_selector(move || format!("ribbon-tab-{name}"))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        // a double-click folds it or opens it again; a click on a folded one
+                        // (or another tab) opens it
+                        let folded = settings::AppSettings::get(cx).ribbon_collapsed;
+                        if ev.click_count() >= 2 || folded {
+                            settings::AppSettings::set(cx, |s| s.ribbon_collapsed = !folded);
+                        }
+                        this.ribbon_tab = t;
+                        cx.notify();
+                    })),
+            );
         }
         let tabs = div()
             .id("ribbon-tabs-row")
+            .debug_selector(|| "ribbon-tabs-row".into())
             .flex()
             .items_center()
             .gap_1()
             .px_2()
+            // room under the title bar's hairline
+            .pt_1()
             .tooltip(|window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new("Double-click a tab to fold the ribbon")
                     .build(window, cx)

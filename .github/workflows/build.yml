@@ -43,26 +43,33 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev \
             libfontconfig-dev libfreetype-dev
+      # a PR tests with debug assertions on: gpui records `debug_selector` only then, and the
+      # layout guards find their elements by it. Pushes keep plain release, shared with packaging.
       - run: cargo test --release
-      - run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: ${{ github.event_name == 'pull_request' }}
+      # a PR only runs the tests: packages are built once it merges
+      - if: github.event_name != 'pull_request'
+        run: echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
       - name: Package (macOS)
-        if: runner.os == 'macOS'
+        if: github.event_name != 'pull_request' && runner.os == 'macOS'
         run: echo "PKG=$(scripts/dmg.sh)" >> "$GITHUB_ENV"
       - name: Package (Windows)
-        if: runner.os == 'Windows'
+        if: github.event_name != 'pull_request' && runner.os == 'Windows'
         run: |
           cargo build --release
           PKG="Realtime-Tex-Desktop-$VERSION-${{ matrix.target }}.zip"
           7z a "$PKG" ./target/release/realtime-tex-desktop.exe
           echo "PKG=$PKG" >> "$GITHUB_ENV"
       - name: Package (Linux)
-        if: runner.os == 'Linux'
+        if: github.event_name != 'pull_request' && runner.os == 'Linux'
         run: |
           cargo build --release
           PKG="Realtime-Tex-Desktop-$VERSION-${{ matrix.target }}.tar.gz"
           tar -czf "$PKG" -C target/release realtime-tex-desktop
           echo "PKG=$PKG" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Realtime-Tex-Desktop-${{ env.VERSION }}-${{ matrix.target }}
           path: ${{ env.PKG }}

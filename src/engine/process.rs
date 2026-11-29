@@ -228,13 +228,31 @@ fn is_document(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|t| t.contains("\\documentclass"))
 }
 
-/// The file LaTeX runs to typeset `file`: itself when it is a document, else the main file.
-/// shortcut: assumes the main file \input's it; check the \input tree if projects have several
+/// The file LaTeX runs to typeset `file`: itself when it is a document, else the main file of
+/// its own folder when that brings it in (or the project has none at its top), else the project's.
+/// shortcut: matches only `\input{name}`/`\include{name}`; walk the \input tree if that misses
 fn main_for(root: &Path, file: &str) -> String {
     if is_document(&root.join(file)) {
         return file.to_string();
     }
-    find_main(root).unwrap_or_else(|| file.to_string())
+    let dir = file.rfind('/').map_or("", |i| &file[..=i]);
+    let name = &file[dir.len()..];
+    let stem = name.strip_suffix(".tex").unwrap_or(name);
+    let brings_in = |m: &String| {
+        std::fs::read_to_string(root.join(m)).is_ok_and(|t| {
+            ["input", "include"].iter().any(|c| {
+                [stem, name]
+                    .iter()
+                    .any(|n| t.contains(&format!("\\{c}{{{n}}}")))
+            })
+        })
+    };
+    let top = find_main(root);
+    find_main(&root.join(dir))
+        .map(|m| format!("{dir}{m}"))
+        .filter(|m| top.is_none() || brings_in(m))
+        .or(top)
+        .unwrap_or_else(|| file.to_string())
 }
 
 /// rtex's build files for one main file, kept out of the user's folder:
@@ -612,7 +630,9 @@ pub fn tex_path() -> std::ffi::OsString {
 
 #[cfg(test)]
 mod tests {
-    use super::{Os, TexCandidate, TexSource, candidates, clear_builds, try_lock, usual_bins};
+    use super::{
+        Os, TexCandidate, TexSource, candidates, clear_builds, main_for, try_lock, usual_bins,
+    };
     use std::path::{Path, PathBuf};
 
     /// A TeX's bin folder under `root`: lualatex, and kpsewhich unless `half`.
@@ -760,5 +780,38 @@ mod tests {
         assert!(dir.join("fedcba9876543210").exists(), "an open one's stays");
         assert!(dir.join("texlive").exists(), "not a build folder");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fragment_runs_on_the_document_in_its_folder_else_at_the_top() {
+        let r = scratch("main-for");
+        let doc = "\\documentclass{article}\n\\begin{document}\n\\input{frag}\n\\end{document}\n";
+        std::fs::create_dir_all(r.join("notes")).unwrap();
+        std::fs::write(r.join("notes/main.tex"), doc).unwrap();
+        std::fs::write(r.join("notes/frag.tex"), "Some words.\n").unwrap();
+        assert_eq!(main_for(&r, "notes/frag.tex"), "notes/main.tex");
+        assert_eq!(main_for(&r, "notes/main.tex"), "notes/main.tex");
+        std::fs::write(r.join("top.tex"), doc).unwrap();
+        std::fs::write(r.join("frag.tex"), "Some words.\n").unwrap();
+        assert_eq!(
+            main_for(&r, "frag.tex"),
+            "top.tex",
+            "a root-level fragment as before"
+        );
+        std::fs::create_dir_all(r.join("parts")).unwrap();
+        std::fs::write(r.join("parts/frag.tex"), "Some words.\n").unwrap();
+        assert_eq!(
+            main_for(&r, "parts/frag.tex"),
+            "top.tex",
+            "no document in its folder"
+        );
+        std::fs::write(r.join("main.tex"), doc.replace("frag", "parts/frag")).unwrap();
+        std::fs::write(r.join("parts/fig.tex"), "\\documentclass{standalone}\n").unwrap();
+        assert_eq!(
+            main_for(&r, "parts/frag.tex"),
+            "main.tex",
+            "a standalone figure beside it does not bring it in"
+        );
+        let _ = std::fs::remove_dir_all(&r);
     }
 }

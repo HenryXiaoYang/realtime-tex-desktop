@@ -32,7 +32,7 @@ Preconditions:
 
 ## Gotchas
 
-- Export reveals the file in Finder, which opens a Finder window titled `themes` on the user's screen. Close only that one, after checking it is the run's folder: `osascript -e 'tell application "Finder" to get POSIX path of (target of window "themes" as alias)'` prints a path under `$($R home)`, then `osascript -e 'tell application "Finder" to close window "themes"'`. Leave any other Finder window alone.
+- Export reveals the file in Finder, which opens a Finder window titled `themes` on the user's screen. Close it with one command that closes only Finder windows showing a folder inside the run's home, so a window of the user's with the same name is never hit: `osascript -e 'on run {h}' -e 'tell application "Finder"' -e 'repeat with w in (get every Finder window)' -e 'try' -e 'if POSIX path of (target of w as alias) starts with h then close w' -e 'end try' -e 'end repeat' -e 'end tell' -e 'end run' "$(cd "$($R home)" && pwd -P)/"`. `pwd -P` matters: Finder reports `/tmp/…` as `/private/tmp/…`. Don't close Finder windows any other way.
 - A theme file from the themes folder may show the default theme for a moment at launch before the folder is read.
 - Page colors only show on pages: verify them in a project window, not in Settings.
 - The Pages group (pages.* keys) is newer than the rest; check `$R doctor` reports a fresh bundle.

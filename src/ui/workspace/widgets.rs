@@ -417,7 +417,7 @@ pub(super) fn segmented(
     now: &str,
     on_pick: OnPick<&'static str>,
 ) -> AnyElement {
-    let mut row = div().flex().gap_0p5();
+    let mut row = div().flex().gap_1();
     for (i, (value, icon, label)) in options.iter().copied().enumerate() {
         let on_pick = on_pick.clone();
         let mut b = Button::new((id, i))

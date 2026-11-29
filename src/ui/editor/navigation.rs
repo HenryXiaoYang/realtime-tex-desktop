@@ -179,16 +179,15 @@ impl Doc {
         {
             return vec![];
         }
+        // LaTeX reads them from the main file's folder
+        let dir = self.path.rfind('/').map_or("", |i| &self.path[..=i]);
         let mut files = vec![];
         for cmd in ["\\input{", "\\include{"] {
             for (at, _) in self.source.match_indices(cmd) {
                 let rest = &self.source[at + cmd.len()..];
                 let name = rest[..rest.find('}').unwrap_or(0)].trim();
-                let file = if name.ends_with(".tex") {
-                    name.to_string()
-                } else {
-                    format!("{name}.tex")
-                };
+                let ext = if name.ends_with(".tex") { "" } else { ".tex" };
+                let file = format!("{dir}{name}{ext}");
                 if !name.is_empty() && self.root.join(&file).is_file() && !files.contains(&file) {
                     files.push(file);
                 }
