@@ -184,3 +184,67 @@ fn the_image_grips(cx: &mut TestAppContext) {
     undo(cx);
     assert_eq!(src(cx), DOC);
 }
+
+/// A picture turned by its round handle: the figure gets `angle=`, one undo step, and the handle
+/// stays on the turned picture so it can be turned back. `cargo test --release the_image_turn --
+/// --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn the_image_turn(cx: &mut TestAppContext) {
+    use super::super::image_resize::Turning;
+    let (doc, cx) = open(cx, scratch("image-turn", DOC), "main.tex", 2);
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    let off = cx.read(|cx| {
+        let d = doc.read(cx);
+        d.blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("figure"))
+            .unwrap()
+    });
+    doc.update(cx, |d, cx| d.set_selection(off, off, cx));
+    let img = cx.read(|cx| doc.read(cx).image_box()).unwrap();
+    assert_eq!(img.angle, 0.0);
+    let (origin, zoom) = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        let o = bounds
+            .iter()
+            .find(|(n, _)| *n == img.page)
+            .map(|(_, b)| b.origin)
+            .unwrap();
+        d.page_bounds.set(bounds);
+        (o, d.zoom)
+    });
+    let at = |v: f64| px(crate::ui::editor::page_px(v, zoom));
+    // the pointer to the picture's right, level with its middle: a quarter turn clockwise
+    let [l, t, r, b] = img.rect;
+    let (mx, my) = ((l + r) / 2.0, (t + b) / 2.0);
+    let pos = point(origin.x + at(r + 2_000_000.0), origin.y + at(my));
+    doc.update(cx, |d, cx| {
+        d.turning = Some(Turning::new(img.clone()));
+        d.turn_to(img.page, pos, cx);
+        d.turn_end(cx);
+    });
+    let s = src(cx);
+    assert!(s.contains("width=0.5\\linewidth, angle=-90"), "{s}");
+    calm(cx, &doc);
+    // the handle is still there, the picture turned, and its width is the one it is turned from
+    doc.update(cx, |d, cx| d.set_selection(off, off, cx));
+    let turned = cx
+        .read(|cx| doc.read(cx).image_box())
+        .expect("still has a box");
+    assert_eq!((turned.angle, turned.percent), (-90.0, 50.0));
+    // turned back to straight above: the angle goes from the source
+    let up = point(origin.x + at(mx), origin.y + at(t - 2_000_000.0));
+    doc.update(cx, |d, cx| {
+        d.turning = Some(Turning::new(turned.clone()));
+        d.turn_to(turned.page, up, cx);
+        d.turn_end(cx);
+    });
+    assert!(!src(cx).contains("angle"), "{}", src(cx));
+    // each turn was one undo step
+    doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+    assert!(src(cx).contains("angle=-90"), "{}", src(cx));
+    doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+    assert_eq!(src(cx), DOC);
+}
