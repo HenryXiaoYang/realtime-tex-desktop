@@ -77,9 +77,10 @@ Set `RTD_LOG=1` to print the rtex protocol traffic to stderr.
 
 ## Retake the screenshots
 
-The README screenshots in `docs/images/` show the sample document in `docs/sample/main.tex`.
-They were taken with the `verify-realtime-tex` project skill, which starts a copy of the app
-with its own `HOME`, so no recent projects or settings of yours show in the window.
+The README screenshot and GIF in `docs/images/` show the sample document in
+`docs/sample/main.tex`. They were taken with the `verify-realtime-tex` project skill, which
+starts a copy of the app with its own `HOME`, so no recent projects or settings of yours show in
+the window.
 
 1. Copy `docs/sample` to a scratch folder named `heat-equation`. The window title shows the
    folder name.
@@ -89,9 +90,21 @@ with its own `HOME`, so no recent projects or settings of yours show in the wind
 4. Set the zoom menu in the status bar to 125%.
 5. For `formula-panel.png`, double-click the display formula in section 2 and scroll up one
    step so the title shows.
-6. For `source-in-place.png`, double-click equation (1). The paragraph around it opens as its
-   TeX source.
-7. Take each shot with `rtd.sh shot <name>`, copy the full-size PNG from
+6. For `typing.gif`, set the zoom to 150% and turn off Show sidebar (Settings → Appearance).
+   Click just before "Let" in the first line of section 1 and press Left, so the caret is after
+   "axis.". Then run, from the repo root:
+
+   ```sh
+   RTD_GIF_CROP=1198:690:262:0 RTD_GIF_AFTER="dclick 624 466; hotkey CmdOrCtrl+B" \
+     scripts/typing-gif.sh docs/images/typing.gif " Copper spreads heat nine times faster than steel."
+   ```
+
+   The script types the sentence two characters at a time and takes a shot once the page
+   settles after each. Then it double-clicks "nine" (at 624, 466 once the paragraph has
+   reflowed), bolds it, and writes the GIF with ffmpeg (`FFMPEG` names another binary). If it
+   stops with "frames repeat", the window stopped redrawing behind other windows. Run it again
+   with `RTD_RESTORE=1`, which brings the window to the front for every input.
+7. Take each PNG with `rtd.sh shot <name>`, copy the full-size PNG from
    `target/verify/<run>/` to `docs/images/`, then run `rtd.sh stop`.
 
 The window is 1460 × 900 points.

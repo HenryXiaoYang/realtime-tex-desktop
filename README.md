@@ -15,20 +15,22 @@
 ![A short article in Visual mode. A display formula is open in the formula panel, with its TeX under the typeset formula.](docs/images/formula-panel.png)
 
 The pages in the window are the real LuaLaTeX output from the
-[realtime-tex](https://github.com/HenryXiaoYang/realtime-tex) engine (`rtex serve`). Click text
-on a page and type, as in a word processor. Each keystroke goes to rtex, which re-typesets that
-paragraph in about a millisecond. Click a paragraph, heading or display formula to edit its TeX
-source in place, Typora-style. The rest of the page stays typeset. The app is written in Rust
-with [GPUI](https://gpui.rs) (through gpui-kit).
+[realtime-tex](https://github.com/HenryXiaoYang/realtime-tex) engine (`rtex serve`). You write on
+them as in a word processor. Click in a paragraph for a caret and type. rtex re-typesets the
+paragraph in milliseconds, so the lines reflow as you write. Bold, fonts, lists and styles come
+from a Word-like ribbon, and each one is an edit to the `.tex` file. Double-click a formula to edit
+its TeX in a panel under it. To work in TeX anywhere else, right-click a paragraph and choose
+**Edit Source**. Its source opens in place, and the rest of the page stays typeset. The app is
+written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 
-![A paragraph open as its TeX source in place, between typeset headings.](docs/images/source-in-place.png)
+![Typing on a typeset page. The sentence "Copper spreads heat nine times faster than steel." goes in after "axis." and the paragraph reflows with each keystroke. Then "nine" is double-clicked and made bold with ⌘B.](docs/images/typing.gif)
 
 ## Highlights
 
 - Type, select, copy and undo on the typeset pages, with input methods composing in place.
-- Open any paragraph, macro, reference or citation as its TeX source in place.
-- Edit a formula in a panel with symbol buttons while the page redraws it on each keystroke.
 - Format text from a Word-like ribbon: fonts, sizes, colours, lists, alignment and styles.
+- Edit a formula in a panel with symbol buttons while the page redraws it on each keystroke.
+- Open any paragraph, macro, reference or citation as its TeX source in place.
 - Insert tables, pictures, TikZ pictures, links, cross-references, footnotes and citations.
 - Change a figure, table, heading, equation or the page setup from the sidebar.
 - Switch to Source mode for the whole file in a code editor, with its pages beside it.
