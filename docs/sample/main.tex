@@ -1,0 +1,74 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage[margin=1in]{geometry}
+
+\title{Heat on a Thin Rod}
+\author{A. Writer}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{The problem}
+
+A thin metal rod of length $L$ is insulated along its sides, so heat
+moves only along its axis. Let $u(x,t)$ be the temperature at position
+$x \in [0, L]$ and time $t \ge 0$. Both ends are held in ice water, so
+$u(0,t) = u(L,t) = 0$, and the rod starts with a known profile
+$u(x,0) = f(x)$. The temperature then obeys the heat equation
+\begin{equation}
+  \frac{\partial u}{\partial t} = \alpha \, \frac{\partial^2 u}{\partial x^2},
+  \label{eq:heat}
+\end{equation}
+where $\alpha > 0$ is the thermal diffusivity of the metal.
+
+\section{Separation of variables}
+
+Try a solution of the form $u(x,t) = X(x)\,T(t)$. Putting it into
+\eqref{eq:heat} and dividing by $\alpha X T$ gives
+\[
+  \frac{T'(t)}{\alpha\, T(t)} = \frac{X''(x)}{X(x)} = -\lambda .
+\]
+The left side depends only on $t$ and the right side only on $x$, so
+both equal a constant. The boundary conditions allow only
+$\lambda_n = (n\pi/L)^2$ with $X_n(x) = \sin(n\pi x/L)$ for
+$n = 1, 2, 3, \dots$
+
+\section{The series solution}
+
+Adding up the modes gives
+\begin{equation}
+  u(x,t) = \sum_{n=1}^{\infty} b_n \, e^{-\alpha (n\pi/L)^2 t}
+    \sin\frac{n\pi x}{L},
+  \qquad
+  b_n = \frac{2}{L} \int_0^L f(x) \sin\frac{n\pi x}{L} \, dx .
+  \label{eq:series}
+\end{equation}
+Each mode decays at its own rate. The higher modes die out first, which
+is why a jagged starting profile turns smooth almost at once.
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    Metal     & $\alpha$ (mm$^2$/s) & Half-life of mode 1, $L = 1$\,m \\
+    \midrule
+    Copper    & 111 & 10.5 min \\
+    Aluminium & 97  & 12.1 min \\
+    Steel     & 12  & 1.6 h \\
+    \bottomrule
+  \end{tabular}
+  \caption{How fast the slowest mode fades in three metals.}
+\end{table}
+
+\section{What to remember}
+
+\begin{itemize}
+  \item The solution is a sum of sine modes, one for each $n$.
+  \item Mode $n$ decays like $e^{-\alpha n^2 \pi^2 t / L^2}$.
+  \item After a short time, the first term of \eqref{eq:series} is a
+    good approximation.
+\end{itemize}
+
+\end{document}
