@@ -44,7 +44,7 @@ pub(crate) fn assert_inset(
 }
 
 /// A .tex file open with both panels shown: the title bar, the ribbon, the project panel, the
-/// sidebar and the status bar drawn (rtex need not run).
+/// sidebar and the status bar drawn.
 fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestContext) {
     let dir = std::env::temp_dir().join(format!("rtd-insets-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -58,6 +58,8 @@ fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestCon
         gpui_kit::init(cx);
         cx.set_global(AppSettings::default());
     });
+    // no rtex: its reader thread would wake the test's scheduler from outside it
+    crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
     let (_, cx) = cx.add_window_view(|window: &mut Window, cx| {
         let ws = cx.new(|cx| Workspace::new(dir.clone(), Some("main.tex".into()), window, cx));
         Root::new(ws, window, cx)
