@@ -1,0 +1,60 @@
+// The preamble's source, edited in the sidebar's Document panel: the one place the preamble is
+// edited. The panel's controls (class, size, paper, margins, packages) change it by command, and
+// this editor holds all of it as text, for custom macros and what the controls do not cover. Its
+// text goes into the source as it is typed (one undo step for a visit), and takes the source's
+// back while it is not being typed in.
+use super::*;
+
+impl Doc {
+    /// The preamble in the source: its range, from `\documentclass` to the line before
+    /// `\begin{document}`, which is not the editor's to delete.
+    pub(super) fn preamble_range(&self) -> Option<Range<usize>> {
+        let sp = self.spans.iter().find(|s| s.kind == "Preamble")?;
+        let mut r = document::trim(
+            &self.source,
+            sp.range.start..sp.range.end.min(self.source.len()),
+        );
+        const BEGIN: &str = "\\begin{document}";
+        if self.source[r.clone()].ends_with(BEGIN) {
+            let body = &self.source[r.start..r.end - BEGIN.len()];
+            r.end = r.start + body.trim_end().len();
+        }
+        Some(r)
+    }
+
+    /// The panel's editor, and the preamble's text as the source has it now (None before the
+    /// pages say where it is).
+    pub fn preamble_editor(&self) -> (Entity<EditorState>, Option<String>) {
+        let text = self.preamble_range().map(|r| self.source[r].to_string());
+        (self.preamble.clone(), text)
+    }
+
+    /// The editor's text into the source, unless (`!force`) a command is still being typed in it
+    /// (LaTeX never sees `\\ti`); one undo step for the whole visit.
+    pub(super) fn on_preamble(&mut self, force: bool, cx: &mut Context<Self>) {
+        let (new, at) = self
+            .preamble
+            .read_with(cx, |s, _| (s.value().to_string(), s.cursor()));
+        if !force && document::caret::unfinished(&new, at) {
+            return;
+        }
+        let Some(range) = self.preamble_range() else {
+            return;
+        };
+        // what the source has already (the editor was just given it): nothing to do
+        if self.source[range.clone()] == new {
+            return;
+        }
+        if !self.preamble_step {
+            self.checkpoint();
+            self.preamble_step = true;
+        }
+        self.replace(range, &new, cx);
+    }
+
+    /// The editor lost focus: what is left half typed goes in, and the next change is a new step.
+    pub(super) fn preamble_left(&mut self, cx: &mut Context<Self>) {
+        self.on_preamble(true, cx);
+        self.preamble_step = false;
+    }
+}

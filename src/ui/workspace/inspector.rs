@@ -85,7 +85,8 @@ impl Workspace {
         if document {
             body = body
                 .child(self.page_setup(&fields, cx))
-                .child(self.package_list(window, cx));
+                .child(self.package_list(window, cx))
+                .children(self.preamble_source(window, cx));
         }
         if !more.is_empty() {
             body = body.child(

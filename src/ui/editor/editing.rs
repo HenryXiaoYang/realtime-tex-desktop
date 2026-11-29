@@ -672,12 +672,11 @@ impl Doc {
             "down" if last => ix + 1,
             _ => return,
         };
-        if target < -1 || target > n as i64 {
+        // (the preamble is edited in the Document panel: up from the first block goes nowhere)
+        if target < 0 || target > n as i64 {
             return;
         }
-        if target == -1 {
-            self.activate_frame("Preamble", usize::MAX, window, cx);
-        } else if target == n as i64 {
+        if target == n as i64 {
             self.activate_frame("Trailer", 0, window, cx);
         } else if key == "up" {
             let len = self.blocks[target as usize].range.len();

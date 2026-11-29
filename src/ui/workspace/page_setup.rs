@@ -1,10 +1,11 @@
 // The sidebar's page setup, shown with the document's other settings when nothing is selected: the
 // paper with its margins drawn to scale, and the packages the preamble loads, to remove or add.
-// Custom macros stay in the preamble's source.
+// Below them, the preamble's source itself, for custom macros and what the controls do not cover.
 use super::*;
 use crate::document::element::Field;
 use crate::document::preamble::{self, PageShape};
 use crate::ui::Tip;
+use gpui_kit::component::input::Editor;
 
 /// The box the paper is drawn in (px).
 const DRAW_W: f32 = 132.0;
@@ -174,12 +175,61 @@ impl Workspace {
                         .child("Letters, digits, - and _ only"),
                 )
             })
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("Custom macros stay in the preamble: click the Preamble strip above the first page to edit its source."),
-            )
             .into_any_element()
+    }
+
+    /// The preamble's source in an editor: the one place it is edited as text (the pages have no
+    /// strip for it). The source's text goes back in while it is not being typed in, so the
+    /// controls above and undo show here.
+    pub(super) fn preamble_source(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (state, text) = self.doc()?.read(cx).preamble_editor();
+        if let Some(t) = text
+            && !state.focus_handle(cx).is_focused(window)
+            && state.read(cx).value().as_ref() != t
+        {
+            state.update(cx, |s, cx| s.set_value(t, window, cx));
+        }
+        let theme = cx.theme().clone();
+        let st = crate::ui::settings::AppSettings::get(cx);
+        let (family, fs) = (st.source_family(), st.source_font_size as f32 * 0.9);
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Preamble"),
+                )
+                .child(
+                    div()
+                        .h(px(220.0))
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded_md()
+                        .overflow_hidden()
+                        .child(
+                            Editor::new(&state)
+                                .appearance(false)
+                                .bordered(false)
+                                .font_family(family)
+                                .text_size(px(fs))
+                                .h_full(),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("Everything before \\begin{document}: custom macros, and what the controls above do not cover."),
+                )
+                .into_any_element(),
+        )
     }
 }

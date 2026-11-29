@@ -16,6 +16,7 @@ mod inserting;
 mod menu;
 mod navigation;
 mod pages;
+mod preamble_panel;
 mod selection;
 mod session;
 mod source_box;
@@ -53,8 +54,8 @@ use typing::*;
 const SP_PER_BP: f64 = 65781.76;
 pub const ZOOMS: [f32; 9] = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const PAGE_GAP: f32 = 24.0;
-/// Above the first page: padding, then the collapsed preamble strip and its gap.
-const PAGES_TOP: f32 = 32.0 + FRAME_H + 8.0;
+/// Above the first page: the desk's padding.
+const PAGES_TOP: f32 = 32.0;
 const FRAME_H: f32 = 26.0;
 pub const MONO: &str = "Menlo";
 
@@ -498,6 +499,10 @@ pub struct Doc {
     /// source offsets of their starts. Right-click selects one; Shift extends; ⌘A takes all.
     selected: Option<(usize, usize)>,
     input: Entity<EditorState>,
+    /// The preamble as text in the sidebar's Document panel (see `preamble_panel`).
+    preamble: Entity<EditorState>,
+    /// A change to it has made this visit's undo step.
+    preamble_step: bool,
     /// The whole file as source in a code editor: a .tex file's Source mode, any other text file.
     code: Entity<EditorState>,
     /// A .tex file shown as its source instead of its pages.
@@ -542,7 +547,7 @@ pub struct Doc {
     /// What the last edit made: the bytes it wrote.
     last_edit: Range<usize>,
     _tasks: Vec<Task<()>>,
-    _subs: [Subscription; 4],
+    _subs: [Subscription; 5],
 }
 
 impl Doc {
@@ -572,8 +577,14 @@ impl Doc {
             root: root.clone(),
             doc: cx.entity().downgrade(),
         });
+        let preamble = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("tex")
+                .line_number(false)
+                .soft_wrap(true)
+        });
         if tex {
-            for state in [&input, &code] {
+            for state in [&input, &code, &preamble] {
                 state.update(cx, |s, _| {
                     let lsp = s.lsp_mut();
                     lsp.completion_provider = Some(latex.clone());
@@ -588,6 +599,17 @@ impl Doc {
         });
         // Source mode: the caret on the pages follows the code editor's cursor
         let code_moves = cx.observe(&code, |this, _, cx| this.follow_code(cx));
+        let preamble_sub = cx.subscribe_in(
+            &preamble,
+            window,
+            |this, state, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change if !place_caret(state, window, cx) => {
+                    this.on_preamble(false, cx)
+                }
+                InputEvent::Blur => this.preamble_left(cx),
+                _ => {}
+            },
+        );
         let sub = cx.subscribe_in(
             &input,
             window,
@@ -662,6 +684,8 @@ impl Doc {
             redo: vec![],
             focus: cx.focus_handle(),
             input,
+            preamble,
+            preamble_step: false,
             code,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
             code_opts: (true, true),
@@ -683,7 +707,7 @@ impl Doc {
             find: None,
             last_edit: 0..0,
             _tasks: vec![],
-            _subs: [sub, keys, code_sub, code_moves],
+            _subs: [sub, keys, code_sub, code_moves, preamble_sub],
         };
         if viewer::can_view(&this.path) {
             match viewer::open(&this.root.join(&this.path)) {
@@ -1042,14 +1066,10 @@ impl Doc {
                 self.zoom,
             )
         };
-        // the open source box, over its page: the column's top padding, the preamble strip and a
-        // gap come before the first page
+        // the end strip below the last page
         if !pages.is_empty() && !self.source_mode {
-            let (w0, w1) = (
-                width(self.preview.pages.values().next()),
-                width(self.preview.pages.values().last()),
-            );
-            pages.insert(0, self.render_frame("Preamble", w0, cx));
+            // the preamble is edited in the Document panel; only the end strip is on the desk
+            let w1 = width(self.preview.pages.values().last());
             pages.push(self.render_frame("Trailer", w1, cx));
         } else if self.tex {
             // no pages yet: what is happening, rather than an empty desk
@@ -1251,12 +1271,7 @@ impl Doc {
                     .flex_col()
                     .items_center()
                     .gap(px(PAGE_GAP))
-                    // page_y counts the preamble strip, which Source mode does not show
-                    .pt(px(if self.source_mode {
-                        PAGES_TOP
-                    } else {
-                        PAGES_TOP - FRAME_H - PAGE_GAP
-                    }))
+                    .pt(px(PAGES_TOP))
                     .pb(px(48.0))
                     .px_8()
                     .relative()
