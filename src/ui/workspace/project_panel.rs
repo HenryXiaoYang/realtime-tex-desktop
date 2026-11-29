@@ -44,6 +44,7 @@ impl Workspace {
                 return ListItem::new(ix)
                     .px(px(TREE_PAD))
                     .py(px(TREE_PAD_Y))
+                    .line_height(rems(1.25))
                     .children(guides)
                     .child(
                         div()
@@ -79,6 +80,7 @@ impl Workspace {
             ListItem::new(ix)
                 .px(px(TREE_PAD))
                 .py(px(TREE_PAD_Y))
+                .line_height(rems(1.25))
                 .children(guides)
                 .child(
                     div()
@@ -424,7 +426,8 @@ const TREE_INDENT: f32 = 14.0;
 /// A file tree row's padding on its left and right, in px.
 const TREE_PAD: f32 = 6.0;
 
-/// A file tree row's padding above and below its 20 px line, in px: 22 px rows, as VS Code's.
+/// A file tree row's padding above and below its line (1.25 rem, 20 px at the default 16 px UI
+/// font; the inherited golden-ratio line would be 22.65), in px: 22 px rows, as VS Code's.
 const TREE_PAD_Y: f32 = 1.0;
 
 /// A tree row's indent guides: a thin line under each folder it is in, from that folder's
