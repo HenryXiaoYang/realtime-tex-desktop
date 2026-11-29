@@ -982,6 +982,79 @@ fn a_main_of_inputs_names_them(cx: &mut TestAppContext) {
     assert_eq!(named, ["part.tex"], "the missing gone.tex is not offered");
 }
 
+/// A main file in a folder of the project (notes/main.tex) that only \input's its text: typing
+/// on that text does not go into the main file, which names the file to open instead.
+/// `cargo test --release a_nested_main_keeps_typing_out -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px};
+    let root = std::env::temp_dir().join(format!("rtd-nested-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    // the user's lines: the caret matched the typeset words to the letters of these names
+    let main = "\\documentclass{article}\n\\begin{document}\n\\input{topic21}\n\\IfFileExists{topic22.tex}{\\input{topic22}}{}\n\\end{document}\n";
+    std::fs::write(root.join("notes/main.tex"), main).unwrap();
+    for n in ["21", "22"] {
+        let text = format!("The topic {n} picks up text in its own file.\n");
+        std::fs::write(root.join(format!("notes/topic{n}.tex")), text).unwrap();
+    }
+    cx.executor().allow_parking();
+    let (doc, cx) = {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(crate::ui::settings::AppSettings::default());
+        });
+        engine::configure("", "/Library/TeX/texbin");
+        cx.add_window_view(|window, cx| {
+            Doc::new(
+                root.clone(),
+                "notes/main.tex".into(),
+                Default::default(),
+                window,
+                cx,
+            )
+        })
+    };
+    wait(cx, &doc, "the pages and spans", |d| {
+        d.spans_pending == 0 && !d.blocks.is_empty() && !d.preview.pages.is_empty()
+    });
+    calm(cx, &doc);
+    wait(cx, &doc, "the pages drawn", |d| {
+        let v = d.page_bounds.take();
+        d.page_bounds.set(v.clone());
+        !v.is_empty()
+    });
+    // a click on topic 21's line on the first page, then typing
+    let (x, y) = cx.read(|cx| {
+        let d = doc.read(cx);
+        let v = d.page_bounds.take();
+        d.page_bounds.set(v.clone());
+        let origin = v.iter().find(|(n, _)| *n == 1).unwrap().1.origin;
+        let l = &d.preview.pages[&1].lines[0];
+        let at = |sp: f64| px(super::super::page_px(sp, d.zoom));
+        (
+            origin.x + at(l.x + l.w / 2.0),
+            origin.y + at(l.y - l.h / 2.0),
+        )
+    });
+    cx.simulate_click(point(x, y), Default::default());
+    cx.simulate_input("ab");
+    calm(cx, &doc);
+    assert_eq!(
+        cx.read(|cx| doc.read(cx).source.clone()),
+        main,
+        "typing on topic 21's text left main.tex alone"
+    );
+    let named = cx.read(|cx| doc.read(cx).text_elsewhere());
+    assert_eq!(
+        named,
+        ["notes/topic21.tex", "notes/topic22.tex"],
+        "the files beside main.tex are named"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Alignment and a font change what is typeset, not only the source: a centred line starts
 /// further across, a sans word is in another font; over text that has its own, the new one wins.
 /// `cargo test --release format_changes_the_pages -- --ignored --nocapture`.
