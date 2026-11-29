@@ -432,7 +432,8 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
             .filter(|f| root.join(f).is_file())
     });
     let titlebar = TitlebarOptions {
-        traffic_light_position: Some(point(px(13.0), px(TITLE_BAR_H / 2.0 - 6.0))),
+        // the buttons are 14pt tall, so this centers them on the bar
+        traffic_light_position: Some(point(px(13.0), px(TITLE_BAR_H / 2.0 - 7.0))),
         ..TitleBar::title_bar_options()
     };
     let options = WindowOptions {
