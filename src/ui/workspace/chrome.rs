@@ -45,10 +45,14 @@ impl Workspace {
                     .child(Icon::default().path("icons/folder-open.svg").small())
                     .child(div().min_w_0().truncate().child(project))
             });
-        let divider = self
-            .fit
-            .left
-            .then(|| div().flex_none().w(px(1.0)).h_full().bg(theme.border));
+        let divider = self.fit.left.then(|| {
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h_full()
+                .bg(theme.border)
+                .debug_selector(|| "title-divider".into())
+        });
         let tex = self.doc().filter(|d| d.read(cx).tex);
         let tools = div()
             .flex()
@@ -57,6 +61,7 @@ impl Workspace {
             .items_center()
             .gap_2()
             .pr_2()
+            .debug_selector(|| "title-tools".into())
             // a press on a tool is the tool's: it neither moves the window nor keeps the box open
             .on_mouse_down(
                 MouseButton::Left,
@@ -160,6 +165,7 @@ impl Workspace {
                     .ghost()
                     .xsmall()
                     .tip("Close Tab (⌘W)")
+                    .debug_selector(move || format!("tab-close-{ix}"))
                     .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
                 let lead = if d.dirty {
                     div()
@@ -180,7 +186,12 @@ impl Workspace {
                 Tab::new()
                     .label(d.name().to_string())
                     .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
-                    .suffix(close)
+                    // as far from the tab's right edge as from its top and bottom
+                    .suffix(div().pr_1p5().child(close))
+                    .debug_selector(move || format!("tab-{ix}"))
+                    // its left border (drawn while active) on the project panel's divider, so the
+                    // two make one line, not a 2 px one
+                    .when(ix == 0 && self.fit.left, |t| t.ml(px(-1.0)))
                     // a press on a tab is the tab's: it neither moves nor zooms the window
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             })
@@ -210,6 +221,7 @@ impl Workspace {
                 .xsmall()
                 .ghost()
                 .selected(on)
+                .debug_selector(move || id.into())
                 .tooltip(crate::ui::keys_in(if to {
                     "Source: edit the LaTeX file (⌘⇧E)"
                 } else {
@@ -222,10 +234,11 @@ impl Workspace {
         div()
             .flex()
             .items_center()
-            .p_0p5()
+            .p_1()
             .rounded_md()
             .border_1()
             .border_color(theme.border)
+            .debug_selector(|| "mode-switch".into())
             .child(option("mode-visual", "icons/eye.svg", !source, false))
             .child(option("mode-source", "icons/code.svg", source, true))
     }
@@ -235,10 +248,11 @@ impl Workspace {
         div()
             .flex()
             .items_center()
-            .gap_0p5()
+            .gap_1()
             .px_2()
             .child(
                 Button::new("zoom-out")
+                    .debug_selector(|| "zoom-out".into())
                     .icon(Icon::default().path("icons/zoom-out.svg"))
                     .ghost()
                     .xsmall()
@@ -249,6 +263,7 @@ impl Workspace {
             )
             .child(
                 Button::new("zoom")
+                    .debug_selector(|| "zoom".into())
                     .label(format!("{}%", (zoom * 100.0).round()))
                     .ghost()
                     .xsmall()
@@ -285,6 +300,7 @@ impl Workspace {
             )
             .child(
                 Button::new("zoom-in")
+                    .debug_selector(|| "zoom-in".into())
                     .icon(Icon::default().path("icons/zoom-in.svg"))
                     .ghost()
                     .xsmall()
@@ -327,13 +343,14 @@ impl Workspace {
             .flex_none()
             .items_center()
             .justify_between()
-            .h(px(30.0))
+            .h(px(STATUS_BAR_H))
             .p_1()
             .gap_2()
             .text_xs()
             .bg(theme.status_bar)
             .border_t_1()
             .border_color(theme.status_bar_border)
+            .debug_selector(|| "status-bar".into())
             .text_color(theme.muted_foreground)
             .child(
                 div()
@@ -352,6 +369,7 @@ impl Workspace {
                                     .relative()
                                     .child(
                                         Button::new("toggle-sidebar")
+                                            .debug_selector(|| "toggle-sidebar".into())
                                             .icon(Icon::default().path("icons/panel-left.svg"))
                                             .ghost()
                                             .xsmall()
@@ -401,6 +419,7 @@ impl Workspace {
                     .children(zoom.map(|z| self.render_zoom(z, cx)))
                     .child(
                         Button::new("toggle-terminal")
+                            .debug_selector(|| "toggle-terminal".into())
                             .icon(Icon::default().path("icons/terminal.svg"))
                             .ghost()
                             .xsmall()
@@ -415,6 +434,7 @@ impl Workspace {
                             .relative()
                             .child(
                                 Button::new("toggle-logs")
+                                    .debug_selector(|| "toggle-logs".into())
                                     .icon(Icon::default().path("icons/logs.svg"))
                                     .ghost()
                                     .xsmall()
@@ -431,6 +451,7 @@ impl Workspace {
                             .relative()
                             .child(
                                 Button::new("settings")
+                                    .debug_selector(|| "settings".into())
                                     .icon(Icon::default().path("icons/settings.svg"))
                                     .ghost()
                                     .xsmall()
@@ -441,6 +462,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("toggle-inspector")
+                            .debug_selector(|| "toggle-inspector".into())
                             .icon(Icon::default().path("icons/panel-right.svg"))
                             .ghost()
                             .xsmall()
@@ -584,6 +606,7 @@ impl Workspace {
             ("icons/circle-check.svg", theme.muted_foreground)
         };
         Button::new("toggle-problems")
+            .debug_selector(|| "toggle-problems".into())
             .icon(Icon::default().path(icon).text_color(color))
             .label(problems.len().to_string())
             .ghost()
@@ -740,7 +763,7 @@ mod e2e {
     };
     use std::time::{Duration, Instant};
 
-    /// One row on top: the open files' tabs in the title bar, the first just past the project
+    /// One row on top: the open files' tabs in the title bar, the first on the project
     /// panel's border (or past the traffic lights with the panel hidden), Export after the view
     /// switch, which reads Visual and Source; a click on a tab closes the source box of the file
     /// it leaves.
@@ -818,9 +841,10 @@ mod e2e {
                 .expect("the project panel's border")
                 .center()
                 .x;
+            // the active tab's left border is the divider, on the panel's border
             assert!(
-                main.left() > border && main.left() - border <= px(1.0),
-                "the first tab {main:?} just past the project panel's border at {border:?}"
+                (main.left() - border).abs() <= px(0.5),
+                "the first tab {main:?} on the project panel's border at {border:?}"
             );
         });
 
