@@ -84,6 +84,8 @@ pub(super) struct Ui {
     label: Option<LabelEdit>,
     radius: Option<RadiusDrag>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Why the last change from the panel was not made: the check found a new problem in it.
+    refused: Option<String>,
 }
 
 struct LabelEdit {
@@ -138,8 +140,26 @@ impl Doc {
             .unwrap_or_default()
     }
 
+    /// Whether the picture's text `old` may become `new`: not when the check finds a problem in
+    /// `new` that `old` did not have. The panel then says so, and the change is not made.
+    fn tikz_allows(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> bool {
+        let before: Vec<String> = tikz::check(old).into_iter().map(|p| p.message).collect();
+        let fresh = tikz::check(new)
+            .into_iter()
+            .find(|p| !before.contains(&p.message));
+        self.tikz_ui.refused = fresh
+            .as_ref()
+            .map(|p| format!("Not changed, line {}: {}", p.line, p.message));
+        cx.notify();
+        fresh.is_none()
+    }
+
     /// The editor's text made `new`, as one undo step; the picture retypesets as for typing.
-    fn tikz_set(&mut self, new: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tikz_set(&mut self, new: String, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.picture_text(cx).unwrap_or_default();
+        if !self.tikz_allows(&old, &new, cx) {
+            return;
+        }
         self.sync_box(true, cx);
         self.checkpoint();
         self.input.update(cx, |s, cx| {
@@ -236,6 +256,7 @@ impl Doc {
                 }
                 if let Some(new) = tikz::set_label(&text, ix, &value)
                     && new != text
+                    && this.tikz_allows(&text, &new, cx)
                 {
                     this.input.update(cx, |s, cx| {
                         let at = s.cursor();
@@ -255,6 +276,11 @@ impl Doc {
             _sub: sub,
         });
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(super) fn tikz_refusal(&self) -> Option<String> {
+        self.tikz_ui.refused.clone()
     }
 
     #[cfg(test)]
@@ -694,6 +720,28 @@ impl Doc {
                 )
                 .child(div().flex_1().child(Input::new(&l.input).small()))
         });
+        // what the check says of the picture's TeX as it stands, and of a change it turned down
+        let problems = tikz::check(&text);
+        let danger = theme.danger;
+        let check_row = div()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .text_xs()
+            .when(problems.is_empty() && ui.refused.is_none(), |d| {
+                d.text_color(theme.muted_foreground)
+                    .child("Checked: no problems found in the TikZ")
+            })
+            .children(
+                ui.refused
+                    .iter()
+                    .map(|m| div().text_color(danger).child(m.clone())),
+            )
+            .children(problems.iter().map(|p| {
+                div()
+                    .text_color(danger)
+                    .child(format!("Line {}: {}", p.line, p.message))
+            }));
         Some(
             div()
                 .flex()
@@ -717,6 +765,7 @@ impl Doc {
                 )
                 .children(style_row)
                 .children(label_row)
+                .child(check_row)
                 .into_any_element(),
         )
     }

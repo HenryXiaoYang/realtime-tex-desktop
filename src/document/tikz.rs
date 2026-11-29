@@ -365,6 +365,187 @@ pub fn rects(src: &str) -> Vec<Rect> {
 
 const COMMANDS: &[&str] = &["\\filldraw", "\\draw", "\\fill", "\\path", "\\node"];
 
+/// Something wrong in a picture's TeX: the line (counting from 1 in the picture) and what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub line: usize,
+    pub message: String,
+}
+
+/// A check of a picture's TeX before it is typeset: brackets that do not match, a path with no
+/// closing `;`, a path that ends on `--`, an empty coordinate, a node without its text. It finds
+/// the mistakes that make TikZ stop with an error; what it does not find may still not compile.
+/// At most five, the first in the text first.
+pub fn check(src: &str) -> Vec<Problem> {
+    let code = code(src);
+    let line_of = |at: usize| code[..at.min(code.len())].matches('\n').count() + 1;
+    let mut out = vec![];
+    let mut add = |at: usize, message: String| {
+        if out.len() < 5 {
+            out.push(Problem {
+                line: line_of(at),
+                message,
+            });
+        }
+    };
+    // brackets: braces and square brackets anywhere, parentheses outside braces (a node's text
+    // may hold a lone one)
+    let mut stack: Vec<(char, usize)> = vec![];
+    let mut chars = code.char_indices();
+    let mut broken = false;
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '{' | '[' => stack.push((c, i)),
+            '(' if !stack.iter().any(|(o, _)| *o == '{') => stack.push((c, i)),
+            // (a `)` inside braces is text: a node's label may hold a lone one)
+            ')' if stack.iter().any(|(o, _)| *o == '{') => {}
+            '}' | ']' | ')' => {
+                let want = match c {
+                    '}' => '{',
+                    ']' => '[',
+                    _ => '(',
+                };
+                match stack.last() {
+                    Some((o, _)) if *o == want => {
+                        stack.pop();
+                    }
+                    Some((o, at)) => {
+                        let close = match o {
+                            '{' => '}',
+                            '[' => ']',
+                            _ => ')',
+                        };
+                        add(
+                            i,
+                            format!(
+                                "Found `{c}` where `{close}` was expected (the `{o}` on line {} is open)",
+                                line_of(*at)
+                            ),
+                        );
+                        broken = true;
+                        break;
+                    }
+                    // a `)` with nothing open may close a parenthesis inside a node's text
+                    None if c == ')' => {}
+                    None => {
+                        add(i, format!("`{c}` has nothing to close"));
+                        broken = true;
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !broken && let Some((o, at)) = stack.last() {
+        let close = match o {
+            '{' => '}',
+            '[' => ']',
+            _ => ')',
+        };
+        add(
+            *at,
+            format!("`{o}` is never closed: a `{close}` is missing"),
+        );
+    }
+    let (begins, ends) = (
+        code.matches("\\begin{tikzpicture}").count(),
+        code.matches("\\end{tikzpicture}").count(),
+    );
+    if begins != ends {
+        add(
+            code.len(),
+            "\\begin{tikzpicture} and \\end{tikzpicture} do not pair up".into(),
+        );
+    }
+    // each path: ends on a `;`, and is well formed
+    for st in statements(src) {
+        let text = &code[st.range.clone()];
+        let head = &code[st.range.start..st.head];
+        // text outside braces and square brackets, which hold labels and options
+        let mut bare = String::new();
+        let mut depth = 0i32;
+        for c in text.chars() {
+            match c {
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                _ if depth <= 0 => bare.push(c),
+                _ => {}
+            }
+        }
+        // another path begins before this one is closed: its `;` is missing
+        let inner = COMMANDS.iter().filter_map(|c| {
+            let at = bare[head.len().min(bare.len())..].find(c)?;
+            Some(at)
+        });
+        if !text.trim_end().ends_with(';') || inner.min().is_some() {
+            add(
+                st.range.start,
+                format!("The `{}` path has no `;` at its end", head.trim()),
+            );
+            continue;
+        }
+        let body = bare.trim_end_matches(';').trim_end();
+        if ["--", "-|", "|-", ".."].iter().any(|op| body.ends_with(op)) {
+            add(
+                st.range.start,
+                format!(
+                    "The `{}` path ends on an operator: a point has to follow it",
+                    head.trim()
+                ),
+            );
+        }
+        if head.trim() == "\\node" && !text.contains('{') {
+            add(
+                st.range.start,
+                "A `\\node` needs its text in braces: `\\node at (0,0) {text};`".into(),
+            );
+        }
+        // an empty part in a coordinate: `(1,)`, `(,1)`, `()`
+        let mut depth = 0i32;
+        let mut open: Option<usize> = None;
+        for (i, c) in text.char_indices() {
+            match c {
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                '(' if depth <= 0 => open = Some(i + 1),
+                ')' if depth <= 0 => {
+                    if let Some(from) = open.take() {
+                        let inner = &text[from..i];
+                        // the commas outside braces split it into its parts
+                        let (mut d, mut parts, mut last) = (0i32, vec![], 0);
+                        for (k, ch) in inner.char_indices() {
+                            match ch {
+                                '{' => d += 1,
+                                '}' => d -= 1,
+                                ',' if d == 0 => {
+                                    parts.push(&inner[last..k]);
+                                    last = k + 1;
+                                }
+                                _ => {}
+                            }
+                        }
+                        parts.push(&inner[last..]);
+                        let empty = inner.trim().is_empty()
+                            || (parts.len() > 1 && parts.iter().any(|p| p.trim().is_empty()));
+                        if !inner.contains('(') && empty {
+                            add(
+                                st.range.start + from,
+                                format!("`({inner})` has an empty part"),
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// One statement: `\draw … ;`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stmt {
@@ -775,5 +956,86 @@ mod tests {
             assert!(s.contains(want), "{s}");
         }
         assert!(added("no picture", Shape::Line, 0.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_well_formed_picture_has_no_problems() {
+        let t = "\\begin{tikzpicture}[scale=2]\n  \\draw[thick, ->] (0,0) -- (2,1) node[above] {f(x)};\n  \\node at (1,1) {a :) b};\n  \\filldraw[fill=red!20] (0,0) circle (1);\n\\end{tikzpicture}";
+        assert_eq!(check(t), vec![]);
+    }
+
+    fn problems(t: &str) -> Vec<(usize, String)> {
+        check(t).into_iter().map(|p| (p.line, p.message)).collect()
+    }
+
+    #[test]
+    fn a_missing_semicolon_is_found_on_the_path_it_ends() {
+        let t = "\\begin{tikzpicture}\n  \\draw (0,0) -- (1,1)\n  \\draw (1,1) -- (2,0);\n\\end{tikzpicture}";
+        let p = problems(t);
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert_eq!(p[0].0, 2);
+        assert!(p[0].1.contains("no `;`"), "{p:?}");
+        // the last path, the picture closed straight after it
+        let last = "\\begin{tikzpicture}\n  \\draw (0,0) -- (1,1)\n\\end{tikzpicture}";
+        assert_eq!(problems(last).len(), 1);
+    }
+
+    #[test]
+    fn brackets_that_do_not_match_are_found() {
+        let p =
+            problems("\\begin{tikzpicture}\n  \\draw (0,0) -- (1,1) node {a;\n\\end{tikzpicture}");
+        assert!(
+            p.iter()
+                .any(|(_, m)| m.contains("never closed") || m.contains("where")),
+            "{p:?}"
+        );
+        let p =
+            problems("\\begin{tikzpicture}\n  \\draw[thick (0,0) -- (1,1);\n\\end{tikzpicture}");
+        assert!(!p.is_empty(), "{p:?}");
+        let p = problems("\\begin{tikzpicture}\n  \\draw (0,0) -- (1,1)};\n\\end{tikzpicture}");
+        assert!(
+            p.iter()
+                .any(|(l, m)| *l == 2 && m.contains("nothing to close")),
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn a_path_ending_on_an_operator_is_found() {
+        let p = problems("\\begin{tikzpicture}\n  \\draw (0,0) --;\n\\end{tikzpicture}");
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].1.contains("operator"), "{p:?}");
+    }
+
+    #[test]
+    fn an_empty_coordinate_part_is_found() {
+        let p = problems("\\begin{tikzpicture}\n  \\draw (0,) -- (,1);\n\\end{tikzpicture}");
+        assert_eq!(p.len(), 2, "{p:?}");
+        // a coordinate that is a node's name, a polar or a computed one is fine
+        assert_eq!(
+            problems(
+                "\\begin{tikzpicture}\n  \\draw (a) -- (30:2) -- (\\x,{2*\\x});\n\\end{tikzpicture}"
+            ),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn a_node_needs_its_text() {
+        let p = problems("\\begin{tikzpicture}\n  \\node at (0,0);\n\\end{tikzpicture}");
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].1.contains("needs its text"), "{p:?}");
+    }
+
+    #[test]
+    fn comments_and_escapes_do_not_count() {
+        let t = "\\begin{tikzpicture}\n  % \\draw (0,0) -- (1,\n  \\node at (0,0) {50\\% \\{x\\}};\n\\end{tikzpicture}";
+        assert_eq!(check(t), vec![]);
+    }
+
+    #[test]
+    fn an_unpaired_environment_is_found() {
+        let p = problems("\\begin{tikzpicture}\n  \\draw (0,0) -- (1,1);\n");
+        assert!(p.iter().any(|(_, m)| m.contains("do not pair up")), "{p:?}");
     }
 }
