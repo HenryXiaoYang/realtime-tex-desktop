@@ -181,6 +181,8 @@ impl Workspace {
                     .label(d.name().to_string())
                     .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
                     .suffix(close)
+                    // a press on a tab is the tab's: it neither moves nor zooms the window
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             })
             .collect();
         TabBar::new("tabs")
