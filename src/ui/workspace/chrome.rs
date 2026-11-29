@@ -1,72 +1,151 @@
-// The window around the documents: title bar, tab bar with the view switches, status bar.
+// The window around the documents: the title bar (the project's name, the tabs, the view switches
+// and Export), the status bar.
 use super::*;
 use crate::ui::Tip;
 
+/// The title bar's left inset, clear of the traffic lights (gpui-component's own padding).
+const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
+    80.0
+} else {
+    12.0
+};
+
 impl Workspace {
-    pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// One row: the project's name over the project panel, the tabs, then the tools.
+    pub(super) fn render_title_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let project = self
             .root
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         let can_export = self.doc().is_some_and(|d| d.read(cx).tex);
-        TitleBar::new()
-            .h(px(TITLE_BAR_H))
+        // the name's right edge on the project panel's, so the divider carries on its border
+        let title_w = if self.fit.left {
+            self.fit.left_w.get().max(TRAFFIC_LIGHTS)
+        } else {
+            TRAFFIC_LIGHTS
+        };
+        let title = div()
+            .flex()
+            .flex_none()
+            .w(px(title_w))
+            .h_full()
+            .items_center()
+            .gap_1p5()
+            .pl(px(TRAFFIC_LIGHTS))
+            .overflow_hidden()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(self.fit.left, |d| {
+                d.pr_2()
+                    .child(Icon::default().path("icons/folder-open.svg").small())
+                    .child(div().min_w_0().truncate().child(project))
+            });
+        let divider = self
+            .fit
+            .left
+            .then(|| div().flex_none().w(px(1.0)).h_full().bg(theme.border));
+        let tex = self.doc().filter(|d| d.read(cx).tex);
+        let tools = div()
+            .flex()
+            .flex_none()
+            .h_full()
+            .items_center()
+            .gap_2()
+            .pr_2()
+            // a press on a tool is the tool's: it neither moves the window nor keeps the box open
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.with_doc(cx, |d, cx| d.leave(window, cx));
+                }),
+            )
+            .when_some(tex, |d, doc| {
+                let source = doc.read(cx).source_mode;
+                d.child(
+                    div()
+                        .relative()
+                        .child(
+                            Button::new("recompile")
+                                .icon(Icon::default().path("icons/refresh-cw.svg"))
+                                .xsmall()
+                                .ghost()
+                                .tip("Recompile: run the full LaTeX compile now (⌘⇧R)")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.recompile(window, cx)),
+                                ),
+                        )
+                        .children(self.tour_mark("recompile")),
+                )
+                .child(self.render_mode_switch(source, cx))
+            })
             .child(
                 div()
+                    .relative()
+                    .child(
+                        Button::new("export")
+                            .icon(Icon::default().path("icons/file-output.svg"))
+                            .label("Export PDF")
+                            .small()
+                            .primary()
+                            .disabled(!can_export)
+                            .tooltip(crate::ui::keys_in(
+                                "Typeset the whole document to a PDF (⌘⌥E)",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
+                    )
+                    .children(self.tour_mark("export")),
+            );
+        TitleBar::new()
+            .h(px(TITLE_BAR_H))
+            // the row draws its own padding and hairline: the tabs' line, open under the active tab
+            .pl_0()
+            .border_b_0()
+            .bg(theme.title_bar)
+            .child(
+                // the bar's empty part moves the window: AppKit's drag starts from the press
+                // itself (the title bar's own start-on-move did not drag here), and a
+                // double-click zooms as in any Mac title bar; tabs and tools keep their presses
+                div()
+                    .id("title-drag")
                     .flex()
                     .flex_1()
                     .h_full()
-                    .items_center()
-                    .justify_between()
-                    .pr_2()
+                    // full screen, the kit's bar pads its left: the row still starts at the edge
+                    .when(window.is_fullscreen(), |d| d.ml(px(-12.0)))
+                    .on_mouse_down(MouseButton::Left, |ev, window, cx| {
+                        cx.stop_propagation();
+                        if ev.click_count == 2 {
+                            window.titlebar_double_click();
+                        } else {
+                            window.start_window_move();
+                        }
+                    })
                     .child(
-                        // the bar's empty part moves the window: AppKit's drag starts from the
-                        // press itself (the title bar's own start-on-move did not drag here),
-                        // and a double-click zooms as in any Mac title bar
-                        div()
-                            .id("title-drag")
+                        self.render_tabs(cx)
                             .flex_1()
                             .h_full()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .on_mouse_down(MouseButton::Left, |ev, window, cx| {
-                                cx.stop_propagation();
-                                if ev.click_count == 2 {
-                                    window.titlebar_double_click();
-                                } else {
-                                    window.start_window_move();
-                                }
-                            })
-                            .child(Icon::default().path("icons/folder-open.svg").small())
-                            .child(project),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .child(
-                                Button::new("export")
-                                    .icon(Icon::default().path("icons/file-output.svg"))
-                                    .label("Export PDF")
-                                    .small()
-                                    .primary()
-                                    .disabled(!can_export)
-                                    .tooltip(crate::ui::keys_in(
-                                        "Typeset the whole document to a PDF (⌘⌥E)",
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
-                            )
-                            .children(self.tour_mark("export")),
+                            .items_end()
+                            .bg(theme.title_bar)
+                            .prefix(div().flex().h_full().child(title).children(divider))
+                            // past the tabs, room to grab the window however many are open
+                            .suffix(
+                                div()
+                                    .flex()
+                                    .h_full()
+                                    .child(div().flex_none().w(px(40.0)))
+                                    .child(tools),
+                            ),
                     ),
             )
-            .bg(theme.title_bar)
-            .border_color(theme.title_bar_border)
     }
 
-    pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_tabs(&self, cx: &mut Context<Self>) -> TabBar {
         let weak = cx.entity().downgrade();
         // Zed's tabs: an unsaved file shows a dot before its name; the close button stays at the end
         let accent = cx.theme().blue;
@@ -100,42 +179,19 @@ impl Workspace {
                 };
                 Tab::new()
                     .label(d.name().to_string())
-                    .small()
                     .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
                     .suffix(close)
             })
             .collect();
-        let tools = self.doc().filter(|d| d.read(cx).tex).map(|d| {
-            let source = d.read(cx).source_mode;
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .relative()
-                        .child(
-                            Button::new("recompile")
-                                .icon(Icon::default().path("icons/refresh-cw.svg"))
-                                .xsmall()
-                                .ghost()
-                                .tip("Recompile: run the full LaTeX compile now (⌘⇧R)")
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.recompile(window, cx)),
-                                ),
-                        )
-                        .children(self.tour_mark("recompile")),
-                )
-                .child(self.render_mode_switch(source, cx))
-        });
         TabBar::new("tabs")
-            .small()
             .selected_index(self.active)
-            .on_click(move |ix, _, cx| {
-                let _ = weak.update(cx, |this, cx| this.activate(*ix, cx));
+            .on_click(move |ix, window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.with_doc(cx, |d, cx| d.leave(window, cx));
+                    this.activate(*ix, cx)
+                });
             })
             .children(tabs)
-            .when_some(tools, |bar, tools| bar.suffix(tools))
     }
 
     /// Visual (the typeset pages, edited in place) or Source (the file in a code editor).
@@ -164,7 +220,6 @@ impl Workspace {
             .flex()
             .items_center()
             .p_0p5()
-            .mr_2()
             .rounded_md()
             .border_1()
             .border_color(theme.border)
