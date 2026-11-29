@@ -264,7 +264,7 @@ impl Workspace {
             // a float's placement: each letter on or off
             FieldInput::Text if key == "placement" => {
                 let now = f.value.clone();
-                let mut row = div().flex().gap_0p5();
+                let mut row = div().flex().gap_1();
                 for (i, (c, tip)) in [
                     ('h', "Here"),
                     ('t', "Top of a page"),

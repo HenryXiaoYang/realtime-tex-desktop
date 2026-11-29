@@ -400,7 +400,7 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
     let picker = state.read(cx).picker.clone();
     show_in_picker(&picker, Some(shown), window, cx);
     h_flex()
-        .gap_0p5()
+        .gap_1()
         .children(ACCENTS.map(|(name, value)| {
             let color = palette::hex_color(if value.is_empty() { THEME_BLUE } else { value })
                 .unwrap_or_default();

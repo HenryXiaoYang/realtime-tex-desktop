@@ -247,7 +247,7 @@ impl Workspace {
         div()
             .flex()
             .items_center()
-            .gap_0p5()
+            .gap_1()
             .px_2()
             .child(
                 Button::new("zoom-out")
