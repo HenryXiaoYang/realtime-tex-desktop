@@ -267,7 +267,7 @@ src/
   dev/inspect.rs       a headless look at blocks and pages (see below)
 ```
 
-Every new control in a bar, header or tab gets a `debug_selector` and an `assert_inset` check in `src/ui/workspace/insets.rs`, which runs under `cargo test` (debug builds only: gpui records selectors there).
+Every new control in a bar, header or tab gets a `debug_selector` and an `assert_inset` check in `src/ui/workspace/insets.rs`, which runs under `cargo test` and on every pull request in CI (gpui records selectors only with debug assertions on).
 
 `RTD_INSPECT=file.tex cargo test --release inspect -- --ignored --nocapture` prints each block's
 source and typeset text; `RTD_INSPECT_PNG=dir` also writes the pages as PNGs, and
