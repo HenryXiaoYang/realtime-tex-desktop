@@ -2,8 +2,7 @@ Realtime Tex Desktop
 Copyright 2026 Henry Yang (https://github.com/HenryXiaoYang)
 Original project: https://github.com/HenryXiaoYang/realtime-tex-desktop
 
-Redistributions and derivative works must keep this NOTICE file and credit the
-original project and its author, Henry Yang.
+Originally created by Henry Yang.
 
 src/ui/setting/ is a copy of gpui-component 0.9.0's `setting` module
 (https://github.com/longbridge/gpui-kit), Copyright 2024 - 2026 Longbridge
