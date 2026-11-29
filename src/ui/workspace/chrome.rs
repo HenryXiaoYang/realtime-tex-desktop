@@ -189,6 +189,9 @@ impl Workspace {
                     // as far from the tab's right edge as from its top and bottom
                     .suffix(div().pr_1p5().child(close))
                     .debug_selector(move || format!("tab-{ix}"))
+                    // its left border (drawn while active) on the project panel's divider, so the
+                    // two make one line, not a 2 px one
+                    .when(ix == 0 && self.fit.left, |t| t.ml(px(-1.0)))
                     // a press on a tab is the tab's: it neither moves nor zooms the window
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             })
@@ -759,7 +762,7 @@ mod e2e {
     };
     use std::time::{Duration, Instant};
 
-    /// One row on top: the open files' tabs in the title bar, the first just past the project
+    /// One row on top: the open files' tabs in the title bar, the first on the project
     /// panel's border (or past the traffic lights with the panel hidden), Export after the view
     /// switch; a click on a tab closes the source box of the file it leaves.
     /// `cargo test --release tabs_sit_in_the_title_bar -- --ignored --nocapture` (opens a
@@ -827,9 +830,10 @@ mod e2e {
                 .expect("the project panel's border")
                 .center()
                 .x;
+            // the active tab's left border is the divider, on the panel's border
             assert!(
-                main.left() > border && main.left() - border <= px(1.0),
-                "the first tab {main:?} just past the project panel's border at {border:?}"
+                (main.left() - border).abs() <= px(0.5),
+                "the first tab {main:?} on the project panel's border at {border:?}"
             );
         });
 
