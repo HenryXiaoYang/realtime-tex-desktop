@@ -130,6 +130,7 @@ impl Workspace {
                     .items_center()
                     .justify_between()
                     .h_9()
+                    .debug_selector(|| "inspector-header".into())
                     .px_3()
                     .border_b_1()
                     .border_color(theme.border)
@@ -153,6 +154,7 @@ impl Workspace {
                             .icon(Icon::default().path("icons/x.svg"))
                             .ghost()
                             .xsmall()
+                            .debug_selector(|| "inspector-close".into())
                             .tip("Hide the sidebar (⌘⌥\\)")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_right(cx))),
                     ),

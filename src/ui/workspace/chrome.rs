@@ -45,10 +45,14 @@ impl Workspace {
                     .child(Icon::default().path("icons/folder-open.svg").small())
                     .child(div().min_w_0().truncate().child(project))
             });
-        let divider = self
-            .fit
-            .left
-            .then(|| div().flex_none().w(px(1.0)).h_full().bg(theme.border));
+        let divider = self.fit.left.then(|| {
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h_full()
+                .bg(theme.border)
+                .debug_selector(|| "title-divider".into())
+        });
         let tex = self.doc().filter(|d| d.read(cx).tex);
         let tools = div()
             .flex()
@@ -57,6 +61,7 @@ impl Workspace {
             .items_center()
             .gap_2()
             .pr_2()
+            .debug_selector(|| "title-tools".into())
             // a press on a tool is the tool's: it neither moves the window nor keeps the box open
             .on_mouse_down(
                 MouseButton::Left,
@@ -160,6 +165,7 @@ impl Workspace {
                     .ghost()
                     .xsmall()
                     .tip("Close Tab (⌘W)")
+                    .debug_selector(move || format!("tab-close-{ix}"))
                     .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
                 let lead = if d.dirty {
                     div()
@@ -181,6 +187,7 @@ impl Workspace {
                     .label(d.name().to_string())
                     .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
                     .suffix(close)
+                    .debug_selector(move || format!("tab-{ix}"))
                     // a press on a tab is the tab's: it neither moves nor zooms the window
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             })
@@ -209,6 +216,7 @@ impl Workspace {
                 .xsmall()
                 .ghost()
                 .selected(on)
+                .debug_selector(move || id.into())
                 .tip(if to {
                     "Source: edit the LaTeX file (⌘⇧E)"
                 } else {
@@ -225,6 +233,7 @@ impl Workspace {
             .rounded_md()
             .border_1()
             .border_color(theme.border)
+            .debug_selector(|| "mode-switch".into())
             .child(option("mode-visual", "icons/eye.svg", !source, false))
             .child(option("mode-source", "icons/code.svg", source, true))
     }
@@ -238,6 +247,7 @@ impl Workspace {
             .px_2()
             .child(
                 Button::new("zoom-out")
+                    .debug_selector(|| "zoom-out".into())
                     .icon(Icon::default().path("icons/zoom-out.svg"))
                     .ghost()
                     .xsmall()
@@ -248,6 +258,7 @@ impl Workspace {
             )
             .child(
                 Button::new("zoom")
+                    .debug_selector(|| "zoom".into())
                     .label(format!("{}%", (zoom * 100.0).round()))
                     .ghost()
                     .xsmall()
@@ -284,6 +295,7 @@ impl Workspace {
             )
             .child(
                 Button::new("zoom-in")
+                    .debug_selector(|| "zoom-in".into())
                     .icon(Icon::default().path("icons/zoom-in.svg"))
                     .ghost()
                     .xsmall()
@@ -333,6 +345,7 @@ impl Workspace {
             .bg(theme.status_bar)
             .border_t_1()
             .border_color(theme.status_bar_border)
+            .debug_selector(|| "status-bar".into())
             .text_color(theme.muted_foreground)
             .child(
                 div()
@@ -351,6 +364,7 @@ impl Workspace {
                                     .relative()
                                     .child(
                                         Button::new("toggle-sidebar")
+                                            .debug_selector(|| "toggle-sidebar".into())
                                             .icon(Icon::default().path("icons/panel-left.svg"))
                                             .ghost()
                                             .xsmall()
@@ -400,6 +414,7 @@ impl Workspace {
                     .children(zoom.map(|z| self.render_zoom(z, cx)))
                     .child(
                         Button::new("toggle-terminal")
+                            .debug_selector(|| "toggle-terminal".into())
                             .icon(Icon::default().path("icons/terminal.svg"))
                             .ghost()
                             .xsmall()
@@ -414,6 +429,7 @@ impl Workspace {
                             .relative()
                             .child(
                                 Button::new("toggle-logs")
+                                    .debug_selector(|| "toggle-logs".into())
                                     .icon(Icon::default().path("icons/logs.svg"))
                                     .ghost()
                                     .xsmall()
@@ -430,6 +446,7 @@ impl Workspace {
                             .relative()
                             .child(
                                 Button::new("settings")
+                                    .debug_selector(|| "settings".into())
                                     .icon(Icon::default().path("icons/settings.svg"))
                                     .ghost()
                                     .xsmall()
@@ -440,6 +457,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("toggle-inspector")
+                            .debug_selector(|| "toggle-inspector".into())
                             .icon(Icon::default().path("icons/panel-right.svg"))
                             .ghost()
                             .xsmall()
@@ -583,6 +601,7 @@ impl Workspace {
             ("icons/circle-check.svg", theme.muted_foreground)
         };
         Button::new("toggle-problems")
+            .debug_selector(|| "toggle-problems".into())
             .icon(Icon::default().path(icon).text_color(color))
             .label(problems.len().to_string())
             .ghost()

@@ -4,6 +4,9 @@ mod chrome;
 mod files;
 mod insert_tab;
 mod inspector;
+// it finds elements by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
+mod insets;
 mod layout;
 mod notices;
 mod page_setup;
