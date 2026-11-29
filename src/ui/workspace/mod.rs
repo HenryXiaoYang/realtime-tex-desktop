@@ -1,5 +1,5 @@
-// The window: title bar, project panel (files and outline), tabs of open files and status bar,
-// laid out like Zed.
+// The window: title bar (with the tabs of open files), project panel (files and outline) and
+// status bar, laid out like Zed.
 mod chrome;
 mod files;
 mod insert_tab;
@@ -361,17 +361,12 @@ impl Render for Workspace {
                     .text_color(theme.muted_foreground)
                     .child("Open a file from the project panel")
             });
-        // the tabs and the ribbon across the whole width (the styles have room), the sidebar
-        // beside the pages under them
+        // the ribbon across the whole width (the styles have room), the sidebar beside the pages
+        // under it
         let center = div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                    .child(self.render_tabs(cx)),
-            )
             .child(
                 div()
                     .relative()
@@ -464,8 +459,7 @@ impl Render for Workspace {
                     this.toggle_terminal(window, cx)
                 }),
             )
-            // the title bar keeps its mouse to itself: it moves the window
-            .child(self.render_title_bar(cx))
+            .child(self.render_title_bar(window, cx))
             .child(
                 div().flex_1().min_h_0().child(
                     v_resizable("workspace-logs")
@@ -486,7 +480,10 @@ impl Render for Workspace {
                                                         cx.listener(leave),
                                                     )
                                                     .child(self.render_sidebar(cx))
-                                                    .children(self.tour_mark("files")),
+                                                    .children(self.tour_mark("files"))
+                                                    .child(layout::measure(
+                                                        self.fit.left_w.clone(),
+                                                    )),
                                             ),
                                     )
                                     .child(resizable_panel().child(center)),
