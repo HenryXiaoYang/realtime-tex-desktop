@@ -240,7 +240,7 @@ impl Workspace {
                 .items_center()
                 .justify_between()
                 .h_8()
-                .px_1()
+                .px_1p5()
                 .debug_selector(move || format!("{id}-header"))
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -258,7 +258,7 @@ impl Workspace {
                         .flex_1()
                         .items_center()
                         .gap_1()
-                        .h_full()
+                        .h_6()
                         .px_1()
                         .cursor_pointer()
                         .child(
@@ -290,6 +290,7 @@ impl Workspace {
                     h.child(
                         div()
                             .flex()
+                            .gap_0p5()
                             .child(
                                 icon_button("new-file", "icons/file-plus.svg", "New File")
                                     .on_click(cx.listener(|this, _, w, cx| {
