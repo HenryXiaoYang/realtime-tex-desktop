@@ -230,7 +230,7 @@ impl Workspace {
         div()
             .flex()
             .items_center()
-            .p_0p5()
+            .p_1()
             .rounded_md()
             .border_1()
             .border_color(theme.border)
