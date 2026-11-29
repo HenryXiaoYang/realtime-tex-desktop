@@ -41,15 +41,20 @@ impl Workspace {
             let id = item.id.to_string();
             let guides = indent_guides(entry.depth(), cx);
             if id.ends_with(PLACEHOLDER) {
-                return ListItem::new(ix).children(guides).child(
-                    div()
-                        .text_sm()
-                        .whitespace_nowrap()
-                        .italic()
-                        .text_color(cx.theme().muted_foreground)
-                        .pl(px(entry.depth() as f32 * TREE_INDENT + TREE_INDENT))
-                        .child(item.label.clone()),
-                );
+                return ListItem::new(ix)
+                    .px(px(TREE_PAD))
+                    .py(px(TREE_PAD_Y))
+                    .line_height(rems(1.25))
+                    .children(guides)
+                    .child(
+                        div()
+                            .text_sm()
+                            .whitespace_nowrap()
+                            .italic()
+                            .text_color(cx.theme().muted_foreground)
+                            .pl(px(entry.depth() as f32 * TREE_INDENT + TREE_INDENT))
+                            .child(item.label.clone()),
+                    );
             }
             let field = renaming
                 .as_ref()
@@ -73,12 +78,15 @@ impl Workspace {
             };
             let weak = weak.clone();
             ListItem::new(ix)
+                .px(px(TREE_PAD))
+                .py(px(TREE_PAD_Y))
+                .line_height(rems(1.25))
                 .children(guides)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_1()
+                        .gap(px(TREE_INDENT - 12.0))
                         .text_sm()
                         .whitespace_nowrap()
                         .pl(px(entry.depth() as f32 * TREE_INDENT))
@@ -126,7 +134,7 @@ impl Workspace {
             Self::tree_menu(&menu_weak, &root, &rel, entry.is_folder(), menu)
         });
         // the tree's list cannot measure its rows, so a hidden copy of their names, each
-        // indented as its row is (12 px of padding a side, its depth, an icon and a gap), sets
+        // indented as its row is (its padding on both sides, its depth, an icon and a gap), sets
         // how wide the rows are
         // shortcut: lays out every row's name each frame, fine for a LaTeX project's tree;
         // measure only the longest if trees get large
@@ -135,7 +143,7 @@ impl Workspace {
             .map_while(|ix| tree_state.entry(ix))
             .map(|e| {
                 div()
-                    .pl(px(24.0 + (e.depth() + 1) as f32 * TREE_INDENT))
+                    .pl(px(2.0 * TREE_PAD + (e.depth() + 1) as f32 * TREE_INDENT))
                     .child(e.item().label.clone())
             })
             .collect();
@@ -412,8 +420,15 @@ impl Workspace {
 }
 
 /// How much deeper each level of the file tree sits, in px: an icon's column (12) and the gap
-/// after it (4), so a folder's files start under its name.
-const TREE_INDENT: f32 = 16.0;
+/// after it (2), so a folder's files start under its name.
+const TREE_INDENT: f32 = 14.0;
+
+/// A file tree row's padding on its left and right, in px.
+const TREE_PAD: f32 = 6.0;
+
+/// A file tree row's padding above and below its line (1.25 rem, 20 px at the default 16 px UI
+/// font; the inherited golden-ratio line would be 22.65), in px: 22 px rows, as VS Code's.
+const TREE_PAD_Y: f32 = 1.0;
 
 /// A tree row's indent guides: a thin line under each folder it is in, from that folder's
 /// arrow down, running the row's height so the rows' lines join up (as VS Code draws them).
@@ -422,10 +437,10 @@ fn indent_guides(depth: usize, cx: &App) -> Vec<AnyElement> {
         .map(|level| {
             // from the row's content (an absolute child sits in its parent, inside the row's
             // padding): under the middle of the folder's arrow (12 px wide); through the row's
-            // padding above and below (4 px)
+            // padding above and below
             guide_line(level as f32 * TREE_INDENT + 5.5, cx)
-                .top(px(-4.0))
-                .bottom(px(-4.0))
+                .top(px(-TREE_PAD_Y))
+                .bottom(px(-TREE_PAD_Y))
                 .into_any_element()
         })
         .collect()
