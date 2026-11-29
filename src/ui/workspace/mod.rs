@@ -73,6 +73,8 @@ actions!(
 
 /// Taller than gpui-kit's 34px so the toolbar buttons have room; the traffic lights are centred in it.
 pub const TITLE_BAR_H: f32 = 40.0;
+/// Its 1 px top border and 4 px padding leave a 20 px button 4 px above and below.
+const STATUS_BAR_H: f32 = 29.0;
 
 pub struct Workspace {
     root: PathBuf,

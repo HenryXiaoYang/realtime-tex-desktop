@@ -12,9 +12,9 @@ use gpui_kit::component::notification::Notification;
 /// One notification per kind of message and file: a new one replaces the last.
 struct NoticeId;
 
-/// Room above the status bar (30 px) for the notifications, and from the pages' right edge (the
-/// kit's own margin).
-const ABOVE_STATUS_BAR: f32 = 30.0 + 12.0;
+/// Room above the status bar for the notifications, and from the pages' right edge (the kit's own
+/// margin).
+const ABOVE_STATUS_BAR: f32 = STATUS_BAR_H + 12.0;
 const EDGE: f32 = 16.0;
 
 /// The longest message shown: rtex's last words or a system error can run on.
@@ -384,7 +384,7 @@ mod e2e {
 
             assert!(panel > px(50.0), "the panel was measured: {panel:?}");
             assert!(
-                b.origin.y + b.size.height < size.height - px(30.0) - panel,
+                b.origin.y + b.size.height < size.height - px(super::super::STATUS_BAR_H) - panel,
                 "clear of the status bar and the panel ({panel:?}): {b:?} in {size:?}"
             );
         })

@@ -342,7 +342,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .justify_between()
-            .h(px(30.0))
+            .h(px(STATUS_BAR_H))
             .p_1()
             .gap_2()
             .text_xs()
