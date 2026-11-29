@@ -723,3 +723,127 @@ pub(super) enum Bottom {
     Logs,
     Terminal,
 }
+
+#[cfg(test)]
+mod e2e {
+    use super::super::Workspace;
+    use super::TRAFFIC_LIGHTS;
+    use crate::engine;
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
+    use gpui_kit::{
+        Bounds, ElementId, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, Window,
+        px, size,
+    };
+    use std::time::{Duration, Instant};
+
+    /// One row on top: the open files' tabs in the title bar, the first just past the project
+    /// panel's border (or past the traffic lights with the panel hidden), Export after the view
+    /// switch; a click on a tab closes the source box of the file it leaves.
+    /// `cargo test --release tabs_sit_in_the_title_bar -- --ignored --nocapture` (opens a
+    /// document with rtex).
+    #[gpui_kit::test]
+    #[ignore]
+    fn tabs_sit_in_the_title_bar(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-title-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tex = "\\documentclass{article}\n\\begin{document}\nSome text.\n\\end{document}\n";
+        std::fs::write(dir.join("main.tex"), tex).unwrap();
+        std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        engine::configure("", "/Library/TeX/texbin");
+        let (ws, cx) = cx.add_window_view(|window: &mut Window, cx| {
+            Workspace::new(dir.clone(), Some("main.tex".into()), window, cx)
+        });
+        cx.simulate_resize(size(px(1460.0), px(900.0)));
+        let frames = |cx: &mut VisualTestContext| {
+            // the title measures the project panel on one frame and spans it on the next
+            for _ in 0..3 {
+                cx.run_until_parked();
+            }
+        };
+        frames(cx);
+        let tab = |window: &Window, name: &str| -> Bounds<Pixels> {
+            let tabs: Vec<ElementSnapshot> = window
+                .find_all_by_label(name)
+                .into_iter()
+                .filter(|e| e.role() == Some(Role::Tab))
+                .collect();
+            assert_eq!(tabs.len(), 1, "one tab for {name}");
+            tabs[0].bounds()
+        };
+        cx.update(|window, _| {
+            let bar = window.find("title-bar").bounds();
+            let main = tab(window, "main.tex");
+            assert!(
+                main.top() >= bar.top() && main.bottom() <= bar.bottom(),
+                "the tab {main:?} in the title bar {bar:?}"
+            );
+            assert_eq!(
+                main.bottom(),
+                bar.bottom(),
+                "the active tab reaches the ribbon"
+            );
+            let switch = window.find("mode-source").bounds();
+            let export = window.find("export").bounds();
+            assert!(
+                export.left() >= switch.right(),
+                "Export after the view switch"
+            );
+            assert!(export.bottom() <= bar.bottom());
+            // the project panel's border: the handle that starts under the title bar
+            let border = window
+                .find_all(ElementId::NamedInteger("resizable-handle".into(), 0))
+                .into_iter()
+                .map(|h| h.bounds())
+                .find(|h| h.top() == bar.bottom())
+                .expect("the project panel's border")
+                .center()
+                .x;
+            assert!(
+                main.left() > border && main.left() - border <= px(1.0),
+                "the first tab {main:?} just past the project panel's border at {border:?}"
+            );
+        });
+
+        // typeset, a source box open on the pages; a click on the other tab closes it
+        let doc = cx.read(|cx| ws.read(cx).tabs[0].clone());
+        let until = Instant::now() + Duration::from_secs(60);
+        while cx.read(|cx| doc.read(cx).page_position().1 == 0) {
+            assert!(Instant::now() < until, "timed out waiting for the pages");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        ws.update_in(cx, |ws, window, cx| ws.open("notes.txt".into(), window, cx));
+        ws.update(cx, |ws, cx| ws.activate(0, cx));
+        frames(cx);
+        doc.update_in(cx, |d, window, cx| {
+            let at = d.source.find("Some text").unwrap();
+            d.edit_at(at, window, cx)
+        });
+        frames(cx);
+        assert!(cx.read(|cx| doc.read(cx).box_open()), "the box open");
+        cx.update(|window, cx| {
+            let at = tab(window, "notes.txt").center();
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, MouseButton::Left, cx);
+            window.pointer_up(at, MouseButton::Left, cx);
+        });
+        frames(cx);
+        assert_eq!(cx.read(|cx| ws.read(cx).active), 1, "the clicked tab shown");
+        assert!(!cx.read(|cx| doc.read(cx).box_open()), "the box closed");
+
+        // the project panel hidden: no name, the tabs from the traffic lights on
+        ws.update(cx, |ws, cx| ws.toggle_left(cx));
+        frames(cx);
+        cx.update(|window, _| {
+            assert_eq!(tab(window, "main.tex").left(), px(TRAFFIC_LIGHTS));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
