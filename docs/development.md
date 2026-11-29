@@ -104,6 +104,7 @@ the window.
    reflowed), bolds it, and writes the GIF with ffmpeg (`FFMPEG` names another binary). If it
    stops with "frames repeat", the window stopped redrawing behind other windows. Run it again
    with `RTD_RESTORE=1`, which brings the window to the front for every input.
+   The script runs on macOS only: it uses `md5 -q` and the verify skill's `rtd.sh`.
 7. Take each PNG with `rtd.sh shot <name>`, copy the full-size PNG from
    `target/verify/<run>/` to `docs/images/`, then run `rtd.sh stop`.
 
