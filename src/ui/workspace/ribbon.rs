@@ -110,6 +110,8 @@ impl Workspace {
             .items_center()
             .gap_1()
             .px_2()
+            // room under the title bar's hairline
+            .pt_1()
             .tooltip(|window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new("Double-click a tab to fold the ribbon")
                     .build(window, cx)
