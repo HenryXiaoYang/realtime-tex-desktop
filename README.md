@@ -8,6 +8,10 @@
   A WYSIWYG LaTeX editor for macOS. You type on the typeset pages.
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+</p>
+
 ![A short article in Visual mode. A display formula is open in the formula panel, with its TeX under the typeset formula.](docs/images/formula-panel.png)
 
 The pages in the window are the real LuaLaTeX output from the
@@ -90,3 +94,8 @@ in Settings → Keyboard shortcuts.
 - [Developing Realtime Tex Desktop](docs/development.md) covers the source layout, the layout
   checks, headless debugging and how to retake the screenshots.
 
+## License
+
+Realtime Tex Desktop is licensed under the [Apache License 2.0](LICENSE). Forks and
+redistributions must keep the [NOTICE](NOTICE) file, which credits the original project and its
+author.
