@@ -252,7 +252,6 @@ fn with_action(
         Button::new("notice-action")
             .label(label)
             .primary()
-            .xsmall()
             .on_click(cx.listener(move |n, _, window, cx| {
                 run(window, cx);
                 n.dismiss(window, cx);
