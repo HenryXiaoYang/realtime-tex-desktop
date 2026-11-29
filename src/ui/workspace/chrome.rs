@@ -186,7 +186,8 @@ impl Workspace {
                 Tab::new()
                     .label(d.name().to_string())
                     .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
-                    .suffix(close)
+                    // as far from the tab's right edge as from its top and bottom
+                    .suffix(div().pr_1p5().child(close))
                     .debug_selector(move || format!("tab-{ix}"))
                     // a press on a tab is the tab's: it neither moves nor zooms the window
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
