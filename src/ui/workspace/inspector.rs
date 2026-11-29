@@ -92,9 +92,11 @@ impl Workspace {
                 Button::new("inspector-advanced")
                     .ghost()
                     .small()
-                    // flush with the fields' labels
+                    // its padding pulled out to the left, so its icon stays flush with the
+                    // fields' labels
                     .self_start()
-                    .px_0()
+                    .px_1p5()
+                    .ml(px(-6.0))
                     .icon(Icon::default().path(if advanced {
                         "icons/chevron-down.svg"
                     } else {
