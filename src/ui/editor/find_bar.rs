@@ -3,6 +3,7 @@
 // before, and the replacement put in as typed, keeping the markup a match runs through.
 use super::*;
 use crate::ui::Tip;
+use crate::ui::design::radius;
 use document::find;
 use gpui_kit::component::Selectable;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -213,7 +214,11 @@ impl Doc {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().w(px(220.0)).child(Input::new(&f.query).small()))
+            .child(
+                div()
+                    .w(px(220.0))
+                    .child(Input::new(&f.query).small().rounded(radius::INPUT)),
+            )
             .child(
                 div()
                     .w(px(70.0))
@@ -258,7 +263,11 @@ impl Doc {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().w(px(220.0)).child(Input::new(&f.with).small()))
+                .child(
+                    div()
+                        .w(px(220.0))
+                        .child(Input::new(&f.with).small().rounded(radius::INPUT)),
+                )
                 .child(
                     Button::new("replace-one")
                         .label("Replace")

@@ -2,7 +2,7 @@
 // ↑ ↓ and Return to open one) and the way to start a new one or open a folder. ↓ takes the keys
 // from the search to the list, where VoiceOver hears the project at hand; typing goes back.
 use crate::ui::Tip;
-use crate::ui::design::{self, Surface, space};
+use crate::ui::design::{self, Surface, radius, space};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
 use crate::ui::workspace::{CloseTab, open_settings};
@@ -310,6 +310,7 @@ impl Welcome {
     fn header(&self) -> impl IntoElement {
         div().p(space::PANE).pb(space::S12).child(
             Input::new(&self.search)
+                .rounded(radius::INPUT)
                 .prefix(Icon::new(IconName::Search).small())
                 .cleanable(true),
         )

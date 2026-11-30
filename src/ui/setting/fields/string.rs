@@ -5,6 +5,7 @@ use gpui_kit::{
     Window, prelude::FluentBuilder as _,
 };
 
+use crate::ui::design::radius;
 use crate::ui::setting::{
     AnySettingField, RenderOptions,
     fields::{SettingFieldRender, get_value, set_value},
@@ -92,6 +93,7 @@ where
         let state = state_entity.read(cx);
 
         Input::new(&state.input)
+            .rounded(radius::INPUT)
             .aria_label(self.title.clone())
             .disabled(options.is_disabled())
             .with_size(options.size())

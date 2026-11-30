@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::ui::design::{Surface, space};
+use crate::ui::design::{Surface, radius, space};
 use crate::ui::setting::SettingPage;
 use gpui_kit::component::{
     Icon, IconName, Sizable, Size, StyledExt,
@@ -168,10 +168,11 @@ impl Settings {
             .collapsible(false)
             .collapsed(false)
             .header(
-                div()
-                    .w_full()
-                    .refine_style(&self.header_style)
-                    .child(Input::new(&search_input).prefix(IconName::Search)),
+                div().w_full().refine_style(&self.header_style).child(
+                    Input::new(&search_input)
+                        .rounded(radius::INPUT)
+                        .prefix(IconName::Search),
+                ),
             )
             .child(
                 SidebarMenu::new().children(filter.visible_pages().map(|page_ix| {

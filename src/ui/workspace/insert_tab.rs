@@ -171,7 +171,7 @@ impl Render for Picker {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(Input::new(&self.input))
+            .child(Input::new(&self.input).rounded(radius::INPUT))
             .child(
                 div()
                     .id("picker-list")
@@ -520,9 +520,9 @@ impl Workspace {
                         .flex_col()
                         .gap_2()
                         .child(div().text_xs().child("Address"))
-                        .child(Input::new(&url))
+                        .child(Input::new(&url).rounded(radius::INPUT))
                         .child(div().text_xs().child("Text"))
-                        .child(Input::new(&text)),
+                        .child(Input::new(&text).rounded(radius::INPUT)),
                 )
                 .footer(
                     DialogFooter::new()
