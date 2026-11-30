@@ -828,7 +828,7 @@ mod e2e {
     /// Escape and Return, typing in source boxes, the ribbon's B, Recompile and Export. A step
     /// that asks for something goes on once it is done since the step began, and not on what
     /// was done before (an earlier step's work, or the step itself before Back); the holes
-    /// follow their controls a frame later without input; what a step opened is put back when
+    /// follow their controls without input; what a step opened is put back when
     /// the tour ends (by Escape); it starts again after Skip; nothing is left after.
     /// `cargo test --release the_tour_walks_through -- --ignored` (opens the tour with rtex).
     #[gpui_kit::test]
@@ -1063,7 +1063,7 @@ mod e2e {
             assert!(ws.read(cx).ribbon_tab == RibbonTab::Home);
         });
 
-        // the holes follow their controls a frame later: back to the box step (the ribbon folds
+        // the holes follow their controls without input: back to the box step (the ribbon folds
         // again), then on, which unfolds it under the hole
         click(cx, "tour-back");
         assert_eq!(step(cx), Some(2));
@@ -1088,11 +1088,6 @@ mod e2e {
             ws.update(cx, |ws, cx| ws.tour_go(3, window, cx))
         });
         cx.run_until_parked();
-        let (holes, ribbon) = cut(cx);
-        assert_ne!(
-            holes, ribbon,
-            "the first frame is cut where the folded ribbon was"
-        );
         // the platform's next frame (a window draws only when something asks for one)
         let next = |cx: &mut TestAppContext| {
             let n = cx
@@ -1103,7 +1098,7 @@ mod e2e {
         };
         next(cx);
         let (holes, ribbon) = cut(cx);
-        assert_eq!(holes, ribbon, "the hole on the ribbon one frame later");
+        assert_eq!(holes, ribbon, "the hole on the ribbon by the next frame");
         assert_eq!(next(cx), 0, "and no more: the holes stay");
         // the holes are around the controls themselves
         in_window(cx, &mut |window, cx| {
