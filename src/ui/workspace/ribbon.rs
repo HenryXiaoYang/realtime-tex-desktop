@@ -19,7 +19,6 @@ pub(super) enum RibbonTab {
 /// Faces that show what Serif, Sans and Mono look like (the system's, always there).
 const SERIF_FACE: &str = "Times New Roman";
 const SANS_FACE: &str = "Helvetica Neue";
-const MONO_FACE: &str = "Menlo";
 
 /// How big a named size shows in its menu (pixels, roughly LaTeX's at 10 pt).
 fn size_px(s: &str) -> f32 {
@@ -284,7 +283,7 @@ impl Workspace {
         let (family, face): (SharedString, &str) = if let Some(f) = &st.font {
             (f.clone().into(), f.as_str())
         } else if st.has("texttt") {
-            ("Mono".into(), MONO_FACE)
+            ("Mono".into(), design::MONO)
         } else if st.has("textsf") {
             ("Sans".into(), SANS_FACE)
         } else {
@@ -331,7 +330,7 @@ impl Workspace {
                     for (label, face, f) in [
                         ("Serif", SERIF_FACE, Font::Serif),
                         ("Sans", SANS_FACE, Font::Sans),
-                        ("Mono", MONO_FACE, Font::Mono),
+                        ("Mono", design::MONO, Font::Mono),
                     ] {
                         menu = menu.item(
                             face_item(label.into(), face.into()).on_click(pick(FormatOp::Font(f))),

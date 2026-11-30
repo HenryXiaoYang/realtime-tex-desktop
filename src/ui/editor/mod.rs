@@ -29,7 +29,7 @@ mod typing;
 use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
-use crate::ui::design::{Surface, TextRole, Typography, radius, space};
+use crate::ui::design::{MONO, Surface, TextRole, Typography, radius, space};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 pub use formatting::{FormatOp, RibbonState};
@@ -58,7 +58,6 @@ const PAGE_GAP: f32 = 24.0;
 /// Above the first page: the desk's padding.
 const PAGES_TOP: f32 = 32.0;
 const FRAME_H: f32 = 26.0;
-pub const MONO: &str = "Menlo";
 
 /// Something not to miss (the status bar shows it too, where it is easily missed): the
 /// workspace shows each as a notification in the window's corner.

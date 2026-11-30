@@ -322,7 +322,7 @@ impl AppSettings {
     /// The family Source mode and the preamble editor show source in.
     pub fn source_family(&self) -> SharedString {
         match self.source_font.trim() {
-            "" => crate::ui::editor::MONO.into(),
+            "" => design::MONO.into(),
             f => f.to_string().into(),
         }
     }
@@ -1411,8 +1411,8 @@ fn pages(cx: &App) -> Vec<SettingPage> {
                 SettingItem::new(
                     "Source font",
                     font(
-                        crate::ui::editor::MONO,
-                        Some(crate::ui::editor::MONO),
+                        design::MONO,
+                        Some(design::MONO),
                         |s| &s.source_font,
                         |s, v| s.source_font = v,
                     ),
@@ -1598,7 +1598,7 @@ mod tests {
         AppSettings, FontField, OnLaunch, OutlineDepth, SettingsView, TexView, Zoom, choice, font,
         font_choices, group, pages, shortcut_groups,
     };
-    use crate::ui::editor::MONO;
+    use crate::ui::design::MONO;
     use crate::ui::palette;
     use crate::ui::setting::{
         AnySettingField, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,

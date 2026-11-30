@@ -592,7 +592,7 @@ impl Workspace {
                             )
                             .children(p.context.filter(|c| !c.is_empty()).map(|c| {
                                 div()
-                                    .font_family(crate::ui::editor::MONO)
+                                    .font_family(design::MONO)
                                     .text_color(theme.muted_foreground)
                                     .truncate()
                                     .child(c)

@@ -536,7 +536,7 @@ mod tests {
             self.fit.set(fit);
             div().w(px(self.width)).child(sized_editor(
                 &self.state,
-                "Menlo".into(),
+                crate::ui::design::MONO.into(),
                 self.fs,
                 fit,
                 0.0,
