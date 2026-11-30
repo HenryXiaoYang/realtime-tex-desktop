@@ -379,10 +379,9 @@ impl Doc {
                 .role(Role::Button)
                 .aria_label(*name)
                 .cursor_pointer()
-                .when(i == tab, |d| d.pill(cx))
+                .pill(cx)
                 .when(i != tab, |d| {
-                    (d.py(space::S4).px(px(10.)).rounded(radius::PILL))
-                        .text_role(TextRole::Caption)
+                    d.bg(transparent_black())
                         .text_color(theme.muted_foreground)
                         .hover(|s| s.bg(theme.secondary))
                 })

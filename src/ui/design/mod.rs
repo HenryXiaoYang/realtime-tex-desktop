@@ -1,14 +1,14 @@
-// The design system's tokens that a theme file does not hold:
-// spacing, radii, the type roles, motion and shadows, and the surfaces made of them. Its colours
-// are the themes', made by scripts/themes/design.py, the backdrop's gradient and the pane glass among
-// them (themes::gradient, themes::glass).
+// The design system's tokens that a theme file does not hold: spacing, radii, the type roles,
+// motion and shadows, and the surfaces made of them. Its colours are the themes', made by
+// scripts/themes/design.py, the backdrop's gradient and the pane glass among them
+// (themes::gradient, themes::glass).
 //
 // The kit fills what it draws opaque and GPUI blurs nothing behind a surface, so a theme colour
 // the kit paints (background, popover, muted, secondary, list, primary, inputs, dialogs, menus) is
-// opaque: what the design's frosted glass shows over the middle of the gradient. Only a surface the app
-// paints straight onto the backdrop keeps the design's alpha: the title, status and tab bars, the tabs,
-// the sidebar and its hover; so do the borders and the hover and selected-row washes, which lie
-// over whatever is under them.
+// opaque: what the design's frosted glass shows over the middle of the gradient. Only a surface
+// the app paints straight onto the backdrop keeps the design's alpha: the title, status and tab
+// bars, the tabs, the sidebar and its hover; so do the borders and the hover and selected-row
+// washes, which lie over whatever is under them.
 #![allow(
     dead_code,
     reason = "the interface takes up the tokens over the design units; the last one drops this"
@@ -48,8 +48,9 @@ pub mod radius {
 
 /// The interface's family: the theme's `font.family`.
 pub const SANS: &str = "Inter";
-/// Code's: the theme's `mono_font.family`. The design's Berkeley Mono is not free, and of its fallbacks
-/// (ui-monospace, Menlo) a family name finds only Menlo on macOS: SF Mono is a hidden system font.
+/// Code's: the theme's `mono_font.family`. The design's Berkeley Mono is not free, and of its
+/// fallbacks (ui-monospace, Menlo) a family name finds only Menlo on macOS: SF Mono is a hidden
+/// system font.
 pub const MONO: &str = "Menlo";
 
 /// Inter 4.1 (rsms/inter, OFL-1.1) at the roles' weights, 400 to 700: few Macs have it installed.
@@ -140,8 +141,8 @@ pub mod motion {
     /// A window or pane opening out.
     pub const EXPAND: Duration = Duration::from_millis(480);
 
-    /// The design's curve, CSS's cubic-bezier(0.32, 0.72, 0, 1): `t`, the time gone, to the progress.
-    /// For `Animation::with_easing`.
+    /// The design's curve, CSS's cubic-bezier(0.32, 0.72, 0, 1): `t`, the time gone, to the
+    /// progress. For `Animation::with_easing`.
     pub fn ease(t: f32) -> f32 {
         cubic_bezier(0.32, 0.72, 0., 1.)(t)
     }

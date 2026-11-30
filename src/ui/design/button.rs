@@ -67,8 +67,7 @@ mod tests {
         }
     }
 
-    /// In Sunset, a primary button is painted with the theme's gradient, #FF7E5F to #FEB47B at
-    /// 135°, as the theme file names it.
+    /// In Sunset, a primary button is painted with the theme's gradient as its theme file names it.
     #[gpui_kit::test]
     fn a_primary_button_is_the_themes_gradient(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);

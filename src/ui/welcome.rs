@@ -532,7 +532,6 @@ impl Welcome {
     }
 }
 
-/// `primary` as New Project.
 fn new_button(primary: Button) -> Button {
     primary
         .icon(Icon::default().path("icons/folder-plus.svg"))

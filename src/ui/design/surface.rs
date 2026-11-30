@@ -28,7 +28,7 @@ pub trait Surface: Styled + Sized {
             .shadow(vec![shadow::pane()])
     }
 
-    /// A pane: a card of the pane glass. Its content keeps space::PANE from the edge.
+    /// A pane: a card of the pane glass.
     fn pane(self, cx: &App) -> Self {
         let (glass, _) = themes::glass(cx);
         self.card(cx).bg(glass)
@@ -60,7 +60,7 @@ mod tests {
     };
 
     /// Each window, the project's and the four others, is painted edge to edge with the theme's
-    /// gradient at 135°, from its start to its end, the way Sunset's theme file names them.
+    /// gradient.
     #[gpui_kit::test]
     fn every_window_lies_on_the_themes_gradient(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-backdrop-{}", std::process::id()));

@@ -134,8 +134,7 @@ impl Workspace {
                             .flex_1()
                             .h_full()
                             .items_end()
-                            // the title bar's colour shows through: a second coat of translucent
-                            // glass would not match the bar
+                            // the kit's tab bar paints a colour of its own over the bar's glass
                             .bg(transparent_black())
                             .prefix(div().flex().h_full().child(title).children(divider))
                             // past the tabs, room to grab the window however many are open

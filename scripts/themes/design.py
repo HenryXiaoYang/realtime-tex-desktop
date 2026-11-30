@@ -6,10 +6,10 @@
     python3 scripts/themes/design.py --check   exit 1 when a file on disk is not what it writes
 
 Light is the design's: ink on white frosted glass over the theme's gradient, white at 0.5 for
-hover, 0.7 for a pane, 0.85 for what is active. The design has no dark mode; this one is derived. The gradient's
-stops each go halfway to Glass Dark's colour (20, 20, 25), and its glass is Glass Dark at 0.4,
-0.6 and 0.8, the spec's 0.6 for a pane. Text is the design's inverse ink, and hairlines and outlines
-are white at the alphas light gives black.
+hover, 0.7 for a pane, 0.85 for what is active. The design has no dark mode; this one is
+derived. The gradient's stops each go halfway to Glass Dark's colour (20, 20, 25), and its glass
+is Glass Dark at 0.4, 0.6 and 0.8, the spec's 0.6 for a pane. Text is the design's inverse ink,
+and hairlines and outlines are white at the alphas light gives black.
 
 The kit fills its surfaces opaque and GPUI blurs nothing behind them, so a colour the kit paints
 is the colour its glass shows over the gradient's middle. The surfaces the app paints straight onto
@@ -21,16 +21,17 @@ The panes the app paints over the backdrop take colours of the app's own, as the
 `glass.pane`, the glass at a pane's alpha, and `glass.border`, the glass edge, white at 0.4 in
 light and at 0.1 in dark, an edge lighter than the dark glass as light's is than its own.
 
-The theme colour (the gradient's start) fills primary buttons, with white text where white
-reads 4.5:1 on it and the design's ink where it does not. The buttons themselves (`button.primary.*`)
-take the theme's gradient from that colour to the gradient's end, at 135°, its end moved as far
-as the text needs to read on it too; hovered, the same (the app grows its shadow), pressed, both
-stops a step darker. The default button is the pane's glass. A pill, a tag, is the selected
-row's wash (the theme colour at 0.16) under the link colour, which reads on it too.
+The theme colour (the gradient's start) is the kit's primary, with white text where white reads
+4.5:1 on it and the design's ink where it does not. Primary buttons (`button.primary.*`) take the
+theme's gradient from that colour to the gradient's end, at 135°, its end moved as far as the
+text needs to read on it too; hovered, the same (the app grows its shadow), pressed, both stops a
+step darker. The default button is the pane's glass. A pill, a tag, is the selected row's wash
+under the link colour, which reads on it too.
 
-Text reads 4.5:1 and the focus ring and caret 3:1 on what they are drawn on, a translucent surface
-checked over the background and over each stop of the gradient. A colour short of its floor moves the least lightness that meets it, and
-every move is printed, as the app's contrast test (themes.rs) measures them.
+Text reads 4.5:1 and the focus ring and caret 3:1 on what they are drawn on, a translucent
+surface checked over the background and over each stop of the gradient. A colour short of its
+floor moves the least lightness that meets it, and every move is printed, as the app's contrast
+test (themes.rs) measures them.
 """
 import colorsys
 import json
@@ -157,7 +158,6 @@ def make(name, accent, stops, dark):
     c["accent.background"] = wash(SUBTLE_HOVER, "popover.background")
     c["list.hover.background"] = wash(SUBTLE_HOVER, "list.background")
     c["list.active.background"] = wash(PILL, "list.background")
-    # a pill is that wash under text in the link colour, the theme colour that reads as text
     c["pill"] = over(c["list.active.background"], c["popover.background"])
     floor("link", TEXT, ["pill"])
     del c["pill"]

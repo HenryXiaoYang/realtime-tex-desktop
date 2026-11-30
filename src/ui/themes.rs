@@ -171,7 +171,6 @@ pub const GRADIENT: [(&str, &str); 2] = [
 /// card, the app's own too: a theme without them has its group box and its border.
 pub const GLASS: [(&str, &str); 2] = [("glass.pane", "Pane"), ("glass.border", "Pane edge")];
 
-/// The app's own colours: the pages', the gradient's and the glass's.
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     PAGES.iter().chain(&GRADIENT).chain(&GLASS)
 }
@@ -710,7 +709,6 @@ mod tests {
                 }
                 for (k, v) in named {
                     assert!(keys.contains(&k) || k == ACCENT, "{name}: {k}");
-                    // a primary button's colours can be gradients, as the kit reads them
                     let v = v.as_str().unwrap();
                     let gradient = k.starts_with("button.primary.")
                         && gpui_kit::component::try_parse_background(v).is_ok();
@@ -790,12 +788,11 @@ mod tests {
                 for (what, fg, bg) in pairs {
                     floor(what.into(), fg, bg, 4.5);
                 }
-                // the design's themes: a pill's text on its wash, over a popover
-                if color("gradient.start").is_some() {
+                let designed = color("gradient.start").is_some();
+                if designed {
                     let pill = t.popover.blend(t.list_active);
                     floor("pill text".into(), t.link, pill, 4.5);
                 }
-                // a primary button's gradient, its text on each stop
                 for key in [
                     "button.primary.background",
                     "button.primary.active.background",
@@ -915,12 +912,12 @@ mod tests {
         assert!(found[DEFAULT_DARK].keys().all(|k| !k.starts_with("pages.")));
     }
 
-    /// The app's own themes, as the registry reads them, are the design's Sunset: its type, radii and ink,
-    /// the theme colour on primary buttons, an opaque popover for the kit to fill, frosted glass
-    /// on the sidebar and the panes, and the gradient, its stops halfway to Glass Dark (20, 20, 25)
-    /// in dark mode.
+    /// The app's own themes, as the registry reads them, are the design's Sunset: its type, radii
+    /// and ink, the theme colour as the kit's primary, an opaque popover for the kit to fill,
+    /// frosted glass on the sidebar and the panes, and the gradient, its stops halfway to Glass
+    /// Dark (20, 20, 25) in dark mode.
     #[gpui_kit::test]
-    fn the_app_themes_are_arcs_sunset(cx: &mut gpui_kit::TestAppContext) {
+    fn the_app_themes_are_sunset(cx: &mut gpui_kit::TestAppContext) {
         use crate::ui::design;
         cx.update(|cx| {
             gpui_kit::init(cx);

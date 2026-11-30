@@ -1,4 +1,4 @@
-// Every window drawn off screen by the Metal renderer, in each of the app's themes, as PNGs: a
+// Every window drawn off screen by the Metal renderer, in four of the app's themes, as PNGs: a
 // look at the interface with no window on screen. `RTD_SHOTS=dir cargo test shots -- --ignored`
 // writes dir/<theme>-<window>.png; the workspace has a document open but no rtex, so no pages.
 #![cfg(test)]
