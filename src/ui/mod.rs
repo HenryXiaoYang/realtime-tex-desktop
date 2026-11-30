@@ -17,6 +17,16 @@ pub mod workspace;
 use gpui_kit::component::button::Button;
 use gpui_kit::{App, SharedString, TextSystem, font, px};
 
+/// The app as main.rs starts it, with `s` as the saved settings: for a test. Its clock stands
+/// still, so motion snaps to its end, as under Reduce motion; a test of motion turns it back on.
+#[cfg(test)]
+pub fn start_app(s: settings::AppSettings, cx: &mut App) {
+    gpui_kit::init(cx);
+    design::add_fonts(cx.text_system()).unwrap();
+    settings::AppSettings::start(s, cx);
+    cx.set_reduce_motion(true);
+}
+
 /// A path in the project written with `/`, as TeX writes it and as tab and file-tree ids are kept,
 /// on Windows too.
 pub fn slashed(rel: &std::path::Path) -> String {

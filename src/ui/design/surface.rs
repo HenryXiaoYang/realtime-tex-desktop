@@ -88,7 +88,7 @@ mod tests {
     use crate::ui::projects::Projects;
     use crate::ui::settings::AppSettings;
     use crate::ui::workspace::{Workspace, open_settings};
-    use crate::ui::{about, palette, tex_setup, themes, welcome};
+    use crate::ui::{about, palette, tex_setup, welcome};
     use gpui_kit::{
         AppContext, TestAppContext, WindowBounds, WindowOptions, linear_color_stop,
         linear_gradient, px, size,
@@ -101,14 +101,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rtd-backdrop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "notes").unwrap();
-        cx.update(gpui_kit::init);
         cx.update(|cx| {
-            cx.set_global(AppSettings {
-                theme: "light".into(),
-                ..AppSettings::default()
-            });
-            themes::init(cx);
-            AppSettings::apply(cx);
+            crate::ui::start_app(
+                AppSettings {
+                    theme: "light".into(),
+                    ..AppSettings::default()
+                },
+                cx,
+            );
             cx.set_global(Projects::default());
             welcome::open_window(cx);
             about::open_about(cx);

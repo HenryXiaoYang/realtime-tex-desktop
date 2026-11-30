@@ -807,8 +807,7 @@ mod tests {
     fn a_shell_runs(cx: &mut gpui_kit::TestAppContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings::default());
+            crate::ui::start_app(crate::ui::settings::AppSettings::default(), cx);
         });
         let dir = std::env::temp_dir();
         let (term, cx) = cx.add_window_view(|window, cx| Terminal::new(dir.clone(), window, cx));

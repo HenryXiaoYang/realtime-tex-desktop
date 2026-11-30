@@ -59,8 +59,7 @@ pub(super) fn workspace<'a>(
     std::fs::write(dir.join("main.tex"), tex).unwrap();
     std::fs::write(dir.join("notes.txt"), "notes").unwrap();
     cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(AppSettings::default());
+        crate::ui::start_app(AppSettings::default(), cx);
     });
     // no rtex: its reader thread would wake the test's scheduler from outside it
     crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");

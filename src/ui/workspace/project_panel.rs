@@ -240,7 +240,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .justify_between()
-                .h_8()
+                .py(space::S4)
                 .px_1p5()
                 .debug_selector(move || format!("{id}-header"))
                 .text_role(TextRole::Caption)
@@ -481,8 +481,7 @@ mod e2e {
         }
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         engine::configure("", "/Library/TeX/texbin");
         let (ws, cx) = cx.add_window_view(|window: &mut Window, cx| {
@@ -582,8 +581,7 @@ mod e2e {
         std::fs::write(dir.join("main.tex"), &main).unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         engine::configure("", "/Library/TeX/texbin");
         let (ws, cx) = cx.add_window_view(|window: &mut Window, cx| {

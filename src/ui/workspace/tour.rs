@@ -839,17 +839,17 @@ mod e2e {
         );
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
             // folded and closed, to be unfolded and opened for their steps; .tex files open as
             // source, which the tour's must not
-            cx.set_global(AppSettings {
-                ribbon_collapsed: true,
-                inspector_closed: true,
-                open_tex_in: TexView::Source,
-                ..Default::default()
-            });
-            crate::ui::themes::init(cx);
-            AppSettings::apply(cx);
+            crate::ui::start_app(
+                AppSettings {
+                    ribbon_collapsed: true,
+                    inspector_closed: true,
+                    open_tex_in: TexView::Source,
+                    ..Default::default()
+                },
+                cx,
+            );
             crate::ui::editor::bind_keys(cx);
             crate::ui::keymap::bind_all(cx);
         });

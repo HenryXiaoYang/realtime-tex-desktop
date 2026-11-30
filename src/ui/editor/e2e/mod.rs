@@ -55,11 +55,13 @@ pub(super) fn open<'a>(
     // rtex wakes the test from its own thread
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(AppSettings {
-            enter_no_indent: false,
-            ..AppSettings::default()
-        });
+        crate::ui::start_app(
+            AppSettings {
+                enter_no_indent: false,
+                ..AppSettings::default()
+            },
+            cx,
+        );
     });
     engine::configure("", "/Library/TeX/texbin");
     let main = main.to_string();
@@ -170,11 +172,13 @@ fn fit_width_waits_for_the_first_pages(cx: &mut TestAppContext) {
     let dir = scratch("fit", tex);
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.set_global(AppSettings {
-            default_zoom: crate::ui::settings::Zoom::FitWidth,
-            ..AppSettings::default()
-        });
+        crate::ui::start_app(
+            AppSettings {
+                default_zoom: crate::ui::settings::Zoom::FitWidth,
+                ..AppSettings::default()
+            },
+            cx,
+        );
     });
     engine::configure("", "/Library/TeX/texbin");
     let (doc, cx) = cx.add_window_view(|window: &mut Window, cx| {
@@ -212,10 +216,7 @@ fn a_page_colour_redraws_the_pages(cx: &mut TestAppContext) {
     let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n";
     let dir = scratch("paper", tex);
     let (doc, cx) = open(cx, dir.clone(), "main.tex", 0);
-    cx.update(|_, cx| {
-        themes::init(cx);
-        AppSettings::set(cx, |s| s.theme = "dark".into());
-    });
+    cx.update(|_, cx| AppSettings::set(cx, |s| s.theme = "dark".into()));
     let on = |paper: DarkPaper| {
         move |d: &Doc| !d.images.is_empty() && d.images.values().all(|im| im.key.1.1 == Some(paper))
     };

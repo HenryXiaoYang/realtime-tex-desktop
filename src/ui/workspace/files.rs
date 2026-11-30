@@ -672,8 +672,7 @@ mod e2e {
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         std::fs::write(dir.join("b.txt"), "b").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         let (window, ws) = cx
             .update(|cx| {

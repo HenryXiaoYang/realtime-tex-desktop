@@ -235,11 +235,16 @@ impl AppSettings {
             .and_then(|t| serde_json::from_str::<AppSettings>(&t).ok())
             .unwrap_or_default()
             .migrated();
-        cx.set_global::<AppSettings>(s);
-        themes::init(cx);
+        Self::start(s, cx);
         if let Err(e) = ThemeRegistry::watch_dir(themes::dir(), cx, |_| {}) {
             eprintln!("the themes folder: {e}");
         }
+    }
+
+    /// `s` as the saved settings, applied over the themes.
+    pub(crate) fn start(s: AppSettings, cx: &mut App) {
+        cx.set_global::<AppSettings>(s);
+        themes::init(cx);
         crate::ui::workspace::place_notifications(cx);
         Self::apply(cx);
     }
@@ -1825,15 +1830,8 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// The app as AppSettings::init leaves it, with `s`.
     fn started(s: AppSettings, cx: &mut TestAppContext) {
-        // the theme registry's observer in place, which puts back a theme it holds by name
-        cx.update(gpui_kit::init);
-        cx.update(|cx| {
-            cx.set_global(s);
-            themes::init(cx);
-            AppSettings::apply(cx);
-        });
+        cx.update(|cx| crate::ui::start_app(s, cx));
         cx.run_until_parked();
     }
 
@@ -2312,8 +2310,7 @@ mod tests {
     #[gpui_kit::test]
     fn every_page_draws(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         cx.add_window_view(SettingsView::new).1.run_until_parked();
         let n = cx.update(|cx| pages(cx).len());
@@ -2327,8 +2324,7 @@ mod tests {
     #[gpui_kit::test]
     fn reset_brings_back_the_defaults(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         let zoom = choice(
             [
@@ -2394,8 +2390,7 @@ mod tests {
     #[gpui_kit::test]
     fn picking_a_font_sets_it(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         let (_, cx) = cx.add_window_view(SettingsView::new);
         let field = cx.update(|window, cx| {
@@ -2444,8 +2439,7 @@ mod tests {
     #[gpui_kit::test]
     fn focus_rings_clear_the_scrollbar(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         for size in [10.0, 16.0, 24.0] {
             cx.update(|cx| AppSettings::set(cx, |s| s.ui_font_size = size));
@@ -2656,8 +2650,7 @@ mod tests {
     #[gpui_kit::test]
     fn cmd_w_closes_the_settings_window(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
             crate::ui::keymap::bind_all(cx);
         });
         let other = cx.add_window(|_, _| OnPage(0));
@@ -2814,8 +2807,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_page_reset_reaches_nested_groups(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         let dirty = Rc::new(Cell::new(true));
         let (_, vcx) = cx.add_window_view(|_, _| Nested(dirty.clone()));

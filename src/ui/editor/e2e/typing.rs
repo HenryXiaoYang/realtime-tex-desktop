@@ -961,8 +961,7 @@ fn a_main_of_inputs_names_them(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (doc, cx) = {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings::default());
+            crate::ui::start_app(crate::ui::settings::AppSettings::default(), cx);
         });
         engine::configure("", "/Library/TeX/texbin");
         cx.add_window_view(|window, cx| {
@@ -1002,8 +1001,7 @@ fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (doc, cx) = {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings::default());
+            crate::ui::start_app(crate::ui::settings::AppSettings::default(), cx);
         });
         engine::configure("", "/Library/TeX/texbin");
         cx.add_window_view(|window, cx| {

@@ -673,8 +673,7 @@ mod e2e {
         std::fs::write(dir.join("notes.txt"), "notes").unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         engine::configure("", "/Library/TeX/texbin");
         let (ws, cx) = cx.add_window_view(|window: &mut Window, cx| {

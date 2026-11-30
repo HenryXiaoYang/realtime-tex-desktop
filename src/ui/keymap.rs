@@ -533,8 +533,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_new_key_moves_its_command(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
+            crate::ui::start_app(AppSettings::default(), cx);
             crate::ui::editor::bind_keys(cx);
             bind_all(cx);
             let bold = FormatBold.name().to_string();

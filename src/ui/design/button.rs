@@ -51,8 +51,8 @@ pub fn primary(
 #[cfg(test)]
 mod tests {
     use super::primary;
+    use crate::ui::palette;
     use crate::ui::settings::AppSettings;
-    use crate::ui::{palette, themes};
     use gpui_kit::component::Root;
     use gpui_kit::{
         AppContext, Context, IntoElement, ParentElement, Render, TestAppContext, Window, div,
@@ -70,14 +70,14 @@ mod tests {
     /// In Sunset, a primary button is painted with the theme's gradient as its theme file names it.
     #[gpui_kit::test]
     fn a_primary_button_is_the_themes_gradient(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
         cx.update(|cx| {
-            cx.set_global(AppSettings {
-                theme: "light".into(),
-                ..AppSettings::default()
-            });
-            themes::init(cx);
-            AppSettings::apply(cx);
+            crate::ui::start_app(
+                AppSettings {
+                    theme: "light".into(),
+                    ..AppSettings::default()
+                },
+                cx,
+            )
         });
         let (_, vcx) = cx.add_window_view(|window, cx| {
             let host = cx.new(|_| Host);

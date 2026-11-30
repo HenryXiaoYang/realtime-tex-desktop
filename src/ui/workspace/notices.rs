@@ -300,7 +300,6 @@ pub(super) fn fit_notifications(below: f32, beside: f32, width: f32, cx: &mut Ap
 #[cfg(all(test, unix))]
 mod e2e {
     use super::super::Workspace;
-    use super::place_notifications;
     use crate::ui::settings::AppSettings;
     use gpui_kit::component::WindowExt;
     use gpui_kit::test::TestWindowExt;
@@ -318,9 +317,7 @@ mod e2e {
         let file = dir.join("notes.txt");
         std::fs::write(&file, "notes\n").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
-            place_notifications(cx);
+            crate::ui::start_app(AppSettings::default(), cx);
         });
         // as the app opens it: in a Root, which draws dialogs and notifications
         let (window, ws) = cx

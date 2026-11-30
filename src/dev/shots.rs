@@ -5,7 +5,7 @@
 use crate::ui::projects::{Projects, Recent};
 use crate::ui::settings::AppSettings;
 use crate::ui::workspace::{LEFT_FROM, Workspace, open_settings};
-use crate::ui::{about, design, tex_setup, themes, welcome};
+use crate::ui::{about, tex_setup, themes, welcome};
 use gpui_kit::{AppContext, HeadlessAppContext, WindowBounds, WindowOptions, px, size};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,16 +36,15 @@ fn shots() {
             gpui_kit::platform::current_headless_renderer,
         );
         cx.update(|cx| {
-            gpui_kit::init(cx);
-            design::add_fonts(cx.text_system()).unwrap();
-            cx.set_global(AppSettings {
-                theme: mode.into(),
-                light_theme: theme.into(),
-                dark_theme: theme.into(),
-                ..AppSettings::default()
-            });
-            themes::init(cx);
-            AppSettings::apply(cx);
+            crate::ui::start_app(
+                AppSettings {
+                    theme: mode.into(),
+                    light_theme: theme.into(),
+                    dark_theme: theme.into(),
+                    ..AppSettings::default()
+                },
+                cx,
+            );
             crate::engine::configure(project.join("no-rtex").to_str().unwrap(), "");
             cx.set_global(Projects::default());
             let recent = |name: &str| Recent {
