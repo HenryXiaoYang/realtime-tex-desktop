@@ -10,6 +10,8 @@ mod insets;
 mod layout;
 mod notices;
 mod page_setup;
+#[cfg(test)]
+pub use layout::LEFT_FROM;
 pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
 mod project_panel;
@@ -323,7 +325,6 @@ impl Render for Workspace {
             };
         // the window's width decides which panels have room
         self.fit_panels(window, cx);
-        // the panes in the frame, half its gap on each side of a divider between two
         let half = space::FRAME / 2.;
         let inspector = if self.fit.right {
             div()
@@ -402,8 +403,6 @@ impl Render for Workspace {
             .when(self.fit.right, |d| d.pr(half))
             .when(self.bottom.is_some(), |d| d.pb(half))
             .child(pages);
-        // the panes in the frame beside the project panel: the ribbon across the whole width (the
-        // styles have room), under it the pages, the sidebar beside them, the panel under both
         let center = div()
             .size_full()
             .flex()

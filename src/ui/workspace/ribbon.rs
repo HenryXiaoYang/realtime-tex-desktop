@@ -116,8 +116,6 @@ impl Workspace {
                     .build(window, cx)
             })
             .child(bar);
-        // the tabs and the tools on a card a step up from the backdrop: white on light, lifted
-        // gray on dark
         let ribbon = div()
             .relative()
             .debug_selector(|| "ribbon".into())

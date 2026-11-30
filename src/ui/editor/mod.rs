@@ -1005,8 +1005,7 @@ impl Render for Doc {
                     s.set_soft_wrap(st.soft_wrap, window, cx);
                 });
             }
-            // its corners the pane's (a child is not clipped to them): all four, or, beside the
-            // pages, the left two
+            // its corners the pane's (a child is not clipped to them)
             let code = div()
                 .size_full()
                 .bg(theme.background)
@@ -1307,9 +1306,8 @@ impl Doc {
     }
 }
 
-/// The scrollbars over a scroll area, as its sibling so they do not scroll with it, always shown
-/// like an editor's: thumbs on no track, which would square the pane's rounded corners (a child is
-/// not clipped to them).
+/// Thumbs on no track: a track would square the pane's rounded corners (a child is not clipped to
+/// them).
 fn scrollbars(scroll: &ScrollHandle) -> Div {
     let clear =
         |t: ScrollbarTrackStyle| t.bg(transparent_black()).border_color(transparent_black());

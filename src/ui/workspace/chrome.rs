@@ -11,7 +11,6 @@ const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
 };
 
 impl Workspace {
-    /// One row: the project's name, then the tools.
     pub(super) fn render_title_bar(
         &self,
         window: &mut Window,
@@ -663,9 +662,6 @@ mod e2e {
     };
     use std::time::{Duration, Instant};
 
-    /// One row on top, the view switch (it reads Visual and Source) then Export, and no tabs:
-    /// the open files are the project panel's, where a click on one closes the source box of the
-    /// file it leaves.
     /// `cargo test --release the_title_bar_holds_the_tools -- --ignored --nocapture` (opens a
     /// document with rtex).
     #[gpui_kit::test]

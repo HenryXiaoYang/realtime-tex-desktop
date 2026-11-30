@@ -7,11 +7,10 @@ use gpui_kit::TestSupportExt;
 use gpui_kit::component::resizable::HandleEdge;
 use gpui_kit::component::resize_handle;
 
-/// How far its edge drags it.
 const NARROWEST: Pixels = px(160.0);
 const WIDEST: Pixels = px(640.0);
+const ICON: Pixels = px(16.0);
 
-/// A drag of the sidebar's edge.
 #[derive(Clone)]
 pub(super) struct ResizeSidebar;
 
@@ -22,7 +21,6 @@ impl Render for ResizeSidebar {
 }
 
 impl Workspace {
-    /// How wide the sidebar is drawn: as the user made it, or the rail while it is folded.
     pub(super) fn sidebar_width(&self) -> Pixels {
         if self.fit.left {
             self.sidebar_w
@@ -31,13 +29,11 @@ impl Workspace {
         }
     }
 
-    /// Its edge dragged to `x` in the window.
     pub(super) fn drag_sidebar(&mut self, x: Pixels, cx: &mut Context<Self>) {
         self.sidebar_w = x.max(NARROWEST).min(WIDEST);
         cx.notify();
     }
 
-    /// The open files' tabs, and under them the project panel; folded, the tabs alone, as icons.
     pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let rail = !self.fit.left;
@@ -48,7 +44,6 @@ impl Workspace {
             .h_full()
             .w(self.sidebar_width())
             .debug_selector(|| "sidebar".into())
-            // the theme's sidebar, set off from the pages
             .bg(crate::ui::palette::panel(&theme))
             .text_color(theme.sidebar_foreground)
             .children(self.render_open_files(rail, cx))
@@ -72,9 +67,6 @@ impl Workspace {
             })
     }
 
-    /// The open files, the design's sidebar tabs: each its file's icon (a dot while it has unsaved
-    /// edits) and name, and its close button while it is hovered or shown; on the `rail`, the
-    /// icon, its name in a tooltip.
     fn render_open_files(&self, rail: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = cx.theme().clone();
         let tabs = self.tabs.iter().enumerate().map(|(ix, d)| {
@@ -94,7 +86,7 @@ impl Workspace {
                     } else {
                         "icons/file.svg"
                     })
-                    .size(px(16.0))
+                    .size(ICON)
                     .into_any_element()
             };
             let group = SharedString::from(format!("tab-{ix}"));
@@ -126,7 +118,7 @@ impl Workspace {
                     div()
                         .flex()
                         .flex_none()
-                        .size(px(16.0))
+                        .size(ICON)
                         .items_center()
                         .justify_center()
                         .child(lead),
@@ -186,7 +178,6 @@ mod tests {
     use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{Bounds, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, px};
 
-    /// Where the tab named `name` is drawn.
     fn tab(cx: &mut VisualTestContext, name: &str) -> Bounds<Pixels> {
         cx.update(|window, _| {
             let tabs: Vec<_> = (window.find_all_by_label(name).into_iter())
@@ -206,8 +197,6 @@ mod tests {
         frames(cx);
     }
 
-    /// The open files are tabs in the project panel, one under the other above its files, none
-    /// in the title bar; a click on one shows its file, and its close button closes it.
     #[gpui_kit::test]
     fn open_files_are_tabs_in_the_sidebar(cx: &mut TestAppContext) {
         let (dir, ws, cx) = workspace("sidebar-tabs", cx);
@@ -242,8 +231,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The sidebar, 240px wide, follows its edge; its button folds it to a 56px rail that still
-    /// lists the open files, as icons, and unfolds it to the width it had.
     #[gpui_kit::test]
     fn the_sidebar_folds_to_a_rail_and_back(cx: &mut TestAppContext) {
         let (dir, _, cx) = workspace("sidebar-rail", cx);

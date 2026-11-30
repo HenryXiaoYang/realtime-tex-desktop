@@ -35,7 +35,6 @@ pub mod space {
     pub const FRAME: Pixels = S8;
 }
 
-/// The sidebar's widths.
 pub mod sidebar {
     use gpui_kit::{Pixels, px};
 

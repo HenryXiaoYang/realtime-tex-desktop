@@ -1,6 +1,6 @@
 // The design check: the literal radii, text sizes, colours, shadows, animation durations and
-// spacing left in the interface's code, counted against a baseline that only goes down. Each is to become a
-// token of `design` or a colour of the theme; allow.txt lists those that stay, and why.
+// spacing left in the interface's code, counted against a baseline that only goes down. Each is to
+// become a token of `design` or a colour of the theme; allow.txt lists those that stay, and why.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -41,7 +41,6 @@ impl Kind {
             Kind::Colour => &["rgb(0x", "rgba(0x", "hsla(", "::white()", "::black()"],
             Kind::Shadow => &[".shadow_"],
             Kind::Motion => &["Duration::from_millis("],
-            // padding, margins and gaps: the kit's rem steps (`.gap_2()`) and px (`.pl(px(6.))`)
             Kind::Spacing => &[
                 ".p_",
                 ".px_",
@@ -105,19 +104,23 @@ fn on_a_timer(line: &str) -> bool {
         .any(|t| line.contains(t))
 }
 
-/// Whether what follows `pat` (`rest`) makes it a literal.
+/// A zero length, kept: no spacing.
+const ZERO: [&str; 3] = ["0(", "0.)", "0.0)"];
+
+/// `.rounded_l(radius::PANE)` names a token as `.rounded(radius::PANE)` does.
+fn side_radius_is_literal(rest: &str) -> bool {
+    rest.find('(').is_some_and(|i| {
+        let arg = &rest[i + 1..];
+        arg.starts_with(')') || arg.starts_with("px(")
+    })
+}
+
 fn is_literal(kind: Kind, pat: &str, rest: &str) -> bool {
     match kind {
-        // a side's radius takes a token as the whole one does: `.rounded_l(radius::PANE)`
-        Kind::Radius if pat == ".rounded_" => rest.find('(').is_some_and(|i| {
-            let arg = &rest[i + 1..];
-            arg.starts_with(')') || arg.starts_with("px(")
-        }),
-        // a step or a length, not none: `.p_0()`, `px(0.)`
+        Kind::Radius if pat == ".rounded_" => side_radius_is_literal(rest),
         Kind::Spacing => {
             let n = rest.strip_prefix('-').unwrap_or(rest);
-            n.starts_with(|c: char| c.is_ascii_digit())
-                && !["0(", "0.)", "0.0)"].iter().any(|z| n.starts_with(z))
+            n.starts_with(|c: char| c.is_ascii_digit()) && !ZERO.iter().any(|z| n.starts_with(z))
         }
         _ => !DIGIT_AFTER.contains(&pat) || rest.starts_with(|c: char| c.is_ascii_digit()),
     }

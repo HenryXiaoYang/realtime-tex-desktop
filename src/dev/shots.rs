@@ -1,11 +1,10 @@
 // Every window drawn off screen by the Metal renderer, in four of the app's themes, as PNGs: a
 // look at the interface with no window on screen. `RTD_SHOTS=dir cargo test shots -- --ignored`
-// writes dir/<theme>-<window>.png; the workspace has a document and a text file open but no rtex,
-// so no pages, and a second, narrower, shows the text file with the project panel folded.
+// writes dir/<theme>-<window>.png; no rtex, so the workspaces have no pages.
 #![cfg(test)]
 use crate::ui::projects::{Projects, Recent};
 use crate::ui::settings::AppSettings;
-use crate::ui::workspace::{Workspace, open_settings};
+use crate::ui::workspace::{LEFT_FROM, Workspace, open_settings};
 use crate::ui::{about, design, tex_setup, themes, welcome};
 use gpui_kit::{AppContext, HeadlessAppContext, WindowBounds, WindowOptions, px, size};
 use std::path::PathBuf;
@@ -59,8 +58,7 @@ fn shots() {
             about::open_about(cx);
             tex_setup::open_tex_setup(cx);
             open_settings(cx);
-            // the second narrow enough to fold the project panel
-            for (shown, width) in [("main.tex", 1460.0), ("notes.txt", 1000.0)] {
+            for (shown, width) in [("main.tex", 1460.0), ("notes.txt", LEFT_FROM - 100.0)] {
                 let options = WindowOptions {
                     window_bounds: Some(WindowBounds::centered(size(px(width), px(900.0)), cx)),
                     ..Default::default()

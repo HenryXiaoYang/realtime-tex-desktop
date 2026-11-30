@@ -1,12 +1,12 @@
 // How the window's width shapes the workspace: below some widths the project panel folds to its
 // rail, then the sidebar steps aside, for the pages (a toggle brings one back for as long as the
-// window stays narrow), and the Insert tab drops its buttons' names when they do not fit (it measures itself
-// each frame); the Home tab scrolls instead.
+// window stays narrow), and the Insert tab drops its buttons' names when they do not fit (it
+// measures itself each frame); the Home tab scrolls instead.
 use super::*;
 use std::cell::Cell;
 
 /// The window width from which the project panel is unfolded (beside the pages and the sidebar).
-const LEFT_FROM: f32 = 1100.0;
+pub const LEFT_FROM: f32 = 1100.0;
 /// The window width from which the sidebar shows.
 const RIGHT_FROM: f32 = 940.0;
 /// The smallest window: half of a 1440 pt screen, a ribbon tab and a page at 75%.
@@ -151,8 +151,9 @@ mod e2e {
     use gpui_kit::{TestAppContext, Window, px, size};
 
     /// The workspace at three widths: the project panel folds and the sidebar steps aside, a
-    /// toggle brings a panel back until the window widens. `cargo test --release layout_follows_the_width
-    /// -- --ignored --nocapture` (opens a document with rtex).
+    /// toggle brings a panel back until the window widens.
+    /// `cargo test --release layout_follows_the_width -- --ignored --nocapture` (opens a document
+    /// with rtex).
     #[gpui_kit::test]
     #[ignore]
     fn layout_follows_the_width(cx: &mut TestAppContext) {
@@ -209,8 +210,6 @@ mod tests {
     use crate::ui::design::{radius, space};
     use gpui_kit::{Corners, TestAppContext};
 
-    /// The pages lie in a pane of the design's radius, the frame's gap from the project panel,
-    /// the ribbon, the sidebar and the status bar; the sidebar is the gap from the window's edge.
     #[gpui_kit::test]
     fn the_pages_are_a_pane_in_the_frame(cx: &mut TestAppContext) {
         let (dir, _, cx) = workspace("frame", cx);

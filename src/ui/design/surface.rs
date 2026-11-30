@@ -37,14 +37,15 @@ pub fn handle() -> ResizeHandleRenderer {
             .flex_none()
             .rounded(radius::PILL)
             .bg(cx.theme().muted_foreground.opacity(0.6));
-        // across its 1px line the 3px pill overhangs by one on each side
+        let (line, thick) = (px(1.), px(3.));
+        let overhang = (line - thick) / 2.;
         let band = match handle.axis() {
-            Axis::Horizontal => (div().w(px(1.)).h_full().flex().items_center())
+            Axis::Horizontal => (div().w(line).h_full().flex().items_center())
                 .when(length > px(0.), |d| {
-                    d.child(pill.w(px(3.)).h(length).ml(px(-1.)))
+                    d.child(pill.w(thick).h(length).ml(overhang))
                 }),
-            _ => (div().h(px(1.)).w_full().flex().justify_center()).when(length > px(0.), |d| {
-                d.child(pill.h(px(3.)).w(length).mt(px(-1.)))
+            _ => (div().h(line).w_full().flex().justify_center()).when(length > px(0.), |d| {
+                d.child(pill.h(thick).w(length).mt(overhang))
             }),
         };
         Some(band.flex_none().into_any_element())
