@@ -61,8 +61,9 @@ src/
 
 
 The interface takes its look from `ui::design` and the theme, not from literals. `cargo test
-design_tokens -- --nocapture` lists, per file, the literal radii, text sizes, colours, shadows and
-animation durations left in `src/ui`, and fails when a count differs from its baseline in
+design_tokens -- --nocapture` lists, per file, the literal radii, text sizes, colours, shadows,
+animation durations and spacing (padding, margins and gaps, in the kit's rem steps such as
+`.gap_2()` or in px) left in `src/ui`, and fails when a count differs from its baseline in
 `src/ui/design/lever.rs`: a new literal is an error, and a removed one lowers the baseline.
 `src/ui/design/allow.txt` lists the literals that stay, each with its reason.
 

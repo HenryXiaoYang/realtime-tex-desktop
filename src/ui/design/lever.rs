@@ -1,5 +1,5 @@
-// The design check: the literal radii, text sizes, colours, shadows and animation durations left
-// in the interface's code, counted against a baseline that only goes down. Each is to become a
+// The design check: the literal radii, text sizes, colours, shadows, animation durations and
+// spacing left in the interface's code, counted against a baseline that only goes down. Each is to become a
 // token of `design` or a colour of the theme; allow.txt lists those that stay, and why.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -11,15 +11,17 @@ enum Kind {
     Colour,
     Shadow,
     Motion,
+    Spacing,
 }
 
 impl Kind {
-    const ALL: [Kind; 5] = [
+    const ALL: [Kind; 6] = [
         Kind::Radius,
         Kind::TextSize,
         Kind::Colour,
         Kind::Shadow,
         Kind::Motion,
+        Kind::Spacing,
     ];
 
     /// How a literal of the kind starts.
@@ -39,6 +41,43 @@ impl Kind {
             Kind::Colour => &["rgb(0x", "rgba(0x", "hsla(", "::white()", "::black()"],
             Kind::Shadow => &[".shadow_"],
             Kind::Motion => &["Duration::from_millis("],
+            // padding, margins and gaps: the kit's rem steps (`.gap_2()`) and px (`.pl(px(6.))`)
+            Kind::Spacing => &[
+                ".p_",
+                ".px_",
+                ".py_",
+                ".pt_",
+                ".pr_",
+                ".pb_",
+                ".pl_",
+                ".m_",
+                ".mx_",
+                ".my_",
+                ".mt_",
+                ".mr_",
+                ".mb_",
+                ".ml_",
+                ".gap_",
+                ".gap_x_",
+                ".gap_y_",
+                ".p(px(",
+                ".px(px(",
+                ".py(px(",
+                ".pt(px(",
+                ".pr(px(",
+                ".pb(px(",
+                ".pl(px(",
+                ".m(px(",
+                ".mx(px(",
+                ".my(px(",
+                ".mt(px(",
+                ".mr(px(",
+                ".mb(px(",
+                ".ml(px(",
+                ".gap(px(",
+                ".gap_x(px(",
+                ".gap_y(px(",
+            ],
         }
     }
 
@@ -50,6 +89,7 @@ impl Kind {
             Kind::Colour => 3,
             Kind::Shadow => 3,
             Kind::Motion => 0,
+            Kind::Spacing => 198,
         }
     }
 }
@@ -65,6 +105,24 @@ fn on_a_timer(line: &str) -> bool {
         .any(|t| line.contains(t))
 }
 
+/// Whether what follows `pat` (`rest`) makes it a literal.
+fn is_literal(kind: Kind, pat: &str, rest: &str) -> bool {
+    match kind {
+        // a side's radius takes a token as the whole one does: `.rounded_l(radius::PANE)`
+        Kind::Radius if pat == ".rounded_" => rest.find('(').is_some_and(|i| {
+            let arg = &rest[i + 1..];
+            arg.starts_with(')') || arg.starts_with("px(")
+        }),
+        // a step or a length, not none: `.p_0()`, `px(0.)`
+        Kind::Spacing => {
+            let n = rest.strip_prefix('-').unwrap_or(rest);
+            n.starts_with(|c: char| c.is_ascii_digit())
+                && !["0(", "0.)", "0.0)"].iter().any(|z| n.starts_with(z))
+        }
+        _ => !DIGIT_AFTER.contains(&pat) || rest.starts_with(|c: char| c.is_ascii_digit()),
+    }
+}
+
 fn hits(kind: Kind, line: &str) -> usize {
     if kind == Kind::Motion && on_a_timer(line) {
         return 0;
@@ -72,10 +130,7 @@ fn hits(kind: Kind, line: &str) -> usize {
     (kind.patterns().iter())
         .map(|pat| {
             (line.match_indices(pat))
-                .filter(|(at, _)| {
-                    let rest = &line[at + pat.len()..];
-                    !DIGIT_AFTER.contains(pat) || rest.starts_with(|c: char| c.is_ascii_digit())
-                })
+                .filter(|(at, _)| is_literal(kind, pat, &line[at + pat.len()..]))
                 .count()
         })
         .sum()
@@ -208,6 +263,8 @@ fn design_tokens_only_go_down() {
 fn the_check_finds_literals_and_leaves_the_rest() {
     assert_eq!(hits(Kind::Radius, "d.rounded_md().rounded(px(4.))"), 2);
     assert_eq!(hits(Kind::Radius, "d.rounded(cx.theme().radius)"), 0);
+    assert_eq!(hits(Kind::Radius, "d.rounded_l(radius::PANE)"), 0);
+    assert_eq!(hits(Kind::Radius, "d.rounded_tl(px(4.))"), 1);
     assert_eq!(hits(Kind::TextSize, ".text_sm().text_size(px(13.))"), 2);
     assert_eq!(hits(Kind::TextSize, ".text_size(fs)"), 0);
     assert_eq!(
@@ -226,6 +283,20 @@ fn the_check_finds_literals_and_leaves_the_rest() {
     );
     assert_eq!(hits(Kind::Motion, ".timer(Duration::from_millis(100))"), 0);
     assert_eq!(hits(Kind::Motion, "Duration::from_millis(delay)"), 0);
+    assert_eq!(
+        hits(
+            Kind::Spacing,
+            "d.p_2().gap_0p5().gap_x_1().ml(px(-6.)).pt(px(4.0))"
+        ),
+        5
+    );
+    assert_eq!(
+        hits(
+            Kind::Spacing,
+            "d.p_0().gap(space::S8).pl(px(PAD)).px(px(0.)).px_per_pt()"
+        ),
+        0
+    );
     let file = "fn a() { d.rounded_md() }\n#[cfg(test)]\nmod tests {\n    d.rounded_md()\n}\n";
     assert_eq!(code_lines("src/ui/a.rs", file).len(), 1);
     assert!(code_lines("src/ui/editor/e2e/a.rs", file).is_empty());
