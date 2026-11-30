@@ -21,7 +21,7 @@ use files::*;
 
 use crate::render;
 use crate::render::viewer;
-use crate::ui::design;
+use crate::ui::design::{self, Surface, space};
 use crate::ui::editor::{Doc, ZOOMS};
 use crate::ui::settings;
 use gpui_kit::component::button::{Button, ButtonVariants};

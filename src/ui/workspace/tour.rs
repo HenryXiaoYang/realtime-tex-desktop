@@ -610,16 +610,13 @@ impl Workspace {
             .id("tour-card")
             .occlude()
             .w(px(W))
-            .p_4()
+            .p(space::PANE)
             .flex()
             .flex_col()
             .gap_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme.border)
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
-            .shadow_lg()
+            .card(cx)
             .role(Role::Dialog);
         let clamp_x = |x: f32| x.clamp(GAP, (vw - W - GAP).max(GAP));
         // below the control, else above it, else beside it, else inside it (the pages)

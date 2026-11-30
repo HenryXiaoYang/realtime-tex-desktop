@@ -440,12 +440,9 @@ impl Doc {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
                 .bg(theme.popover)
                 .text_color(theme.popover_foreground)
-                .shadow_lg()
+                .card(cx)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
