@@ -53,7 +53,7 @@ impl Workspace {
 
     /// The project panel unfolded or folded to its rail: one the window's width folded unfolds
     /// first.
-    pub(super) fn toggle_left(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_left(&mut self, cx: &mut Context<Self>) {
         if self.sidebar && !self.fit.left {
             self.fit.left_anyway = true;
         } else {

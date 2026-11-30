@@ -100,7 +100,7 @@ impl Workspace {
     }
 
     /// Close a tab; its unsaved edits are saved first, so nothing is lost.
-    pub(super) fn close(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
             return;
         }
