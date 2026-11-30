@@ -394,10 +394,9 @@ impl Doc {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(accent)
                     .text_color(marks.on_accent)
                     .cursor_pointer()
-                    .hover(|s| s.bg(accent.opacity(0.85)))
+                    .hover_fade(move |d, lit| d.bg(accent.opacity(1. - 0.15 * lit)))
                     .child(Icon::default().path("icons/plus.svg").size(px(8.0)))
                     .on_mouse_down(
                         MouseButton::Left,

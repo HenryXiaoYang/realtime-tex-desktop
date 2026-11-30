@@ -99,7 +99,7 @@ impl Doc {
                     .w(px(GRAB))
                     .h(px(height))
                     .cursor_ew_resize()
-                    .hover(|s| s.bg(accent.alpha(0.25)))
+                    .hover_fade(move |d, lit| d.bg(accent.alpha(0.25 * lit)))
                     .child(
                         div()
                             .absolute()
@@ -151,7 +151,7 @@ impl Doc {
                     .w(px(width))
                     .h(px(GRAB))
                     .cursor_ns_resize()
-                    .hover(|s| s.bg(accent.alpha(0.25)))
+                    .hover_fade(move |d, lit| d.bg(accent.alpha(0.25 * lit)))
                     .child(
                         div()
                             .absolute()

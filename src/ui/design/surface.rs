@@ -1,6 +1,6 @@
 // The design's surfaces, made of the tokens and the theme's colours: the backdrop every window is
 // painted with, the cards and panes that lie over it, and the handles between them.
-use super::{TextRole, Typography, radius, shadow, space};
+use super::{TextRole, Typography, motion, radius, shadow, space};
 use crate::ui::themes;
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::component::ActiveTheme;
@@ -24,19 +24,22 @@ pub fn backdrop(cx: &App) -> Background {
 }
 
 /// A resize handle between panes: nothing at rest, the gap between them showing where it is; under
-/// the pointer, the kit's pill, longer as it is pressed and dragged.
+/// the pointer, the kit's pill, longer as it is pressed and dragged, fading and growing over HOVER.
 pub fn handle() -> ResizeHandleRenderer {
-    Rc::new(|handle, _, cx| {
+    Rc::new(|handle, window, cx| {
         let length = match handle.state() {
             ResizeHandleState::Idle => px(0.),
             ResizeHandleState::Hovered => px(20.),
             ResizeHandleState::Pressed => px(28.),
             ResizeHandleState::Dragging => px(44.),
         };
+        let shown = if length > px(0.) { 1. } else { 0. };
+        let length = motion::tween("pill-length", length, motion::HOVER, window, cx);
+        let shown = motion::tween("pill-shown", shown, motion::HOVER, window, cx);
         let pill = div()
             .flex_none()
             .rounded(radius::PILL)
-            .bg(cx.theme().muted_foreground.opacity(0.6));
+            .bg(cx.theme().muted_foreground.opacity(0.6 * shown));
         let (line, thick) = (px(1.), px(3.));
         let overhang = (line - thick) / 2.;
         let band = match handle.axis() {

@@ -2,7 +2,8 @@
 // its edge is dragged, or folded to a rail of the tabs' icons.
 use super::*;
 use crate::ui::Tip;
-use crate::ui::design::{motion, shadow, sidebar};
+use crate::ui::design::motion;
+use crate::ui::design::{shadow, sidebar};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::resizable::HandleEdge;
 use gpui_kit::component::{Theme, resize_handle};
@@ -101,47 +102,46 @@ impl Workspace {
                 let glass = if shown { 1. } else { 0. };
                 let key = ElementId::from(("tab-glass", id));
                 let glass = motion::tween(key, glass, motion::TAB, window, cx);
-                let group = SharedString::from(format!("tab-{ix}"));
+                let close = Button::new(("close", ix))
+                    .icon(Icon::default().path("icons/x.svg"))
+                    .ghost()
+                    .xsmall()
+                    .tip("Close Tab (⌘W)")
+                    .debug_selector(move || format!("tab-close-{ix}"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.close(ix, window, cx)
+                    }));
+                let wash = theme.sidebar_accent;
                 tab_face(lead, name.clone(), glass, rail, &theme)
                     .id(("tab", ix))
                     .debug_selector(move || format!("tab-{ix}"))
-                    .group(group.clone())
                     .role(Role::Tab)
                     .aria_label(name.clone())
                     .aria_selected(shown)
                     .cursor_pointer()
-                    .when(!shown, |t| t.hover(|s| s.bg(theme.sidebar_accent)))
                     .on_click(cx.listener(move |this, _, _, cx| this.activate(ix, cx)))
                     .child(layout::measure_height(height.clone()))
-                    .map(|t| {
+                    .test_support()
+                    // the wash under the pointer, and the close button with it (the shown tab's
+                    // always), lit and unlit over HOVER
+                    .hover_fade(move |t, lit| {
+                        let t = t.bg(wash.opacity(lit * (1. - glass)));
                         if rail {
                             return t.tooltip(move |window, cx| {
                                 gpui_kit::component::tooltip::Tooltip::new(name.clone())
                                     .build(window, cx)
                             });
                         }
+                        let close_shown = lit.max(glass);
                         t.child(
                             div()
                                 .flex_none()
-                                .opacity(open)
-                                .when(!shown, |d| {
-                                    d.invisible().group_hover(group, |s| s.visible())
-                                })
-                                .child(
-                                    Button::new(("close", ix))
-                                        .icon(Icon::default().path("icons/x.svg"))
-                                        .ghost()
-                                        .xsmall()
-                                        .tip("Close Tab (⌘W)")
-                                        .debug_selector(move || format!("tab-close-{ix}"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close(ix, window, cx)
-                                        })),
-                                ),
+                                .opacity(open * close_shown)
+                                .when(close_shown == 0., |d| d.invisible())
+                                .child(close),
                         )
                     })
-                    .test_support()
                     .with_tab_motion(("tab-in", id), self.tab_motion.height.get(), false)
                     .into_any_element()
             })
@@ -281,7 +281,7 @@ fn lead(dirty: bool, tex: bool, theme: &Theme) -> AnyElement {
     Icon::default().path(icon).size(ICON).into_any_element()
 }
 
-trait TabMotionExt: IntoElement + Styled + Sized + 'static {
+trait TabMotionExt: IntoElement + Sized + 'static {
     /// A tab growing in (or, `out`, collapsing out) over TAB: its height to `h` (when one has
     /// been measured) with the gap above it, which it holds, and its opacity.
     fn with_tab_motion(self, id: impl Into<ElementId>, h: f32, out: bool) -> AnimationElement<Div> {
@@ -299,13 +299,13 @@ trait TabMotionExt: IntoElement + Styled + Sized + 'static {
     }
 }
 
-impl<E: IntoElement + Styled + 'static> TabMotionExt for E {}
+impl<E: IntoElement + 'static> TabMotionExt for E {}
 
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::super::insets::{frames, workspace};
-    use crate::ui::design::motion::{EXPAND, TAB, ease};
+    use crate::ui::design::motion::{EXPAND, HOVER, TAB, ease};
     use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{Bounds, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, px};
 
@@ -504,6 +504,47 @@ mod tests {
         assert_eq!(list_height(cx), two, "opened at once");
         next(cx);
         assert_eq!(next(cx), 0, "nothing moving");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tab not shown lights up under the pointer over HOVER on the design's curve, and goes
+    /// out as the pointer leaves.
+    #[gpui_kit::test]
+    fn a_tab_lights_up_under_the_pointer(cx: &mut TestAppContext) {
+        use gpui_kit::component::ActiveTheme;
+        let (dir, _, cx) = workspace("tab-hover", cx);
+        in_motion(cx);
+        let tab = cx.debug_bounds("tab-1").unwrap();
+        let wash = cx.update(|_, cx| cx.theme().sidebar_accent);
+        // how lit the tab's own fill is, 0 to 1
+        let lit = |cx: &mut VisualTestContext| {
+            let (quads, scale) =
+                cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+            (quads.iter().filter(|q| q.bounds == tab.scale(scale)))
+                .filter_map(|q| q.background.as_solid())
+                .fold(0., |lit: f32, c| lit.max(c.a / wash.a))
+        };
+        let away = gpui_kit::point(px(1000.0), px(800.0));
+        for (at, from, to) in [(tab.center(), 0., 1.), (away, 1., 0.)] {
+            cx.update(|window, cx| window.pointer_move(at, None, cx));
+            frames(cx);
+            assert!(
+                (lit(cx) - from).abs() < 1e-3,
+                "{} before the clock",
+                lit(cx)
+            );
+            cx.executor().advance_clock(HOVER / 2);
+            frames(cx);
+            let mid = from + (to - from) * ease(0.5);
+            assert!(
+                (lit(cx) - mid).abs() < 1e-2,
+                "{} half-way, not {mid}",
+                lit(cx)
+            );
+            cx.executor().advance_clock(HOVER / 2);
+            frames(cx);
+            assert!((lit(cx) - to).abs() < 1e-3, "{} at the end", lit(cx));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

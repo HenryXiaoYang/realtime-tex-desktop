@@ -186,6 +186,30 @@ impl Workspace {
                     .map(|l| guide_line(12.0 + *l as f32 * OUTLINE_INDENT + 3.5, cx))
                     .collect();
                 open.push(level);
+                let menu = {
+                    let weak = cx.entity().downgrade();
+                    move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                        let item = |label: &'static str, f: fn(&mut Doc, usize, &mut Window, &mut Context<Doc>)| {
+                            let weak = weak.clone();
+                            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    if let Some(d) = this.doc() {
+                                        d.update(cx, |d, cx| f(d, off, window, cx));
+                                    }
+                                });
+                            })
+                        };
+                        let t = title_copy.clone();
+                        menu.item(item("Go to Section", |d, off, _, cx| d.jump_to(off, cx)))
+                            .item(item("Edit Heading", |d, off, w, cx| d.edit_at(off, w, cx)))
+                            .item(item("Show in Source", |d, off, w, cx| d.source_at(off, w, cx)))
+                            .separator()
+                            .item(PopupMenuItem::new("Copy Title").on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(t.clone()))
+                            }))
+                    }
+                };
+                let (wash, marked) = (theme.sidebar_accent, current == Some(off));
                 div()
                     .id(("heading", off))
                     .relative()
@@ -198,38 +222,15 @@ impl Workspace {
                     .h(px(OUTLINE_ROW))
                     .items_center()
                     .rounded_md()
-                    .hover(|s| s.bg(theme.sidebar_accent))
-                    .when(current == Some(off), |d| {
-                        d.bg(theme.sidebar_accent)
-                    })
                     .cursor_pointer()
                     .children(number.map(|n| div().text_color(theme.link).child(n)))
                     .child(title)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.with_doc(cx, |d, cx| d.jump_to(off, cx))
                     }))
-                    .context_menu({
-                        let weak = cx.entity().downgrade();
-                        move |menu, _, _| {
-                            let item = |label: &'static str, f: fn(&mut Doc, usize, &mut Window, &mut Context<Doc>)| {
-                                let weak = weak.clone();
-                                PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                                    let _ = weak.update(cx, |this, cx| {
-                                        if let Some(d) = this.doc() {
-                                            d.update(cx, |d, cx| f(d, off, window, cx));
-                                        }
-                                    });
-                                })
-                            };
-                            let t = title_copy.clone();
-                            menu.item(item("Go to Section", |d, off, _, cx| d.jump_to(off, cx)))
-                                .item(item("Edit Heading", |d, off, w, cx| d.edit_at(off, w, cx)))
-                                .item(item("Show in Source", |d, off, w, cx| d.source_at(off, w, cx)))
-                                .separator()
-                                .item(PopupMenuItem::new("Copy Title").on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(t.clone()))
-                                }))
-                        }
+                    .hover_fade(move |d, lit| {
+                        let lit = if marked { 1. } else { lit };
+                        d.bg(wash.opacity(lit)).context_menu(menu)
                     })
             });
         let outline = outline.collect::<Vec<_>>();

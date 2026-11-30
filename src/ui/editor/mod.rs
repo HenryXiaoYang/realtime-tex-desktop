@@ -29,6 +29,7 @@ mod typing;
 use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
+use crate::ui::design::motion::Hover;
 use crate::ui::design::{MONO, Surface, TextRole, Typography, radius, space};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};

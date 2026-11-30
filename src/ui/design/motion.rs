@@ -6,8 +6,9 @@ use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::base::motion::{Easing, Interpolate, Spring, Transition, TransitionId, transition};
 use gpui_kit::component::MotionTokens;
 use gpui_kit::{
-    Animation, AnimationElement, AnimationExt, App, ElementId, IntoElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, px,
+    Animation, AnimationElement, AnimationExt, AnyElement, App, Bounds, Element, ElementId,
+    GlobalElementId, InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId,
+    ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, px,
 };
 use std::time::Duration;
 
@@ -83,31 +84,134 @@ pub trait Enter: IntoElement + Styled + 'static {
 
 impl<E: IntoElement + Styled + 'static> Enter for E {}
 
-pub trait Hover: StatefulInteractiveElement + Styled + Sized {
-    /// Styled by `paint` at how lit it is, 0 to 1: lit over HOVER as the pointer comes, unlit as
-    /// it goes. For a surface the app paints, in place of `.hover()`, which is at once.
-    fn hover_fade(
+pub trait Hover: StatefulInteractiveElement + IntoElement + Sized + 'static {
+    /// Made by `paint` at how lit it is, 0 to 1: lit over HOVER as the pointer comes, unlit as it
+    /// goes. For a surface the app paints, in place of `.hover()`, which is at once.
+    fn hover_fade<R: IntoElement + 'static>(
         mut self,
+        paint: impl FnOnce(Self, f32) -> R + 'static,
+    ) -> HoverFade<Self, R> {
+        let id = (self.interactivity().element_id.clone()).expect("a stateful element");
+        HoverFade {
+            id: ElementId::NamedChild(id.into(), "hover-fade".into()),
+            element: Some((self, Box::new(paint))),
+        }
+    }
+}
+
+impl<E: StatefulInteractiveElement + IntoElement + 'static> Hover for E {}
+
+type Paint<E, R> = Box<dyn FnOnce(E, f32) -> R>;
+
+impl<E: StatefulInteractiveElement, R> HoverFade<E, R> {
+    fn inner(&mut self) -> &mut E {
+        &mut (self.element.as_mut().expect("not laid out yet")).0
+    }
+}
+
+// built on as the element it holds, which `paint` then finishes
+impl<E: StatefulInteractiveElement, R> InteractiveElement for HoverFade<E, R> {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.inner().interactivity()
+    }
+}
+
+impl<E: StatefulInteractiveElement, R> StatefulInteractiveElement for HoverFade<E, R> {}
+
+impl<E: StatefulInteractiveElement + Styled, R> Styled for HoverFade<E, R> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.inner().style()
+    }
+}
+
+impl<E: StatefulInteractiveElement + ParentElement, R> ParentElement for HoverFade<E, R> {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.inner().extend(elements)
+    }
+}
+
+/// An element lit as the pointer comes and goes (`Hover::hover_fade`). Where it is drawn, it
+/// keeps whether the pointer is on it and how lit it is.
+pub struct HoverFade<E, R> {
+    id: ElementId,
+    element: Option<(E, Paint<E, R>)>,
+}
+
+impl<E, R> IntoElement for HoverFade<E, R>
+where
+    E: StatefulInteractiveElement + IntoElement + 'static,
+    R: IntoElement + 'static,
+{
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl<E, R> Element for HoverFade<E, R>
+where
+    E: StatefulInteractiveElement + IntoElement + 'static,
+    R: IntoElement + 'static,
+{
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-        paint: impl FnOnce(Self, f32) -> Self,
-    ) -> Self {
-        let id = (self.interactivity().element_id.clone()).expect("a stateful element");
-        let key = ElementId::NamedChild(id.into(), "hover".into());
-        let on = window.use_keyed_state(key.clone(), cx, |_, _| false);
-        let lit = tween(key, if *on.read(cx) { 1. } else { 0. }, HOVER, window, cx);
-        paint(self, lit).on_hover(move |&hovered, _, cx| {
+    ) -> (LayoutId, AnyElement) {
+        let (element, paint) = self.element.take().expect("laid out once");
+        let on = window.use_keyed_state("on", cx, |_, _| false);
+        let lit = tween("lit", if *on.read(cx) { 1. } else { 0. }, HOVER, window, cx);
+        let element = element.on_hover(move |&hovered, _, cx| {
             on.update(cx, |on, cx| {
                 if *on != hovered {
                     *on = hovered;
                     cx.notify();
                 }
             })
-        })
+        });
+        let mut element = paint(element, lit).into_any_element();
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
     }
 }
-
-impl<E: StatefulInteractiveElement + Styled> Hover for E {}
 
 #[cfg(test)]
 mod tests {

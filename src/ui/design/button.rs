@@ -1,8 +1,8 @@
 // The design's primary button. Its gradient is the theme's: the theme file gives it to the kit's
-// primary buttons (`button.primary.background`). Its shadow, in the theme colour, grows while the
-// pointer is over it. The kit takes the button's hover style for its own, and its `on_hover` for
+// primary buttons (`button.primary.background`). Its shadow, in the theme colour, grows over HOVER
+// while the pointer is over it. The kit takes the button's hover style for its own, and its `on_hover` for
 // the tooltip (a second one panics), so the pointer is followed here.
-use super::shadow;
+use super::{motion, shadow};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::prelude::FluentBuilder;
@@ -19,10 +19,8 @@ pub fn primary(
 ) -> Button {
     let id = id.into();
     let hovered = window.use_keyed_state(id.clone(), cx, |_, _| false);
-    let lift = match *hovered.read(cx) {
-        true => shadow::primary_hover,
-        false => shadow::primary,
-    };
+    let lift = if *hovered.read(cx) { 1. } else { 0. };
+    let lift = motion::tween((id.clone(), "lift"), lift, motion::HOVER, window, cx);
     let theme = cx.theme().primary;
     // shortcut: it follows the pointer over the label's box, not the button's padding at its
     // sides; until the kit lets a button's hover style grow
@@ -45,7 +43,9 @@ pub fn primary(
     Button::new(id)
         .primary()
         .disabled(!enabled)
-        .when(enabled, |b| b.shadow(vec![lift(theme)]).child(follow))
+        .when(enabled, |b| {
+            b.shadow(vec![shadow::primary(theme, lift)]).child(follow)
+        })
 }
 
 #[cfg(test)]

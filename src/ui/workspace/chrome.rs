@@ -538,6 +538,7 @@ impl Workspace {
             }
             None => (vec![], vec![]),
         };
+        let wash = theme.list_hover;
         let rows = problems
             .into_iter()
             .zip(offsets)
@@ -564,7 +565,6 @@ impl Workspace {
                     .rounded_sm()
                     .when(off.is_some(), |d| {
                         d.cursor_pointer()
-                            .hover(|s| s.bg(theme.list_hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(off) = off {
                                     this.with_doc(cx, |d, cx| d.jump_to(off, cx));
@@ -598,6 +598,7 @@ impl Workspace {
                                     .child(c)
                             })),
                     )
+                    .hover_fade(move |d, lit| d.when(off.is_some(), |d| d.bg(wash.opacity(lit))))
             });
         let rows: Vec<_> = rows.collect();
         div()

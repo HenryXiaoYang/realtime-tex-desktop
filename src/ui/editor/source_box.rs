@@ -251,6 +251,7 @@ impl Doc {
     ) -> AnyElement {
         let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx), cx);
         let theme = cx.theme().clone();
+        let secondary = theme.secondary;
         let range = self.spans.iter().find(|s| s.kind == kind).map(|s| {
             document::trim(
                 &self.source,
@@ -303,7 +304,7 @@ impl Doc {
             .border_dashed()
             .border_color(theme.border)
             .cursor_pointer()
-            .hover(|s| s.bg(theme.secondary))
+            .hover_fade(move |d, lit| d.bg(secondary.opacity(lit)))
             .child(if kind == "Preamble" {
                 "Preamble"
             } else {

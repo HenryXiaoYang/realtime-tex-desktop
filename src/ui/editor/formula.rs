@@ -373,6 +373,7 @@ impl Doc {
         let top = page_px(bottom, self.zoom) + 6.0;
         let formula = panel == Some(Panel::Formula);
         let tab = self.formula_tab.min(TABS.len() - 1);
+        let secondary = theme.secondary;
         let tabs = TABS.iter().enumerate().map(|(i, (name, _))| {
             div()
                 .id(("formula-tab", i))
@@ -380,11 +381,8 @@ impl Doc {
                 .aria_label(*name)
                 .cursor_pointer()
                 .pill(cx)
-                .when(i != tab, |d| {
-                    d.bg(transparent_black())
-                        .text_color(theme.muted_foreground)
-                        .hover(|s| s.bg(theme.secondary))
-                })
+                .when(i != tab, |d| d.text_color(theme.muted_foreground))
+                .hover_fade(move |d, lit| d.when(i != tab, |d| d.bg(secondary.opacity(lit))))
                 .child(*name)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -414,7 +412,7 @@ impl Doc {
                 .rounded_md()
                 .text_role(TextRole::Body)
                 .cursor_pointer()
-                .hover(|s| s.bg(theme.secondary))
+                .hover_fade(move |d, lit| d.bg(secondary.opacity(lit)))
                 .child(*shown)
                 .on_mouse_down(
                     MouseButton::Left,

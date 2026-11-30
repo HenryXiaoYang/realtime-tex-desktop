@@ -2,6 +2,7 @@
 // ↑ ↓ and Return to open one) and the way to start a new one or open a folder. ↓ takes the keys
 // from the search to the list, where VoiceOver hears the project at hand; typing goes back.
 use crate::ui::Tip;
+use crate::ui::design::motion::Hover;
 use crate::ui::design::{self, Surface, TextRole, Typography, radius, space};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
@@ -385,10 +386,21 @@ impl Welcome {
                             }),
                     ),
             );
+        let forget_button = Button::new(("forget", ix))
+            .ghost()
+            .xsmall()
+            .icon(Icon::default().path("icons/x.svg"))
+            .tip("Remove from the list (⌘⌫)")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                projects::forget(&forget, cx);
+                this.selected = this.selected.saturating_sub(1);
+                cx.notify();
+            }));
+        let (active, wash) = (theme.list_active, theme.list_hover);
         // the whole row, as lit on hover, opens the project; the × beside stops the click
         div()
             .id(("project-row", ix))
-            .group("project-row")
             .flex()
             .items_center()
             .gap(space::S4)
@@ -414,29 +426,19 @@ impl Welcome {
             } else {
                 transparent_black()
             })
-            .when(selected, |d| d.bg(theme.list_active))
-            .when(!selected, |d| d.hover(|s| s.bg(theme.list_hover)))
             .child(option)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .when(!selected, |d| {
-                        d.invisible().group_hover("project-row", |s| s.visible())
-                    })
+            // the selected one lit, with its ×, and under the pointer the others
+            .hover_fade(move |d, lit| {
+                let lit = if selected { 1. } else { lit };
+                d.bg(if selected { active } else { wash.opacity(lit) })
                     .child(
-                        Button::new(("forget", ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::default().path("icons/x.svg"))
-                            .tip("Remove from the list (⌘⌫)")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                projects::forget(&forget, cx);
-                                this.selected = this.selected.saturating_sub(1);
-                                cx.notify();
-                            })),
-                    ),
-            )
+                        div()
+                            .flex_shrink_0()
+                            .opacity(lit)
+                            .when(lit == 0., |d| d.invisible())
+                            .child(forget_button),
+                    )
+            })
             .into_any_element()
     }
 

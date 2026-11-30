@@ -559,6 +559,7 @@ impl Doc {
             .children(labels)
             .children(drag_label);
         // the tool rows: a button of them is filled when what it sets is what is picked
+        let secondary = theme.secondary;
         let chip = |id: (&'static str, usize), label: &'static str, on: bool| {
             div()
                 .id(id)
@@ -571,9 +572,8 @@ impl Doc {
                 .rounded_md()
                 .text_role(TextRole::Caption)
                 .cursor_pointer()
-                .when(on, |d| d.bg(theme.secondary))
-                .hover(|s| s.bg(theme.secondary))
                 .child(label)
+                .hover_fade(move |d, lit| d.bg(secondary.opacity(if on { 1. } else { lit })))
         };
         let shapes: Vec<_> = [
             (tikz::Shape::Line, "+ Line"),

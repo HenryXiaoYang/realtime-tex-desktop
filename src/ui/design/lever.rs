@@ -1,5 +1,5 @@
-// The design check: the literal radii, text sizes and weights, colours, shadows, animation
-// durations and spacing left in the interface's code, counted against a baseline that only goes
+// The design check: the literal radii, text sizes and weights, colours, shadows, motion (a
+// duration, a curve, a hover with no fade) and spacing left in the interface's code, counted against a baseline that only goes
 // down. Each is to become a token of `design` or a colour of the theme; allow.txt lists those that
 // stay, and why.
 use std::collections::BTreeMap;
@@ -44,7 +44,15 @@ impl Kind {
             Kind::Weight => &[".font_weight(FontWeight::"],
             Kind::Colour => &["rgb(0x", "rgba(0x", "hsla(", "::white()", "::black()"],
             Kind::Shadow => &[".shadow_"],
-            Kind::Motion => &["Duration::from_millis("],
+            // a timing or a curve of its own, or a hover that is there at once
+            Kind::Motion => &[
+                "Duration::from_millis(",
+                "cubic_bezier(",
+                "ease_in_",
+                "ease_out_",
+                ".hover(|",
+                ".group_hover(",
+            ],
             Kind::Spacing => &[
                 ".p_",
                 ".px_",
@@ -293,6 +301,18 @@ fn the_check_finds_literals_and_leaves_the_rest() {
     );
     assert_eq!(hits(Kind::Motion, ".timer(Duration::from_millis(100))"), 0);
     assert_eq!(hits(Kind::Motion, "Duration::from_millis(delay)"), 0);
+    assert_eq!(
+        hits(Kind::Motion, ".hover(|s| s.bg(c)).group_hover(g, |s| s)"),
+        2
+    );
+    assert_eq!(
+        hits(
+            Kind::Motion,
+            "Animation::new(d).with_easing(ease_out_cubic)"
+        ),
+        1
+    );
+    assert_eq!(hits(Kind::Motion, ".hover_fade(move |d, lit| d)"), 0);
     assert_eq!(
         hits(
             Kind::Spacing,

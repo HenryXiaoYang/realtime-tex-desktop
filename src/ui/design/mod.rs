@@ -156,13 +156,10 @@ pub mod shadow {
         BoxShadow::new(px(0.), px(2.), black().opacity(0.08)).blur_radius(px(8.))
     }
 
-    /// A primary button, in the theme colour.
-    pub fn primary(theme: Hsla) -> BoxShadow {
-        BoxShadow::new(px(0.), px(4.), theme.opacity(0.3)).blur_radius(px(16.))
-    }
-
-    pub fn primary_hover(theme: Hsla) -> BoxShadow {
-        BoxShadow::new(px(0.), px(8.), theme.opacity(0.4)).blur_radius(px(24.))
+    /// A primary button, in the theme colour: at rest at `lift` 0, under the pointer at 1.
+    pub fn primary(theme: Hsla, lift: f32) -> BoxShadow {
+        let y = px(4. + 4. * lift);
+        BoxShadow::new(px(0.), y, theme.opacity(0.3 + 0.1 * lift)).blur_radius(px(16. + 8. * lift))
     }
 
     /// A focused control's ring, 4px out, in the theme colour.

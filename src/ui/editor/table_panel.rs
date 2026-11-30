@@ -577,6 +577,7 @@ impl Doc {
             })
             .collect::<Vec<_>>();
         // a button of the tool rows, filled when what it sets is what the table has
+        let secondary = theme.secondary;
         let chip = |id: &'static str, label: &'static str, on: bool| {
             div()
                 .id(id)
@@ -589,9 +590,8 @@ impl Doc {
                 .rounded_md()
                 .text_role(TextRole::Caption)
                 .cursor_pointer()
-                .when(on, |d| d.bg(theme.secondary))
-                .hover(|s| s.bg(theme.secondary))
                 .child(label)
+                .hover_fade(move |d, lit| d.bg(secondary.opacity(if on { 1. } else { lit })))
         };
         let tool = |id: &'static str, label: &'static str, op: Op, cx: &mut Context<Self>| {
             chip(id, label, false).on_mouse_down(
