@@ -12,7 +12,8 @@
     reason = "the interface takes up the tokens over the Arc units; the last one drops this"
 )]
 
-use gpui_kit::{FontWeight, Styled, relative, rems};
+use gpui_kit::{FontWeight, Styled, TextSystem, relative, rems};
+use std::borrow::Cow;
 
 /// The 4px scale.
 pub mod space {
@@ -48,6 +49,19 @@ pub const SANS: &str = "Inter";
 /// Code's: the theme's `mono_font.family`. Arc's Berkeley Mono is not free, and of its fallbacks
 /// (ui-monospace, Menlo) a family name finds only Menlo on macOS: SF Mono is a hidden system font.
 pub const MONO: &str = "Menlo";
+
+/// Inter 4.1 (rsms/inter, OFL-1.1) at the roles' weights, 400 to 700: few Macs have it installed.
+const INTER: [&[u8]; 4] = [
+    include_bytes!("../../../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../../assets/fonts/Inter-Bold.ttf"),
+];
+
+/// Inter in the text system every window draws with.
+pub fn add_fonts(ts: &TextSystem) -> anyhow::Result<()> {
+    ts.add_fonts(INTER.iter().map(|f| Cow::Borrowed(*f)).collect())
+}
 
 /// Arc's type hierarchy in the product (its serif is for marketing only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +174,38 @@ mod lever;
 #[cfg(test)]
 mod tests {
     use super::motion::arc_ease;
+
+    /// Once added, Inter, the themes' family, is a font of its own in the text system (not a
+    /// fallback for a family it lacks), with a face at each weight.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn inter_is_registered() {
+        use super::{SANS, add_fonts};
+        use gpui_kit::{Font, FontWeight, TextSystem, font};
+        use std::collections::HashSet;
+        use std::sync::Arc;
+        let ts = TextSystem::new(Arc::new(gpui_apple::AppleTextSystem::new()));
+        add_fonts(&ts).unwrap();
+        assert!(ts.all_font_names().iter().any(|n| n == SANS));
+        let weights = [
+            FontWeight::NORMAL,
+            FontWeight::MEDIUM,
+            FontWeight::SEMIBOLD,
+            FontWeight::BOLD,
+        ];
+        let faces: HashSet<_> = (weights.into_iter())
+            .map(|weight| {
+                let inter = Font {
+                    weight,
+                    ..font(SANS)
+                };
+                let id = ts.resolve_font(&inter);
+                assert_eq!(ts.get_font_for_id(id), Some(inter), "{weight:?}");
+                id
+            })
+            .collect();
+        assert_eq!(faces.len(), weights.len());
+    }
 
     /// The curve as CSS draws cubic-bezier(0.32, 0.72, 0, 1): from 0 to 1, never back, and its
     /// points where an f64 bisection of the CSS definition puts them.

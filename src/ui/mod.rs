@@ -49,7 +49,9 @@ fn list_fonts(ts: &TextSystem) -> Vec<String> {
     let mut names = ts.all_font_names();
     names.sort();
     names.dedup();
-    names.retain(|n| !n.starts_with('.'));
+    // shortcut: the app's Inter is GPUI's alone, where LuaLaTeX cannot find it; this hides an
+    // installed Inter too, until the menus ask the system for its own families
+    names.retain(|n| !n.starts_with('.') && n != design::SANS);
     names
 }
 

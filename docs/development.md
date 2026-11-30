@@ -29,7 +29,7 @@ src/
     resources.rs       fonts (OpenType, Type1 via pdftex.map) and images (PNG, JPG, PDF)
     viewer.rs          PDF and image files opened as tabs
   ui/
-    design/            Arc's tokens: spacing, radii, type roles, motion and shadows;
+    design/            Arc's tokens: spacing, radii, type roles, motion, shadows, the Inter font;
                        lever.rs counts the literals left in the interface (see below)
     settings.rs        settings and the Settings window
     setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)

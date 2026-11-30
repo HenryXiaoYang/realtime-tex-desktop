@@ -33,3 +33,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [dev-dependencies]
 gpui-kit = { version = "0.9.0", features = ["syntect", "test-support"] }
+
+# a real text system for a test: the test platform's has no fonts
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-pre-apple = { version = "=0.3.11", features = ["font-kit"] }

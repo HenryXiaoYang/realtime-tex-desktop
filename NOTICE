@@ -8,3 +8,6 @@ src/ui/setting/ is a copy of gpui-component 0.9.0's `setting` module
 (https://github.com/longbridge/gpui-kit), Copyright 2024 - 2026 Longbridge
 <https://longbridge.com>, licensed under the Apache License, Version 2.0
 (src/ui/setting/LICENSE-APACHE).
+
+assets/fonts/ holds Inter 4.1 (https://github.com/rsms/inter), Copyright (c) 2016 The Inter
+Project Authors, licensed under the SIL Open Font License, Version 1.1 (assets/fonts/LICENSE-OFL).

@@ -22,6 +22,9 @@ fn main() {
     app.on_reopen(ui::projects::reopened);
     app.run(move |cx| {
         gpui_kit::init(cx);
+        if let Err(e) = ui::design::add_fonts(cx.text_system()) {
+            eprintln!("the Inter font: {e}");
+        }
         settings::AppSettings::init(cx);
         cx.on_action(|_: &OpenSettings, cx| open_settings(cx));
         cx.on_action(|_: &ui::about::ShowAbout, cx| ui::about::open_about(cx));
