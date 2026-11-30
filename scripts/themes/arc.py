@@ -17,6 +17,10 @@ the backdrop keep Arc's alpha: the title, status and tab bars, the tabs, the sid
 hover. So do the borders and the hover and selected-row washes, which lie over whatever is under
 them.
 
+The panes the app paints over the backdrop take colours of the app's own, as the gradient does:
+`glass.pane`, the glass at a pane's alpha, and `glass.border`, the glass edge, white at 0.4 in
+light and at 0.1 in dark, an edge lighter than the dark glass as light's is than its own.
+
 The theme colour (the gradient's start) fills primary buttons, with white text where white
 reads 4.5:1 on it and Arc's ink where it does not. Text reads 4.5:1 and the focus ring and caret
 3:1 on what they are drawn on, a translucent surface checked over the background and over each
@@ -38,6 +42,7 @@ GLASS_DARK = parse("#141419")
 SUCCESS, WARNING, ERROR = map(parse, ["#48BB78", "#F6AD55", "#F56565"])
 GLASS = {False: (WHITE, (0.5, 0.7, 0.85)), True: (GLASS_DARK, (0.4, 0.6, 0.8))}
 HAIRLINE, OUTLINE = 0.06, 0.18
+GLASS_EDGE = {False: 0.4, True: 0.1}
 SUBTLE_HOVER, PILL = 0.1, 0.16
 SHOWS = 1.1
 DARK_MARK_LIGHTNESS = 0.76
@@ -95,9 +100,11 @@ def make(name, accent, stops, dark):
         c[key] = opaque(tint, hover)
     c["tab_bar.background"] = c["tab.background"] = opaque(BLACK, 0)
     c["tab.active.background"] = opaque(tint, active)
+    c["glass.pane"] = opaque(tint, pane)
+    c["glass.border"] = opaque(WHITE, GLASS_EDGE[dark])
 
     surfaces = ["background", "popover.background", "muted.background", "title_bar.background",
-                "status_bar.background", "sidebar.background", "tab.active.background"]
+                "status_bar.background", "sidebar.background", "tab.active.background", "glass.pane"]
     c["foreground"] = INK_INVERSE if dark else INK
     floor("foreground", TEXT, surfaces)
     c["muted.foreground"] = INK_MUTED if dark else INK_SECONDARY

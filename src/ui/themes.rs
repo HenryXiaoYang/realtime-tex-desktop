@@ -167,9 +167,13 @@ pub const GRADIENT: [(&str, &str); 2] = [
     ("gradient.end", "Gradient end"),
 ];
 
-/// The app's own colours: the pages' and the gradient's.
+/// The glass of the panes the app paints over the backdrop, and the glass edge round a pane or
+/// card, the app's own too: a theme without them has its group box and its border.
+pub const GLASS: [(&str, &str); 2] = [("glass.pane", "Pane"), ("glass.border", "Pane edge")];
+
+/// The app's own colours: the pages', the gradient's and the glass's.
 fn own() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    PAGES.iter().chain(&GRADIENT)
+    PAGES.iter().chain(&GRADIENT).chain(&GLASS)
 }
 
 /// The app's own colours and the accent each theme names, the app's and the themes folder's (theme
@@ -240,6 +244,13 @@ pub fn gradient(cx: &App) -> (Hsla, Hsla) {
     (stop("gradient.start"), stop("gradient.end"))
 }
 
+/// The pane glass and its edge of the theme on screen.
+pub fn glass(cx: &App) -> (Hsla, Hsla) {
+    let t = cx.theme();
+    let pane = page_color("glass.pane", cx).unwrap_or(t.group_box);
+    (pane, page_color("glass.border", cx).unwrap_or(t.border))
+}
+
 /// Where in a theme a colour key's colour is.
 enum Place<'a> {
     /// The interface's colours: `colors`.
@@ -248,14 +259,17 @@ enum Place<'a> {
     Highlight(&'a str),
     /// A syntax style's colour: `highlight.syntax`.
     Syntax(&'a str),
-    /// The app's own, the pages' and the gradient's: in the theme file's `colors`, not the kit's
-    /// theme.
+    /// The app's own, the pages', the gradient's and the glass's: in the theme file's `colors`,
+    /// not the kit's theme.
     Own,
 }
 
 impl<'a> Place<'a> {
     fn of(key: &'a str) -> Self {
-        if key.starts_with("pages.") || key.starts_with("gradient.") {
+        if ["pages.", "gradient.", "glass."]
+            .iter()
+            .any(|p| key.starts_with(p))
+        {
             Place::Own
         } else if let Some(k) = key.strip_prefix("syntax.") {
             Place::Syntax(k)
@@ -398,7 +412,7 @@ pub struct ColorGroup {
 /// one start.
 const GROUPS: [(&str, &[&str]); 16] = [
     ("Pages", &["pages."]),
-    ("Backdrop", &["gradient."]),
+    ("Backdrop", &["gradient.", "glass."]),
     (
         "Window colors",
         &[
@@ -585,6 +599,7 @@ pub fn shown(cx: &App) -> HashMap<String, Option<Hsla>> {
     let marks = palette::marks(dark, cx);
     let (box_bg, box_fg) = palette::source_box(dark, cx);
     let (start, end) = gradient(cx);
+    let (pane, edge) = glass(cx);
     let page = |key: &str| match key {
         "pages.selection" => Some(marks.text_selection),
         "pages.find.current" => Some(marks.match_current),
@@ -596,6 +611,8 @@ pub fn shown(cx: &App) -> HashMap<String, Option<Hsla>> {
         "pages.ink" => Some(palette::ink(true, cx)),
         "gradient.start" => Some(start),
         "gradient.end" => Some(end),
+        "glass.pane" => Some(pane),
+        "glass.border" => Some(edge),
         _ => None,
     };
     (groups().iter().flat_map(|g| &g.keys))
@@ -750,6 +767,7 @@ mod tests {
                     ("title bar", t.title_bar),
                     ("status bar", t.status_bar),
                     ("muted", t.muted),
+                    ("pane", color("glass.pane").unwrap_or(t.group_box)),
                 ] {
                     floor(format!("text on {what}"), t.foreground, bg, 4.5);
                     floor(format!("muted text on {what}"), t.muted_foreground, bg, 4.5);
@@ -872,7 +890,8 @@ mod tests {
 
     /// The app's own themes, as the registry reads them, are Arc's Sunset: its type, radii and ink,
     /// the theme colour on primary buttons, an opaque popover for the kit to fill, frosted glass
-    /// on the sidebar, and the gradient, its stops halfway to Glass Dark (20, 20, 25) in dark mode.
+    /// on the sidebar and the panes, and the gradient, its stops halfway to Glass Dark (20, 20, 25)
+    /// in dark mode.
     #[gpui_kit::test]
     fn the_app_themes_are_arcs_sunset(cx: &mut gpui_kit::TestAppContext) {
         use crate::ui::design;
@@ -896,6 +915,8 @@ mod tests {
                 assert!(t.sidebar.a < 1.0, "{name}");
                 assert_eq!(found[name]["gradient.start"], start, "{name}");
                 assert_eq!(found[name]["gradient.end"], end, "{name}");
+                let pane = palette::hex_rgba(&found[name]["glass.pane"]).unwrap();
+                assert!(pane.a < 1.0, "{name}");
             }
         });
     }
@@ -959,13 +980,16 @@ mod tests {
         let changed = BTreeMap::from([
             ("pages.paper".to_string(), "#FF0000".to_string()),
             ("gradient.start".to_string(), "#00FF00".to_string()),
+            ("glass.pane".to_string(), "#0000FF80".to_string()),
         ]);
         let made = effective(&base, None, Some(&changed));
         assert_eq!(applied(&made).colors, applied(&base).colors);
         assert_eq!(label("pages.paper"), "Dark page paper");
         assert!(groups()[0].title == "Pages" && groups()[0].keys.len() == PAGES.len());
         assert_eq!(label("gradient.start"), "Gradient start");
-        assert!(groups()[1].title == "Backdrop" && groups()[1].keys.len() == GRADIENT.len());
+        let backdrop = GRADIENT.len() + GLASS.len();
+        assert!(groups()[1].title == "Backdrop" && groups()[1].keys.len() == backdrop);
+        assert_eq!(label("glass.border"), "Pane edge");
     }
 
     /// A colour no one can read, or a key no theme has, changes nothing.

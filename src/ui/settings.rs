@@ -1883,6 +1883,8 @@ mod tests {
             AppSettings::set(cx, |s| s.theme = "light".into());
             let plain = palette::hex(cx.theme().background);
             assert_eq!(hex(themes::gradient(cx)), (plain.clone(), plain));
+            let (t, glass) = (cx.theme(), themes::glass(cx));
+            assert_eq!(glass, (t.group_box, t.border));
         });
     }
 
