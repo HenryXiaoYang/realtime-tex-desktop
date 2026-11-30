@@ -31,8 +31,7 @@ impl Workspace {
             .gap(space::S8)
             .pl(px(TRAFFIC_LIGHTS))
             .pr(space::S8)
-            .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
+            .text_role(TextRole::TabTitle)
             .debug_selector(|| "title".into())
             .child(Icon::default().path("icons/folder-open.svg").small())
             .child(div().min_w_0().truncate().child(project));
@@ -254,7 +253,7 @@ impl Workspace {
             .h(px(STATUS_BAR_H))
             .p(space::S4)
             .gap(space::S8)
-            .text_xs()
+            .text_role(TextRole::Caption)
             .bg(theme.status_bar)
             .debug_selector(|| "status-bar".into())
             .text_color(theme.muted_foreground)
@@ -442,7 +441,7 @@ impl Workspace {
                                 .text_color(theme.warning),
                         )
                         .child(
-                            div().text_sm().child(format!(
+                            div().text_role(TextRole::Body).child(format!(
                                 "{msg} Keep your version, or load the one on disk (undo brings yours back)."
                             )),
                         )
@@ -606,7 +605,7 @@ impl Workspace {
             .size_full()
             .overflow_y_scroll()
             .p(space::S4)
-            .text_xs()
+            .text_role(TextRole::Caption)
             .when(rows.is_empty(), |d| {
                 d.p(space::S8)
                     .text_color(theme.muted_foreground)
@@ -632,8 +631,7 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&self.log_scroll)
             .p(space::S8)
-            .font_family(crate::ui::editor::MONO)
-            .text_xs()
+            .text_role(TextRole::Code)
             .text_color(theme.muted_foreground)
             .child(if log.is_empty() {
                 "rtex has written nothing yet".to_string()

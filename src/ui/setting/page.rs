@@ -6,7 +6,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::ui::design::space;
+use crate::ui::design::{TextRole, Typography, space};
 use crate::ui::setting::{RenderOptions, SettingGroup, settings::SettingsState};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
@@ -265,7 +265,9 @@ impl SettingPage {
                             .child(
                                 h_flex()
                                     .gap(space::S4)
-                                    .child(self.title.clone())
+                                    .child(
+                                        div().text_role(TextRole::PageH1).child(self.title.clone()),
+                                    )
                                     .when_some(self.title_suffix.clone(), |this, suffix| {
                                         this.child(suffix(window, cx))
                                     }),
@@ -290,7 +292,7 @@ impl SettingPage {
                     .when_some(self.description.clone(), |this, description| {
                         this.child(
                             Label::new(description)
-                                .text_sm()
+                                .text_role(TextRole::Body)
                                 .text_color(cx.theme().muted_foreground),
                         )
                     }),

@@ -145,8 +145,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(space::S8)
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_role(TextRole::PageH2)
                             .child(
                                 Icon::default()
                                     .path(kind_icon(el.kind))
@@ -313,7 +312,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_sm().child(f.label))
+                    .child(div().text_role(TextRole::Body).child(f.label))
                     .child(
                         Switch::new(SharedString::from(format!("insp-{key}")))
                             .checked(on)
@@ -360,13 +359,18 @@ impl Workspace {
             .gap(space::S4)
             .child(
                 div()
-                    .text_xs()
+                    .text_role(TextRole::Caption)
                     .text_color(theme.muted_foreground)
                     .child(f.label),
             )
             .child(control)
             .when_some(self.inspector.hints.get(key), |d, h| {
-                d.child(div().text_xs().text_color(theme.danger).child(*h))
+                d.child(
+                    div()
+                        .text_role(TextRole::Caption)
+                        .text_color(theme.danger)
+                        .child(*h),
+                )
             })
             .into_any_element()
     }

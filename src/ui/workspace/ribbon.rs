@@ -197,7 +197,7 @@ impl Workspace {
                 // at the group's foot, so the names line up across the ribbon
                 div()
                     .mt_auto()
-                    .text_xs()
+                    .text_role(TextRole::Caption)
                     .text_color(theme.muted_foreground)
                     .text_center()
                     .child(name),
@@ -615,7 +615,7 @@ impl Workspace {
                         // each style named in its own look
                         .child(
                             div()
-                                .text_sm()
+                                .text_role(TextRole::TabTitle)
                                 .font_weight(weight(style))
                                 .whitespace_nowrap()
                                 .when(style == Style::Quote, |d| d.italic())

@@ -458,7 +458,7 @@ impl Doc {
                         .top(px((y - 22.0).max(0.0)))
                         .px(space::S4)
                         .rounded_sm()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .border_1()
                         .border_color(if editing { theme.ring } else { theme.border })
                         .bg(theme.popover)
@@ -484,7 +484,7 @@ impl Doc {
                 .absolute()
                 .left(px((x + 10.0).min(width - 70.0)))
                 .top(px((y + 8.0).min(CANVAS_H - 18.0)))
-                .text_xs()
+                .text_role(TextRole::Caption)
                 .text_color(theme.muted_foreground)
                 .child(format!(
                     "({}, {})",
@@ -569,7 +569,7 @@ impl Doc {
                 .flex()
                 .items_center()
                 .rounded_md()
-                .text_xs()
+                .text_role(TextRole::Caption)
                 .cursor_pointer()
                 .when(on, |d| d.bg(theme.secondary))
                 .hover(|s| s.bg(theme.secondary))
@@ -667,14 +667,14 @@ impl Doc {
                 .gap(space::S4)
                 .child(
                     div()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child("Line"),
                 )
                 .children(strokes)
                 .child(
                     div()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child("Fill"),
                 )
@@ -711,7 +711,7 @@ impl Doc {
                 .gap(space::S4)
                 .child(
                     div()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child("Label"),
                 )
@@ -724,7 +724,7 @@ impl Doc {
             .flex()
             .flex_col()
             .gap_0p5()
-            .text_xs()
+            .text_role(TextRole::Caption)
             .when(problems.is_empty() && ui.refused.is_none(), |d| {
                 d.text_color(theme.muted_foreground)
                     .child("Checked: no problems found in the TikZ")
@@ -752,13 +752,16 @@ impl Doc {
                         .items_center()
                         .gap_0p5()
                         .children(shapes)
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(
-                            if placing.is_some() {
-                                "Click the canvas to place it"
-                            } else {
-                                "Drag a dot, a circle's edge; click a label to edit it"
-                            },
-                        )),
+                        .child(
+                            div()
+                                .text_role(TextRole::Caption)
+                                .text_color(theme.muted_foreground)
+                                .child(if placing.is_some() {
+                                    "Click the canvas to place it"
+                                } else {
+                                    "Drag a dot, a circle's edge; click a label to edit it"
+                                }),
+                        ),
                 )
                 .children(style_row)
                 .children(label_row)

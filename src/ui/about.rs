@@ -1,6 +1,6 @@
 // The About window: the app's icon, name and version, what it is, and what it stands on (the rtex
 // engine, which version of it, and where to read more). Opened from the app menu and Help.
-use crate::ui::design::{self, Surface, radius, space};
+use crate::ui::design::{self, Surface, TextRole, Typography, radius, space};
 use crate::ui::workspace::CloseTab;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, TitleBar};
@@ -73,7 +73,7 @@ impl Render for About {
                 .flex()
                 .justify_between()
                 .gap(space::S16)
-                .text_sm()
+                .text_role(TextRole::Body)
                 .child(div().text_color(theme.muted_foreground).child(label))
                 .child(value)
         };
@@ -133,21 +133,20 @@ impl Render for About {
                             .gap(space::S4)
                             .child(
                                 div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_role(TextRole::PageH1)
                                     .text_center()
                                     .child("Realtime Tex Desktop"),
                             )
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_role(TextRole::Caption)
                                     .text_color(theme.muted_foreground)
                                     .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
                             )
                             .child(
                                 div()
                                     .pt(space::S4)
-                                    .text_sm()
+                                    .text_role(TextRole::Body)
                                     .text_center()
                                     .text_color(theme.muted_foreground)
                                     .child(BLURB),

@@ -29,7 +29,7 @@ mod typing;
 use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
-use crate::ui::design::{Surface, radius, space};
+use crate::ui::design::{Surface, TextRole, Typography, radius, space};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 pub use formatting::{FormatOp, RibbonState};
@@ -1122,10 +1122,10 @@ impl Doc {
                                 .color(muted),
                         )
                     })
-                    .child(div().text_sm().child(title))
+                    .child(div().text_role(TextRole::Body).child(title))
                     .child(
                         div()
-                            .text_xs()
+                            .text_role(TextRole::Caption)
                             .text_color(muted)
                             .child(crate::ui::keys_in(detail)),
                     )

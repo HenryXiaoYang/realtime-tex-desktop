@@ -2,7 +2,7 @@
 // <app data>/Realtime Tex Desktop/settings.json (~/Library/Application Support on the Mac), and edited in the Settings
 // window (⌘,), built with ui/setting, our copy of gpui-kit's settings widget.
 use crate::ui::Tip;
-use crate::ui::design::{self, space};
+use crate::ui::design::{self, TextRole, Typography, space};
 use crate::ui::keymap;
 use crate::ui::palette;
 use crate::ui::setting::{
@@ -527,7 +527,7 @@ fn shortcut_row(
         .items_center()
         .justify_between()
         .gap(space::S8)
-        .child(div().text_sm().child(label));
+        .child(div().text_role(TextRole::Body).child(label));
     if let Some((_, new, other)) = clash {
         let other_label = all
             .iter()
@@ -541,7 +541,7 @@ fn shortcut_row(
                     .gap(space::S8)
                     .child(
                         div()
-                            .text_xs()
+                            .text_role(TextRole::Caption)
                             .text_color(theme.danger)
                             .child(format!("{} is {other_label}'s", keymap::display(&new))),
                     )
@@ -1102,7 +1102,7 @@ fn color_field(
         })
         .child(
             div()
-                .text_xs()
+                .text_role(TextRole::Caption)
                 .text_color(theme.muted_foreground)
                 .child(name.clone()),
         )
@@ -1569,8 +1569,7 @@ impl Render for SettingsView {
                             .h_full()
                             .flex()
                             .items_center()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_role(TextRole::TabTitle)
                             .on_mouse_down(MouseButton::Left, |ev, window, cx| {
                                 cx.stop_propagation();
                                 if ev.click_count == 2 {

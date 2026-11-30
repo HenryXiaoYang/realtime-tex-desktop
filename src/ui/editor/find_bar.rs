@@ -222,7 +222,7 @@ impl Doc {
             .child(
                 div()
                     .w(px(70.0))
-                    .text_xs()
+                    .text_role(TextRole::Caption)
                     .text_color(theme.muted_foreground)
                     .child(count),
             )

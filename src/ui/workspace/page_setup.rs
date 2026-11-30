@@ -36,12 +36,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(space::S8)
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Margins"),
-            )
+            .child(div().text_role(TextRole::Body).child("Margins"))
             .child(
                 div()
                     .flex()
@@ -72,7 +67,7 @@ impl Workspace {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_role(TextRole::Caption)
                             .text_color(theme.muted_foreground)
                             .child(format!("{width:.0} × {height:.0} mm")),
                     ),
@@ -143,7 +138,12 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_sm().truncate().child(name.clone()))
+                .child(
+                    div()
+                        .text_role(TextRole::TabTitle)
+                        .truncate()
+                        .child(name.clone()),
+                )
                 .child(
                     Button::new(("insp-package-remove", i))
                         .icon(Icon::default().path("icons/x.svg"))
@@ -159,18 +159,13 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(space::S4)
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Packages"),
-            )
+            .child(div().text_role(TextRole::Body).child("Packages"))
             .children(rows)
             .child(Input::new(&input).small())
             .when(bad, |d| {
                 d.child(
                     div()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.danger)
                         .child("Letters, digits, - and _ only"),
                 )
@@ -199,8 +194,7 @@ impl Workspace {
                 .gap(space::S4)
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_role(TextRole::Body)
                         .child("Preamble"),
                 )
                 .child(
@@ -221,7 +215,7 @@ impl Workspace {
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child("Everything before \\begin{document}: custom macros, and what the controls above do not cover."),
                 )

@@ -297,7 +297,7 @@ impl Doc {
             .flex()
             .items_center()
             .gap(space::S8)
-            .text_xs()
+            .text_role(TextRole::Code)
             .text_color(theme.muted_foreground)
             .border_1()
             .border_dashed()

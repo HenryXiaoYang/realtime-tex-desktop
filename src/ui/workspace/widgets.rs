@@ -125,7 +125,7 @@ fn big_face(icon: &'static str, label: &'static str, caret: bool, enabled: bool,
         .line_height(px(16.0))
         .min_w(px(48.0))
         .rounded_md()
-        .text_xs()
+        .text_role(TextRole::Caption)
         .child(tool_icon(icon, enabled, cx).size(px(20.0)))
         .child(
             div()
@@ -216,8 +216,7 @@ pub(super) fn color_palette(
                 // an A over the colour (the baseline icon's own rule would be a second)
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_role(TextRole::TabTitle)
                         .line_height(px(14.0))
                         .child("A"),
                 )
@@ -271,8 +270,12 @@ pub(super) fn color_palette(
                 shades = shades.child(row);
             }
             let theme = cx.theme().clone();
-            let label =
-                |t: &'static str| div().text_xs().text_color(theme.muted_foreground).child(t);
+            let label = |t: &'static str| {
+                div()
+                    .text_role(TextRole::Caption)
+                    .text_color(theme.muted_foreground)
+                    .child(t)
+            };
             div()
                 .flex()
                 .flex_col()
@@ -361,7 +364,7 @@ pub(super) fn table_grid(
                 .flex_col()
                 .gap(space::S8)
                 .p(space::S4)
-                .child(div().text_sm().child(if hr == 0 {
+                .child(div().text_role(TextRole::Body).child(if hr == 0 {
                     "Insert a table".to_string()
                 } else {
                     format!("{hr} × {hc} table")
@@ -387,7 +390,7 @@ pub(super) fn table_grid(
                         .pt(space::S4)
                         .border_t_1()
                         .border_color(theme.border)
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .child(div().w(px(44.0)).child(Input::new(&rows).xsmall()))
                         .child("rows ×")
                         .child(div().w(px(44.0)).child(Input::new(&cols).xsmall()))

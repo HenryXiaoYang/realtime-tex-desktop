@@ -412,7 +412,7 @@ impl Doc {
                 .items_center()
                 .justify_center()
                 .rounded_md()
-                .text_sm()
+                .text_role(TextRole::Body)
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.secondary))
                 .child(*shown)
@@ -443,7 +443,7 @@ impl Doc {
                     div()
                         .flex()
                         .justify_between()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child(if formula { "Formula" } else { "TikZ" })
                         .child(if formula {

@@ -301,7 +301,7 @@ impl Doc {
                             .absolute()
                             .left(px(l))
                             .top(px(b + 4.0))
-                            .text_xs()
+                            .text_role(TextRole::Caption)
                             .text_color(accent)
                             .child(match waiting {
                                 Some(_) => "Typesetting the new size…".to_string(),
@@ -362,7 +362,7 @@ impl Doc {
                         .border_1()
                         .border_color(accent)
                         .text_color(accent)
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .cursor_pointer()
                         .child("↻")
                         .on_mouse_down(
@@ -386,7 +386,7 @@ impl Doc {
                             .absolute()
                             .left(px(hx + 14.0))
                             .top(px(hy - 8.0))
-                            .text_xs()
+                            .text_role(TextRole::Caption)
                             .text_color(accent)
                             .child(format!("{a:.0}°")),
                     )

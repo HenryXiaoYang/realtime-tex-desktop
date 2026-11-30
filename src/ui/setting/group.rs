@@ -5,7 +5,7 @@ use gpui_kit::{
     Window, prelude::FluentBuilder as _,
 };
 
-use crate::ui::design::space;
+use crate::ui::design::{TextRole, Typography, space};
 use crate::ui::setting::{RenderOptions, SettingItem};
 use gpui_kit::component::{
     ActiveTheme, StyledExt,
@@ -135,16 +135,17 @@ impl SettingGroup {
         GroupBox::new()
             .id(SharedString::from(format!("group-{}", options.group_ix())))
             .with_variant(self.variant.unwrap_or(options.group_variant()))
-            .when(self.parent.is_some(), |this| {
-                this.title_style(StyleRefinement::default().text_sm())
-            })
+            .title_style(StyleRefinement::default().text_role(match self.parent {
+                Some(_) => TextRole::Caption,
+                None => TextRole::PageH2,
+            }))
             .when_some(self.title.clone(), |this, title| {
                 this.title(v_flex().gap(space::S4).child(title).when_some(
                     self.description.clone(),
                     |this, description| {
                         this.child(
                             Label::new(description)
-                                .text_sm()
+                                .text_role(TextRole::Body)
                                 .text_color(cx.theme().muted_foreground),
                         )
                     },

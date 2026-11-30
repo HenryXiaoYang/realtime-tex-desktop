@@ -505,7 +505,7 @@ impl Doc {
                     .w(px(col_px(c)))
                     .h(px(16.0))
                     .flex_none()
-                    .text_xs()
+                    .text_role(TextRole::Caption)
                     .text_color(theme.muted_foreground)
                     .child(fixed.map_or("auto".to_string(), |w| format!("{w:.0} pt")))
                     .child(
@@ -587,7 +587,7 @@ impl Doc {
                 .flex()
                 .items_center()
                 .rounded_md()
-                .text_xs()
+                .text_role(TextRole::Caption)
                 .cursor_pointer()
                 .when(on, |d| d.bg(theme.secondary))
                 .hover(|s| s.bg(theme.secondary))
@@ -732,7 +732,7 @@ impl Doc {
                     div()
                         .flex()
                         .justify_between()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child("Table")
                         .child("Tab next cell · Esc to finish"),
@@ -811,7 +811,7 @@ impl Doc {
                         .gap_0p5()
                         .child(
                             div()
-                                .text_xs()
+                                .text_role(TextRole::Caption)
                                 .text_color(theme.muted_foreground)
                                 .child("Cell"),
                         )

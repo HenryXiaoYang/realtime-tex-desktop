@@ -71,7 +71,7 @@ impl Render for Picker {
             list = list.child(
                 div()
                     .p(space::S8)
-                    .text_sm()
+                    .text_role(TextRole::Body)
                     .text_color(theme.muted_foreground)
                     .child(if self.items.is_empty() {
                         self.empty
@@ -91,8 +91,7 @@ impl Render for Picker {
                         .px(space::S8)
                         .pt(space::S8)
                         .pb(space::S4)
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child(it.group.clone()),
                 );
@@ -125,11 +124,11 @@ impl Render for Picker {
                             .flex_col()
                             .items_start()
                             .min_w_0()
-                            .child(div().text_sm().child(it.title.clone()))
+                            .child(div().text_role(TextRole::TabTitle).child(it.title.clone()))
                             .when(!it.detail.is_empty(), |d| {
                                 d.child(
                                     div()
-                                        .text_xs()
+                                        .text_role(TextRole::Caption)
                                         .text_color(theme.muted_foreground)
                                         .overflow_hidden()
                                         .text_ellipsis()
@@ -149,7 +148,7 @@ impl Render for Picker {
             list = list.child(
                 div()
                     .p(space::S8)
-                    .text_xs()
+                    .text_role(TextRole::Caption)
                     .text_color(theme.muted_foreground)
                     .child(format!(
                         "Showing {PICKER_ROWS} of {total}. Type to narrow them down"
@@ -519,9 +518,9 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap(space::S8)
-                        .child(div().text_xs().child("Address"))
+                        .child(div().text_role(TextRole::Caption).child("Address"))
                         .child(Input::new(&url).rounded(radius::INPUT))
-                        .child(div().text_xs().child("Text"))
+                        .child(div().text_role(TextRole::Caption).child("Text"))
                         .child(Input::new(&text).rounded(radius::INPUT)),
                 )
                 .footer(

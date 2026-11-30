@@ -1,5 +1,5 @@
-// The design check: the literal radii, text sizes, colours, shadows, animation durations and
-// spacing left in the interface's code, counted against a baseline that only goes down. Each is to
+// The design check: the literal radii, text sizes and weights, colours, shadows, animation
+// durations and spacing left in the interface's code, counted against a baseline that only goes down. Each is to
 // become a token of `design` or a colour of the theme; allow.txt lists those that stay, and why.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 enum Kind {
     Radius,
     TextSize,
+    Weight,
     Colour,
     Shadow,
     Motion,
@@ -15,9 +16,10 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [
+    const ALL: [Kind; 7] = [
         Kind::Radius,
         Kind::TextSize,
+        Kind::Weight,
         Kind::Colour,
         Kind::Shadow,
         Kind::Motion,
@@ -38,6 +40,7 @@ impl Kind {
                 ".text_3xl(",
                 ".text_size(px(",
             ],
+            Kind::Weight => &[".font_weight(FontWeight::"],
             Kind::Colour => &["rgb(0x", "rgba(0x", "hsla(", "::white()", "::black()"],
             Kind::Shadow => &[".shadow_"],
             Kind::Motion => &["Duration::from_millis("],
@@ -84,7 +87,8 @@ impl Kind {
     fn baseline(self) -> usize {
         match self {
             Kind::Radius => 26,
-            Kind::TextSize => 102,
+            Kind::TextSize => 0,
+            Kind::Weight => 0,
             Kind::Colour => 3,
             Kind::Shadow => 3,
             Kind::Motion => 0,
@@ -270,6 +274,8 @@ fn the_check_finds_literals_and_leaves_the_rest() {
     assert_eq!(hits(Kind::Radius, "d.rounded_tl(px(4.))"), 1);
     assert_eq!(hits(Kind::TextSize, ".text_sm().text_size(px(13.))"), 2);
     assert_eq!(hits(Kind::TextSize, ".text_size(fs).text_size(px(fs))"), 0);
+    assert_eq!(hits(Kind::Weight, ".font_weight(FontWeight::BOLD)"), 1);
+    assert_eq!(hits(Kind::Weight, ".font_weight(weight(style))"), 0);
     assert_eq!(
         hits(Kind::Colour, "rgb(0xffffff), hsla(0.0, 0., 0., 0.4)"),
         2

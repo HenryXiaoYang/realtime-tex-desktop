@@ -4,7 +4,7 @@ use gpui_kit::{
 };
 use std::{any::TypeId, ops::Deref, rc::Rc};
 
-use crate::ui::design::space;
+use crate::ui::design::{TextRole, Typography, space};
 use crate::ui::setting::{
     AnySettingField, ElementField, RenderOptions,
     fields::{
@@ -291,12 +291,12 @@ impl SettingItem {
                                         this.w_full()
                                     }
                                 })
-                                .child(Label::new(title.clone()).text_sm())
+                                .child(Label::new(title.clone()).text_role(TextRole::Body))
                                 .when_some(description, |this, description| {
                                     this.child(
                                         div()
                                             .size_full()
-                                            .text_sm()
+                                            .text_role(TextRole::Body)
                                             .text_color(cx.theme().muted_foreground)
                                             .child(description),
                                     )

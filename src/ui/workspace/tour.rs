@@ -656,8 +656,8 @@ impl Workspace {
         let Some(step) = STEPS.get(t.step) else {
             return place(card
                 .aria_label("That’s the tour")
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("That’s the tour"))
-                .child(div().text_sm().child(
+                .child(div().text_role(TextRole::PageH2).child("That’s the tour"))
+                .child(div().text_role(TextRole::Body).child(
                     "This copy is deleted when you close its window. Start a project of your own to keep your work.",
                 ))
                 .child(
@@ -688,17 +688,12 @@ impl Workspace {
             card.aria_label(step.title)
                 .child(
                     div()
-                        .text_xs()
+                        .text_role(TextRole::Caption)
                         .text_color(theme.muted_foreground)
                         .child(format!("{} of {}", n + 1, STEPS.len())),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(step.title),
-                )
-                .child(div().text_sm().child(keys_in(step.body)))
+                .child(div().text_role(TextRole::PageH2).child(step.title))
+                .child(div().text_role(TextRole::Body).child(keys_in(step.body)))
                 .child(
                     div()
                         .flex()

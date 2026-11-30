@@ -3,7 +3,7 @@
 // it is, how fast and how long is left) or the system's own way; it may close while the install
 // goes on, and comes back when it is done.
 use crate::engine::{self, Stage, TexCandidate, TexProgress, TexSource};
-use crate::ui::design::{self, Surface, radius, space};
+use crate::ui::design::{self, Surface, TextRole, Typography, radius, space};
 use crate::ui::projects;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::progress::Progress;
@@ -167,7 +167,7 @@ impl TexSetup {
             .flex()
             .flex_col()
             .gap(space::S8)
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(what))
+            .child(div().text_role(TextRole::PageH2).child(what))
             .child(
                 Progress::new("tex-progress")
                     .value(p.fraction() * 100.0)
@@ -179,14 +179,14 @@ impl TexSetup {
                     .flex()
                     .justify_between()
                     .gap(space::S12)
-                    .text_xs()
+                    .text_role(TextRole::Caption)
                     .text_color(theme.muted_foreground)
                     .child(facts.join(" · "))
                     .child(div().truncate().child(p.package.clone())),
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_role(TextRole::Caption)
                     .text_color(theme.muted_foreground)
                     .child("You can close this window and go on working: the install goes on, and this window comes back when it’s done."),
             )
@@ -203,20 +203,18 @@ impl TexSetup {
 
     fn own_way(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let mono = theme.mono_font_family.clone();
         div()
             .flex()
             .flex_col()
             .gap(space::S8)
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_role(TextRole::PageH2)
                     .child("Or install it yourself"),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_role(TextRole::Body)
                     .text_color(theme.muted_foreground)
                     .child(OWN_WAY_TEXT),
             )
@@ -225,14 +223,14 @@ impl TexSetup {
                     div()
                         .flex()
                         .gap(space::S12)
-                        .text_sm()
+                        .text_role(TextRole::Body)
                         .child(
                             div()
                                 .w(px(110.0))
                                 .text_color(theme.muted_foreground)
                                 .child(*who),
                         )
-                        .child(div().font_family(mono.clone()).child(*cmd))
+                        .child(div().text_role(TextRole::Code).child(*cmd))
                 }))
             })
             .child(
@@ -300,8 +298,7 @@ impl Render for TexSetup {
             (TexInstall::Cancelling, _) => card()
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_role(TextRole::PageH2)
                         .child("Cancelling: removing what was installed…"),
                 )
                 .child(
@@ -323,14 +320,13 @@ impl Render for TexSetup {
                         )
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_role(TextRole::PageH2)
                                 .child("LuaLaTeX is ready"),
                         ),
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_role(TextRole::Body)
                         .text_color(theme.muted_foreground)
                         .child(match tex.source {
                             TexSource::App => "The pages typeset with the TeX Live this app installed. Open a project, or take the tour.".to_string(),
@@ -348,7 +344,7 @@ impl Render for TexSetup {
                         _ => None,
                     },
                     |d, problems| {
-                        d.child(div().text_sm().text_color(theme.warning).child(format!(
+                        d.child(div().text_role(TextRole::Body).text_color(theme.warning).child(format!(
                             "TeX Live’s installer reported problems, which spared LuaLaTeX: {problems}."
                         )))
                     },
@@ -363,11 +359,10 @@ impl Render for TexSetup {
                         .border_color(theme.primary)
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_role(TextRole::PageH2)
                                 .child("Install TeX Live for this app"),
                         )
-                        .child(div().text_sm().text_color(theme.muted_foreground).child(
+                        .child(div().text_role(TextRole::Body).text_color(theme.muted_foreground).child(
                             "The complete TeX Live without its documentation: every LaTeX package, about 4,500 of them, in about 5 GB. No administrator password, and nothing changed outside the app. It takes 20 minutes to an hour, depending on the connection.",
                         ))
                         .when_some(
@@ -378,7 +373,7 @@ impl Render for TexSetup {
                             |d, why| {
                                 d.child(
                                     div()
-                                        .text_sm()
+                                        .text_role(TextRole::Body)
                                         .text_color(theme.danger)
                                         .child(format!("Couldn’t install TeX Live: {why}.")),
                                 )
@@ -411,8 +406,7 @@ impl Render for TexSetup {
                     .child(
                         div()
                             .flex_1()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_role(TextRole::TabTitle)
                             .child("Set Up LaTeX"),
                     )
                     .bg(theme.title_bar)
@@ -430,7 +424,7 @@ impl Render for TexSetup {
                     .flex()
                     .flex_col()
                     .gap(space::S16)
-                    .child(div().text_sm().child(if self.tex.is_some() {
+                    .child(div().text_role(TextRole::Body).child(if self.tex.is_some() {
                         "The pages are typeset by LuaLaTeX, which comes with a TeX distribution."
                     } else {
                         "The pages are typeset by LuaLaTeX, which comes with a TeX distribution. This computer doesn’t have one yet."

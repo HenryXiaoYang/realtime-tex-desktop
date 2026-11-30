@@ -114,7 +114,7 @@ impl Doc {
                                 .absolute()
                                 .left(px(GRAB + 2.0))
                                 .top_0()
-                                .text_xs()
+                                .text_role(TextRole::Caption)
                                 .text_color(accent)
                                 .child(format!("{:.1} pt", held.map_or(size, |h| h.now))),
                         )
@@ -166,7 +166,7 @@ impl Doc {
                                 .absolute()
                                 .right_0()
                                 .top(px(GRAB + 2.0))
-                                .text_xs()
+                                .text_role(TextRole::Caption)
                                 .text_color(accent)
                                 .child(format!("{:.1} pt", held.map_or(size, |h| h.now))),
                         )

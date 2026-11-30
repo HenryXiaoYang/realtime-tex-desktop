@@ -2,7 +2,7 @@
 // its edge is dragged, or folded to a rail of the tabs' icons.
 use super::*;
 use crate::ui::Tip;
-use crate::ui::design::{TextRole, Typography, shadow, sidebar};
+use crate::ui::design::{shadow, sidebar};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::resizable::HandleEdge;
 use gpui_kit::component::resize_handle;

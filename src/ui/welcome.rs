@@ -2,7 +2,7 @@
 // ↑ ↓ and Return to open one) and the way to start a new one or open a folder. ↓ takes the keys
 // from the search to the list, where VoiceOver hears the project at hand; typing goes back.
 use crate::ui::Tip;
-use crate::ui::design::{self, Surface, radius, space};
+use crate::ui::design::{self, Surface, TextRole, Typography, radius, space};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
 use crate::ui::workspace::{CloseTab, open_settings};
@@ -138,7 +138,13 @@ impl Welcome {
                         .small()
                         .text_color(theme.warning),
                 )
-                .child(div().flex_1().min_w_0().text_sm().child(text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_role(TextRole::Body)
+                        .child(text),
+                )
                 .child(button.small().outline().flex_shrink_0())
         };
         Some(
@@ -358,15 +364,14 @@ impl Welcome {
                     .gap_0p5()
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_role(TextRole::TabTitle)
                             .truncate()
                             .when(!there, |d| d.text_color(theme.muted_foreground))
                             .child(name),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_role(TextRole::Caption)
                             .truncate()
                             .text_color(if there {
                                 theme.muted_foreground
@@ -464,21 +469,20 @@ impl Welcome {
                     .gap(space::S4)
                     .child(
                         div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_role(TextRole::PageH1)
                             .text_center()
                             .child("Realtime Tex Desktop"),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_role(TextRole::Caption)
                             .text_color(theme.muted_foreground)
                             .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
                     )
                     .child(
                         div()
                             .pt(space::S4)
-                            .text_sm()
+                            .text_role(TextRole::Body)
                             .text_center()
                             .text_color(theme.muted_foreground)
                             .child(BLURB),
@@ -519,13 +523,13 @@ impl Welcome {
             )
             .child(
                 div()
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_role(TextRole::PageH2)
                     .child("No recent projects"),
             )
             .child(
                 div()
                     .max_w(px(300.0))
-                    .text_sm()
+                    .text_role(TextRole::Body)
                     .text_color(theme.muted_foreground)
                     .child("Start a project, or open a folder with your .tex files. Projects you open show up here."),
             )
@@ -573,8 +577,7 @@ fn avatar(name: &str, there: bool) -> impl IntoElement {
         .rounded_md()
         .bg(bg)
         .text_color(white())
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
+        .text_role(TextRole::Caption)
         .child(initials(name))
 }
 
@@ -669,7 +672,7 @@ impl Render for Welcome {
                                 div()
                                     .pt(space::S32)
                                     .text_center()
-                                    .text_sm()
+                                    .text_role(TextRole::Body)
                                     .text_color(theme.muted_foreground)
                                     .child(format!("No project matches “{q}”")),
                             )
@@ -699,8 +702,7 @@ impl Render for Welcome {
                             .h_full()
                             .flex()
                             .items_center()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_role(TextRole::TabTitle)
                             .gap(space::S8)
                             .on_mouse_down(MouseButton::Left, |ev, window, cx| {
                                 cx.stop_propagation();
