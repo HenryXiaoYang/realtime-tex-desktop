@@ -1,6 +1,7 @@
 // The design check: the literal radii, text sizes and weights, colours, shadows, animation
-// durations and spacing left in the interface's code, counted against a baseline that only goes down. Each is to
-// become a token of `design` or a colour of the theme; allow.txt lists those that stay, and why.
+// durations and spacing left in the interface's code, counted against a baseline that only goes
+// down. Each is to become a token of `design` or a colour of the theme; allow.txt lists those that
+// stay, and why.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
