@@ -29,6 +29,8 @@ src/
     resources.rs       fonts (OpenType, Type1 via pdftex.map) and images (PNG, JPG, PDF)
     viewer.rs          PDF and image files opened as tabs
   ui/
+    design/            Arc's tokens: spacing, radii, type roles, motion and shadows;
+                       lever.rs counts the literals left in the interface (see below)
     settings.rs        settings and the Settings window
     setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)
                        so a group can hold groups
@@ -55,6 +57,12 @@ src/
   dev/inspect.rs       a headless look at blocks and pages (see below)
 ```
 
+
+The interface takes its look from `ui::design` and the theme, not from literals. `cargo test
+design_tokens -- --nocapture` lists, per file, the literal radii, text sizes, colours, shadows and
+animation durations left in `src/ui`, and fails when a count differs from its baseline in
+`src/ui/design/lever.rs`: a new literal is an error, and a removed one lowers the baseline.
+`src/ui/design/allow.txt` lists the literals that stay, each with its reason.
 
 Every new control in a bar, header or tab gets a `debug_selector` and an `assert_inset` check in `src/ui/workspace/insets.rs`, which runs under `cargo test` and on every pull request in CI (gpui records selectors only with debug assertions on).
 

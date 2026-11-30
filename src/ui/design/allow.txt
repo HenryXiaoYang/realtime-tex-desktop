@@ -1,0 +1,7 @@
+# The literals the design check (lever.rs) lets stand: `path | text on the line | why`. A path is
+# a file or a folder; with no text, every line under it.
+src/ui/design/ |  | the tokens themselves, and the check's own patterns
+src/ui/palette.rs |  | the editor's colours, made from the theme's
+src/ui/editor/disk.rs | const POLL | a timer: how often the disk is read, no motion
+src/ui/editor/session.rs | let settle | a timer: how long a layout waits for the next, no motion
+src/ui/workspace/tour.rs | const TYPING_PAUSE | a timer: the tour's pause between steps, no motion

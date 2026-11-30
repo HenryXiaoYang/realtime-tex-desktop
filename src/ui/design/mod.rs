@@ -155,6 +155,9 @@ pub mod shadow {
 }
 
 #[cfg(test)]
+mod lever;
+
+#[cfg(test)]
 mod tests {
     use super::motion::arc_ease;
 
