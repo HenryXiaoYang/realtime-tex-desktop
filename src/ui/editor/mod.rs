@@ -1029,8 +1029,6 @@ impl Render for Doc {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .border_l_1()
-                        .border_color(theme.border)
                         .child(self.render_pages(window, cx)),
                 )
                 .into_any_element();

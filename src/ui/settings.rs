@@ -1578,7 +1578,7 @@ impl Render for SettingsView {
                             .child("Settings"),
                     )
                     .bg(cx.theme().title_bar)
-                    .border_color(cx.theme().title_bar_border),
+                    .border_b_0(),
             )
             .child(
                 div()

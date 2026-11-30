@@ -105,7 +105,7 @@ impl Render for About {
                         ),
                     )
                     .bg(theme.title_bar)
-                    .border_color(theme.title_bar_border),
+                    .border_b_0(),
             )
             .child(
                 div()

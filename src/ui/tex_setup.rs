@@ -417,7 +417,7 @@ impl Render for TexSetup {
                             .child("Set Up LaTeX"),
                     )
                     .bg(theme.title_bar)
-                    .border_color(theme.title_bar_border),
+                    .border_b_0(),
             )
             .child(
                 div()

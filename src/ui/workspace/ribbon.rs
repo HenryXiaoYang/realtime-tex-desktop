@@ -117,14 +117,7 @@ impl Workspace {
                     .build(window, cx)
             })
             .child(bar);
-        // folded, the tabs' own hairline is the ribbon's edge
-        let ribbon = div()
-            .flex()
-            .flex_col()
-            .when(!collapsed, |d| d.border_b_1())
-            .border_color(theme.border)
-            .bg(theme.title_bar)
-            .child(tabs);
+        let ribbon = div().flex().flex_col().bg(theme.title_bar).child(tabs);
         if collapsed {
             return Some(ribbon.into_any_element());
         }
@@ -154,14 +147,12 @@ impl Workspace {
         let body = div()
             .relative()
             .m_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme.border)
             .bg(if theme.mode.is_dark() {
                 theme.muted
             } else {
                 theme.background
             })
+            .card(cx)
             .child(self.measure_ribbon())
             .child(body)
             .child(self.watch_insert(tab == RibbonTab::Insert));

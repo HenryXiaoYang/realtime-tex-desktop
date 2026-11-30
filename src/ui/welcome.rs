@@ -448,8 +448,6 @@ impl Welcome {
             .px_6()
             .pb_6()
             .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.border)
             .children(self.icon.clone().map(|icon| {
                 img(icon)
                     .size(px(128.0))
@@ -723,7 +721,7 @@ impl Render for Welcome {
                         ),
                     )
                     .bg(theme.title_bar)
-                    .border_color(theme.title_bar_border),
+                    .border_b_0(),
             )
             .children(self.setup(cx))
             .child(

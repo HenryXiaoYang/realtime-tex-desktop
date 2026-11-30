@@ -124,8 +124,6 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(theme.border)
             .bg(theme.sidebar)
             .child(
                 div()
@@ -135,8 +133,6 @@ impl Workspace {
                     .h_9()
                     .debug_selector(|| "inspector-header".into())
                     .px_3()
-                    .border_b_1()
-                    .border_color(theme.border)
                     .child(
                         div()
                             .flex()
