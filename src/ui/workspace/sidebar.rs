@@ -410,7 +410,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_sidebar_folds_on_the_designs_curve(cx: &mut TestAppContext) {
         let (dir, _, cx) = workspace("sidebar-fold", cx);
-        cx.update(|_, cx| cx.set_reduce_motion(false));
+        in_motion(cx);
         let width =
             |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("sidebar").unwrap().size.width);
         let toggle = cx.debug_bounds("toggle-sidebar").unwrap().center();
@@ -439,10 +439,14 @@ mod tests {
         f32::from(cx.debug_bounds("open-files").unwrap().size.height)
     }
 
-    /// Motion on, as on a Mac without Reduce motion, and what was moving when it came on at rest.
+    /// Motion on, as on a Mac without Reduce motion: what the clock sets off (a panel shown once
+    /// a timer fires) at rest first, and what comes in as motion comes on past its end (GPUI
+    /// ends an animation once its time is past, not at it).
     fn in_motion(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(EXPAND * 2);
+        frames(cx);
         cx.update(|_, cx| cx.set_reduce_motion(false));
-        cx.executor().advance_clock(EXPAND);
+        cx.executor().advance_clock(EXPAND * 2);
         frames(cx);
     }
 
@@ -473,9 +477,9 @@ mod tests {
             assert!(to < two || !closing, "the closed tab gone");
             let mid = from + (to - from) * ease(0.5);
             assert!((half - mid).abs() < 0.5, "{half} half-way, not {mid}");
-            // a frame on: GPUI ends an animation once its time is past, not at it
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(16));
+            // past the inspector's coming and going with the file shown, and a frame on: GPUI
+            // ends an animation once its time is past, not at it
+            cx.executor().advance_clock(EXPAND);
             next(cx);
             assert_eq!(next(cx), 0, "and at rest");
         }

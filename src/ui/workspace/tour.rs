@@ -646,12 +646,14 @@ impl Workspace {
                 }
             }
         };
-        let place = |card| {
+        // each step's card comes in where it stands
+        let step_in = ("tour-card-in", t.step);
+        let place = |card: Stateful<Div>| {
             anchored()
                 .position(point(px(x), px(y)))
                 .anchor(anchor)
                 .snap_to_window_with_margin(px(GAP))
-                .child(card)
+                .child(card.enter(step_in, design::motion::TAB, design::motion::RISE))
         };
         let Some(step) = STEPS.get(t.step) else {
             return place(card

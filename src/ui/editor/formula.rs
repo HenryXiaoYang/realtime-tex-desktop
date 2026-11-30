@@ -464,6 +464,7 @@ impl Doc {
                 .when(!formula, |d| {
                     d.children(self.render_points(width - 18.0, cx))
                 })
+                .enter("formula-in", motion::TAB, motion::RISE)
                 .into_any_element(),
         )
     }

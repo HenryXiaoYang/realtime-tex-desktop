@@ -461,7 +461,8 @@ impl Workspace {
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     disk.update(cx, |d, cx| d.resolve_conflict(false, window, cx))
                                 })),
-                        ),
+                        )
+                        .enter("disk-conflict-in", design::motion::TAB, design::motion::RISE),
                 )
                 .into_any_element(),
         )

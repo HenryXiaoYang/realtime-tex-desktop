@@ -300,6 +300,7 @@ impl Doc {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(row)
                 .children(replace)
+                .enter("find-bar-in", motion::TAB, motion::RISE)
                 .into_any_element(),
         )
     }

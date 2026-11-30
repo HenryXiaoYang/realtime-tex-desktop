@@ -339,7 +339,8 @@ impl Render for Workspace {
                         .relative()
                         .size_full()
                         .child(self.render_inspector(window, cx))
-                        .children(self.tour_mark("sidebar")),
+                        .children(self.tour_mark("sidebar"))
+                        .enter("inspector-in", design::motion::EXPAND, design::motion::RISE),
                 )
                 .child(layout::measure(self.fit.right_w.clone()))
                 .into_any_element()

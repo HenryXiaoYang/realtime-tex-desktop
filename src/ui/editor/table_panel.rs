@@ -851,6 +851,7 @@ impl Doc {
                             }),
                         )),
                 )
+                .enter("table-editor-in", motion::TAB, motion::RISE)
                 .into_any_element(),
         )
     }
