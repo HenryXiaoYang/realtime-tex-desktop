@@ -84,7 +84,7 @@ impl Kind {
     fn baseline(self) -> usize {
         match self {
             Kind::Radius => 26,
-            Kind::TextSize => 107,
+            Kind::TextSize => 102,
             Kind::Colour => 3,
             Kind::Shadow => 3,
             Kind::Motion => 0,
@@ -93,9 +93,9 @@ impl Kind {
     }
 }
 
-/// The patterns that are a literal only with a digit after them: `hsla(h, …)` and
-/// `from_millis(delay)` are worked out.
-const DIGIT_AFTER: [&str; 2] = ["hsla(", "Duration::from_millis("];
+/// The patterns that are a literal only with a digit after them: `hsla(h, …)`,
+/// `from_millis(delay)` and `.text_size(px(fs))` are worked out.
+const DIGIT_AFTER: [&str; 3] = ["hsla(", "Duration::from_millis(", ".text_size(px("];
 
 /// A line where a timer waits: its duration is no motion.
 fn on_a_timer(line: &str) -> bool {
@@ -269,7 +269,7 @@ fn the_check_finds_literals_and_leaves_the_rest() {
     assert_eq!(hits(Kind::Radius, "d.rounded_l(radius::PANE)"), 0);
     assert_eq!(hits(Kind::Radius, "d.rounded_tl(px(4.))"), 1);
     assert_eq!(hits(Kind::TextSize, ".text_sm().text_size(px(13.))"), 2);
-    assert_eq!(hits(Kind::TextSize, ".text_size(fs)"), 0);
+    assert_eq!(hits(Kind::TextSize, ".text_size(fs).text_size(px(fs))"), 0);
     assert_eq!(
         hits(Kind::Colour, "rgb(0xffffff), hsla(0.0, 0., 0., 0.4)"),
         2
