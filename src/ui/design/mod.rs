@@ -141,22 +141,7 @@ pub trait Typography: Styled + Sized {
 
 impl<E: Styled> Typography for E {}
 
-pub mod motion {
-    use gpui_kit::base::animation::cubic_bezier;
-    use std::time::Duration;
-
-    pub const HOVER: Duration = Duration::from_millis(200);
-    /// A tab made or closed.
-    pub const TAB: Duration = Duration::from_millis(320);
-    /// A window or pane opening out.
-    pub const EXPAND: Duration = Duration::from_millis(480);
-
-    /// The design's curve, CSS's cubic-bezier(0.32, 0.72, 0, 1): `t`, the time gone, to the
-    /// progress. For `Animation::with_easing`.
-    pub fn ease(t: f32) -> f32 {
-        cubic_bezier(0.32, 0.72, 0., 1.)(t)
-    }
-}
+pub mod motion;
 
 pub mod shadow {
     use gpui_kit::{BoxShadow, Hsla, black, px};
@@ -196,8 +181,6 @@ mod lever;
 
 #[cfg(test)]
 mod tests {
-    use super::motion::ease;
-
     /// Once added, Inter, the themes' family, is a font of its own in the text system (not a
     /// fallback for a family it lacks), with a face at each weight.
     #[cfg(target_os = "macos")]
@@ -228,27 +211,5 @@ mod tests {
             })
             .collect();
         assert_eq!(faces.len(), weights.len());
-    }
-
-    /// The curve as CSS draws cubic-bezier(0.32, 0.72, 0, 1): from 0 to 1, never back, and its
-    /// points where an f64 bisection of the CSS definition puts them.
-    #[test]
-    fn ease_is_the_designs_curve() {
-        assert_eq!(ease(0.), 0.);
-        assert_eq!(ease(1.), 1.);
-        let mut last = 0.;
-        for step in 0..=1000 {
-            let y = ease(step as f32 / 1000.);
-            assert!(y >= last, "back at {step}: {y} < {last}");
-            last = y;
-        }
-        for (t, y) in [
-            (0.1, 0.269821),
-            (0.25, 0.779131),
-            (0.5, 0.954809),
-            (0.75, 0.992349),
-        ] {
-            assert!((ease(t) - y).abs() < 1e-3, "{t}: {} not {y}", ease(t));
-        }
     }
 }

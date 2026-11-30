@@ -304,6 +304,7 @@ impl AppSettings {
             _ => Theme::sync_system_appearance(None, cx),
         }
         Theme::update(cx, |t| {
+            design::motion::kit(&mut t.motion);
             t.font_size = px(s.ui_font_size as f32);
             t.cursor_blink = if s.cursor_blink {
                 CursorBlink::default()
