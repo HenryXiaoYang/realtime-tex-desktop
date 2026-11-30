@@ -105,6 +105,7 @@ impl Workspace {
             return;
         }
         let doc = self.tabs.remove(ix);
+        self.tab_closed(ix, &doc, cx);
         doc.update(cx, |d, cx| {
             d.save_closing(cx);
             d.release_images(window);
@@ -306,6 +307,7 @@ impl Workspace {
                 self.close(ix, window, cx);
             } else {
                 self.tabs.remove(ix);
+                self.tab_closed(ix, &doc, cx);
                 doc.update(cx, |d, _| d.release_images(window));
                 self.active = self.active.min(self.tabs.len().saturating_sub(1));
             }

@@ -5,7 +5,7 @@ use crate::ui::Tip;
 use crate::ui::design::{motion, shadow, sidebar};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::resizable::HandleEdge;
-use gpui_kit::component::resize_handle;
+use gpui_kit::component::{Theme, resize_handle};
 
 const NARROWEST: Pixels = px(160.0);
 const WIDEST: Pixels = px(640.0);
@@ -53,7 +53,7 @@ impl Workspace {
                     .flex_col()
                     .h_full()
                     .w(if rail { sidebar::RAIL } else { self.sidebar_w })
-                    .children(self.render_open_files(open, cx))
+                    .children(self.render_open_files(open, window, cx))
                     .when(!rail, |d| {
                         d.child(
                             div()
@@ -76,103 +76,89 @@ impl Workspace {
             )
     }
 
-    /// The tabs, their names `open` of the way in (none on the rail, 0).
-    fn render_open_files(&self, open: f32, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The tabs, their names `open` of the way in (none on the rail, 0); a new one grows in, a
+    /// closed one collapses out, and the shown one's glass blends from the last.
+    fn render_open_files(
+        &self,
+        open: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         let theme = cx.theme().clone();
         let rail = open == 0.;
-        let tabs = self.tabs.iter().enumerate().map(|(ix, d)| {
-            let d = d.read(cx);
-            let shown = ix == self.active;
-            let name = d.name().to_string();
-            let lead = if d.dirty {
-                div()
-                    .size(px(6.0))
-                    .rounded(radius::PILL)
-                    .bg(theme.blue)
-                    .into_any_element()
-            } else {
-                Icon::default()
-                    .path(if d.tex {
-                        "icons/file-text.svg"
-                    } else {
-                        "icons/file.svg"
+        let height = self.tab_motion.height.clone();
+        let mut rows: Vec<AnyElement> = (self.tabs.iter().enumerate())
+            .map(|(ix, d)| {
+                let id = d.entity_id();
+                let (name, lead) = {
+                    let d = d.read(cx);
+                    (
+                        SharedString::from(d.name().to_string()),
+                        lead(d.dirty, d.tex, &theme),
+                    )
+                };
+                let shown = ix == self.active;
+                let glass = if shown { 1. } else { 0. };
+                let key = ElementId::from(("tab-glass", id));
+                let glass = motion::tween(key, glass, motion::TAB, window, cx);
+                let group = SharedString::from(format!("tab-{ix}"));
+                tab_face(lead, name.clone(), glass, rail, &theme)
+                    .id(("tab", ix))
+                    .debug_selector(move || format!("tab-{ix}"))
+                    .group(group.clone())
+                    .role(Role::Tab)
+                    .aria_label(name.clone())
+                    .aria_selected(shown)
+                    .cursor_pointer()
+                    .when(!shown, |t| t.hover(|s| s.bg(theme.sidebar_accent)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.activate(ix, cx)))
+                    .child(layout::measure_height(height.clone()))
+                    .map(|t| {
+                        if rail {
+                            return t.tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(name.clone())
+                                    .build(window, cx)
+                            });
+                        }
+                        t.child(
+                            div()
+                                .flex_none()
+                                .opacity(open)
+                                .when(!shown, |d| {
+                                    d.invisible().group_hover(group, |s| s.visible())
+                                })
+                                .child(
+                                    Button::new(("close", ix))
+                                        .icon(Icon::default().path("icons/x.svg"))
+                                        .ghost()
+                                        .xsmall()
+                                        .tip("Close Tab (⌘W)")
+                                        .debug_selector(move || format!("tab-close-{ix}"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close(ix, window, cx)
+                                        })),
+                                ),
+                        )
                     })
-                    .size(ICON)
+                    .test_support()
+                    .with_tab_motion(("tab-in", id), self.tab_motion.height.get(), false)
                     .into_any_element()
-            };
-            let group = SharedString::from(format!("tab-{ix}"));
-            div()
-                .id(("tab", ix))
-                .debug_selector(move || format!("tab-{ix}"))
-                .group(group.clone())
-                .role(Role::Tab)
-                .aria_label(name.clone())
-                .aria_selected(shown)
-                .flex()
-                .items_center()
-                .gap(space::S8)
-                .py(space::S8)
-                .px(space::S12)
-                .rounded(radius::TAB)
-                .text_role(TextRole::TabTitle)
-                .cursor_pointer()
-                .map(|t| {
-                    if shown {
-                        (t.bg(theme.tab_active).shadow(vec![shadow::tab()]))
-                            .text_color(theme.tab_active_foreground)
-                    } else {
-                        (t.text_color(theme.tab_foreground)).hover(|s| s.bg(theme.sidebar_accent))
-                    }
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.activate(ix, cx)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .size(ICON)
-                        .items_center()
-                        .justify_center()
-                        .child(lead),
-                )
-                .map(|t| {
-                    if rail {
-                        return t.justify_center().tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(name.clone())
-                                .build(window, cx)
-                        });
-                    }
-                    t.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .opacity(open)
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .opacity(open)
-                            .when(!shown, |d| {
-                                d.invisible().group_hover(group, |s| s.visible())
-                            })
-                            .child(
-                                Button::new(("close", ix))
-                                    .icon(Icon::default().path("icons/x.svg"))
-                                    .ghost()
-                                    .xsmall()
-                                    .tip("Close Tab (⌘W)")
-                                    .debug_selector(move || format!("tab-close-{ix}"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close(ix, window, cx)
-                                    })),
-                            ),
-                    )
-                })
-                .test_support()
-        });
-        (!self.tabs.is_empty()).then(|| {
+            })
+            .collect();
+        for c in &self.tab_motion.closing {
+            let glass = if c.shown { 1. } else { 0. };
+            let face = tab_face(
+                lead(false, c.tex, &theme),
+                c.name.clone(),
+                glass,
+                rail,
+                &theme,
+            );
+            let row = face.with_tab_motion(("tab-out", c.id), self.tab_motion.height.get(), true);
+            rows.insert(c.slot.min(rows.len()), row.into_any_element());
+        }
+        (!rows.is_empty()).then(|| {
             div()
                 .id("open-files")
                 .debug_selector(|| "open-files".into())
@@ -183,18 +169,143 @@ impl Workspace {
                 .flex_none()
                 .max_h(relative(0.5))
                 .overflow_y_scroll()
-                .gap(space::S4)
-                .p(space::S8)
-                .children(tabs)
+                .pt(space::S8 - TAB_GAP)
+                .pb(space::S8)
+                .px(space::S8)
+                .children(rows)
+        })
+    }
+
+    /// Tab `ix`, of `doc`, just closed: drawn collapsing out for TAB.
+    pub(super) fn tab_closed(&mut self, ix: usize, doc: &Entity<Doc>, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return;
+        }
+        let id = doc.entity_id();
+        let d = doc.read(cx);
+        let done = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion::TAB).await;
+            let _ = this.update(cx, |this, cx| {
+                this.tab_motion.closing.retain(|c| c.id != id);
+                cx.notify();
+            });
+        });
+        self.tab_motion.closing.push(Closing {
+            id,
+            slot: ix,
+            name: d.name().to_string().into(),
+            tex: d.tex,
+            shown: ix == self.active,
+            _done: done,
+        });
+    }
+}
+
+const TAB_GAP: Pixels = space::S4;
+
+/// The tabs in motion.
+#[derive(Default)]
+pub(super) struct TabMotion {
+    /// A tab's height, measured: what a new one grows to and a closed one collapses from.
+    height: Rc<std::cell::Cell<f32>>,
+    closing: Vec<Closing>,
+}
+
+/// A closed tab, drawn while it collapses out: what it showed, and where.
+struct Closing {
+    id: EntityId,
+    slot: usize,
+    name: SharedString,
+    tex: bool,
+    shown: bool,
+    _done: Task<()>,
+}
+
+/// A tab's look: its icon (or the dot of unsaved edits) and name, on the rail its icon alone;
+/// `glass` of the way to the shown tab's glass, shadow and ink.
+fn tab_face(lead: AnyElement, name: SharedString, glass: f32, rail: bool, theme: &Theme) -> Div {
+    use gpui_kit::base::animation::Lerp;
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .gap(space::S8)
+        .py(space::S8)
+        .px(space::S12)
+        .rounded(radius::TAB)
+        .text_role(TextRole::TabTitle)
+        .text_color(
+            theme
+                .tab_foreground
+                .lerp(&theme.tab_active_foreground, glass),
+        )
+        .when(glass > 0., |t| {
+            t.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius::TAB)
+                    .bg(theme.tab_active)
+                    .shadow(vec![shadow::tab()])
+                    .opacity(glass),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .size(ICON)
+                .items_center()
+                .justify_center()
+                .child(lead),
+        )
+        .map(|t| match rail {
+            true => t.justify_center(),
+            false => t.child(div().flex_1().min_w_0().truncate().child(name)),
+        })
+}
+
+fn lead(dirty: bool, tex: bool, theme: &Theme) -> AnyElement {
+    if dirty {
+        return div()
+            .size(px(6.0))
+            .rounded(radius::PILL)
+            .bg(theme.blue)
+            .into_any_element();
+    }
+    let icon = if tex {
+        "icons/file-text.svg"
+    } else {
+        "icons/file.svg"
+    };
+    Icon::default().path(icon).size(ICON).into_any_element()
+}
+
+trait TabMotionExt: IntoElement + Styled + Sized + 'static {
+    /// A tab growing in (or, `out`, collapsing out) over TAB: its height to `h` (when one has
+    /// been measured) with the gap above it, which it holds, and its opacity.
+    fn with_tab_motion(self, id: impl Into<ElementId>, h: f32, out: bool) -> AnimationElement<Div> {
+        // the gap above it a block of its own: a padding would not let it close up
+        let row = div().child(div().h(TAB_GAP)).child(self);
+        row.with_animation(id, motion::once(motion::TAB), move |row, t| {
+            if !out && t >= 1. {
+                return row;
+            }
+            // a closed one as tall as the tabs, its close button gone
+            let t = if out { 1. - t } else { t };
+            let tall = h + f32::from(TAB_GAP);
+            (row.overflow_hidden().when(h > 0., |r| r.h(px(tall * t)))).opacity(t)
         })
     }
 }
+
+impl<E: IntoElement + Styled + 'static> TabMotionExt for E {}
 
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::super::insets::{frames, workspace};
-    use crate::ui::design::motion::{EXPAND, ease};
+    use crate::ui::design::motion::{EXPAND, TAB, ease};
     use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{Bounds, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, px};
 
@@ -321,6 +432,78 @@ mod tests {
             next(cx);
             assert_eq!(next(cx), 0, "and at rest");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn list_height(cx: &mut VisualTestContext) -> f32 {
+        f32::from(cx.debug_bounds("open-files").unwrap().size.height)
+    }
+
+    /// Motion on, as on a Mac without Reduce motion, and what was moving when it came on at rest.
+    fn in_motion(cx: &mut VisualTestContext) {
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        cx.executor().advance_clock(EXPAND);
+        frames(cx);
+    }
+
+    /// A closed tab collapses out over TAB and an opened one grows in, the tabs under them
+    /// moving with them; once TAB is gone, the closed one is gone and nothing asks for frames.
+    #[gpui_kit::test]
+    fn tabs_grow_in_and_collapse_out(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = workspace("tab-motion", cx);
+        in_motion(cx);
+        let two = list_height(cx);
+        let mut one = None;
+        for closing in [true, false, true, false] {
+            ws.update_in(cx, |ws, window, cx| match closing {
+                true => ws.close(1, window, cx),
+                false => ws.open("notes.txt".into(), window, cx),
+            });
+            frames(cx);
+            let from = if closing { two } else { one.unwrap() };
+            assert_eq!(list_height(cx), from, "nothing moved yet");
+            cx.executor().advance_clock(TAB / 2);
+            frames(cx);
+            let half = list_height(cx);
+            cx.executor().advance_clock(TAB / 2);
+            frames(cx);
+            let to = list_height(cx);
+            one = one.or(Some(to));
+            assert_eq!(to, if closing { one.unwrap() } else { two }, "landed");
+            assert!(to < two || !closing, "the closed tab gone");
+            let mid = from + (to - from) * ease(0.5);
+            assert!((half - mid).abs() < 0.5, "{half} half-way, not {mid}");
+            // a frame on: GPUI ends an animation once its time is past, not at it
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            next(cx);
+            assert_eq!(next(cx), 0, "and at rest");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Under Reduce motion (the tests' own setting) each motion is at its end on the frame it
+    /// starts, and none asks for a frame.
+    #[gpui_kit::test]
+    fn reduce_motion_snaps_to_the_end(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = workspace("reduce-motion", cx);
+        assert!(cx.update(|_, cx| cx.reduce_motion()));
+        let two = list_height(cx);
+        ws.update_in(cx, |ws, window, cx| ws.close(1, window, cx));
+        frames(cx);
+        assert!(list_height(cx) < two, "closed at once");
+        let toggle = cx.debug_bounds("toggle-sidebar").unwrap().center();
+        click(cx, toggle);
+        assert_eq!(
+            cx.debug_bounds("sidebar").unwrap().size.width,
+            px(56.0),
+            "folded at once"
+        );
+        ws.update_in(cx, |ws, window, cx| ws.open("notes.txt".into(), window, cx));
+        click(cx, toggle);
+        assert_eq!(list_height(cx), two, "opened at once");
+        next(cx);
+        assert_eq!(next(cx), 0, "nothing moving");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

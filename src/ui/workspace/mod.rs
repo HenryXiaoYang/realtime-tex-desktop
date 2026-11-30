@@ -24,6 +24,7 @@ use files::*;
 
 use crate::render;
 use crate::render::viewer;
+use crate::ui::design::motion::Enter;
 use crate::ui::design::{self, Surface, TextRole, Typography, radius, space};
 use crate::ui::editor::{Doc, ZOOMS};
 use crate::ui::settings;
@@ -89,6 +90,7 @@ pub struct Workspace {
     /// The project panel unfolded (else a rail of the open files), and how wide.
     sidebar: bool,
     sidebar_w: Pixels,
+    tab_motion: sidebar::TabMotion,
     /// The sidebar on the right, for the element at the caret.
     inspector: inspector::Inspector,
     /// The ribbon's open tab.
@@ -152,6 +154,7 @@ impl Workspace {
             resources,
             sidebar: true,
             sidebar_w: design::sidebar::WIDTH,
+            tab_motion: Default::default(),
             inspector: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
@@ -389,7 +392,14 @@ impl Render for Workspace {
             .card(cx)
             .bg(crate::ui::palette::desk(cx))
             .children(self.tour_mark("pages"))
-            .children(self.doc().cloned())
+            .children(self.doc().map(|d| {
+                // a tab swap: the pages blend in, a pixel from where they settle
+                (div().size_full().child(d.clone())).enter(
+                    ("pages-in", d.entity_id()),
+                    design::motion::TAB,
+                    design::motion::SHIFT,
+                )
+            }))
             .children(self.render_conflict(window, cx))
             .when(self.tabs.is_empty(), |d| {
                 d.flex()
