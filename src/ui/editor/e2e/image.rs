@@ -86,6 +86,60 @@ fn the_image_handle(cx: &mut TestAppContext) {
     assert_eq!(src(cx), DOC);
 }
 
+/// The new size's outline belongs to the picture resized: another on the same page keeps its
+/// handles, and when rtex stops (no typeset is coming) the outline goes.
+/// `cargo test --release the_image_pending -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn the_image_pending(cx: &mut TestAppContext) {
+    const TWO: &str = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nBefore.\n\n\\begin{figure}[h]\n\\centering\n\\includegraphics[width=0.2\\linewidth]{pic.png}\n\\caption{One}\n\\end{figure}\n\n\\begin{figure}[h]\n\\centering\n\\includegraphics[width=0.2\\linewidth]{pic.png}\n\\caption{Two}\n\\end{figure}\n\nAfter.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("image-pending", TWO), "main.tex", 3);
+    let figures: Vec<usize> = cx.read(|cx| {
+        let d = doc.read(cx);
+        (0..d.blocks.len())
+            .filter(|&i| d.source[d.blocks[i].range.clone()].contains("figure"))
+            .collect()
+    });
+    assert_eq!(figures.len(), 2);
+    let pick = |cx: &mut gpui_kit::VisualTestContext, i: usize| {
+        doc.update(cx, |d, cx| d.set_selection(i, i, cx));
+        cx.read(|cx| doc.read(cx).image_box()).expect("the picture")
+    };
+    let (one, two) = (pick(cx, figures[0]), pick(cx, figures[1]));
+    assert_eq!(one.page, two.page, "both on one page");
+    // the first dragged to 40% of the line
+    let want = one.at(40.0);
+    let origin = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        let o = bounds
+            .iter()
+            .find(|(n, _)| *n == one.page)
+            .map(|(_, b)| b.origin);
+        d.page_bounds.set(bounds);
+        o.unwrap()
+    });
+    let zoom = cx.read(|cx| doc.read(cx).zoom);
+    let at = |v: f64| px(crate::ui::editor::page_px(v, zoom));
+    let pos = point(origin.x + at(want[2]), origin.y + at(want[3]));
+    doc.update(cx, |d, cx| {
+        d.resizing = Some(super::super::image_resize::Resizing::new(one.clone()));
+        d.resize_to(one.page, pos, cx);
+        d.resize_end(cx);
+    });
+    assert!(cx.read(|cx| doc.read(cx).size_pending()));
+    // before the page is typeset: the second picture selected has no outline, the first has
+    let two = pick(cx, figures[1]);
+    assert_eq!(cx.read(|cx| doc.read(cx).pending_rect(&two)), None);
+    let one = pick(cx, figures[0]);
+    assert!(cx.read(|cx| doc.read(cx).pending_rect(&one)).is_some());
+    // rtex stops: no typeset is coming, the handles come back
+    doc.update_in(cx, |d, window, cx| {
+        d.on_msg(crate::engine::Msg::Exited(String::new()), window, cx)
+    });
+    assert!(!cx.read(|cx| doc.read(cx).size_pending()));
+}
+
 /// The corners scale the picture, its shape kept; the sides stretch it: the left and right sides
 /// change the width alone, the top and bottom the height alone.
 #[gpui_kit::test]

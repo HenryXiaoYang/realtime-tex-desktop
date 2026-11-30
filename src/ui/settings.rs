@@ -152,7 +152,7 @@ pub enum OutlineDepth {
 }
 
 impl OutlineDepth {
-    /// Whether the outline lists a heading of `level` (0: \section).
+    /// Whether the outline lists a heading of `level` (0: the top one, \chapter or \section).
     pub fn shows(self, level: usize) -> bool {
         level < self as usize
     }

@@ -366,8 +366,11 @@ pub fn rects(src: &str) -> Vec<Rect> {
 /// The first problem `new` has that `old` did not, whatever lines they are on: a problem that only
 /// moves (text added above it) is not new.
 pub fn new_problem(old: &str, new: &str) -> Option<Problem> {
-    // the line numbers a message names (`the `{` on line 3`) left out
-    let key = |p: &Problem| p.message.replace(|c: char| c.is_ascii_digit(), "");
+    // the line a message names (`the `{` on line 3 is open`) left out; its other numbers kept
+    let key = |p: &Problem| match p.message.split_once(" on line ") {
+        Some((a, b)) => format!("{a}{}", b.trim_start_matches(|c: char| c.is_ascii_digit())),
+        None => p.message.clone(),
+    };
     let before: Vec<String> = check(old).iter().map(key).collect();
     check(new).into_iter().find(|p| !before.contains(&key(p)))
 }
@@ -1026,6 +1029,9 @@ mod tests {
         assert_eq!(new_problem(old, &moved), None);
         let worse = moved.replace("(3,3);", "(3,3)");
         assert!(new_problem(old, &worse).is_some());
+        // a problem in another coordinate is another problem
+        let one = "\\begin{tikzpicture}\n  \\draw (1,) -- (0,0);\n\\end{tikzpicture}";
+        assert!(new_problem(one, &one.replace("(0,0)", "(2,)")).is_some());
     }
 
     #[test]

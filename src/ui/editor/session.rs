@@ -88,6 +88,8 @@ impl Doc {
                 self.status.clear();
                 self.note_revision(source_revision);
                 self.overlay_seen(source_revision);
+                // the fast path typesets a resized picture's paragraph with no full run after it
+                self.image_typeset(source_revision);
             }
             engine::Msg::Spans(spans) => {
                 self.spans_pending = self.spans_pending.saturating_sub(1);
@@ -162,6 +164,8 @@ impl Doc {
                 self.compiling = false;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
+                // no typeset is coming: the handles come back
+                self.image_pending = None;
             }
         }
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);

@@ -12,6 +12,8 @@ use crate::document::element::{self, Kind};
 #[derive(Clone)]
 pub(super) struct ImageBox {
     pub(super) page: u32,
+    /// Where its figure starts in the source: which picture it is.
+    pub(super) start: usize,
     /// The picture's box (sp): left, top, right, bottom.
     pub(super) rect: [f64; 4],
     /// The line it sits in: where it starts and how wide it is (sp).
@@ -126,10 +128,13 @@ impl Turning {
 }
 
 /// A size just written, while the page has not been typeset with it yet: where the picture will
-/// be, shown until a layout that has caught up with the source comes back.
+/// be, shown until the pages come back typeset from that source.
 pub(super) struct Pending {
-    page: u32,
+    /// The picture's figure, by where it starts in the source (another on the page has none).
+    start: usize,
     rect: [f64; 4],
+    /// The source revision the size is in.
+    need: u64,
 }
 
 /// How far the round handle stands from the picture's edge, in px.
@@ -208,6 +213,7 @@ impl Doc {
         let left = if centered { x + (line - w) / 2.0 } else { x };
         Some(ImageBox {
             page: row.page,
+            start: b.range.start,
             rect: [left, top, left + w, bottom],
             line: (x, line),
             centered,
@@ -221,6 +227,21 @@ impl Doc {
     #[cfg(test)]
     pub(super) fn size_pending(&self) -> bool {
         self.image_pending.is_some()
+    }
+
+    /// The pages came back typeset from source revision `rev`: a size it has is on them.
+    pub(super) fn image_typeset(&mut self, rev: u64) {
+        if self.image_pending.as_ref().is_some_and(|p| rev >= p.need) {
+            self.image_pending = None;
+        }
+    }
+
+    /// Where the size written for `img` puts it, while the page has not come back typeset with it.
+    pub(super) fn pending_rect(&self, img: &ImageBox) -> Option<[f64; 4]> {
+        self.image_pending
+            .as_ref()
+            .filter(|p| p.start == img.start)
+            .map(|p| p.rect)
     }
 
     /// The handle on page `n` (and, while dragging, the new size outlined).
@@ -238,11 +259,7 @@ impl Doc {
             return None;
         }
         // a size written and not typeset yet: its outline, and the handles wait for the page
-        let waiting = self
-            .image_pending
-            .as_ref()
-            .filter(|p| p.page == n)
-            .map(|p| p.rect);
+        let waiting = self.pending_rect(&img);
         let [l, t, r, b] = match waiting {
             Some(rect) => rect,
             None => img.sized(percent, height),
@@ -491,8 +508,9 @@ impl Doc {
         if !fields.is_empty() {
             self.set_element_fields(&fields, cx);
             self.image_pending = Some(Pending {
-                page: r.img.page,
+                start: r.img.start,
                 rect: r.img.sized(r.percent, r.height),
+                need: self.expected_revision(),
             });
         }
         cx.notify();
