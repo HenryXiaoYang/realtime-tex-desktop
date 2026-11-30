@@ -71,7 +71,6 @@ impl Doc {
         let view = div()
             .id("viewer")
             .size_full()
-            .bg(palette::desk(cx))
             .overflow_scroll()
             .track_scroll(&self.scroll)
             .when(AppSettings::get(cx).pinch_zoom, |v| {
@@ -93,14 +92,7 @@ impl Doc {
             .relative()
             .size_full()
             .child(view)
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::new(&self.scroll)
-                        .axis(ScrollbarAxis::Both)
-                        .viewport_from_layout()
-                        .mode(ScrollbarMode::Always),
-                ),
-            )
+            .child(scrollbars(&self.scroll))
             .into_any_element()
     }
 }

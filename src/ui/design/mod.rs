@@ -31,6 +31,8 @@ pub mod space {
     pub const S64: Pixels = px(64.);
     /// Inside a pane or card.
     pub const PANE: Pixels = S24;
+    /// The backdrop between the panes of a window, and round them.
+    pub const FRAME: Pixels = S8;
 }
 
 /// The sidebar's widths.
@@ -188,7 +190,7 @@ pub mod shadow {
 mod button;
 mod surface;
 pub use button::primary;
-pub use surface::{Surface, backdrop};
+pub use surface::{Surface, backdrop, handle};
 
 #[cfg(test)]
 mod lever;

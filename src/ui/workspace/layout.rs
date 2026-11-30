@@ -201,3 +201,54 @@ mod e2e {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+// it finds elements by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::super::insets::workspace;
+    use crate::ui::design::{radius, space};
+    use gpui_kit::{Corners, TestAppContext};
+
+    /// The pages lie in a pane of the design's radius, the frame's gap from the project panel,
+    /// the ribbon, the sidebar and the status bar; the sidebar is the gap from the window's edge.
+    #[gpui_kit::test]
+    fn the_pages_are_a_pane_in_the_frame(cx: &mut TestAppContext) {
+        let (dir, _, cx) = workspace("frame", cx);
+        let at = |cx: &mut gpui_kit::VisualTestContext, s: &'static str| {
+            cx.debug_bounds(s)
+                .unwrap_or_else(|| panic!("{s} not drawn"))
+        };
+        let pages = at(cx, "pages");
+        let gap = space::FRAME;
+        let inspector = at(cx, "inspector");
+        assert_eq!(
+            pages.left() - at(cx, "sidebar").right(),
+            gap,
+            "from the project panel"
+        );
+        assert_eq!(
+            pages.top() - at(cx, "ribbon").bottom(),
+            gap,
+            "from the ribbon"
+        );
+        assert_eq!(inspector.left() - pages.right(), gap, "from the sidebar");
+        assert_eq!(
+            at(cx, "status-bar").top() - pages.bottom(),
+            gap,
+            "from the status bar"
+        );
+        let width = cx.update(|window, _| window.viewport_size().width);
+        assert_eq!(
+            width - inspector.right(),
+            gap,
+            "the sidebar from the window's edge"
+        );
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let pane = pages.scale(scale);
+        let drawn = (quads.iter())
+            .find(|q| q.bounds == pane)
+            .expect("the pages' pane painted");
+        assert_eq!(drawn.corner_radii, Corners::all(radius::PANE.scale(scale)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

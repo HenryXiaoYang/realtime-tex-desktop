@@ -607,7 +607,6 @@ impl Workspace {
             .size_full()
             .overflow_y_scroll()
             .p_1()
-            .bg(crate::ui::palette::panel(&theme))
             .text_xs()
             .when(rows.is_empty(), |d| {
                 d.p_2()
@@ -634,7 +633,6 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&self.log_scroll)
             .p_2()
-            .bg(crate::ui::palette::panel(&theme))
             .font_family(crate::ui::editor::MONO)
             .text_xs()
             .text_color(theme.muted_foreground)

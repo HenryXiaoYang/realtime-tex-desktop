@@ -29,7 +29,7 @@ mod typing;
 use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
-use crate::ui::design::{Surface, space};
+use crate::ui::design::{Surface, radius, space};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 pub use formatting::{FormatOp, RibbonState};
@@ -38,7 +38,7 @@ use gpui_kit::component::input::{
     Copy, Cut, Editor, EditorState, InputEvent, Paste, SelectAll, highlight_characters,
 };
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode, ScrollbarTrackStyle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -1005,9 +1005,18 @@ impl Render for Doc {
                     s.set_soft_wrap(st.soft_wrap, window, cx);
                 });
             }
+            // its corners the pane's (a child is not clipped to them): all four, or, beside the
+            // pages, the left two
             let code = div()
                 .size_full()
                 .bg(theme.background)
+                .map(|d| {
+                    if self.tex {
+                        d.rounded_l(radius::PANE)
+                    } else {
+                        d.rounded(radius::PANE)
+                    }
+                })
                 .font_family(family.clone())
                 .child(
                     Editor::new(&self.code)
@@ -1260,7 +1269,6 @@ impl Doc {
                     .size_full(),
                 )
             })
-            .bg(palette::desk(cx))
             .overflow_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
@@ -1289,23 +1297,29 @@ impl Doc {
                     .children(pages)
                     .context_menu(self.page_menu(cx)),
             );
-        // the scrollbars sit over the scroll area as a sibling, so they do not scroll with the
-        // pages; always shown, like an editor's
         div()
             .relative()
             .size_full()
             .child(view)
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::new(&self.scroll)
-                        .axis(ScrollbarAxis::Both)
-                        .viewport_from_layout()
-                        .mode(ScrollbarMode::Always),
-                ),
-            )
+            .child(scrollbars(&self.scroll))
             .children(self.render_find_bar(cx))
             .into_any_element()
     }
+}
+
+/// The scrollbars over a scroll area, as its sibling so they do not scroll with it, always shown
+/// like an editor's: thumbs on no track, which would square the pane's rounded corners (a child is
+/// not clipped to them).
+fn scrollbars(scroll: &ScrollHandle) -> Div {
+    let clear =
+        |t: ScrollbarTrackStyle| t.bg(transparent_black()).border_color(transparent_black());
+    div().absolute().inset_0().child(
+        Scrollbar::new(scroll)
+            .axis(ScrollbarAxis::Both)
+            .viewport_from_layout()
+            .mode(ScrollbarMode::Always)
+            .styles(|s| s.track(clear).track_hover(clear).track_active(clear)),
+    )
 }
 
 fn page_px(sp: f64, zoom: f32) -> f32 {

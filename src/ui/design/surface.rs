@@ -1,9 +1,15 @@
 // The design's surfaces, made of the tokens and the theme's colours: the backdrop every window is
-// painted with, and the cards and panes that lie over it.
+// painted with, the cards and panes that lie over it, and the handles between them.
 use super::{TextRole, Typography, radius, shadow, space};
 use crate::ui::themes;
+use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::{App, Background, FontWeight, Styled, linear_color_stop, linear_gradient, px};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    App, Axis, Background, FontWeight, IntoElement, ParentElement, Styled, div, linear_color_stop,
+    linear_gradient, px,
+};
+use std::rc::Rc;
 
 /// A window's backdrop: the theme's gradient at 135°, its start top left. The window stays
 /// opaque: a Blurred one shows the desktop through what is translucent, and the text floors the
@@ -15,6 +21,34 @@ pub fn backdrop(cx: &App) -> Background {
         linear_color_stop(start, 0.),
         linear_color_stop(end, 1.),
     )
+}
+
+/// A resize handle between panes: nothing at rest, the gap between them showing where it is; under
+/// the pointer, the kit's pill, longer as it is pressed and dragged.
+pub fn handle() -> ResizeHandleRenderer {
+    Rc::new(|handle, _, cx| {
+        let length = match handle.state() {
+            ResizeHandleState::Idle => px(0.),
+            ResizeHandleState::Hovered => px(20.),
+            ResizeHandleState::Pressed => px(28.),
+            ResizeHandleState::Dragging => px(44.),
+        };
+        let pill = div()
+            .flex_none()
+            .rounded(radius::PILL)
+            .bg(cx.theme().muted_foreground.opacity(0.6));
+        // across its 1px line the 3px pill overhangs by one on each side
+        let band = match handle.axis() {
+            Axis::Horizontal => (div().w(px(1.)).h_full().flex().items_center())
+                .when(length > px(0.), |d| {
+                    d.child(pill.w(px(3.)).h(length).ml(px(-1.)))
+                }),
+            _ => (div().h(px(1.)).w_full().flex().justify_center()).when(length > px(0.), |d| {
+                d.child(pill.h(px(3.)).w(length).mt(px(-1.)))
+            }),
+        };
+        Some(band.flex_none().into_any_element())
+    })
 }
 
 pub trait Surface: Styled + Sized {

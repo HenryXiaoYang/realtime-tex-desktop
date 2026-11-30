@@ -62,6 +62,7 @@ impl Workspace {
                 .child(
                     resize_handle("sidebar-edge", Axis::Horizontal)
                         .inside(HandleEdge::Trailing)
+                        .with_appearance(design::handle())
                         .debug_selector(|| "sidebar-edge".into())
                         .on_drag(ResizeSidebar, |drag, _, _, cx| {
                             cx.stop_propagation();
@@ -181,54 +182,9 @@ impl Workspace {
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod tests {
-    use super::super::Workspace;
-    use crate::ui::settings::AppSettings;
-    use gpui_kit::component::Root;
-    use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-    use gpui_kit::{
-        AppContext, Bounds, Entity, MouseButton, Pixels, Role, TestAppContext, VisualTestContext,
-        Window, px, size,
-    };
-    use std::path::PathBuf;
-
-    /// A project of a .tex file and a text file, both open, the first one shown; no rtex.
-    fn workspace<'a>(
-        name: &str,
-        cx: &'a mut TestAppContext,
-    ) -> (PathBuf, Entity<Workspace>, &'a mut VisualTestContext) {
-        let dir = std::env::temp_dir().join(format!("rtd-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let tex = "\\documentclass{article}\n\\begin{document}\nSome text.\n\\end{document}\n";
-        std::fs::write(dir.join("main.tex"), tex).unwrap();
-        std::fs::write(dir.join("notes.txt"), "notes").unwrap();
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
-        });
-        crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
-        let mut made = None;
-        let (_, cx) = cx.add_window_view(|window: &mut Window, cx| {
-            let ws = cx.new(|cx| Workspace::new(dir.clone(), Some("main.tex".into()), window, cx));
-            made = Some(ws.clone());
-            Root::new(ws, window, cx)
-        });
-        let ws = made.unwrap();
-        cx.simulate_resize(size(px(1460.0), px(900.0)));
-        ws.update_in(cx, |ws, window, cx| {
-            ws.open("notes.txt".into(), window, cx);
-            ws.activate(0, cx);
-        });
-        frames(cx);
-        (dir, ws, cx)
-    }
-
-    fn frames(cx: &mut VisualTestContext) {
-        for _ in 0..3 {
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
-        }
-    }
+    use super::super::insets::{frames, workspace};
+    use gpui_kit::test::{TestEventExt, TestQueryExt};
+    use gpui_kit::{Bounds, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, px};
 
     /// Where the tab named `name` is drawn.
     fn tab(cx: &mut VisualTestContext, name: &str) -> Bounds<Pixels> {

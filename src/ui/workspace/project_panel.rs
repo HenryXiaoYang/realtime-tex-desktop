@@ -386,6 +386,7 @@ impl Workspace {
         // the other takes the room (its title alone stays)
         if files_open && outline_open {
             v_resizable("sidebar-split")
+                .with_handle_appearance(design::handle())
                 .child(
                     resizable_panel()
                         .size_range(px(80.0)..px(4000.0))

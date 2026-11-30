@@ -2,7 +2,9 @@
 use super::Workspace;
 use crate::ui::settings::AppSettings;
 use gpui_kit::component::Root;
-use gpui_kit::{AppContext, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, Window, px, size};
+use std::path::PathBuf;
 
 /// The least room, in px, between a control's box and each edge of the box it sits in.
 pub(crate) const MIN_INSET: f32 = 4.0;
@@ -43,38 +45,52 @@ pub(crate) fn assert_inset(
     }
 }
 
-/// A .tex file open with both panels shown: the title bar, the ribbon, the project panel, the
-/// sidebar and the status bar drawn.
-fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestContext) {
-    let dir = std::env::temp_dir().join(format!("rtd-insets-{}", std::process::id()));
+/// A .tex file and a text file open, the .tex one shown with both panels: the title bar, the
+/// ribbon, the project panel, the sidebar and the status bar drawn; no rtex. For the window's
+/// tests (`name` names its folder).
+pub(super) fn workspace<'a>(
+    name: &str,
+    cx: &'a mut TestAppContext,
+) -> (PathBuf, Entity<Workspace>, &'a mut VisualTestContext) {
+    let dir = std::env::temp_dir().join(format!("rtd-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("main.tex"),
-        "\\documentclass{article}\n\\begin{document}\nSome text.\n\\end{document}\n",
-    )
-    .unwrap();
+    let tex = "\\documentclass{article}\n\\begin{document}\nSome text.\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), tex).unwrap();
+    std::fs::write(dir.join("notes.txt"), "notes").unwrap();
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(AppSettings::default());
     });
     // no rtex: its reader thread would wake the test's scheduler from outside it
     crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+    let mut made = None;
     let (_, cx) = cx.add_window_view(|window: &mut Window, cx| {
         let ws = cx.new(|cx| Workspace::new(dir.clone(), Some("main.tex".into()), window, cx));
+        made = Some(ws.clone());
         Root::new(ws, window, cx)
     });
+    let ws = made.unwrap();
     cx.simulate_resize(size(px(1460.0), px(900.0)));
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open("notes.txt".into(), window, cx);
+        ws.open("main.tex".into(), window, cx);
+    });
+    frames(cx);
+    (dir, ws, cx)
+}
+
+/// A few frames drawn: a panel measured on one is laid out on the next.
+pub(super) fn frames(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.render_frame(cx));
     }
-    (dir, cx)
 }
 
 #[gpui_kit::test]
 fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
-    let (dir, cx) = workspace(cx);
+    let (dir, _, cx) = workspace("insets", cx);
     assert_inset(cx, "tab-close-0", "tab-0", MIN_INSET);
     assert_inset(cx, "tab-0", "open-files", MIN_INSET);
     for segment in ["mode-visual", "mode-source"] {

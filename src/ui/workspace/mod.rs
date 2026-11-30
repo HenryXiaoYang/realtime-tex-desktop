@@ -323,12 +323,20 @@ impl Render for Workspace {
             };
         // the window's width decides which panels have room
         self.fit_panels(window, cx);
+        // the panes in the frame, half its gap on each side of a divider between two
+        let half = space::FRAME / 2.;
         let inspector = if self.fit.right {
             div()
                 .relative()
                 .size_full()
-                .child(self.render_inspector(window, cx))
-                .children(self.tour_mark("sidebar"))
+                .pl(half)
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .child(self.render_inspector(window, cx))
+                        .children(self.tour_mark("sidebar")),
+                )
                 .child(layout::measure(self.fit.right_w.clone()))
                 .into_any_element()
         } else {
@@ -346,9 +354,16 @@ impl Render for Workspace {
         let bottom = div()
             .relative()
             .size_full()
-            .child(bottom)
-            .child(layout::measure_height(self.fit.bottom_h.clone()))
-            .children(self.tour_mark("bottom"));
+            .pt(half)
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .pane(cx)
+                    .child(bottom)
+                    .children(self.tour_mark("bottom")),
+            )
+            .child(layout::measure_height(self.fit.bottom_h.clone()));
         // the notifications in the pages' corner, clear of the panel under them and the sidebar
         // (the window in front sets it: the setting is the app's, not each window's)
         if window.is_window_active() {
@@ -362,12 +377,16 @@ impl Render for Workspace {
             } else {
                 0.0
             };
+            let frame = f32::from(space::FRAME);
             let width = f32::from(window.viewport_size().width);
-            notices::fit_notifications(below, beside, width, cx);
+            notices::fit_notifications(below + frame, beside + frame, width, cx);
         }
         let pages = div()
             .relative()
             .size_full()
+            .debug_selector(|| "pages".into())
+            .card(cx)
+            .bg(crate::ui::palette::desk(cx))
             .children(self.tour_mark("pages"))
             .children(self.doc().cloned())
             .children(self.render_conflict(window, cx))
@@ -378,28 +397,49 @@ impl Render for Workspace {
                     .text_color(theme.muted_foreground)
                     .child("Open a file from the project panel")
             });
-        // the ribbon across the whole width (the styles have room), the sidebar beside the pages
-        // under it
+        let pages = div()
+            .size_full()
+            .when(self.fit.right, |d| d.pr(half))
+            .when(self.bottom.is_some(), |d| d.pb(half))
+            .child(pages);
+        // the panes in the frame beside the project panel: the ribbon across the whole width (the
+        // styles have room), under it the pages, the sidebar beside them, the panel under both
         let center = div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
+            .p(space::FRAME)
+            .gap(space::FRAME)
+            .children(self.render_ribbon(cx).map(|ribbon| {
                 div()
                     .relative()
-                    .children(self.render_ribbon(cx))
-                    .children(self.tour_mark("ribbon")),
-            )
+                    .child(ribbon)
+                    .children(self.tour_mark("ribbon"))
+            }))
             .child(
                 div().flex_1().min_h_0().child(
-                    h_resizable("pages-sidebar")
-                        .child(resizable_panel().child(pages))
+                    v_resizable("workspace-logs")
+                        .with_handle_appearance(design::handle())
+                        .child(
+                            resizable_panel().child(
+                                h_resizable("pages-sidebar")
+                                    .with_handle_appearance(design::handle())
+                                    .child(resizable_panel().child(pages))
+                                    .child(
+                                        resizable_panel()
+                                            .size(px(280.0))
+                                            .size_range(px(220.0)..px(520.0))
+                                            .visible(self.fit.right)
+                                            .child(inspector),
+                                    ),
+                            ),
+                        )
                         .child(
                             resizable_panel()
-                                .size(px(280.0))
-                                .size_range(px(220.0)..px(520.0))
-                                .visible(self.fit.right)
-                                .child(inspector),
+                                .size(px(200.0))
+                                .size_range(px(80.0)..px(800.0))
+                                .visible(self.bottom.is_some())
+                                .child(bottom),
                         ),
                 ),
             );
@@ -483,33 +523,20 @@ impl Render for Workspace {
             )
             .child(self.render_title_bar(window, cx))
             .child(
-                div().flex_1().min_h_0().child(
-                    v_resizable("workspace-logs")
-                        .child(
-                            resizable_panel().child(
-                                div()
-                                    .size_full()
-                                    .flex()
-                                    .child(
-                                        div()
-                                            .relative()
-                                            .flex_none()
-                                            .h_full()
-                                            .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                                            .child(self.render_sidebar(cx))
-                                            .children(self.tour_mark("files")),
-                                    )
-                                    .child(div().flex_1().min_w_0().h_full().child(center)),
-                            ),
-                        )
-                        .child(
-                            resizable_panel()
-                                .size(px(200.0))
-                                .size_range(px(80.0)..px(800.0))
-                                .visible(self.bottom.is_some())
-                                .child(bottom),
-                        ),
-                ),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .h_full()
+                            .on_mouse_down(MouseButton::Left, cx.listener(leave))
+                            .child(self.render_sidebar(cx))
+                            .children(self.tour_mark("files")),
+                    )
+                    .child(div().flex_1().min_w_0().h_full().child(center)),
             )
             .child(
                 div()

@@ -78,7 +78,12 @@ impl Workspace {
             .iter()
             .filter(|f| !(document && page_setup::MARGIN_KEYS.contains(&f.key)))
             .partition(|f| !f.advanced);
-        let mut body = div().flex().flex_col().gap_3().p_3();
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(space::S12)
+            .px(space::PANE)
+            .pb(space::PANE);
         for f in common {
             body = body.child(self.inspector_field(f, cx));
         }
@@ -124,15 +129,17 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.sidebar)
+            .pane(cx)
+            .debug_selector(|| "inspector".into())
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .h_9()
                     .debug_selector(|| "inspector-header".into())
-                    .px_3()
+                    .px(space::PANE)
+                    .pt(space::PANE)
+                    .pb(space::S12)
                     .child(
                         div()
                             .flex()

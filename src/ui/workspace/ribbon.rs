@@ -110,14 +110,26 @@ impl Workspace {
             .items_center()
             .gap_1()
             .px_2()
-            // room under the title bar's hairline
             .pt_1()
             .tooltip(|window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new("Double-click a tab to fold the ribbon")
                     .build(window, cx)
             })
             .child(bar);
-        let ribbon = div().flex().flex_col().bg(theme.title_bar).child(tabs);
+        // the tabs and the tools on a card a step up from the backdrop: white on light, lifted
+        // gray on dark
+        let ribbon = div()
+            .relative()
+            .debug_selector(|| "ribbon".into())
+            .flex()
+            .flex_col()
+            .bg(if theme.mode.is_dark() {
+                theme.muted
+            } else {
+                theme.background
+            })
+            .card(cx)
+            .child(tabs);
         if collapsed {
             return Some(ribbon.into_any_element());
         }
@@ -142,21 +154,13 @@ impl Workspace {
             .track_scroll(&self.fit.ribbon_scroll)
             .children(groups);
         // the ribbon's width, and (the Insert tab) whether its buttons' names fit, for next frame
-        // the tools on a card a step up from the bar they sit in: white on light, lifted gray
-        // on dark
-        let body = div()
-            .relative()
-            .m_2()
-            .bg(if theme.mode.is_dark() {
-                theme.muted
-            } else {
-                theme.background
-            })
-            .card(cx)
-            .child(self.measure_ribbon())
-            .child(body)
-            .child(self.watch_insert(tab == RibbonTab::Insert));
-        Some(ribbon.child(body).into_any_element())
+        Some(
+            ribbon
+                .child(self.measure_ribbon())
+                .child(body)
+                .child(self.watch_insert(tab == RibbonTab::Insert))
+                .into_any_element(),
+        )
     }
 
     /// Colour `spec` on the selection (or at the caret), and the colour button's from now on.

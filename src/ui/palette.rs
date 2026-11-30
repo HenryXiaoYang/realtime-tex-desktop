@@ -7,14 +7,14 @@ use crate::render::{DARK, DarkPaper};
 use crate::ui::settings::AppSettings;
 use crate::ui::themes;
 use gpui_kit::component::{ActiveTheme, Colorize, Theme, ThemeConfig};
-use gpui_kit::{App, Hsla, SharedString, rgb, rgba, transparent_black};
+use gpui_kit::{App, Hsla, SharedString, rgb, rgba};
 
-/// The desk the pages lie on: clear on a theme with a backdrop gradient, which shows through it;
-/// else from the theme, its muted surface; in a dark theme, a third of the way from its background
-/// to that (near-black, between the panel and a black page).
+/// The desk the pages lie on, the pane they are in: on a theme with a backdrop gradient, the pane
+/// glass; else from the theme, its muted surface; in a dark theme, a third of the way from its
+/// background to that (near-black, between the panel and a black page).
 pub fn desk(cx: &App) -> Hsla {
     if themes::page_color(themes::GRADIENT[0].0, cx).is_some() {
-        return transparent_black();
+        return themes::glass(cx).0;
     }
     let theme = cx.theme();
     desk_of(theme.mode.is_dark(), theme.background, theme.muted)
