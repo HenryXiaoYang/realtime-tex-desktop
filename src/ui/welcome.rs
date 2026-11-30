@@ -446,7 +446,7 @@ impl Welcome {
     fn brand(&self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         div()
-            .w(px(280.0))
+            .w(px(300.0))
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -471,8 +471,8 @@ impl Welcome {
                     .gap(space::S4)
                     .child(
                         div()
-                            .text_role(TextRole::PageH1)
-                            .text_center()
+                            .text_role(TextRole::PageH2)
+                            .whitespace_nowrap()
                             .child("Realtime Tex Desktop"),
                     )
                     .child(
