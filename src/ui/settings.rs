@@ -48,7 +48,7 @@ pub struct AppSettings {
     pub dark_pages: bool,
     /// The caret blinks (the pages' and every text field's).
     pub cursor_blink: bool,
-    /// The Source mode editor and the preamble strip, at 100% zoom.
+    /// The Source mode editor and the Document panel's preamble editor, at 100% zoom.
     pub source_font_size: f64,
     /// Their font family; empty: Menlo.
     pub source_font: String,
@@ -318,7 +318,7 @@ impl AppSettings {
         )
     }
 
-    /// The family Source mode and the preamble strip show source in.
+    /// The family Source mode and the preamble editor show source in.
     pub fn source_family(&self) -> SharedString {
         match self.source_font.trim() {
             "" => crate::ui::editor::MONO.into(),

@@ -503,6 +503,9 @@ pub struct Doc {
     preamble: Entity<EditorState>,
     /// A change to it has made this visit's undo step.
     preamble_step: bool,
+    /// The source's preamble as the editor last had it: when the source's differs, something else
+    /// (a control, undo, a reload) changed it, and the editor takes it even while typed in.
+    preamble_seen: Option<String>,
     /// The whole file as source in a code editor: a .tex file's Source mode, any other text file.
     code: Entity<EditorState>,
     /// A .tex file shown as its source instead of its pages.
@@ -690,6 +693,7 @@ impl Doc {
             input,
             preamble,
             preamble_step: false,
+            preamble_seen: None,
             code,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
             code_opts: (true, true),

@@ -91,4 +91,25 @@ fn the_preamble_editor(cx: &mut TestAppContext) {
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     assert_eq!(src(cx), DOC);
+    // the source changes while the editor is typed in (a control that takes no focus, undo from
+    // the menu): the editor takes it, so its next keystroke does not write the old preamble back
+    doc.update_in(cx, |d, window, cx| {
+        d.refresh_preamble_editor(window, cx);
+        editor.update(cx, |s, cx| s.focus(window, cx));
+    });
+    doc.update(cx, |d, cx| d.set_element_field("landscape", "true", cx));
+    doc.update_in(cx, |d, window, cx| d.refresh_preamble_editor(window, cx));
+    doc.update_in(cx, |_, window, cx| {
+        editor.update(cx, |s, cx| {
+            let end = s.value().len();
+            s.set_selected_range(end..end, cx);
+            s.replace_text_in_range(None, "\n\\newcommand{\\N}{\\mathbb{N}}", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let s = src(cx);
+    assert!(
+        s.contains("landscape") && s.contains("\\newcommand{\\N}"),
+        "{s}"
+    );
 }

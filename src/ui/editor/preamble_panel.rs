@@ -2,7 +2,7 @@
 // edited. The panel's controls (class, size, paper, margins, packages) change it by command, and
 // this editor holds all of it as text, for custom macros and what the controls do not cover. Its
 // text goes into the source as it is typed (one undo step for a visit), and takes the source's
-// back while it is not being typed in.
+// back whenever something else changes it.
 use super::*;
 
 impl Doc {
@@ -29,6 +29,22 @@ impl Doc {
         (self.preamble.clone(), text)
     }
 
+    /// The editor takes the source's preamble when something other than the editor changed it,
+    /// focused or not: else its next keystroke would write the old preamble back.
+    pub fn refresh_preamble_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.preamble_range().map(|r| self.source[r].to_string()) else {
+            return;
+        };
+        if self.preamble_seen.as_ref() == Some(&t) {
+            return;
+        }
+        if self.preamble.read(cx).value().as_ref() != t {
+            self.preamble
+                .update(cx, |s, cx| s.set_value(t.clone(), window, cx));
+        }
+        self.preamble_seen = Some(t);
+    }
+
     /// The editor's text into the source, unless (`!force`) a command is still being typed in it
     /// (LaTeX never sees `\\ti`); one undo step for the whole visit.
     pub(super) fn on_preamble(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -50,6 +66,8 @@ impl Doc {
             self.preamble_step = true;
         }
         self.replace(range, &new, cx);
+        // as the source reads it back (trimmed): the editor's own change, not one to reload
+        self.preamble_seen = self.preamble_range().map(|r| self.source[r].to_string());
     }
 
     /// The editor lost focus: what is left half typed goes in, and the next change is a new step.

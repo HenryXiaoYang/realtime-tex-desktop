@@ -143,10 +143,7 @@ impl Doc {
     /// Whether the picture's text `old` may become `new`: not when the check finds a problem in
     /// `new` that `old` did not have. The panel then says so, and the change is not made.
     fn tikz_allows(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> bool {
-        let before: Vec<String> = tikz::check(old).into_iter().map(|p| p.message).collect();
-        let fresh = tikz::check(new)
-            .into_iter()
-            .find(|p| !before.contains(&p.message));
+        let fresh = tikz::new_problem(old, new);
         self.tikz_ui.refused = fresh
             .as_ref()
             .map(|p| format!("Not changed, line {}: {}", p.line, p.message));

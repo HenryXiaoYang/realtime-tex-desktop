@@ -363,6 +363,15 @@ pub fn rects(src: &str) -> Vec<Rect> {
         .collect()
 }
 
+/// The first problem `new` has that `old` did not, whatever lines they are on: a problem that only
+/// moves (text added above it) is not new.
+pub fn new_problem(old: &str, new: &str) -> Option<Problem> {
+    // the line numbers a message names (`the `{` on line 3`) left out
+    let key = |p: &Problem| p.message.replace(|c: char| c.is_ascii_digit(), "");
+    let before: Vec<String> = check(old).iter().map(key).collect();
+    check(new).into_iter().find(|p| !before.contains(&key(p)))
+}
+
 const COMMANDS: &[&str] = &["\\filldraw", "\\draw", "\\fill", "\\path", "\\node"];
 
 /// Something wrong in a picture's TeX: the line (counting from 1 in the picture) and what.
@@ -388,20 +397,19 @@ pub fn check(src: &str) -> Vec<Problem> {
             });
         }
     };
-    // brackets: braces and square brackets anywhere, parentheses outside braces (a node's text
-    // may hold a lone one)
+    // brackets: braces anywhere, square brackets and parentheses outside braces (a node's text
+    // may hold a lone one, or a half-open interval `$[0,1)$`)
     let mut stack: Vec<(char, usize)> = vec![];
     let mut chars = code.char_indices();
     let mut broken = false;
     while let Some((i, c)) = chars.next() {
+        let in_braces = stack.iter().any(|(o, _)| *o == '{');
         match c {
             '\\' => {
                 chars.next();
             }
-            '{' | '[' => stack.push((c, i)),
-            '(' if !stack.iter().any(|(o, _)| *o == '{') => stack.push((c, i)),
-            // (a `)` inside braces is text: a node's label may hold a lone one)
-            ')' if stack.iter().any(|(o, _)| *o == '{') => {}
+            '[' | '(' | ']' | ')' if in_braces => {}
+            '{' | '[' | '(' => stack.push((c, i)),
             '}' | ']' | ')' => {
                 let want = match c {
                     '}' => '{',
@@ -998,6 +1006,26 @@ mod tests {
                 .any(|(l, m)| *l == 2 && m.contains("nothing to close")),
             "{p:?}"
         );
+    }
+
+    #[test]
+    fn a_label_may_hold_a_half_open_interval() {
+        let t = "\\begin{tikzpicture}\n  \\node at (0,0) {$[0,1)$};\n  \\node at (1,0) {$(0,1]$};\n\\end{tikzpicture}";
+        assert_eq!(check(t), vec![]);
+    }
+
+    #[test]
+    fn a_problem_that_moves_is_not_new() {
+        let old = "\\begin{tikzpicture}\n  \\draw (0,0] -- (1,1);\n\\end{tikzpicture}";
+        let moved = old.replacen('\n', "\n  \\draw (2,2) -- (3,3);\n", 1);
+        assert!(
+            check(&moved)[0].message.contains("on line 3"),
+            "{:?}",
+            check(&moved)
+        );
+        assert_eq!(new_problem(old, &moved), None);
+        let worse = moved.replace("(3,3);", "(3,3)");
+        assert!(new_problem(old, &worse).is_some());
     }
 
     #[test]

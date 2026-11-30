@@ -179,20 +179,16 @@ impl Workspace {
     }
 
     /// The preamble's source in an editor: the one place it is edited as text (the pages have no
-    /// strip for it). The source's text goes back in while it is not being typed in, so the
-    /// controls above and undo show here.
+    /// strip for it). What the controls above, undo or a reload change in the source goes back
+    /// in, even while it is typed in.
     pub(super) fn preamble_source(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (state, text) = self.doc()?.read(cx).preamble_editor();
-        if let Some(t) = text
-            && !state.focus_handle(cx).is_focused(window)
-            && state.read(cx).value().as_ref() != t
-        {
-            state.update(cx, |s, cx| s.set_value(t, window, cx));
-        }
+        let doc = self.doc()?;
+        doc.update(cx, |d, cx| d.refresh_preamble_editor(window, cx));
+        let state = doc.read(cx).preamble_editor().0;
         let theme = cx.theme().clone();
         let st = crate::ui::settings::AppSettings::get(cx);
         let (family, fs) = (st.source_family(), st.source_font_size as f32 * 0.9);

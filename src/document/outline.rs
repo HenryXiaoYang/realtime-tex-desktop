@@ -60,6 +60,8 @@ pub fn outline(src: &str) -> Vec<Heading> {
     let mut counters = [0usize; 3];
     let mut appendix = false;
     let mut out = vec![];
+    // a preamble's `\appendix` is a definition (`\renewcommand{\appendix}`, `\let`), not the switch
+    let body = src.find("\\begin{document}").unwrap_or(0);
     let mut i = 0;
     while let Some(k) = src[i..].find('\\') {
         i += k;
@@ -67,8 +69,8 @@ pub fn outline(src: &str) -> Vec<Heading> {
         let commented = src[line_start..i].contains('%');
         let word_ends = |len: usize| !s.get(i + len).is_some_and(u8::is_ascii_alphabetic);
         if !commented {
-            if src[i..].starts_with("\\appendix") && word_ends("\\appendix".len())
-                || src[i..].starts_with("\\begin{appendices}")
+            if i >= body && src[i..].starts_with("\\appendix") && word_ends("\\appendix".len())
+                || i >= body && src[i..].starts_with("\\begin{appendices}")
             {
                 appendix = true;
                 counters = [0; 3];
@@ -133,8 +135,10 @@ pub fn outline(src: &str) -> Vec<Heading> {
             continue;
         }
         let raw = short.unwrap_or(&src[open + 1..end]);
-        // the body of a \newcommand (`\section*{#1}`) is no heading of the document
-        if raw.contains('#') {
+        // the body of a \newcommand (`\section*{#1}`) is no heading of the document; `\#` is text
+        if raw.match_indices('#').any(|(n, _)| {
+            !raw[..n].ends_with('\\') && raw[n + 1..].starts_with(|c: char| c.is_ascii_digit())
+        }) {
             continue;
         }
         // as it prints: no \textcolor or braces in the panel
@@ -242,6 +246,27 @@ mod tests {
         let got = numbers("\\newcommand{\\note}[1]{\\section*{#1}}\n\\section{Real}");
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].1, "Real");
+    }
+
+    #[test]
+    fn a_hash_in_a_title_is_text() {
+        let got =
+            numbers("\\section{Using C\\# in practice}\n\\section{Ticket \\#42}\n\\section{Next}");
+        let want = [
+            (Some("1"), "Using C# in practice"),
+            (Some("2"), "Ticket #42"),
+            (Some("3"), "Next"),
+        ];
+        assert_eq!(got, want.map(|(n, t)| (n.map(String::from), t.to_string())));
+    }
+
+    #[test]
+    fn an_appendix_in_the_preamble_is_a_definition() {
+        let got = numbers(
+            "\\let\\oldappendix\\appendix\n\\renewcommand{\\appendix}{\\oldappendix}\n\\begin{document}\n\\section{A}\n\\appendix\n\\section{B}",
+        );
+        let nums: Vec<_> = got.iter().map(|g| g.0.as_deref().unwrap()).collect();
+        assert_eq!(nums, ["1", "A"]);
     }
 
     #[test]
