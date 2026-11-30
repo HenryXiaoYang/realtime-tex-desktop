@@ -158,8 +158,20 @@ pub const PAGES: [(&str, &str); 8] = [
     ("pages.ink", "Dark page text"),
 ];
 
-/// The page colours and accent each theme names, the app's and the themes folder's (theme name to
-/// key to colour).
+/// The backdrop's gradient, the app's own too: a theme without it has a plain backdrop, its
+/// background.
+pub const GRADIENT: [(&str, &str); 2] = [
+    ("gradient.start", "Gradient start"),
+    ("gradient.end", "Gradient end"),
+];
+
+/// The app's own colours: the pages' and the gradient's.
+fn own() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    PAGES.iter().chain(&GRADIENT)
+}
+
+/// The app's own colours and the accent each theme names, the app's and the themes folder's (theme
+/// name to key to colour).
 struct PageColors(HashMap<String, BTreeMap<String, String>>);
 
 impl Global for PageColors {}
@@ -197,7 +209,7 @@ fn page_colors_in(
                 continue;
             };
             let pages: BTreeMap<String, String> = (colors.iter())
-                .filter(|(k, _)| matches!(Place::of(k), Place::Pages) || *k == ACCENT)
+                .filter(|(k, _)| matches!(Place::of(k), Place::Own) || *k == ACCENT)
                 .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
                 .collect();
             found.entry(name.to_string()).or_insert(pages);
@@ -206,8 +218,8 @@ fn page_colors_in(
     found
 }
 
-/// The page colour (or the accent) `key` of the theme on screen: as changed in Settings, else as
-/// its theme file names it; None: the editor makes it (the theme's own).
+/// The app's own colour (or the accent) `key` of the theme on screen: as changed in Settings, else
+/// as its theme file names it; None: the app makes it from the theme's.
 pub fn page_color(key: &str, cx: &App) -> Option<Hsla> {
     let name = active(cx)?;
     let changed = AppSettings::get(cx).colors.get(name.as_ref());
@@ -220,6 +232,12 @@ pub fn page_color(key: &str, cx: &App) -> Option<Hsla> {
         .find_map(|c| palette::hex_rgba(c.get(key)?))
 }
 
+/// The backdrop's gradient, start to end, of the theme on screen: its own, else its background.
+pub fn gradient(cx: &App) -> (Hsla, Hsla) {
+    let stop = |key| page_color(key, cx).unwrap_or(cx.theme().background);
+    (stop("gradient.start"), stop("gradient.end"))
+}
+
 /// Where in a theme a colour key's colour is.
 enum Place<'a> {
     /// The interface's colours: `colors`.
@@ -228,14 +246,15 @@ enum Place<'a> {
     Highlight(&'a str),
     /// A syntax style's colour: `highlight.syntax`.
     Syntax(&'a str),
-    /// The pages': the app's own, in the theme file's `colors` but not the kit's theme.
-    Pages,
+    /// The app's own, the pages' and the gradient's: in the theme file's `colors`, not the kit's
+    /// theme.
+    Own,
 }
 
 impl<'a> Place<'a> {
     fn of(key: &'a str) -> Self {
-        if key.starts_with("pages.") {
-            Place::Pages
+        if key.starts_with("pages.") || key.starts_with("gradient.") {
+            Place::Own
         } else if let Some(k) = key.strip_prefix("syntax.") {
             Place::Syntax(k)
         } else if let Some(k) = key.strip_prefix("highlight.") {
@@ -269,7 +288,7 @@ fn change(t: &mut ThemeConfig, changed: &BTreeMap<String, String>) {
                 }
                 &mut s["color"]
             }),
-            Place::Pages => None,
+            Place::Own => None,
         };
         if let Some(slot) = slot {
             *slot = Value::String(value.clone());
@@ -322,7 +341,7 @@ pub fn export(cx: &App) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.json", name.replace(['/', '\\', ':'], "-")));
     // the accent too, so the theme read back shows it as its own
-    let pages = (PAGES.iter().map(|(k, _)| *k).chain([ACCENT]))
+    let pages = (own().map(|(k, _)| *k).chain([ACCENT]))
         .filter_map(|k| Some((k.to_string(), palette::hex(page_color(k, cx)?))))
         .collect();
     std::fs::write(&path, theme_file(&theme, &name, &pages))?;
@@ -375,8 +394,9 @@ pub struct ColorGroup {
 
 /// The colour groups of Settings › Appearance, each by the starts of its keys; a key has exactly
 /// one start.
-const GROUPS: [(&str, &[&str]); 15] = [
+const GROUPS: [(&str, &[&str]); 16] = [
     ("Pages", &["pages."]),
+    ("Backdrop", &["gradient."]),
     (
         "Window colors",
         &[
@@ -441,7 +461,7 @@ fn keys_of(v: serde_json::Result<Value>) -> Vec<String> {
 }
 
 /// Every colour key a theme can name: the interface's (those the kit applies), the source
-/// editor's, the syntax's, the pages'.
+/// editor's, the syntax's, the app's own.
 fn all_keys() -> Vec<String> {
     let ui = keys_of(serde_json::to_value(ThemeConfigColors::default()))
         .into_iter()
@@ -453,17 +473,17 @@ fn all_keys() -> Vec<String> {
     let syntax = keys_of(serde_json::to_value(SyntaxColors::default()))
         .into_iter()
         .map(|k| format!("syntax.{k}"));
-    let pages = PAGES.iter().map(|(k, _)| k.to_string());
+    let own = own().map(|(k, _)| k.to_string());
     ui.into_iter()
         .chain(editor)
         .chain(syntax)
-        .chain(pages)
+        .chain(own)
         .collect()
 }
 
 /// A key's name in Settings: its words, the group's own prefix left out, "foreground" as "text".
 fn label(key: &str) -> String {
-    if let Some((_, named)) = PAGES.iter().find(|(k, _)| *k == key) {
+    if let Some((_, named)) = own().find(|(k, _)| *k == key) {
         return named.to_string();
     }
     let named = match key {
@@ -562,6 +582,7 @@ pub fn shown(cx: &App) -> HashMap<String, Option<Hsla>> {
     let dark = palette::dark_pages(cx);
     let marks = palette::marks(dark, cx);
     let (box_bg, box_fg) = palette::source_box(dark, cx);
+    let (start, end) = gradient(cx);
     let page = |key: &str| match key {
         "pages.selection" => Some(marks.text_selection),
         "pages.find.current" => Some(marks.match_current),
@@ -571,6 +592,8 @@ pub fn shown(cx: &App) -> HashMap<String, Option<Hsla>> {
         "pages.source_box.foreground" => Some(box_fg),
         "pages.paper" => Some(palette::paper(true, cx)),
         "pages.ink" => Some(palette::ink(true, cx)),
+        "gradient.start" => Some(start),
+        "gradient.end" => Some(end),
         _ => None,
     };
     (groups().iter().flat_map(|g| &g.keys))
@@ -579,7 +602,7 @@ pub fn shown(cx: &App) -> HashMap<String, Option<Hsla>> {
                 Place::Ui(key) => FIELD.get(key).map(|f| &colors[f]),
                 Place::Highlight(key) => highlight.get(key),
                 Place::Syntax(key) => syntax.get(key).map(|s| &s["color"]),
-                Place::Pages => return (k.key.clone(), page(&k.key)),
+                Place::Own => return (k.key.clone(), page(&k.key)),
             };
             let color = v.and_then(|v| serde_json::from_value(v.clone()).ok());
             (k.key.clone(), color)
@@ -878,15 +901,21 @@ mod tests {
         assert_eq!(found.len(), 1);
     }
 
-    /// A page colour changed in Settings is no colour of the kit's theme: the theme as before.
+    /// A colour of the app's own changed in Settings, the pages' or the gradient's, is no colour of
+    /// the kit's theme: the theme as before.
     #[test]
     fn page_colours_leave_the_kits_theme_alone() {
         let base = theme_json(DEFAULT_DARK);
-        let changed = BTreeMap::from([("pages.paper".to_string(), "#FF0000".to_string())]);
+        let changed = BTreeMap::from([
+            ("pages.paper".to_string(), "#FF0000".to_string()),
+            ("gradient.start".to_string(), "#00FF00".to_string()),
+        ]);
         let made = effective(&base, None, Some(&changed));
         assert_eq!(applied(&made).colors, applied(&base).colors);
         assert_eq!(label("pages.paper"), "Dark page paper");
         assert!(groups()[0].title == "Pages" && groups()[0].keys.len() == PAGES.len());
+        assert_eq!(label("gradient.start"), "Gradient start");
+        assert!(groups()[1].title == "Backdrop" && groups()[1].keys.len() == GRADIENT.len());
     }
 
     /// A colour no one can read, or a key no theme has, changes nothing.

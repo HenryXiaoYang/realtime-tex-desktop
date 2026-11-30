@@ -1612,9 +1612,9 @@ mod tests {
     };
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
-        App, AppContext, Axis, Context, ElementId, Entity, IntoElement, Modifiers, Pixels, Point,
-        Render, ScrollDelta, ScrollEvent, SharedString, Styled, TestAppContext, VisualTestContext,
-        Window, canvas, div, point, px, size,
+        App, AppContext, Axis, Context, ElementId, Entity, Hsla, IntoElement, Modifiers, Pixels,
+        Point, Render, ScrollDelta, ScrollEvent, SharedString, Styled, TestAppContext,
+        VisualTestContext, Window, canvas, div, point, px, size,
     };
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1862,6 +1862,32 @@ mod tests {
 
     fn set(key: &str, value: &str, cx: &mut App) {
         themes::set_color(key, Some(value.into()), cx);
+    }
+
+    /// The backdrop's gradient is the theme's own and changes in Settings like a page colour; a
+    /// theme without one gives a plain backdrop, its background.
+    #[gpui_kit::test]
+    fn the_gradient_is_the_themes_as_changed(cx: &mut TestAppContext) {
+        started(
+            AppSettings {
+                theme: "dark".into(),
+                light_theme: "GitHub Light".into(),
+                ..AppSettings::default()
+            },
+            cx,
+        );
+        cx.update(|cx| {
+            let hex = |(a, b): (Hsla, Hsla)| (palette::hex(a), palette::hex(b));
+            set("gradient.end", "#123456", cx);
+            let (start, end) = hex(themes::gradient(cx));
+            assert_eq!(end, "#123456");
+            let shown = themes::shown(cx);
+            assert_eq!(shown["gradient.end"].map(palette::hex), Some(end));
+            assert_eq!(shown["gradient.start"].map(palette::hex), Some(start));
+            AppSettings::set(cx, |s| s.theme = "light".into());
+            let plain = palette::hex(cx.theme().background);
+            assert_eq!(hex(themes::gradient(cx)), (plain.clone(), plain));
+        });
     }
 
     /// A colour changed in the dark theme is on screen at once, and stays through every switch of
