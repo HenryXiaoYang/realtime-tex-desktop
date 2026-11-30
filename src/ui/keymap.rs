@@ -236,7 +236,7 @@ pub fn commands() -> Vec<Command> {
         cmd!(
             "project-panel",
             "View",
-            "Show or Hide Project Panel",
+            "Fold or Unfold Project Panel",
             ANY,
             "cmd-\\",
             ToggleSidebar

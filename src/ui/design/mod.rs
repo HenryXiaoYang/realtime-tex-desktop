@@ -33,6 +33,15 @@ pub mod space {
     pub const PANE: Pixels = S24;
 }
 
+/// The sidebar's widths.
+pub mod sidebar {
+    use gpui_kit::{Pixels, px};
+
+    pub const WIDTH: Pixels = px(240.);
+    /// Folded to a rail of icons.
+    pub const RAIL: Pixels = px(56.);
+}
+
 pub mod radius {
     use gpui_kit::{Pixels, px};
 

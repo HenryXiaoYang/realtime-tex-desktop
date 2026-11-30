@@ -143,7 +143,7 @@ fn main() {
                     MenuItem::action("Actual Size", ZoomReset),
                     MenuItem::action("Fit Width", FitWidth),
                     MenuItem::separator(),
-                    MenuItem::action("Show or Hide Project Panel", ToggleSidebar),
+                    MenuItem::action("Fold or Unfold Project Panel", ToggleSidebar),
                     MenuItem::action("Show or Hide Sidebar", ToggleInspector),
                     MenuItem::action("Show or Hide Terminal", ToggleTerminal),
                     MenuItem::action("Switch Visual / Source", ToggleSource),

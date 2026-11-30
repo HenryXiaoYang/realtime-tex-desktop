@@ -84,7 +84,9 @@ pub struct Workspace {
     tabs: Vec<Entity<Doc>>,
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
+    /// The project panel unfolded (else a rail of the open files), and how wide.
     sidebar: bool,
+    sidebar_w: Pixels,
     /// The sidebar on the right, for the element at the caret.
     inspector: inspector::Inspector,
     /// The ribbon's open tab.
@@ -147,6 +149,7 @@ impl Workspace {
             active: 0,
             resources,
             sidebar: true,
+            sidebar_w: design::sidebar::WIDTH,
             inspector: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
@@ -435,6 +438,11 @@ impl Render for Workspace {
                 })
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_left(cx)))
+            .on_drag_move(
+                cx.listener(|this, e: &DragMoveEvent<sidebar::ResizeSidebar>, _, cx| {
+                    this.drag_sidebar(e.event.position.x, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &FitWidth, window, cx| {
                 this.with_doc(cx, |d, cx| d.fit_width(window, cx))
             }))
@@ -479,25 +487,19 @@ impl Render for Workspace {
                     v_resizable("workspace-logs")
                         .child(
                             resizable_panel().child(
-                                h_resizable("workspace")
+                                div()
+                                    .size_full()
+                                    .flex()
                                     .child(
-                                        resizable_panel()
-                                            .size(px(260.0))
-                                            .size_range(px(160.0)..px(640.0))
-                                            .visible(self.fit.left)
-                                            .child(
-                                                div()
-                                                    .relative()
-                                                    .size_full()
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        cx.listener(leave),
-                                                    )
-                                                    .child(self.render_sidebar(cx))
-                                                    .children(self.tour_mark("files")),
-                                            ),
+                                        div()
+                                            .relative()
+                                            .flex_none()
+                                            .h_full()
+                                            .on_mouse_down(MouseButton::Left, cx.listener(leave))
+                                            .child(self.render_sidebar(cx))
+                                            .children(self.tour_mark("files")),
                                     )
-                                    .child(resizable_panel().child(center)),
+                                    .child(div().flex_1().min_w_0().h_full().child(center)),
                             ),
                         )
                         .child(

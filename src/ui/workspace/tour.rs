@@ -168,7 +168,7 @@ const STEPS: &[Step] = &[
         &["panel-toggle"],
         Show::Nothing,
         "The project panel",
-        "This button shows or hides the project panel (⌘\\).",
+        "This button folds the project panel to the icons of the open files, or unfolds it (⌘\\).",
     ),
     act(
         &["bottom", "problems"],
@@ -1164,7 +1164,7 @@ mod e2e {
         cx.read(|cx| {
             assert!(AppSettings::get(cx).ribbon_collapsed, "folded again");
             assert!(ws.read(cx).ribbon_tab == RibbonTab::Home);
-            assert!(ws.read(cx).fit.left, "the project panel shown");
+            assert!(ws.read(cx).fit.left, "the project panel unfolded");
         });
 
         // chapter.tex opened (as pages, though .tex files open as source) and typed in

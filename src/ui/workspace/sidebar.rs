@@ -1,13 +1,80 @@
-// The sidebar: the open files as the design's sidebar tabs, above the project panel.
+// The sidebar: the open files as the design's sidebar tabs, above the project panel; as wide as
+// its edge is dragged, or folded to a rail of the tabs' icons.
 use super::*;
 use crate::ui::Tip;
-use crate::ui::design::{TextRole, Typography, shadow};
+use crate::ui::design::{TextRole, Typography, shadow, sidebar};
 use gpui_kit::TestSupportExt;
+use gpui_kit::component::resizable::HandleEdge;
+use gpui_kit::component::resize_handle;
+
+/// How far its edge drags it.
+const NARROWEST: Pixels = px(160.0);
+const WIDEST: Pixels = px(640.0);
+
+/// A drag of the sidebar's edge.
+#[derive(Clone)]
+pub(super) struct ResizeSidebar;
+
+impl Render for ResizeSidebar {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
 
 impl Workspace {
+    /// How wide the sidebar is drawn: as the user made it, or the rail while it is folded.
+    pub(super) fn sidebar_width(&self) -> Pixels {
+        if self.fit.left {
+            self.sidebar_w
+        } else {
+            sidebar::RAIL
+        }
+    }
+
+    /// Its edge dragged to `x` in the window.
+    pub(super) fn drag_sidebar(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        self.sidebar_w = x.max(NARROWEST).min(WIDEST);
+        cx.notify();
+    }
+
+    /// The open files' tabs, and under them the project panel; folded, the tabs alone, as icons.
+    pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let rail = !self.fit.left;
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w(self.sidebar_width())
+            .debug_selector(|| "sidebar".into())
+            // the theme's sidebar, set off from the pages
+            .bg(crate::ui::palette::panel(&theme))
+            .text_color(theme.sidebar_foreground)
+            .children(self.render_open_files(rail, cx))
+            .when(!rail, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_project_panel(cx)),
+                )
+                .child(
+                    resize_handle("sidebar-edge", Axis::Horizontal)
+                        .inside(HandleEdge::Trailing)
+                        .debug_selector(|| "sidebar-edge".into())
+                        .on_drag(ResizeSidebar, |drag, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.new(|_| drag.clone())
+                        }),
+                )
+            })
+    }
+
     /// The open files, the design's sidebar tabs: each its file's icon (a dot while it has unsaved
-    /// edits) and name, and its close button while it is hovered or shown.
-    pub(super) fn render_open_files(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// edits) and name, and its close button while it is hovered or shown; on the `rail`, the
+    /// icon, its name in a tooltip.
+    fn render_open_files(&self, rail: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = cx.theme().clone();
         let tabs = self.tabs.iter().enumerate().map(|(ix, d)| {
             let d = d.read(cx);
@@ -63,26 +130,34 @@ impl Workspace {
                         .justify_center()
                         .child(lead),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .child(
-                    div()
-                        .flex_none()
-                        .when(!shown, |d| {
-                            d.invisible().group_hover(group, |s| s.visible())
-                        })
+                .map(|t| {
+                    if rail {
+                        return t.justify_center().tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(name.clone())
+                                .build(window, cx)
+                        });
+                    }
+                    t.child(div().flex_1().min_w_0().truncate().child(name))
                         .child(
-                            Button::new(("close", ix))
-                                .icon(Icon::default().path("icons/x.svg"))
-                                .ghost()
-                                .xsmall()
-                                .tip("Close Tab (⌘W)")
-                                .debug_selector(move || format!("tab-close-{ix}"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.close(ix, window, cx)
-                                })),
-                        ),
-                )
+                            div()
+                                .flex_none()
+                                .when(!shown, |d| {
+                                    d.invisible().group_hover(group, |s| s.visible())
+                                })
+                                .child(
+                                    Button::new(("close", ix))
+                                        .icon(Icon::default().path("icons/x.svg"))
+                                        .ghost()
+                                        .xsmall()
+                                        .tip("Close Tab (⌘W)")
+                                        .debug_selector(move || format!("tab-close-{ix}"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close(ix, window, cx)
+                                        })),
+                                ),
+                        )
+                })
                 .test_support()
         });
         (!self.tabs.is_empty()).then(|| {
@@ -208,6 +283,44 @@ mod tests {
             cx.read(|cx| ws.read(cx).shown_file(cx)).as_deref(),
             Some("main.tex")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The sidebar, 240px wide, follows its edge; its button folds it to a 56px rail that still
+    /// lists the open files, as icons, and unfolds it to the width it had.
+    #[gpui_kit::test]
+    fn the_sidebar_folds_to_a_rail_and_back(cx: &mut TestAppContext) {
+        let (dir, _, cx) = workspace("sidebar-rail", cx);
+        let width = |cx: &mut VisualTestContext| cx.debug_bounds("sidebar").unwrap().size.width;
+        assert_eq!(width(cx), px(240.0), "the design's width");
+        let edge = cx.debug_bounds("sidebar-edge").unwrap().center();
+        cx.update(|window, cx| {
+            window.pointer_move(edge, None, cx);
+            window.pointer_down(edge, MouseButton::Left, cx);
+            for x in [edge.x + px(10.0), px(300.0)] {
+                window.pointer_move(gpui_kit::point(x, edge.y), Some(MouseButton::Left), cx);
+            }
+            window.pointer_up(gpui_kit::point(px(300.0), edge.y), MouseButton::Left, cx);
+        });
+        frames(cx);
+        assert_eq!(width(cx), px(300.0), "dragged");
+        let toggle = cx.debug_bounds("toggle-sidebar").unwrap().center();
+        click(cx, toggle);
+        assert_eq!(width(cx), px(56.0), "the rail");
+        let rail = cx.debug_bounds("sidebar").unwrap();
+        for name in ["main.tex", "notes.txt"] {
+            let t = tab(cx, name);
+            assert!(
+                t.left() >= rail.left() && t.right() <= rail.right(),
+                "{name} {t:?} on the rail {rail:?}"
+            );
+        }
+        assert!(
+            cx.debug_bounds("fold-files-header").is_none(),
+            "no files on the rail"
+        );
+        click(cx, toggle);
+        assert_eq!(width(cx), px(300.0), "unfolded to its width");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

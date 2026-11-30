@@ -1,6 +1,7 @@
 // Every window drawn off screen by the Metal renderer, in four of the app's themes, as PNGs: a
 // look at the interface with no window on screen. `RTD_SHOTS=dir cargo test shots -- --ignored`
-// writes dir/<theme>-<window>.png; the workspace has a document open but no rtex, so no pages.
+// writes dir/<theme>-<window>.png; the workspace has a document and a text file open but no rtex,
+// so no pages, and a second, narrower, shows the text file with the project panel folded.
 #![cfg(test)]
 use crate::ui::projects::{Projects, Recent};
 use crate::ui::settings::AppSettings;
@@ -23,6 +24,7 @@ fn shots() {
         "\\documentclass{article}\n\\begin{document}\nSome text.\n\\end{document}\n",
     )
     .unwrap();
+    std::fs::write(project.join("notes.txt"), "Notes on the draft.\n").unwrap();
     for (mode, theme) in [
         ("light", themes::DEFAULT_LIGHT),
         ("dark", themes::DEFAULT_DARK),
@@ -57,17 +59,32 @@ fn shots() {
             about::open_about(cx);
             tex_setup::open_tex_setup(cx);
             open_settings(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(size(px(1460.0), px(900.0)), cx)),
-                ..Default::default()
-            };
-            let dir = project.clone();
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Workspace::new(dir, Some("main.tex".into()), window, cx))
-            })
-            .unwrap();
+            // the second narrow enough to fold the project panel
+            for (shown, width) in [("main.tex", 1460.0), ("notes.txt", 1000.0)] {
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::centered(size(px(width), px(900.0)), cx)),
+                    ..Default::default()
+                };
+                let dir = project.clone();
+                gpui_kit::open_window(options, cx, move |window, cx| {
+                    cx.new(|cx| {
+                        let mut ws = Workspace::new(dir, Some("main.tex".into()), window, cx);
+                        ws.open("notes.txt".into(), window, cx);
+                        ws.open(shown.into(), window, cx);
+                        ws
+                    })
+                })
+                .unwrap();
+            }
         });
-        let names = ["welcome", "about", "tex-setup", "settings", "workspace"];
+        let names = [
+            "welcome",
+            "about",
+            "tex-setup",
+            "settings",
+            "workspace",
+            "workspace-folded",
+        ];
         let windows = cx.update(|cx| cx.windows());
         assert_eq!(windows.len(), names.len());
         for _ in 0..3 {

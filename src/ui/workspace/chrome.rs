@@ -281,7 +281,7 @@ impl Workspace {
                                             .ghost()
                                             .xsmall()
                                             .selected(self.fit.left)
-                                            .tip("Show or Hide Project Panel (⌘\\)")
+                                            .tip("Fold or Unfold the Project Panel (⌘\\)")
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| this.toggle_left(cx)),
                                             ),

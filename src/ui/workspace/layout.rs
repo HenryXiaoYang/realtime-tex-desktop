@@ -1,11 +1,11 @@
-// How the window's width shapes the workspace: below some widths the project panel, then the
-// sidebar, step aside for the pages (a toggle brings one back for as long as the window stays
-// narrow), and the Insert tab drops its buttons' names when they do not fit (it measures itself
+// How the window's width shapes the workspace: below some widths the project panel folds to its
+// rail, then the sidebar steps aside, for the pages (a toggle brings one back for as long as the
+// window stays narrow), and the Insert tab drops its buttons' names when they do not fit (it measures itself
 // each frame); the Home tab scrolls instead.
 use super::*;
 use std::cell::Cell;
 
-/// The window width from which the project panel shows (beside the pages and the sidebar).
+/// The window width from which the project panel is unfolded (beside the pages and the sidebar).
 const LEFT_FROM: f32 = 1100.0;
 /// The window width from which the sidebar shows.
 const RIGHT_FROM: f32 = 940.0;
@@ -15,7 +15,8 @@ pub const MIN_WINDOW: (f32, f32) = (720.0, 480.0);
 /// What the window's width allows, worked out once a frame.
 #[derive(Default)]
 pub(super) struct Fit {
-    /// The project panel, the sidebar, shown although the window is narrow (until it widens).
+    /// The project panel unfolded, the sidebar shown, although the window is narrow (until it
+    /// widens).
     pub(super) left_anyway: bool,
     pub(super) right_anyway: bool,
     pub(super) left: bool,
@@ -50,7 +51,8 @@ impl Workspace {
         fit.right = inspector && (w >= RIGHT_FROM || fit.right_anyway);
     }
 
-    /// The project panel shown or hidden: one the window's width hid comes back first.
+    /// The project panel unfolded or folded to its rail: one the window's width folded unfolds
+    /// first.
     pub(super) fn toggle_left(&mut self, cx: &mut Context<Self>) {
         if self.sidebar && !self.fit.left {
             self.fit.left_anyway = true;
@@ -148,8 +150,8 @@ mod e2e {
     use crate::ui::settings::AppSettings;
     use gpui_kit::{TestAppContext, Window, px, size};
 
-    /// The workspace at three widths: the panels step aside, a toggle brings a
-    /// hidden panel back until the window widens. `cargo test --release layout_follows_the_width
+    /// The workspace at three widths: the project panel folds and the sidebar steps aside, a
+    /// toggle brings a panel back until the window widens. `cargo test --release layout_follows_the_width
     /// -- --ignored --nocapture` (opens a document with rtex).
     #[gpui_kit::test]
     #[ignore]
@@ -188,17 +190,14 @@ mod e2e {
         let least = at(MIN_WINDOW.0, cx);
         println!("1460: {wide:?}\n1000: {middle:?}\n 800: {narrow:?}\n 720: {least:?}");
         assert!(wide.0 && wide.1, "both panels at 1460");
-        assert!(
-            !middle.0 && middle.1,
-            "the project panel steps aside at 1000"
-        );
+        assert!(!middle.0 && middle.1, "the project panel folds at 1000");
         assert!(!narrow.0 && !narrow.1, "both at 800");
         assert!(narrow.2 > middle.2 - 400.0, "the pages get the room");
         // a toggle while narrow brings the panel back; widening forgets that
         ws.update(cx, |ws, cx| ws.toggle_left(cx));
-        assert!(at(800.0, cx).0, "shown on request");
+        assert!(at(800.0, cx).0, "unfolded on request");
         assert!(at(1460.0, cx).0);
-        assert!(!at(800.0, cx).0, "narrow again: aside again");
+        assert!(!at(800.0, cx).0, "narrow again: folded again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

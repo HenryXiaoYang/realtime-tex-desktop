@@ -87,7 +87,8 @@ when launching the app logs what macOS and input methods send to the pages' text
 `RTD_SHOTS=dir cargo test shots -- --ignored` draws every window off screen with the Metal
 renderer, in Sunset light and dark, Twilight Light and Dracula, and writes each as
 `dir/<theme>-<window>.png`: a look at the interface with no window on screen. The workspace has a
-document open but no rtex, so it shows no pages.
+document and a text file open but no rtex, so it shows no pages; `workspace-folded` is a narrower
+one, the text file shown and the project panel folded to its rail.
 
 Set `RTD_LOG=1` to print the rtex protocol traffic to stderr.
 

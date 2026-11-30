@@ -1,5 +1,5 @@
-// The project panel: the file tree and the section outline, one above the other, under the
-// open files (sidebar.rs).
+// The project panel: the file tree and the section outline, one above the other, in the sidebar
+// under the open files (sidebar.rs).
 use super::*;
 use crate::ui::Tip;
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
@@ -23,7 +23,7 @@ impl Workspace {
         self.outline_scroll.set_offset(point(offset.x, px(-to)));
     }
 
-    pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_project_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let icon_button = |id: &'static str, icon: &'static str, tip: &'static str| {
             Button::new(id)
@@ -384,7 +384,7 @@ impl Workspace {
             });
         // files above, outline below, with a divider to drag between them; when one is folded
         // the other takes the room (its title alone stays)
-        let sections = if files_open && outline_open {
+        if files_open && outline_open {
             v_resizable("sidebar-split")
                 .child(
                     resizable_panel()
@@ -414,16 +414,7 @@ impl Workspace {
                         .child(outline),
                 )
                 .into_any_element()
-        };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            // the theme's sidebar, set off from the pages
-            .bg(crate::ui::palette::panel(&theme))
-            .text_color(theme.sidebar_foreground)
-            .children(self.render_open_files(cx))
-            .child(div().flex_1().min_h_0().child(sections))
+        }
     }
 }
 
