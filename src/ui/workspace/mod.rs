@@ -532,7 +532,7 @@ impl Render for Workspace {
                             .flex_none()
                             .h_full()
                             .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                            .child(self.render_sidebar(cx))
+                            .child(self.render_sidebar(window, cx))
                             .children(self.tour_mark("files")),
                     )
                     .child(div().flex_1().min_w_0().h_full().child(center)),

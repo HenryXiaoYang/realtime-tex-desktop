@@ -2,7 +2,7 @@
 // its edge is dragged, or folded to a rail of the tabs' icons.
 use super::*;
 use crate::ui::Tip;
-use crate::ui::design::{shadow, sidebar};
+use crate::ui::design::{motion, shadow, sidebar};
 use gpui_kit::TestSupportExt;
 use gpui_kit::component::resizable::HandleEdge;
 use gpui_kit::component::resize_handle;
@@ -21,54 +21,65 @@ impl Render for ResizeSidebar {
 }
 
 impl Workspace {
-    pub(super) fn sidebar_width(&self) -> Pixels {
-        if self.fit.left {
-            self.sidebar_w
-        } else {
-            sidebar::RAIL
-        }
-    }
-
     pub(super) fn drag_sidebar(&mut self, x: Pixels, cx: &mut Context<Self>) {
         self.sidebar_w = x.max(NARROWEST).min(WIDEST);
         cx.notify();
     }
 
-    pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let rail = !self.fit.left;
+        // 1 unfolded, 0 on the rail: the width drawn between the two (a drag moves it at once)
+        let target = if self.fit.left { 1. } else { 0. };
+        let open = motion::tween("sidebar-open", target, motion::EXPAND, window, cx);
+        let rail = open == 0.;
+        let width = sidebar::RAIL + (self.sidebar_w - sidebar::RAIL) * open;
         div()
-            .relative()
-            .flex()
-            .flex_col()
+            .flex_none()
             .h_full()
-            .w(self.sidebar_width())
+            .w(width)
             .debug_selector(|| "sidebar".into())
             .bg(crate::ui::palette::panel(&theme))
             .text_color(theme.sidebar_foreground)
-            .children(self.render_open_files(rail, cx))
-            .when(!rail, |d| {
-                d.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.render_project_panel(cx)),
-                )
-                .child(
-                    resize_handle("sidebar-edge", Axis::Horizontal)
-                        .inside(HandleEdge::Trailing)
-                        .with_appearance(design::handle())
-                        .debug_selector(|| "sidebar-edge".into())
-                        .on_drag(ResizeSidebar, |drag, _, _, cx| {
-                            cx.stop_propagation();
-                            cx.new(|_| drag.clone())
-                        }),
-                )
-            })
+            // folding, the panel keeps its width under the edge moving over it
+            .when(open > 0. && open < 1., |d| d.overflow_hidden())
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .h_full()
+                    .w(if rail { sidebar::RAIL } else { self.sidebar_w })
+                    .children(self.render_open_files(open, cx))
+                    .when(!rail, |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .opacity(open)
+                                .child(self.render_project_panel(cx)),
+                        )
+                        .child(
+                            resize_handle("sidebar-edge", Axis::Horizontal)
+                                .inside(HandleEdge::Trailing)
+                                .with_appearance(design::handle())
+                                .debug_selector(|| "sidebar-edge".into())
+                                .on_drag(ResizeSidebar, |drag, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.new(|_| drag.clone())
+                                }),
+                        )
+                    }),
+            )
     }
 
-    fn render_open_files(&self, rail: bool, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The tabs, their names `open` of the way in (none on the rail, 0).
+    fn render_open_files(&self, open: f32, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = cx.theme().clone();
+        let rail = open == 0.;
         let tabs = self.tabs.iter().enumerate().map(|(ix, d)| {
             let d = d.read(cx);
             let shown = ix == self.active;
@@ -130,26 +141,34 @@ impl Workspace {
                                 .build(window, cx)
                         });
                     }
-                    t.child(div().flex_1().min_w_0().truncate().child(name))
-                        .child(
-                            div()
-                                .flex_none()
-                                .when(!shown, |d| {
-                                    d.invisible().group_hover(group, |s| s.visible())
-                                })
-                                .child(
-                                    Button::new(("close", ix))
-                                        .icon(Icon::default().path("icons/x.svg"))
-                                        .ghost()
-                                        .xsmall()
-                                        .tip("Close Tab (⌘W)")
-                                        .debug_selector(move || format!("tab-close-{ix}"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close(ix, window, cx)
-                                        })),
-                                ),
-                        )
+                    t.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .opacity(open)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .opacity(open)
+                            .when(!shown, |d| {
+                                d.invisible().group_hover(group, |s| s.visible())
+                            })
+                            .child(
+                                Button::new(("close", ix))
+                                    .icon(Icon::default().path("icons/x.svg"))
+                                    .ghost()
+                                    .xsmall()
+                                    .tip("Close Tab (⌘W)")
+                                    .debug_selector(move || format!("tab-close-{ix}"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close(ix, window, cx)
+                                    })),
+                            ),
+                    )
                 })
                 .test_support()
         });
@@ -175,6 +194,7 @@ impl Workspace {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::super::insets::{frames, workspace};
+    use crate::ui::design::motion::{EXPAND, ease};
     use gpui_kit::test::{TestEventExt, TestQueryExt};
     use gpui_kit::{Bounds, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, px};
 
@@ -264,6 +284,43 @@ mod tests {
         );
         click(cx, toggle);
         assert_eq!(width(cx), px(300.0), "unfolded to its width");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The platform's next frame; how many asked for it.
+    fn next(cx: &mut VisualTestContext) -> usize {
+        let n = cx.update(|window, cx| window.simulate_next_frame(cx));
+        frames(cx);
+        n
+    }
+
+    /// Folded and unfolded, the sidebar's drawn width moves between the panel's and the rail's
+    /// over EXPAND on the design's curve, lands on the other, and then no frame is asked for.
+    #[gpui_kit::test]
+    fn the_sidebar_folds_on_the_designs_curve(cx: &mut TestAppContext) {
+        let (dir, _, cx) = workspace("sidebar-fold", cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let width =
+            |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("sidebar").unwrap().size.width);
+        let toggle = cx.debug_bounds("toggle-sidebar").unwrap().center();
+        for (from, to) in [(240., 56.), (56., 240.)] {
+            click(cx, toggle);
+            assert_eq!(width(cx), from, "nothing moved yet");
+            cx.executor().advance_clock(EXPAND / 2);
+            frames(cx);
+            let mid = from + (to - from) * ease(0.5);
+            assert!(
+                (width(cx) - mid).abs() < 0.5,
+                "{} half-way, not {mid}",
+                width(cx)
+            );
+            assert!(next(cx) > 0, "moving, it asks for frames");
+            cx.executor().advance_clock(EXPAND / 2);
+            frames(cx);
+            assert_eq!(width(cx), to, "landed");
+            next(cx);
+            assert_eq!(next(cx), 0, "and at rest");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
