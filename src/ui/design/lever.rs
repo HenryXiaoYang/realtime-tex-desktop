@@ -84,12 +84,12 @@ impl Kind {
     /// The count to hold. Lower it when the count falls; it never rises.
     fn baseline(self) -> usize {
         match self {
-            Kind::Radius => 27,
+            Kind::Radius => 26,
             Kind::TextSize => 107,
             Kind::Colour => 3,
             Kind::Shadow => 3,
             Kind::Motion => 0,
-            Kind::Spacing => 198,
+            Kind::Spacing => 193,
         }
     }
 }

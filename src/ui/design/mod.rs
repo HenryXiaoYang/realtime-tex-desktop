@@ -156,6 +156,11 @@ pub mod shadow {
         BoxShadow::new(px(0.), px(8.), black().opacity(0.08)).blur_radius(px(32.))
     }
 
+    /// The sidebar's active tab: the pane's, at a tab's scale.
+    pub fn tab() -> BoxShadow {
+        BoxShadow::new(px(0.), px(2.), black().opacity(0.08)).blur_radius(px(8.))
+    }
+
     /// A primary button, in the theme colour.
     pub fn primary(theme: Hsla) -> BoxShadow {
         BoxShadow::new(px(0.), px(4.), theme.opacity(0.3)).blur_radius(px(16.))

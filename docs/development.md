@@ -36,8 +36,8 @@ src/
     setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)
                        so a group can hold groups
     keymap.rs          the shortcuts you can change: commands, defaults, overrides, recording
-    workspace/         the window: title bar, tabs, status bar (chrome.rs), the ribbon
-                       (ribbon.rs), project panel,
+    workspace/         the window: title bar, status bar (chrome.rs), the ribbon (ribbon.rs),
+                       the sidebar's tabs of the open files (sidebar.rs), project panel,
                        files and file commands (files.rs)
     editor/            one open file (Doc)
       session.rs       keeping in step with rtex: layouts, live paragraphs, page images

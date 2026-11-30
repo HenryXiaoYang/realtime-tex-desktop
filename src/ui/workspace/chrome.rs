@@ -1,5 +1,5 @@
-// The window around the documents: the title bar (the project's name, the tabs, the view switches
-// and Export), the status bar.
+// The window around the documents: the title bar (the project's name, the view switches and
+// Export), the status bar.
 use super::*;
 use crate::ui::Tip;
 
@@ -11,7 +11,7 @@ const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
 };
 
 impl Workspace {
-    /// One row: the project's name over the project panel, the tabs, then the tools.
+    /// One row: the project's name, then the tools.
     pub(super) fn render_title_bar(
         &self,
         window: &mut Window,
@@ -23,36 +23,20 @@ impl Workspace {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         let can_export = self.doc().is_some_and(|d| d.read(cx).tex);
-        // the name's right edge on the project panel's, so the divider carries on its border
-        let title_w = if self.fit.left {
-            self.fit.left_w.get().max(TRAFFIC_LIGHTS)
-        } else {
-            TRAFFIC_LIGHTS
-        };
         let title = div()
             .flex()
-            .flex_none()
-            .w(px(title_w))
+            .flex_1()
+            .min_w_0()
             .h_full()
             .items_center()
-            .gap_1p5()
+            .gap(space::S8)
             .pl(px(TRAFFIC_LIGHTS))
-            .overflow_hidden()
+            .pr(space::S8)
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
-            .when(self.fit.left, |d| {
-                d.pr_2()
-                    .child(Icon::default().path("icons/folder-open.svg").small())
-                    .child(div().min_w_0().truncate().child(project))
-            });
-        let divider = self.fit.left.then(|| {
-            div()
-                .flex_none()
-                .w(px(1.0))
-                .h_full()
-                .bg(theme.border)
-                .debug_selector(|| "title-divider".into())
-        });
+            .debug_selector(|| "title".into())
+            .child(Icon::default().path("icons/folder-open.svg").small())
+            .child(div().min_w_0().truncate().child(project));
         let tex = self.doc().filter(|d| d.read(cx).tex);
         let tools = div()
             .flex()
@@ -106,14 +90,13 @@ impl Workspace {
             );
         TitleBar::new()
             .h(px(TITLE_BAR_H))
-            // the row draws its own padding and hairline: the tabs' line, open under the active tab
             .pl_0()
             .border_b_0()
             .bg(theme.title_bar)
             .child(
                 // the bar's empty part moves the window: AppKit's drag starts from the press
                 // itself (the title bar's own start-on-move did not drag here), and a
-                // double-click zooms as in any Mac title bar; tabs and tools keep their presses
+                // double-click zooms as in any Mac title bar; the tools keep their presses
                 div()
                     .id("title-drag")
                     .flex()
@@ -129,81 +112,9 @@ impl Workspace {
                             window.start_window_move();
                         }
                     })
-                    .child(
-                        self.render_tabs(cx)
-                            .flex_1()
-                            .h_full()
-                            .items_end()
-                            // the kit's tab bar paints a colour of its own over the bar's glass
-                            .bg(transparent_black())
-                            .prefix(div().flex().h_full().child(title).children(divider))
-                            // past the tabs, room to grab the window however many are open
-                            .suffix(
-                                div()
-                                    .flex()
-                                    .h_full()
-                                    .child(div().flex_none().w(px(40.0)))
-                                    .child(tools),
-                            ),
-                    ),
+                    .child(title)
+                    .child(tools),
             )
-    }
-
-    fn render_tabs(&self, cx: &mut Context<Self>) -> TabBar {
-        let weak = cx.entity().downgrade();
-        // Zed's tabs: an unsaved file shows a dot before its name; the close button stays at the end
-        let accent = cx.theme().blue;
-        let tabs: Vec<Tab> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(ix, d)| {
-                let d = d.read(cx);
-                let close = Button::new(("close", ix))
-                    .icon(Icon::default().path("icons/x.svg"))
-                    .ghost()
-                    .xsmall()
-                    .tip("Close Tab (⌘W)")
-                    .debug_selector(move || format!("tab-close-{ix}"))
-                    .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
-                let lead = if d.dirty {
-                    div()
-                        .size(px(6.0))
-                        .rounded_full()
-                        .bg(accent)
-                        .into_any_element()
-                } else {
-                    Icon::default()
-                        .path(if d.tex {
-                            "icons/file-text.svg"
-                        } else {
-                            "icons/file.svg"
-                        })
-                        .xsmall()
-                        .into_any_element()
-                };
-                Tab::new()
-                    .label(d.name().to_string())
-                    .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
-                    // as far from the tab's right edge as from its top and bottom
-                    .suffix(div().pr_1p5().child(close))
-                    .debug_selector(move || format!("tab-{ix}"))
-                    // its left border (drawn while active) on the project panel's divider, so the
-                    // two make one line, not a 2 px one
-                    .when(ix == 0 && self.fit.left, |t| t.ml(px(-1.0)))
-                    // a press on a tab is the tab's: it neither moves nor zooms the window
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
-            .collect();
-        TabBar::new("tabs")
-            .selected_index(self.active)
-            .on_click(move |ix, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.with_doc(cx, |d, cx| d.leave(window, cx));
-                    this.activate(*ix, cx)
-                });
-            })
-            .children(tabs)
     }
 
     /// Visual (the typeset pages, edited in place) or Source (the file in a code editor).
@@ -746,25 +657,22 @@ pub(super) enum Bottom {
 #[cfg(test)]
 mod e2e {
     use super::super::Workspace;
-    use super::TRAFFIC_LIGHTS;
     use crate::engine;
     use crate::ui::settings::AppSettings;
     use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
     use gpui_kit::{
-        Bounds, ElementId, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, Window,
-        px, size,
+        Bounds, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, Window, px, size,
     };
     use std::time::{Duration, Instant};
 
-    /// One row on top: the open files' tabs in the title bar, the first on the project
-    /// panel's border (or past the traffic lights with the panel hidden), Export after the view
-    /// switch, which reads Visual and Source; a click on a tab closes the source box of the file
-    /// it leaves.
-    /// `cargo test --release tabs_sit_in_the_title_bar -- --ignored --nocapture` (opens a
+    /// One row on top, the view switch (it reads Visual and Source) then Export, and no tabs:
+    /// the open files are the project panel's, where a click on one closes the source box of the
+    /// file it leaves.
+    /// `cargo test --release the_title_bar_holds_the_tools -- --ignored --nocapture` (opens a
     /// document with rtex).
     #[gpui_kit::test]
     #[ignore]
-    fn tabs_sit_in_the_title_bar(cx: &mut TestAppContext) {
+    fn the_title_bar_holds_the_tools(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-title-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -782,7 +690,6 @@ mod e2e {
         });
         cx.simulate_resize(size(px(1460.0), px(900.0)));
         let frames = |cx: &mut VisualTestContext| {
-            // the title measures the project panel on one frame and spans it on the next
             for _ in 0..3 {
                 cx.run_until_parked();
             }
@@ -799,15 +706,9 @@ mod e2e {
         };
         cx.update(|window, _| {
             let bar = window.find("title-bar").bounds();
-            let main = tab(window, "main.tex");
             assert!(
-                main.top() >= bar.top() && main.bottom() <= bar.bottom(),
-                "the tab {main:?} in the title bar {bar:?}"
-            );
-            assert_eq!(
-                main.bottom(),
-                bar.bottom(),
-                "the active tab reaches the ribbon"
+                tab(window, "main.tex").top() >= bar.bottom(),
+                "the tab under the title bar"
             );
             let switch = window.find("mode-source").bounds();
             for name in ["Visual", "Source"] {
@@ -825,20 +726,6 @@ mod e2e {
                 "Export after the view switch"
             );
             assert!(export.bottom() <= bar.bottom());
-            // the project panel's border: the handle that starts under the title bar
-            let border = window
-                .find_all(ElementId::NamedInteger("resizable-handle".into(), 0))
-                .into_iter()
-                .map(|h| h.bounds())
-                .find(|h| h.top() == bar.bottom())
-                .expect("the project panel's border")
-                .center()
-                .x;
-            // the active tab's left border is the divider, on the panel's border
-            assert!(
-                (main.left() - border).abs() <= px(0.5),
-                "the first tab {main:?} on the project panel's border at {border:?}"
-            );
         });
 
         // typeset, a source box open on the pages; a click on the other tab closes it
@@ -867,13 +754,6 @@ mod e2e {
         frames(cx);
         assert_eq!(cx.read(|cx| ws.read(cx).active), 1, "the clicked tab shown");
         assert!(!cx.read(|cx| doc.read(cx).box_open()), "the box closed");
-
-        // the project panel hidden: no name, the tabs from the traffic lights on
-        ws.update(cx, |ws, cx| ws.toggle_left(cx));
-        frames(cx);
-        cx.update(|window, _| {
-            assert_eq!(tab(window, "main.tex").left(), px(TRAFFIC_LIGHTS));
-        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

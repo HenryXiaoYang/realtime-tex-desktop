@@ -65,7 +65,6 @@ fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestCon
         Root::new(ws, window, cx)
     });
     cx.simulate_resize(size(px(1460.0), px(900.0)));
-    // the title measures the project panel on one frame and spans it on the next
     for _ in 0..3 {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -77,6 +76,7 @@ fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestCon
 fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
     let (dir, cx) = workspace(cx);
     assert_inset(cx, "tab-close-0", "tab-0", MIN_INSET);
+    assert_inset(cx, "tab-0", "open-files", MIN_INSET);
     for segment in ["mode-visual", "mode-source"] {
         assert_inset(cx, segment, "mode-switch", MIN_INSET);
     }
@@ -108,10 +108,5 @@ fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
             );
         }
     }
-    // the active first tab's left border on the project panel's divider, not a second line
-    // beside it
-    let divider = cx.debug_bounds("title-divider").unwrap();
-    let tab = cx.debug_bounds("tab-0").unwrap();
-    assert_eq!(tab.left(), divider.left(), "the first tab on the divider");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -32,8 +32,6 @@ pub(super) struct Fit {
     /// notifications sit clear of both, in the pages' corner.
     pub(super) bottom_h: Rc<Cell<f32>>,
     pub(super) right_w: Rc<Cell<f32>>,
-    /// The project panel's width last frame: the title bar's name spans it.
-    pub(super) left_w: Rc<Cell<f32>>,
 }
 
 impl Workspace {

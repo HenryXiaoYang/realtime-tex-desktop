@@ -1,4 +1,5 @@
-// The project panel: the file tree and the section outline, one above the other.
+// The project panel: the file tree and the section outline, one above the other, under the
+// open files (sidebar.rs).
 use super::*;
 use crate::ui::Tip;
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
@@ -416,10 +417,13 @@ impl Workspace {
         };
         div()
             .size_full()
+            .flex()
+            .flex_col()
             // the theme's sidebar, set off from the pages
             .bg(crate::ui::palette::panel(&theme))
             .text_color(theme.sidebar_foreground)
-            .child(sections)
+            .children(self.render_open_files(cx))
+            .child(div().flex_1().min_h_0().child(sections))
     }
 }
 

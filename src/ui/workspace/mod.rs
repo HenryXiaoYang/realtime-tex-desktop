@@ -1,5 +1,5 @@
-// The window: title bar (with the tabs of open files), project panel (files and outline) and
-// status bar, laid out like Zed.
+// The window: title bar, project panel (the open files as tabs, the files and the outline) and
+// status bar.
 mod chrome;
 mod files;
 mod insert_tab;
@@ -14,6 +14,7 @@ pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
 mod project_panel;
 mod ribbon;
+mod sidebar;
 pub mod tour;
 mod widgets;
 
@@ -493,10 +494,7 @@ impl Render for Workspace {
                                                         cx.listener(leave),
                                                     )
                                                     .child(self.render_sidebar(cx))
-                                                    .children(self.tour_mark("files"))
-                                                    .child(layout::measure(
-                                                        self.fit.left_w.clone(),
-                                                    )),
+                                                    .children(self.tour_mark("files")),
                                             ),
                                     )
                                     .child(resizable_panel().child(center)),
