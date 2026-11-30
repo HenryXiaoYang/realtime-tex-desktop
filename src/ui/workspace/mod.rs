@@ -183,6 +183,14 @@ impl Workspace {
             _dialog_subs: vec![],
         };
         crate::ui::warm_fonts(cx);
+        // macOS tells no one when Reduce motion changes: it is read again as the window comes
+        // to the front (the kit read it at launch)
+        this._subs
+            .push(cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    gpui_kit::base::apply_system_reduce_motion(cx);
+                }
+            }));
         this._tree_watch = Self::watch_tree(window, cx);
         // a colour typed in the palette's hex field, on Enter
         let hex = this.color_hex.clone();
