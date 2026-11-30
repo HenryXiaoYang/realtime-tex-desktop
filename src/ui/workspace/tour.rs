@@ -853,6 +853,8 @@ mod e2e {
                 open_tex_in: TexView::Source,
                 ..Default::default()
             });
+            crate::ui::themes::init(cx);
+            AppSettings::apply(cx);
             crate::ui::editor::bind_keys(cx);
             crate::ui::keymap::bind_all(cx);
         });
