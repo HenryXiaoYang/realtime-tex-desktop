@@ -3,6 +3,9 @@
 **/*.rs.bk
 *.pdb
 
+# Python (scripts/themes/arc.py imports vscode_to_app.py)
+__pycache__/
+
 # macOS
 .DS_Store
 .AppleDouble

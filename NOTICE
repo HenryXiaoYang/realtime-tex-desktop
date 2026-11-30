@@ -11,3 +11,8 @@ src/ui/setting/ is a copy of gpui-component 0.9.0's `setting` module
 
 assets/fonts/ holds Inter 4.1 (https://github.com/rsms/inter), Copyright (c) 2016 The Inter
 Project Authors, licensed under the SIL Open Font License, Version 1.1 (assets/fonts/LICENSE-OFL).
+
+The themes in src/ui/theme.json and src/ui/themes/arc.json, and the tokens in src/ui/design/,
+follow the "Arc Browser" design system of Open Design
+(https://github.com/nexu-io/open-design, plugins/_official/design-systems/arc), licensed under
+the MIT License.

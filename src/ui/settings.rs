@@ -166,7 +166,7 @@ impl Default for AppSettings {
             light_theme: themes::DEFAULT_LIGHT.into(),
             dark_theme: themes::DEFAULT_DARK.into(),
             colors: BTreeMap::new(),
-            ui_font_size: 16.0,
+            ui_font_size: f64::from(crate::ui::design::TextRole::Body.spec().size),
             dark_pages: true,
             cursor_blink: true,
             source_font_size: 13.0,
@@ -343,9 +343,10 @@ impl AppSettings {
 }
 
 /// The accents offered beside a colour of one's own: each named, and its setting ("" is the
-/// theme's own blue, theme.json's).
-pub(crate) const ACCENTS: [(&str, &str); 8] = [
-    ("Blue", ""),
+/// theme's own colour).
+pub(crate) const ACCENTS: [(&str, &str); 9] = [
+    ("Theme", ""),
+    ("Blue", "#3557D4"),
     ("Purple", "#7C4DDB"),
     ("Pink", "#C93A85"),
     ("Red", "#CF3A3A"),
@@ -354,7 +355,6 @@ pub(crate) const ACCENTS: [(&str, &str); 8] = [
     ("Teal", "#0E7C86"),
     ("Graphite", "#5B6472"),
 ];
-pub(crate) const THEME_BLUE: &str = "#3557D4";
 
 /// A ring around a swatch, in its colour when `on`.
 fn ring(color: Hsla, on: bool) -> Div {
@@ -380,6 +380,9 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
         .map(palette::hex)
         .unwrap_or_default();
     let custom = !ACCENTS.iter().any(|(_, v)| *v == current);
+    let own = themes::chosen(AppSettings::get(cx), cx.theme().mode, cx)
+        .and_then(|t| palette::hex_color(t.colors.primary.as_deref()?))
+        .unwrap_or(cx.theme().primary);
     let state = window.use_keyed_state(field_key("accent", options), cx, |window, cx| {
         let picker = cx.new(|cx| ColorPickerState::new(window, cx));
         let _sub = cx.subscribe(&picker, |_, _, ev: &ColorPickerEvent, cx| {
@@ -394,19 +397,13 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
         AccentField { picker, _sub }
     });
     // the picker opens at the accent in use
-    let shown = palette::hex_color(if current.is_empty() {
-        THEME_BLUE
-    } else {
-        &current
-    })
-    .unwrap_or_default();
+    let shown = palette::hex_color(&current).unwrap_or(own);
     let picker = state.read(cx).picker.clone();
     show_in_picker(&picker, Some(shown), window, cx);
     h_flex()
         .gap_1()
         .children(ACCENTS.map(|(name, value)| {
-            let color = palette::hex_color(if value.is_empty() { THEME_BLUE } else { value })
-                .unwrap_or_default();
+            let color = palette::hex_color(value).unwrap_or(own);
             Button::new(SharedString::from(format!("accent-{name}")))
                 .ghost()
                 .p_0()
@@ -1794,7 +1791,7 @@ mod tests {
             AppSettings::set(cx, |s| s.theme = "dark".into());
             assert!(cx.theme().mode.is_dark());
             assert_eq!(hex(cx.theme().primary), "#C93A85");
-            assert_ne!(hex(cx.theme().ring), "#86A1FF");
+            assert_ne!(hex(cx.theme().ring), "#FF9C85");
             // the dark theme's accent changed: the light one keeps its own
             set(themes::ACCENT, "#1E7F47", cx);
             assert_eq!(hex(cx.theme().primary), "#1E7F47");
@@ -1806,21 +1803,20 @@ mod tests {
             AppSettings::set(cx, |s| s.theme = "light".into());
             assert_eq!(hex(cx.theme().primary), "#C93A85");
             assert_eq!(accent(cx).as_deref(), Some("#C93A85"));
-            // the theme's own: theme.json's light and dark blues
             themes::set_color(themes::ACCENT, None, cx);
-            assert_eq!(hex(cx.theme().primary), "#3557D4");
-            assert_eq!(hex(cx.theme().ring), "#3557D4");
+            assert_eq!(hex(cx.theme().primary), "#FF7E5F");
+            assert_eq!(hex(cx.theme().ring), "#FF491D");
             assert_eq!(accent(cx), None);
             AppSettings::set(cx, |s| s.theme = "dark".into());
             assert_eq!(hex(cx.theme().primary), "#1E7F47");
             themes::set_color(themes::ACCENT, None, cx);
-            assert_eq!(hex(cx.theme().primary), "#4A68E8");
-            assert_eq!(hex(cx.theme().ring), "#86A1FF");
-            assert_eq!(hex(cx.theme().link), "#86A1FF");
+            assert_eq!(hex(cx.theme().primary), "#FF7E5F");
+            assert_eq!(hex(cx.theme().ring), "#FF9C85");
+            assert_eq!(hex(cx.theme().link), "#FF9C85");
             assert!(AppSettings::get(cx).colors.is_empty());
             // a colour no one can read is the theme's own
             set(themes::ACCENT, "blue", cx);
-            assert_eq!(hex(cx.theme().primary), "#4A68E8");
+            assert_eq!(hex(cx.theme().primary), "#FF7E5F");
         });
         cx.run_until_parked();
     }
@@ -1880,7 +1876,7 @@ mod tests {
             let hex = |(a, b): (Hsla, Hsla)| (palette::hex(a), palette::hex(b));
             set("gradient.end", "#123456", cx);
             let (start, end) = hex(themes::gradient(cx));
-            assert_eq!(end, "#123456");
+            assert_eq!((start.as_str(), end.as_str()), ("#8A493C", "#123456"));
             let shown = themes::shown(cx);
             assert_eq!(shown["gradient.end"].map(palette::hex), Some(end));
             assert_eq!(shown["gradient.start"].map(palette::hex), Some(start));
@@ -1922,7 +1918,7 @@ mod tests {
             assert_eq!(hex(cx.theme().tab_active), "#123456");
             assert_eq!(hex(cx.theme().primary), "#00FF0080");
             themes::set_color("tab.active.background", None, cx);
-            assert_eq!(hex(cx.theme().tab_active), "#1D1E22");
+            assert_eq!(hex(cx.theme().tab_active), "#141419CC");
         });
     }
 
@@ -1943,7 +1939,7 @@ mod tests {
             assert_eq!(hex(cx.theme().background), "#FF0000");
             assert!(AppSettings::get(cx).colors[themes::DEFAULT_DARK].contains_key("background"));
             AppSettings::set(cx, |s| s.theme = "light".into());
-            assert_eq!(hex(cx.theme().background), "#FFFFFF");
+            assert_eq!(hex(cx.theme().background), "#FFF0E9");
             AppSettings::set(cx, |s| {
                 s.theme = "dark".into();
                 s.dark_theme = "Nord".into();
@@ -2028,6 +2024,8 @@ mod tests {
                 light,
                 [
                     themes::DEFAULT_LIGHT,
+                    "Twilight Light",
+                    "Aurora Light",
                     "Catppuccin Latte",
                     "GitHub Light",
                     "Gruvbox Light",
@@ -2090,30 +2088,31 @@ mod tests {
             v
         };
         let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // as the editor drew them before: the theme's selection blue (opaque for the block and
-        // insert line, 60% under selected text, 40% on white) and warning amber, the source box a
-        // step off the paper, black paper with light gray ink
+        // as the editor drew them before: the theme's selection colour, Sunset's (opaque for the
+        // block and insert line, on white deepened to 3:1, 60% under selected text, 40% on white)
+        // and its warning orange, the source box a step off the paper, black paper with light
+        // gray ink, a black icon on the accent
         let dark_before = strings(&[
-            "#4A68E899",
-            "#FACC1599",
-            "#FACC1547",
-            "#4A68E8",
+            "#FF7E5F99",
+            "#F6AD5599",
+            "#F6AD5547",
+            "#FF7E5F",
             "#262626",
             "#E6E6E6",
             "[0, 0, 0]",
             "[224, 224, 224]",
-            "#FFFFFF",
+            "#000000",
         ]);
         let light_before = strings(&[
-            "#3557D466",
-            "#CA8A0499",
-            "#CA8A0447",
-            "#3557D4",
+            "#FF5D3666",
+            "#F6AD5599",
+            "#F6AD5547",
+            "#FF5D36",
             "#EBEBEB",
             "#1F1F1F",
             "[0, 0, 0]",
             "[224, 224, 224]",
-            "#FFFFFF",
+            "#000000",
         ]);
         cx.update(|cx| {
             assert_eq!(drawn(cx).to_vec(), dark_before);
@@ -2237,7 +2236,11 @@ mod tests {
         vcx.run_until_parked();
         vcx.update(|_, cx| {
             let s = AppSettings::get(cx);
-            assert_eq!((s.theme.as_str(), s.ui_font_size), ("system", 16.0));
+            let default = AppSettings::default();
+            assert_eq!(
+                (s.theme.as_str(), s.ui_font_size),
+                ("system", default.ui_font_size)
+            );
             assert!(
                 !s.colors.contains_key(themes::DEFAULT_DARK),
                 "{:?}",
@@ -2758,7 +2761,7 @@ mod tests {
             "the Source syntax group on screen"
         );
         click_entry("0-1-2", vcx);
-        let y = top("accent-Blue", vcx).expect("the accent on screen");
+        let y = top("accent-Theme", vcx).expect("the accent on screen");
         assert!(y > px(60.0) && y < px(200.0), "{y:?}");
     }
 

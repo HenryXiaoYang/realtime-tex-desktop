@@ -1,12 +1,13 @@
 // Arc's design tokens (open-design's Arc design system, MIT) that a theme file does not hold:
-// spacing, radii, the type roles, motion and shadows. Its colours are the themes'.
+// spacing, radii, the type roles, motion and shadows. Its colours are the themes', made by
+// scripts/themes/arc.py, the backdrop's gradient among them (themes::gradient).
 //
 // The kit fills what it draws opaque and GPUI blurs nothing behind a surface, so a theme colour
 // the kit paints (background, popover, muted, secondary, list, primary, inputs, dialogs, menus) is
 // opaque: what Arc's frosted glass shows over the middle of the gradient. Only a surface the app
 // paints straight onto the backdrop keeps Arc's alpha: the title, status and tab bars, the tabs,
-// the sidebar and its hover; so do the borders and the hover and selection washes, which lie over
-// whatever is under them.
+// the sidebar and its hover; so do the borders and the hover and selected-row washes, which lie
+// over whatever is under them.
 #![allow(
     dead_code,
     reason = "the interface takes up the tokens over the Arc units; the last one drops this"

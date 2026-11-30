@@ -19,10 +19,12 @@ use std::sync::LazyLock;
 pub const DEFAULT_LIGHT: &str = "Realtime Tex Light";
 pub const DEFAULT_DARK: &str = "Realtime Tex Dark";
 
-/// The app's themes, in the order the theme lists show them: its own, then the others by name
-/// (those of VS Code made by scripts/themes/vscode_to_app.py); the themes folder's come after.
-const BUILT_IN: [&str; 11] = [
+/// The app's themes, in the order the theme lists show them: its own and Arc's others (made by
+/// scripts/themes/arc.py), then the others by name (those of VS Code made by
+/// scripts/themes/vscode_to_app.py); the themes folder's come after.
+const BUILT_IN: [&str; 12] = [
     include_str!("theme.json"),
+    include_str!("themes/arc.json"),
     include_str!("themes/catppuccin.json"),
     include_str!("themes/dracula.json"),
     include_str!("themes/github.json"),
@@ -695,14 +697,16 @@ mod tests {
                 }
             }
         }
-        assert_eq!(BUILT_IN_NAMES.len(), 21);
+        assert_eq!(BUILT_IN_NAMES.len(), 25);
         assert_eq!(BUILT_IN_NAMES[..2], [DEFAULT_LIGHT, DEFAULT_DARK]);
     }
 
     /// Every built-in theme reads on screen: text 4.5:1 on what it is drawn on (comments, text
     /// meant to recede, 3:1), a primary button's text 4.5:1, the focus ring, the caret and the
-    /// pages' accent 3:1 on what they mark. Solarized, Gruvbox and Nord were made by hand before
-    /// these floors and keep their palettes as designed, some accents near 3:1.
+    /// pages' accent 3:1 on what they mark. A translucent surface is measured over what can be
+    /// under it: the background and each stop of the theme's gradient. Solarized, Gruvbox and Nord
+    /// were made by hand before these floors and keep their palettes as designed, some accents
+    /// near 3:1.
     #[test]
     fn the_built_in_themes_read_on_screen() {
         let white = palette::hex_color("#FFFFFF").unwrap();
@@ -716,11 +720,29 @@ mod tests {
                 let t = applied(&effective(config, None, None));
                 let style = config.highlight.clone().unwrap_or_default();
                 let editor = style.editor_background.unwrap_or(t.background);
+                let pages: Value = serde_json::from_str(json).unwrap();
+                let own = (pages["themes"].as_array().unwrap().iter())
+                    .find(|p| p["name"] == config.name.as_ref())
+                    .map(|p| p["colors"].clone())
+                    .unwrap_or_default();
+                let color = |k: &str| own[k].as_str().and_then(palette::hex_rgba);
+                let under: Vec<Hsla> = [Some(t.background)]
+                    .into_iter()
+                    .chain(GRADIENT.map(|(k, _)| color(k)))
+                    .flatten()
+                    .collect();
                 let mut floor = |what: String, fg: Hsla, bg: Hsla, ratio: f32| {
-                    let r = palette::contrast(fg, bg);
-                    if r < ratio {
-                        let (fg, bg) = (palette::hex(fg), palette::hex(bg));
-                        short.push(format!("{}: {what} {fg} on {bg} {r:.2}:1", config.name));
+                    let shown: Vec<Hsla> = if bg.a < 1.0 {
+                        under.iter().map(|u| u.blend(bg)).collect()
+                    } else {
+                        vec![bg]
+                    };
+                    for bg in shown {
+                        let r = palette::contrast(fg, bg);
+                        if r < ratio {
+                            let (fg, bg) = (palette::hex(fg), palette::hex(bg));
+                            short.push(format!("{}: {what} {fg} on {bg} {r:.2}:1", config.name));
+                        }
                     }
                 };
                 for (what, bg) in [
@@ -757,12 +779,6 @@ mod tests {
                     floor(format!("syntax.{k}"), color, editor, ratio);
                 }
                 // the page accent the theme names, on each paper its mode shows
-                let pages: Value = serde_json::from_str(json).unwrap();
-                let own = (pages["themes"].as_array().unwrap().iter())
-                    .find(|p| p["name"] == config.name.as_ref())
-                    .map(|p| p["colors"].clone())
-                    .unwrap_or_default();
-                let color = |k: &str| own[k].as_str().and_then(palette::hex_rgba);
                 if let Some(accent) = color("pages.accent") {
                     for paper in [Some(white), color("pages.paper")].into_iter().flatten() {
                         floor("page accent".into(), accent, paper, 3.0);
@@ -839,15 +855,49 @@ mod tests {
         assert_eq!(syntax(tokyo, "comment").1.as_deref(), Some("italic"));
     }
 
-    /// The page colours and accent a theme of the app's names reach the pages, as a theme file's
-    /// in the themes folder do; one without them leaves the pages to the editor.
+    /// The page colours, gradient and accent a theme of the app's names reach the app, as a theme
+    /// file's in the themes folder do; one without page colours leaves the pages to the editor.
     #[test]
     fn the_built_in_themes_page_colours_are_read() {
         let found = page_colors().0;
         let dracula = &found["Dracula"];
         assert_eq!(dracula["pages.paper"], "#282A36");
         assert_eq!(dracula[ACCENT], "#BD93F9");
-        assert!(found[DEFAULT_DARK].is_empty());
+        assert!(!dracula.contains_key("gradient.start"));
+        let aurora = &found["Aurora Light"];
+        assert_eq!(aurora["gradient.start"], "#16F2B3");
+        assert_eq!(aurora["gradient.end"], "#0DB4F7");
+        assert!(found[DEFAULT_DARK].keys().all(|k| !k.starts_with("pages.")));
+    }
+
+    /// The app's own themes, as the registry reads them, are Arc's Sunset: its type, radii and ink,
+    /// the theme colour on primary buttons, an opaque popover for the kit to fill, frosted glass
+    /// on the sidebar, and the gradient, its stops halfway to Glass Dark (20, 20, 25) in dark mode.
+    #[gpui_kit::test]
+    fn the_app_themes_are_arcs_sunset(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::design;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            add_built_in(cx);
+            let themes = ThemeRegistry::global(cx).themes();
+            let found = page_colors().0;
+            for (name, ink, start, end) in [
+                (DEFAULT_LIGHT, "#1A1A1F", "#FF7E5F", "#FEB47B"),
+                (DEFAULT_DARK, "#FAFAFA", "#8A493C", "#89644A"),
+            ] {
+                let t = applied(&themes[name]);
+                assert_eq!(t.font_family, design::SANS, "{name}");
+                assert_eq!(t.mono_font_family, design::MONO, "{name}");
+                assert_eq!(t.radius, design::radius::CONTROL, "{name}");
+                assert_eq!(t.radius_lg, design::radius::PANE, "{name}");
+                assert_eq!(palette::hex(t.foreground), ink, "{name}");
+                assert_eq!(palette::hex(t.primary), "#FF7E5F", "{name}");
+                assert_eq!(t.popover.a, 1.0, "{name}");
+                assert!(t.sidebar.a < 1.0, "{name}");
+                assert_eq!(found[name]["gradient.start"], start, "{name}");
+                assert_eq!(found[name]["gradient.end"], end, "{name}");
+            }
+        });
     }
 
     fn theme_json(name: &str) -> ThemeConfig {

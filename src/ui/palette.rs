@@ -486,10 +486,11 @@ mod tests {
     #[test]
     fn every_offered_accent_keeps_white_text_on_its_buttons() {
         let (light, dark) = themes();
-        for (_, v) in crate::ui::settings::ACCENTS {
-            let a = hex_color(v)
-                .or(hex_color(crate::ui::settings::THEME_BLUE))
-                .unwrap();
+        for (_, v) in crate::ui::settings::ACCENTS
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+        {
+            let a = hex_color(v).unwrap();
             assert!(contrast(a, rgb(0xFFFFFF).into()) >= 4.5, "{v}");
             for t in [&light, &dark] {
                 let c = accented(t, a).colors;
