@@ -55,6 +55,7 @@ src/
       file_view.rs     non-TeX files: PDFs and images
       complete.rs      LaTeX autocomplete
   dev/inspect.rs       a headless look at blocks and pages (see below)
+  dev/shots.rs         the windows drawn off screen, as PNGs (see below)
 ```
 
 
@@ -80,6 +81,11 @@ Backspace and Delete at the start, middle and end of every block, through rtex, 
 LaTeX error, a lost caret, a caret Enter moved the wrong way or an undo that does not restore the
 source (`RTD_SWEEP_ONLY=26:` or `26:enter@end` runs one block or edit and shows it). `RTD_LOG_INPUT=1`
 when launching the app logs what macOS and input methods send to the pages' text input.
+
+`RTD_SHOTS=dir cargo test shots -- --ignored` draws every window off screen with the Metal
+renderer, in Sunset light and dark, Twilight Light and Dracula, and writes each as
+`dir/<theme>-<window>.png`: a look at the interface with no window on screen. The workspace has a
+document open but no rtex, so it shows no pages.
 
 Set `RTD_LOG=1` to print the rtex protocol traffic to stderr.
 

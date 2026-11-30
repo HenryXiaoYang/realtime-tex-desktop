@@ -289,7 +289,7 @@ impl AppSettings {
         cx.refresh_windows();
     }
 
-    fn apply(cx: &mut App) {
+    pub(crate) fn apply(cx: &mut App) {
         let s = Self::get(cx).clone();
         themes::install(cx);
         match s.theme.as_str() {
