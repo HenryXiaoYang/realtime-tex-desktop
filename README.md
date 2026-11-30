@@ -95,6 +95,9 @@ in Settings → Keyboard shortcuts.
 - The [guide](docs/guide.md) covers every feature, all the shortcuts and the settings.
 - [Developing Realtime Tex Desktop](docs/development.md) covers the source layout, the layout
   checks, headless debugging and how to retake the screenshots.
+- [The design system](docs/design-system.md) lists the interface's tokens (colour, spacing,
+  radii, type, shadows and motion), the check that keeps literals out of the code, and how to
+  add a theme.
 
 ## License
 

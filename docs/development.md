@@ -29,9 +29,10 @@ src/
     resources.rs       fonts (OpenType, Type1 via pdftex.map) and images (PNG, JPG, PDF)
     viewer.rs          PDF and image files opened as tabs
   ui/
-    design/            the design system's tokens: spacing, radii, type roles, motion, shadows,
-                       the surfaces, the primary button, the Inter font;
-                       lever.rs counts the literals left in the interface (see below)
+    design/            the design system's tokens: spacing, radii, type roles, shadows, the
+                       surfaces, the primary button, the Inter font; motion.rs, the timings and
+                       what the interface moves with; lever.rs, the check that keeps literals out
+                       of the interface (see below and the design system page)
     settings.rs        settings and the Settings window
     setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)
                        so a group can hold groups
@@ -64,7 +65,8 @@ The interface takes its look from `ui::design` and the theme, not from literals.
 design_tokens -- --nocapture` fails on a literal radius, text size or weight, colour, shadow,
 motion (a duration, a curve, a hover with no fade) or spacing (padding, margins and gaps, in the
 kit's rem steps such as `.gap_2()` or in px) in `src/ui`, and lists them by file.
-`src/ui/design/allow.txt` lists the literals that stay, each with its reason.
+`src/ui/design/allow.txt` lists the literals that stay, each with its reason. [The design
+system](design-system.md) lists the tokens to use instead.
 
 Every new control in a bar, header or tab gets a `debug_selector` and an `assert_inset` check in `src/ui/workspace/insets.rs`, which runs under `cargo test` and on every pull request in CI (gpui records selectors only with debug assertions on).
 
