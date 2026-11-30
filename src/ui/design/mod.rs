@@ -9,10 +9,6 @@
 // the app paints straight onto the backdrop keeps the design's alpha: the title, status and tab
 // bars, the tabs, the sidebar and its hover; so do the borders and the hover and selected-row
 // washes, which lie over whatever is under them.
-#![allow(
-    dead_code,
-    reason = "the interface takes up the tokens over the design units; the last one drops this"
-)]
 
 use gpui_kit::{FontWeight, Styled, TextSystem, relative, rems};
 use std::borrow::Cow;
@@ -166,11 +162,6 @@ pub mod shadow {
     pub fn primary(theme: Hsla, lift: f32) -> BoxShadow {
         let y = px(4. + 4. * lift);
         BoxShadow::new(px(0.), y, theme.opacity(0.3 + 0.1 * lift)).blur_radius(px(16. + 8. * lift))
-    }
-
-    /// A focused control's ring, 4px out, in the theme colour.
-    pub fn focus(theme: Hsla) -> BoxShadow {
-        BoxShadow::new(px(0.), px(0.), theme.opacity(0.2)).spread_radius(px(4.))
     }
 }
 
