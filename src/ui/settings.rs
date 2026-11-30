@@ -236,6 +236,7 @@ impl AppSettings {
             .unwrap_or_default()
             .migrated();
         Self::start(s, cx);
+        Self::get(cx).configure_engine();
         if let Err(e) = ThemeRegistry::watch_dir(themes::dir(), cx, |_| {}) {
             eprintln!("the themes folder: {e}");
         }
@@ -273,6 +274,7 @@ impl AppSettings {
         let engine_before = Self::get(cx).engine();
         f(cx.global_mut::<AppSettings>());
         if Self::get(cx).engine() != engine_before {
+            Self::get(cx).configure_engine();
             // once they stop changing: a field sets them at each keystroke
             let restart = cx.spawn(async |cx| {
                 cx.background_executor()
@@ -295,7 +297,7 @@ impl AppSettings {
         cx.refresh_windows();
     }
 
-    pub(crate) fn apply(cx: &mut App) {
+    fn apply(cx: &mut App) {
         let s = Self::get(cx).clone();
         themes::install(cx);
         match s.theme.as_str() {
@@ -312,8 +314,13 @@ impl AppSettings {
                 CursorBlink::steady()
             };
         });
-        crate::engine::configure(&s.rtex_path, &s.tex_bin);
-        crate::engine::configure_serve(s.serve_args());
+    }
+
+    /// The engine's settings, which every rtex starts from: set at launch and when they change,
+    /// not with the look (a test sets its own).
+    fn configure_engine(&self) {
+        crate::engine::configure(&self.rtex_path, &self.tex_bin);
+        crate::engine::configure_serve(self.serve_args());
     }
 
     /// What `rtex serve` is started with.
