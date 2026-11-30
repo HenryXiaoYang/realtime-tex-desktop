@@ -7,18 +7,24 @@ use crate::render::{DARK, DarkPaper};
 use crate::ui::settings::AppSettings;
 use crate::ui::themes;
 use gpui_kit::component::{ActiveTheme, Colorize, Theme, ThemeConfig};
-use gpui_kit::{App, Hsla, SharedString, rgb, rgba};
+use gpui_kit::{App, Hsla, SharedString, rgb, rgba, transparent_black};
 
-/// The desk the pages lie on, from the theme: its muted surface; in a dark theme, a third of
-/// the way from its background to that (near-black, between the panel and a black page).
-pub fn desk(theme: &Theme) -> Hsla {
+/// The desk the pages lie on: clear on a theme with a backdrop gradient, which shows through it;
+/// else from the theme, its muted surface; in a dark theme, a third of the way from its background
+/// to that (near-black, between the panel and a black page).
+pub fn desk(cx: &App) -> Hsla {
+    if themes::page_color(themes::GRADIENT[0].0, cx).is_some() {
+        return transparent_black();
+    }
+    let theme = cx.theme();
     desk_of(theme.mode.is_dark(), theme.background, theme.muted)
 }
 
 /// The project panel, from the theme: its sidebar, unless a dark theme's sidebar is as dark as
 /// the desk (the default's is its background); then its muted surface, set off from the pages.
 pub fn panel(theme: &Theme) -> Hsla {
-    panel_of(theme.sidebar, theme.muted, desk(theme))
+    let desk = desk_of(theme.mode.is_dark(), theme.background, theme.muted);
+    panel_of(theme.sidebar, theme.muted, desk)
 }
 
 fn desk_of(dark: bool, background: Hsla, muted: Hsla) -> Hsla {

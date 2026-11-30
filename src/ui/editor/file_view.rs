@@ -52,7 +52,6 @@ impl Doc {
             })
             .detach();
         }
-        let theme = cx.theme().clone();
         let zoom = self.zoom;
         let pages = pages.into_iter().enumerate().map(|(ix, (w, h))| {
             let (w, h) = (w * zoom, h * zoom);
@@ -72,7 +71,7 @@ impl Doc {
         let view = div()
             .id("viewer")
             .size_full()
-            .bg(palette::desk(&theme))
+            .bg(palette::desk(cx))
             .overflow_scroll()
             .track_scroll(&self.scroll)
             .when(AppSettings::get(cx).pinch_zoom, |v| {

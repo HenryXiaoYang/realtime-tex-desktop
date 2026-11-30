@@ -2,6 +2,7 @@
 // ↑ ↓ and Return to open one) and the way to start a new one or open a folder. ↓ takes the keys
 // from the search to the list, where VoiceOver hears the project at hand; typing goes back.
 use crate::ui::Tip;
+use crate::ui::design::{self, Surface, space};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
 use crate::ui::workspace::{CloseTab, open_settings};
@@ -143,14 +144,13 @@ impl Welcome {
         Some(
             div()
                 .id("setup")
-                .mx_5()
-                .mt_3()
-                .p_3()
+                .mx(space::S16)
+                .mt(space::S16)
+                .p(space::S16)
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded_md()
-                .border_1()
+                .pane(cx)
                 .border_color(theme.warning)
                 .role(Role::Alert)
                 .when(self.no_rtex, |d| {
@@ -308,7 +308,7 @@ impl Welcome {
 
     /// The search, over the list of projects.
     fn header(&self) -> impl IntoElement {
-        div().px_5().pt_4().pb_3().child(
+        div().p(space::PANE).pb(space::S12).child(
             Input::new(&self.search)
                 .prefix(Icon::new(IconName::Search).small())
                 .cleanable(true),
@@ -626,6 +626,8 @@ impl Render for Welcome {
             div()
                 .flex_1()
                 .min_w_0()
+                .m(space::S16)
+                .pane(cx)
                 .flex()
                 .flex_col()
                 .child(self.header())
@@ -644,6 +646,8 @@ impl Render for Welcome {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .m(space::S16)
+                .pane(cx)
                 .overflow_hidden()
                 .flex()
                 .flex_col()
@@ -678,7 +682,7 @@ impl Render for Welcome {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .bg(design::backdrop(cx))
             .text_color(theme.foreground)
             .capture_key_down(cx.listener(Self::on_key))
             // ⌘W closes this window as it closes any

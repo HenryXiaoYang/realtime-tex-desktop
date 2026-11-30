@@ -1,6 +1,7 @@
 // Arc's design tokens (open-design's Arc design system, MIT) that a theme file does not hold:
-// spacing, radii, the type roles, motion and shadows. Its colours are the themes', made by
-// scripts/themes/arc.py, the backdrop's gradient among them (themes::gradient).
+// spacing, radii, the type roles, motion and shadows, and the surfaces made of them. Its colours
+// are the themes', made by scripts/themes/arc.py, the backdrop's gradient and the pane glass among
+// them (themes::gradient, themes::glass).
 //
 // The kit fills what it draws opaque and GPUI blurs nothing behind a surface, so a theme colour
 // the kit paints (background, popover, muted, secondary, list, primary, inputs, dialogs, menus) is
@@ -168,6 +169,9 @@ pub mod shadow {
         BoxShadow::new(px(0.), px(0.), theme.opacity(0.2)).spread_radius(px(4.))
     }
 }
+
+mod surface;
+pub use surface::{Surface, backdrop};
 
 #[cfg(test)]
 mod lever;

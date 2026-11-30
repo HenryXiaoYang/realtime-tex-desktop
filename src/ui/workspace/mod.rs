@@ -21,6 +21,7 @@ use files::*;
 
 use crate::render;
 use crate::render::viewer;
+use crate::ui::design;
 use crate::ui::editor::{Doc, ZOOMS};
 use crate::ui::settings;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -403,7 +404,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .bg(design::backdrop(cx))
             .text_color(theme.foreground)
             .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {

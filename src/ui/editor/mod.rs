@@ -29,6 +29,7 @@ mod typing;
 use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
+use crate::ui::design::{Surface, space};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 pub use formatting::{FormatOp, RibbonState};
@@ -1105,6 +1106,8 @@ impl Doc {
                     .flex_col()
                     .items_center()
                     .gap_2()
+                    .p(space::PANE)
+                    .pane(cx)
                     .when(self.rtex.is_some(), |d| {
                         d.child(
                             Spinner::new()
@@ -1259,8 +1262,7 @@ impl Doc {
                     .size_full(),
                 )
             })
-            // the desk, from the theme: in the dark, between the panel and a black page
-            .bg(palette::desk(&theme))
+            .bg(palette::desk(cx))
             .overflow_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))

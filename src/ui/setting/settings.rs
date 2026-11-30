@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use crate::ui::design::{Surface, space};
 use crate::ui::setting::SettingPage;
 use gpui_kit::component::{
     Icon, IconName, Sizable, Size, StyledExt,
@@ -473,14 +474,23 @@ impl RenderOnce for Settings {
                     .child(sidebar),
             )
             .child(
-                resizable_panel().child(container_query(move |size, window, cx| {
-                    let options = options.with_layout(if size.width <= STACKED_LAYOUT_MAX_WIDTH {
-                        Axis::Vertical
-                    } else {
-                        Axis::Horizontal
-                    });
-                    self.render_active_page(&state, &filter, &options, window, cx)
-                })),
+                resizable_panel().child(
+                    div().size_full().pr(space::S16).pb(space::S16).child(
+                        div()
+                            .size_full()
+                            .pane(cx)
+                            .overflow_hidden()
+                            .child(container_query(move |size, window, cx| {
+                                let layout = if size.width <= STACKED_LAYOUT_MAX_WIDTH {
+                                    Axis::Vertical
+                                } else {
+                                    Axis::Horizontal
+                                };
+                                let options = options.with_layout(layout);
+                                self.render_active_page(&state, &filter, &options, window, cx)
+                            })),
+                    ),
+                ),
             )
     }
 }

@@ -3,6 +3,7 @@
 // it is, how fast and how long is left) or the system's own way; it may close while the install
 // goes on, and comes back when it is done.
 use crate::engine::{self, Stage, TexCandidate, TexProgress, TexSource};
+use crate::ui::design::{self, Surface, radius, space};
 use crate::ui::projects;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::progress::Progress;
@@ -287,13 +288,12 @@ impl Render for TexSetup {
         let state = cx.try_global::<TexInstall>().cloned().unwrap_or_default();
         let card = || {
             div()
-                .p_4()
+                .p(space::S16)
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
+                .rounded(radius::CONTROL)
+                .bg(theme.muted)
         };
         let body: AnyElement = match (&state, &self.tex) {
             (TexInstall::Running(p), _) => card().child(self.progress(p, cx)).into_any_element(),
@@ -405,7 +405,7 @@ impl Render for TexSetup {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .bg(design::backdrop(cx))
             .text_color(theme.foreground)
             .child(
                 TitleBar::new()
@@ -425,7 +425,9 @@ impl Render for TexSetup {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_6()
+                    .m(space::S16)
+                    .p(space::PANE)
+                    .pane(cx)
                     .flex()
                     .flex_col()
                     .gap_4()

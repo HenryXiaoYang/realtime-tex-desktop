@@ -1,0 +1,101 @@
+// The design's surfaces, made of the tokens and the theme's colours: the backdrop every window is
+// painted with, and the cards and panes that lie over it.
+use super::{radius, shadow};
+use crate::ui::themes;
+use gpui_kit::{App, Background, Styled, linear_color_stop, linear_gradient};
+
+/// A window's backdrop: the theme's gradient at 135°, its start top left. The window stays
+/// opaque: a Blurred one shows the desktop through what is translucent, and the text floors the
+/// themes keep are measured on the gradient, not on the wallpaper.
+pub fn backdrop(cx: &App) -> Background {
+    let (start, end) = themes::gradient(cx);
+    linear_gradient(
+        135.,
+        linear_color_stop(start, 0.),
+        linear_color_stop(end, 1.),
+    )
+}
+
+pub trait Surface: Styled + Sized {
+    /// A card over the backdrop or the pages: a pane's radius, shadow and glass edge, on a fill of
+    /// its own.
+    fn card(self, cx: &App) -> Self {
+        let (_, edge) = themes::glass(cx);
+        self.rounded(radius::PANE)
+            .border_1()
+            .border_color(edge)
+            .shadow(vec![shadow::pane()])
+    }
+
+    /// A pane: a card of the pane glass. Its content keeps space::PANE from the edge.
+    fn pane(self, cx: &App) -> Self {
+        let (glass, _) = themes::glass(cx);
+        self.card(cx).bg(glass)
+    }
+}
+
+impl<E: Styled> Surface for E {}
+
+#[cfg(test)]
+mod tests {
+    use crate::ui::projects::Projects;
+    use crate::ui::settings::AppSettings;
+    use crate::ui::workspace::{Workspace, open_settings};
+    use crate::ui::{about, palette, tex_setup, themes, welcome};
+    use gpui_kit::{
+        AppContext, TestAppContext, WindowBounds, WindowOptions, linear_color_stop,
+        linear_gradient, px, size,
+    };
+
+    /// Each window, the project's and the four others, is painted edge to edge with the theme's
+    /// gradient at 135°, from its start to its end, the way Sunset's theme file names them.
+    #[gpui_kit::test]
+    fn every_window_lies_on_the_themes_gradient(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-backdrop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            cx.set_global(AppSettings {
+                theme: "light".into(),
+                ..AppSettings::default()
+            });
+            themes::init(cx);
+            AppSettings::apply(cx);
+            cx.set_global(Projects::default());
+            welcome::open_window(cx);
+            about::open_about(cx);
+            tex_setup::open_tex_setup(cx);
+            open_settings(cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(size(px(1000.), px(700.)), cx)),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| Workspace::new(dir.clone(), Some("notes.txt".into()), window, cx))
+            })
+            .unwrap();
+        });
+        cx.run_until_parked();
+        let stop = |hex| palette::hex_color(hex).unwrap();
+        let sunset = linear_gradient(
+            135.,
+            linear_color_stop(stop("#FF7E5F"), 0.),
+            linear_color_stop(stop("#FEB47B"), 1.),
+        );
+        let windows = cx.update(|cx| cx.windows());
+        assert_eq!(windows.len(), 5);
+        for w in windows {
+            let covered = cx
+                .update_window(w, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    let full = window.viewport_size().scale(window.scale_factor());
+                    (window.painted_quads().iter())
+                        .any(|q| q.background == sunset && q.bounds.size == full)
+                })
+                .unwrap();
+            assert!(covered, "{w:?} has no backdrop");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

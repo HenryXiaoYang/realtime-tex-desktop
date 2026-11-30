@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui::setting::{SettingGroup, SettingItem};
+use crate::ui::settings::AppSettings;
 use gpui_kit::component::{Root, group_box::GroupBoxVariant};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
@@ -49,6 +50,7 @@ fn item_with_height(keyword: &'static str, height: f32) -> SettingItem {
 fn setup(cx: &mut TestAppContext) -> (Entity<SettingsHost>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        cx.set_global(AppSettings::default());
         gpui_kit::component::Theme::global_mut(cx).font_size = px(16.);
     });
     let pages = vec![
@@ -297,6 +299,7 @@ fn variant_pages(override_first_group: bool) -> Vec<SettingPage> {
 fn group_variant_overrides_the_settings_default(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        cx.set_global(AppSettings::default());
         gpui_kit::component::Theme::global_mut(cx).font_size = px(16.);
     });
 

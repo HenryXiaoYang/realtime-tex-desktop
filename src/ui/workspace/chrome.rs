@@ -136,7 +136,9 @@ impl Workspace {
                             .flex_1()
                             .h_full()
                             .items_end()
-                            .bg(theme.title_bar)
+                            // the title bar's colour shows through: a second coat of translucent
+                            // glass would not match the bar
+                            .bg(transparent_black())
                             .prefix(div().flex().h_full().child(title).children(divider))
                             // past the tabs, room to grab the window however many are open
                             .suffix(

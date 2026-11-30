@@ -2,6 +2,7 @@
 // <app data>/Realtime Tex Desktop/settings.json (~/Library/Application Support on the Mac), and edited in the Settings
 // window (⌘,), built with ui/setting, our copy of gpui-kit's settings widget.
 use crate::ui::Tip;
+use crate::ui::design;
 use crate::ui::keymap;
 use crate::ui::palette;
 use crate::ui::setting::{
@@ -1550,7 +1551,7 @@ impl Render for SettingsView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().background)
+            .bg(design::backdrop(cx))
             .track_focus(&self.0)
             // ⌘W closes this window as it closes any
             .on_action(|_: &CloseTab, window, _| window.remove_window())
@@ -2809,7 +2810,10 @@ mod tests {
     /// A page's reset reaches the settings of the groups nested in its groups.
     #[gpui_kit::test]
     fn a_page_reset_reaches_nested_groups(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
         let dirty = Rc::new(Cell::new(true));
         let (_, vcx) = cx.add_window_view(|_, _| Nested(dirty.clone()));
         vcx.run_until_parked();

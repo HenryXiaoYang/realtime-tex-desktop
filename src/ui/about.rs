@@ -1,5 +1,6 @@
 // The About window: the app's icon, name and version, what it is, and what it stands on (the rtex
 // engine, which version of it, and where to read more). Opened from the app menu and Help.
+use crate::ui::design::{self, Surface, radius, space};
 use crate::ui::workspace::CloseTab;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, TitleBar};
@@ -80,7 +81,7 @@ impl Render for About {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .bg(design::backdrop(cx))
             .text_color(theme.foreground)
             // ⌘W closes this window as it closes any
             .on_action(cx.listener(|_, _: &CloseTab, window, cx| {
@@ -114,8 +115,9 @@ impl Render for About {
                     .items_center()
                     .justify_center()
                     .gap_4()
-                    .px_8()
-                    .pb_6()
+                    .m(space::S16)
+                    .p(space::PANE)
+                    .pane(cx)
                     .children(self.icon.clone().map(|icon| {
                         img(icon)
                             .size(px(112.0))
@@ -158,9 +160,8 @@ impl Render for About {
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(theme.border)
+                            .rounded(radius::CONTROL)
+                            .bg(theme.muted)
                             .child(fact("Typesetting by", format!("rtex {}", engine_version())))
                             .child(fact("Engine", "LuaLaTeX".into()))
                             .child(fact("Interface", "GPUI".into())),
