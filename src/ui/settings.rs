@@ -140,7 +140,7 @@ pub enum OnLaunch {
     Welcome,
 }
 
-/// Each is how many heading levels the outline lists.
+/// Each is how many heading levels the outline lists from \section down; chapters always show.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum OutlineDepth {
@@ -152,9 +152,9 @@ pub enum OutlineDepth {
 }
 
 impl OutlineDepth {
-    /// Whether the outline lists a heading of `level` (0: the top one, \chapter or \section).
-    pub fn shows(self, level: usize) -> bool {
-        level < self as usize
+    /// Whether the outline lists a heading of `depth` (`Heading::depth`: 0 \chapter or \section).
+    pub fn shows(self, depth: usize) -> bool {
+        depth < self as usize
     }
 }
 
@@ -2231,7 +2231,7 @@ mod tests {
         );
         let titles = |d: OutlineDepth| {
             o.iter()
-                .filter(|h| d.shows(h.level))
+                .filter(|h| d.shows(h.depth))
                 .map(|h| h.title.as_str())
                 .collect::<String>()
         };
@@ -2239,6 +2239,23 @@ mod tests {
         assert_eq!(titles(OutlineDepth::Subsections), "AB");
         assert_eq!(titles(OutlineDepth::Subsubsections), "ABC");
         assert_eq!(titles(OutlineDepth::Paragraphs), "ABCD");
+    }
+
+    #[test]
+    fn a_reports_chapters_always_show_and_the_depth_counts_from_sections() {
+        let o = crate::document::outline(
+            "\\documentclass{report}\n\\begin{document}\n\\chapter{H}\n\\section{A}\n\\subsection{B}\n\\subsubsection{C}\n\\paragraph{D}\n",
+        );
+        let titles = |d: OutlineDepth| {
+            o.iter()
+                .filter(|h| d.shows(h.depth))
+                .map(|h| h.title.as_str())
+                .collect::<String>()
+        };
+        assert_eq!(titles(OutlineDepth::Sections), "HA");
+        assert_eq!(titles(OutlineDepth::Subsections), "HAB");
+        assert_eq!(titles(OutlineDepth::Subsubsections), "HABC");
+        assert_eq!(titles(OutlineDepth::Paragraphs), "HABCD");
     }
 
     /// The Settings window opened on page `0`.

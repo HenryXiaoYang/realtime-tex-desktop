@@ -1,7 +1,10 @@
 // The section outline of a TeX source, for the project panel.
 
 pub struct Heading {
+    /// From the top one: 0 is a chapter where there are chapters, else a section.
     pub level: usize,
+    /// Below \section, whatever the class: 0 for a chapter or section, 1 a subsection.
+    pub depth: usize,
     pub number: Option<String>,
     pub title: String,
     pub offset: usize,
@@ -163,6 +166,7 @@ pub fn outline(src: &str) -> Vec<Heading> {
         .into_iter()
         .map(|(level, number, title, offset)| Heading {
             level: level - top,
+            depth: level.saturating_sub(1),
             number: number
                 .filter(|_| level <= deepest)
                 .map(|(c, appendix)| print_number(&c[top..=level], appendix)),
