@@ -5,7 +5,7 @@ A .tex file's other view: the TeX source in a code editor on the left and its ty
 ## Sub-features
 
 - `source-switch` the eye / code switch at the right end of the tab bar (right of Recompile), or ⌘⇧E, toggles Visual and Source; Settings › Editor › Pages › "Open .tex files in" picks the one a file opens in (files of the tour always open in Visual).
-- `source-split` the code editor left, the pages right; no Preamble or Trailer strip, no source box on the pages, no ribbon, no right sidebar.
+- `source-split` the code editor left, the pages right; no Trailer strip (the preamble is edited in the Document panel, never on the pages), no source box on the pages, no ribbon, no right sidebar.
 - `source-live` typing in the code editor re-typesets the pages; the page caret follows the code cursor.
 - `source-jump` a click on the pages puts the code cursor at the character boundary nearest the click (on a formula or picture: its block's start) and keeps the editor focused.
 

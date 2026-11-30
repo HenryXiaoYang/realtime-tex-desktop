@@ -279,3 +279,41 @@ fn the_tikz_shapes(cx: &mut TestAppContext) {
     assert!(!status.contains("LaTeX"), "{status}");
     assert!(cx.read(|cx| doc.read(cx).source.contains("{Heading}")));
 }
+
+/// The TikZ panel checks a change before it is made: one that would leave a path without its `;`
+/// is turned down and the panel says why; a good one goes in. `cargo test --release
+/// the_tikz_check -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn the_tikz_check(cx: &mut TestAppContext) {
+    let (doc, cx) = open(cx, scratch("tikz-check", TIKZ_DOC), "main.tex", 2);
+    let bi = cx.read(|cx| {
+        let d = doc.read(cx);
+        d.blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tikzpicture"))
+            .unwrap()
+    });
+    doc.update_in(cx, |d, window, cx| {
+        assert!(d.open_source_panel(bi, window, cx))
+    });
+    cx.run_until_parked();
+    let text = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| doc.read(cx).input.read(cx).value().to_string())
+    };
+    let good = text(cx);
+    assert!(good.contains("(1,1);"), "{good}");
+    // the `;` taken off: not made, the panel says which line and why
+    let bad = good.replace("(1,1);", "(1,1)");
+    doc.update_in(cx, |d, window, cx| d.tikz_set(bad, window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(cx), good, "the editor keeps what it had");
+    let why = cx.read(|cx| doc.read(cx).tikz_refusal()).expect("a reason");
+    assert!(why.contains("no `;`") && why.contains("line 2"), "{why}");
+    // a change that is fine goes in, and the reason is gone
+    let better = good.replace("(1,1)", "(2,2)");
+    doc.update_in(cx, |d, window, cx| d.tikz_set(better.clone(), window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(cx), better);
+    assert_eq!(cx.read(|cx| doc.read(cx).tikz_refusal()), None);
+}

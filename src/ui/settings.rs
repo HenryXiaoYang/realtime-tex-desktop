@@ -48,7 +48,7 @@ pub struct AppSettings {
     pub dark_pages: bool,
     /// The caret blinks (the pages' and every text field's).
     pub cursor_blink: bool,
-    /// The Source mode editor and the preamble strip, at 100% zoom.
+    /// The Source mode editor and the Document panel's preamble editor, at 100% zoom.
     pub source_font_size: f64,
     /// Their font family; empty: Menlo.
     pub source_font: String,
@@ -91,6 +91,8 @@ pub struct AppSettings {
     /// Quitting saves and runs the full LaTeX compile `compile_runs` times first.
     pub compile_on_quit: bool,
     pub compile_runs: u32,
+    /// Quitting also exports each document's PDF beside its .tex file (after the compile runs).
+    pub export_on_quit: bool,
     /// Open an exported PDF in the default viewer.
     pub open_after_export: bool,
     /// rtex's fast-path budget per paragraph, in ms (`--fast-budget-ms`).
@@ -138,7 +140,7 @@ pub enum OnLaunch {
     Welcome,
 }
 
-/// Each is how many heading levels the outline lists.
+/// Each is how many heading levels the outline lists from \section down; chapters always show.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum OutlineDepth {
@@ -150,9 +152,9 @@ pub enum OutlineDepth {
 }
 
 impl OutlineDepth {
-    /// Whether the outline lists a heading of `level` (0: \section).
-    pub fn shows(self, level: usize) -> bool {
-        level < self as usize
+    /// Whether the outline lists a heading of `depth` (`Heading::depth`: 0 \chapter or \section).
+    pub fn shows(self, depth: usize) -> bool {
+        depth < self as usize
     }
 }
 
@@ -190,6 +192,7 @@ impl Default for AppSettings {
             autosave_delay: 1.0,
             compile_on_quit: false,
             compile_runs: 2,
+            export_on_quit: false,
             open_after_export: false,
             fast_budget_ms: 50.0,
             picture_cache: true,
@@ -315,7 +318,7 @@ impl AppSettings {
         )
     }
 
-    /// The family Source mode and the preamble strip show source in.
+    /// The family Source mode and the preamble editor show source in.
     pub fn source_family(&self) -> SharedString {
         match self.source_font.trim() {
             "" => crate::ui::editor::MONO.into(),
@@ -1259,10 +1262,16 @@ fn pages(cx: &App) -> Vec<SettingPage> {
                 .disabled(!s.compile_on_quit),
             ]),
         )
-        .group(group(cx).title("Export").item(SettingItem::new(
-            "Open the PDF after export",
-            switch(|s| s.open_after_export, |s, v| s.open_after_export = v),
-        )));
+        .group(group(cx).title("Export").items([
+            SettingItem::new(
+                "Open the PDF after export",
+                switch(|s| s.open_after_export, |s, v| s.open_after_export = v),
+            ),
+            SettingItem::new(
+                "Export the PDF when quitting",
+                switch(|s| s.export_on_quit, |s, v| s.export_on_quit = v),
+            ),
+        ]));
     let appearance = SettingPage::new("Appearance")
         .icon(icon("palette"))
         .group(
@@ -1642,6 +1651,7 @@ mod tests {
         assert_eq!(old.autosave_delay, 1.0);
         assert!(old.picture_cache);
         assert!(!old.compile_on_quit);
+        assert!(!old.export_on_quit);
         assert_eq!(old.compile_runs, 2);
     }
 
@@ -2221,7 +2231,7 @@ mod tests {
         );
         let titles = |d: OutlineDepth| {
             o.iter()
-                .filter(|h| d.shows(h.level))
+                .filter(|h| d.shows(h.depth))
                 .map(|h| h.title.as_str())
                 .collect::<String>()
         };
@@ -2229,6 +2239,23 @@ mod tests {
         assert_eq!(titles(OutlineDepth::Subsections), "AB");
         assert_eq!(titles(OutlineDepth::Subsubsections), "ABC");
         assert_eq!(titles(OutlineDepth::Paragraphs), "ABCD");
+    }
+
+    #[test]
+    fn a_reports_chapters_always_show_and_the_depth_counts_from_sections() {
+        let o = crate::document::outline(
+            "\\documentclass{report}\n\\begin{document}\n\\chapter{H}\n\\section{A}\n\\subsection{B}\n\\subsubsection{C}\n\\paragraph{D}\n",
+        );
+        let titles = |d: OutlineDepth| {
+            o.iter()
+                .filter(|h| d.shows(h.depth))
+                .map(|h| h.title.as_str())
+                .collect::<String>()
+        };
+        assert_eq!(titles(OutlineDepth::Sections), "HA");
+        assert_eq!(titles(OutlineDepth::Subsections), "HAB");
+        assert_eq!(titles(OutlineDepth::Subsubsections), "HABC");
+        assert_eq!(titles(OutlineDepth::Paragraphs), "HABCD");
     }
 
     /// The Settings window opened on page `0`.

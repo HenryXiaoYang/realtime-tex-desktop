@@ -155,7 +155,7 @@ impl Workspace {
                 d.read(cx)
                     .outline
                     .iter()
-                    .filter(|h| depth.shows(h.level))
+                    .filter(|h| depth.shows(h.depth))
                     .map(|h| (h.offset, h.level, h.number.clone(), h.title.clone()))
                     .collect()
             })

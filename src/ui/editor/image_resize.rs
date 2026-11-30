@@ -1,6 +1,7 @@
-// Resizing a figure's picture by dragging: eight handles on the selected figure's image. A corner
-// scales it, its shape kept; a side stretches it, the width alone (left, right) or the height
-// alone (top, bottom). The page knows the image's line, not its own box, so the box is worked
+// Resizing and turning a figure's picture by dragging: eight handles on the selected figure's
+// image, and a round one above it. A corner scales the picture, its shape kept; a side stretches
+// it, the width alone (left, right) or the height alone (top, bottom); the round handle turns it
+// about its middle. The page knows the image's line, not its own box, so the box is worked
 // out from the width the source gives it (a percent of the line, centred when the figure is).
 // Nothing is typeset while dragging: a ghost shows the new size, and the release writes it as
 // the figure's width and, where the shape changed, its height.
@@ -11,6 +12,8 @@ use crate::document::element::{self, Kind};
 #[derive(Clone)]
 pub(super) struct ImageBox {
     pub(super) page: u32,
+    /// Where its figure starts in the source: which picture it is.
+    pub(super) start: usize,
     /// The picture's box (sp): left, top, right, bottom.
     pub(super) rect: [f64; 4],
     /// The line it sits in: where it starts and how wide it is (sp).
@@ -20,6 +23,8 @@ pub(super) struct ImageBox {
     pub(super) percent: f64,
     /// The source gives its height too (a stretched picture).
     pub(super) height_set: bool,
+    /// How far it is turned, in degrees counter-clockwise (0: not turned).
+    pub(super) angle: f64,
 }
 
 impl ImageBox {
@@ -106,6 +111,53 @@ pub(super) struct Resizing {
     grip: Grip,
 }
 
+/// The round handle held, turning the picture: the angle it asks for.
+pub(super) struct Turning {
+    img: ImageBox,
+    angle: f64,
+}
+
+impl Turning {
+    #[cfg(test)]
+    pub(super) fn new(img: ImageBox) -> Self {
+        Self {
+            angle: img.angle,
+            img,
+        }
+    }
+}
+
+/// A size just written, while the page has not been typeset with it yet: where the picture will
+/// be, shown until the pages come back typeset from that source.
+pub(super) struct Pending {
+    /// The picture's figure, by where it starts in the source (another on the page has none).
+    start: usize,
+    rect: [f64; 4],
+    /// The source revision the size is in.
+    need: u64,
+}
+
+/// How far the round handle stands from the picture's edge, in px.
+const TURN_REACH: f32 = 28.0;
+
+/// The angle, in degrees counter-clockwise as `angle=` takes it, that a picture centred on `c`
+/// is turned to when the pointer is at `p` (both in sp): straight above is 0, to the right -90.
+/// Whole degrees, and the straight positions (0, 90, 180) catch within 3 degrees.
+pub(super) fn turn_angle(c: (f64, f64), p: (f64, f64)) -> f64 {
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    if dx.hypot(dy) < 1.0 {
+        return 0.0;
+    }
+    let mut a = -dx.atan2(-dy).to_degrees();
+    a = a.round();
+    for straight in [0.0, 90.0, -90.0, 180.0, -180.0] {
+        if (a - straight).abs() <= 3.0 {
+            a = straight;
+        }
+    }
+    if a <= -180.0 { 180.0 } else { a }
+}
+
 /// The smallest a picture is dragged to, in percent of the line.
 const LEAST: f64 = 5.0;
 
@@ -143,6 +195,7 @@ impl Doc {
             return None;
         }
         let percent = element::image_width_percent(&self.source, &el)?;
+        let angle = element::image_angle(&self.source, &el);
         let height_set = element::fields(&self.source, &el)
             .iter()
             .any(|f| f.key == "height" && !f.value.trim().is_empty());
@@ -160,19 +213,43 @@ impl Doc {
         let left = if centered { x + (line - w) / 2.0 } else { x };
         Some(ImageBox {
             page: row.page,
+            start: b.range.start,
             rect: [left, top, left + w, bottom],
             line: (x, line),
             centered,
             percent,
             height_set,
+            angle,
         })
+    }
+
+    /// Whether a size was written and the page has not come back typeset with it.
+    #[cfg(test)]
+    pub(super) fn size_pending(&self) -> bool {
+        self.image_pending.is_some()
+    }
+
+    /// The pages came back typeset from source revision `rev`: a size it has is on them.
+    pub(super) fn image_typeset(&mut self, rev: u64) {
+        if self.image_pending.as_ref().is_some_and(|p| rev >= p.need) {
+            self.image_pending = None;
+        }
+    }
+
+    /// Where the size written for `img` puts it, while the page has not come back typeset with it.
+    pub(super) fn pending_rect(&self, img: &ImageBox) -> Option<[f64; 4]> {
+        self.image_pending
+            .as_ref()
+            .filter(|p| p.start == img.start)
+            .map(|p| p.rect)
     }
 
     /// The handle on page `n` (and, while dragging, the new size outlined).
     pub(super) fn render_image_handle(&self, n: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (img, percent, height) = match &self.resizing {
-            Some(r) => (r.img.clone(), r.percent, r.height),
-            None => {
+        let (img, percent, height) = match (&self.resizing, &self.turning) {
+            (Some(r), _) => (r.img.clone(), r.percent, r.height),
+            (None, Some(t)) => (t.img.clone(), t.img.percent, t.img.height()),
+            (None, None) => {
                 let img = self.image_box()?;
                 let (p, h) = (img.percent, img.height());
                 (img, p, h)
@@ -181,11 +258,28 @@ impl Doc {
         if img.page != n {
             return None;
         }
-        let [l, t, r, b] = img.sized(percent, height).map(|v| page_px(v, self.zoom));
+        // a size written and not typeset yet: its outline, and the handles wait for the page
+        let waiting = self.pending_rect(&img);
+        let [l, t, r, b] = match waiting {
+            Some(rect) => rect,
+            None => img.sized(percent, height),
+        }
+        .map(|v| page_px(v, self.zoom));
         let accent = palette::marks(self.dark_pages(cx), cx).accent;
         let size = 10.0;
-        let dragging = self.resizing.is_some();
+        let dragging = self.resizing.is_some() || waiting.is_some();
+        let turning = self.turning.as_ref().map(|t| t.angle);
+        // a turned picture has its round handle only: its box is no longer the one the source sizes
+        let grips = img.angle == 0.0 && turning.is_none() && waiting.is_none();
         let start = img.clone();
+        let angle = turning.unwrap_or(img.angle);
+        // the round handle, on the line from the middle through the picture's top, turned
+        let (mx, my) = ((l + r) / 2.0, (t + b) / 2.0);
+        let reach = (b - t) / 2.0 + TURN_REACH;
+        let cw = (-angle).to_radians() as f32;
+        let (hx, hy) = (mx + reach * cw.sin(), my - reach * cw.cos());
+        let turn_start = img.clone();
+        let wait = waiting.is_some();
         Some(
             div()
                 .absolute()
@@ -209,45 +303,132 @@ impl Doc {
                             .top(px(b + 4.0))
                             .text_xs()
                             .text_color(accent)
-                            .child(format!("{percent:.0}% × {:.1} cm", height / CM)),
+                            .child(match waiting {
+                                Some(_) => "Typesetting the new size…".to_string(),
+                                None => format!("{percent:.0}% × {:.1} cm", height / CM),
+                            }),
                     )
                 })
-                .children(Grip::ALL.into_iter().map(|grip| {
-                    let (x, y) = grip.at([l, t, r, b]);
-                    let start = start.clone();
-                    let d = div()
-                        .id(("image-handle", grip_id(grip)))
+                .when(grips, |d| {
+                    d.children(Grip::ALL.into_iter().map(|grip| {
+                        let (x, y) = grip.at([l, t, r, b]);
+                        let start = start.clone();
+                        let d = div()
+                            .id(("image-handle", grip_id(grip)))
+                            .role(Role::Button)
+                            .aria_label("Resize the picture")
+                            .absolute()
+                            .left(px(x - size / 2.0))
+                            .top(px(y - size / 2.0))
+                            .size(px(size))
+                            .bg(accent)
+                            .border_1()
+                            .border_color(gpui::white());
+                        let d = match (grip.dx, grip.dy) {
+                            (0, _) => d.cursor_ns_resize(),
+                            (_, 0) => d.cursor_ew_resize(),
+                            (a, b) if a == b => d.cursor_nwse_resize(),
+                            _ => d.cursor_nesw_resize(),
+                        };
+                        d.on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.resizing = Some(Resizing {
+                                    percent: start.percent,
+                                    height: start.height(),
+                                    img: start.clone(),
+                                    grip,
+                                });
+                                cx.notify();
+                            }),
+                        )
+                    }))
+                })
+                .child(
+                    div()
+                        .id("image-turn")
                         .role(Role::Button)
-                        .aria_label("Resize the picture")
+                        .aria_label("Turn the picture")
                         .absolute()
-                        .left(px(x - size / 2.0))
-                        .top(px(y - size / 2.0))
-                        .size(px(size))
-                        .bg(accent)
+                        .left(px(hx - 9.0))
+                        .top(px(hy - 9.0))
+                        .size(px(18.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(gpui::white())
                         .border_1()
-                        .border_color(gpui::white());
-                    let d = match (grip.dx, grip.dy) {
-                        (0, _) => d.cursor_ns_resize(),
-                        (_, 0) => d.cursor_ew_resize(),
-                        (a, b) if a == b => d.cursor_nwse_resize(),
-                        _ => d.cursor_nesw_resize(),
-                    };
-                    d.on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.resizing = Some(Resizing {
-                                percent: start.percent,
-                                height: start.height(),
-                                img: start.clone(),
-                                grip,
-                            });
-                            cx.notify();
-                        }),
+                        .border_color(accent)
+                        .text_color(accent)
+                        .text_xs()
+                        .cursor_pointer()
+                        .child("↻")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if wait {
+                                    return;
+                                }
+                                this.turning = Some(Turning {
+                                    angle: turn_start.angle,
+                                    img: turn_start.clone(),
+                                });
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .when_some(turning, |d, a| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(hx + 14.0))
+                            .top(px(hy - 8.0))
+                            .text_xs()
+                            .text_color(accent)
+                            .child(format!("{a:.0}°")),
                     )
-                }))
+                })
                 .into_any_element(),
         )
+    }
+
+    /// The pointer is at `pos` on page `page` while the round handle is held: the picture's angle
+    /// follows it.
+    pub(super) fn turn_to(&mut self, page: u32, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(img) = self.turning.as_ref().map(|t| t.img.clone()) else {
+            return;
+        };
+        let Some((x, y, _)) = self.hit(page, pos).filter(|_| page == img.page) else {
+            return;
+        };
+        let [l, t, r, b] = img.rect;
+        let angle = turn_angle(((l + r) / 2.0, (t + b) / 2.0), (x, y));
+        if let Some(t) = self.turning.as_mut()
+            && t.angle != angle
+        {
+            t.angle = angle;
+            cx.notify();
+        }
+    }
+
+    /// The round handle let go: the figure gets the angle, as one undo step (none for a picture
+    /// turned back to nothing: its `angle` is taken out).
+    pub(super) fn turn_end(&mut self, cx: &mut Context<Self>) {
+        let Some(t) = self.turning.take() else {
+            return;
+        };
+        if t.angle != t.img.angle {
+            let value = if t.angle == 0.0 {
+                String::new()
+            } else {
+                format!("{}", t.angle)
+            };
+            self.set_element_fields(&[("angle", value)], cx);
+        }
+        cx.notify();
     }
 
     /// The pointer is at `pos` on page `page` during a drag: the size it asks for. A corner asks
@@ -326,7 +507,57 @@ impl Doc {
         }
         if !fields.is_empty() {
             self.set_element_fields(&fields, cx);
+            self.image_pending = Some(Pending {
+                start: r.img.start,
+                rect: r.img.sized(r.percent, r.height),
+                need: self.expected_revision(),
+            });
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod turn_tests {
+    use super::turn_angle;
+
+    const C: (f64, f64) = (1000.0, 1000.0);
+
+    #[test]
+    fn the_pointer_above_the_middle_is_no_turn() {
+        assert_eq!(turn_angle(C, (1000.0, 200.0)), 0.0);
+        // a little off the vertical still catches
+        assert_eq!(turn_angle(C, (1020.0, 200.0)), 0.0);
+    }
+
+    #[test]
+    fn a_pointer_to_the_right_turns_clockwise_which_is_a_negative_angle() {
+        assert_eq!(turn_angle(C, (1800.0, 1000.0)), -90.0);
+        // 45 degrees to the upper right
+        assert_eq!(turn_angle(C, (1500.0, 500.0)), -45.0);
+    }
+
+    #[test]
+    fn a_pointer_to_the_left_turns_counter_clockwise() {
+        assert_eq!(turn_angle(C, (200.0, 1000.0)), 90.0);
+        assert_eq!(turn_angle(C, (500.0, 500.0)), 45.0);
+    }
+
+    #[test]
+    fn straight_down_is_a_half_turn_either_way() {
+        assert_eq!(turn_angle(C, (1000.0, 1800.0)), 180.0);
+        assert_eq!(turn_angle(C, (1001.0, 1800.0)), 180.0);
+        assert_eq!(turn_angle(C, (999.0, 1800.0)), 180.0);
+    }
+
+    #[test]
+    fn at_the_middle_itself_there_is_no_turn() {
+        assert_eq!(turn_angle(C, C), 0.0);
+    }
+
+    #[test]
+    fn other_angles_come_in_whole_degrees() {
+        let a = turn_angle(C, (1000.0 + 800.0 * 0.2588, 1000.0 - 800.0 * 0.9659));
+        assert_eq!(a, -15.0);
     }
 }

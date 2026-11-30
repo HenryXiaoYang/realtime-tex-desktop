@@ -16,6 +16,7 @@ mod inserting;
 mod menu;
 mod navigation;
 mod pages;
+mod preamble_panel;
 mod selection;
 mod session;
 mod source_box;
@@ -53,8 +54,8 @@ use typing::*;
 const SP_PER_BP: f64 = 65781.76;
 pub const ZOOMS: [f32; 9] = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const PAGE_GAP: f32 = 24.0;
-/// Above the first page: padding, then the collapsed preamble strip and its gap.
-const PAGES_TOP: f32 = 32.0 + FRAME_H + 8.0;
+/// Above the first page: the desk's padding.
+const PAGES_TOP: f32 = 32.0;
 const FRAME_H: f32 = 26.0;
 pub const MONO: &str = "Menlo";
 
@@ -403,6 +404,16 @@ struct Gap {
     sep_before: bool,
 }
 
+/// Where the PDF exported as the app quits is.
+#[derive(Clone, Copy, PartialEq)]
+enum QuitExport {
+    No,
+    /// To be asked of rtex once the quit's compile runs are done.
+    Wanted,
+    /// Asked: the answer is awaited.
+    Asked,
+}
+
 pub struct Doc {
     /// A PDF or image shown in the viewer instead of text.
     pub view: Option<viewer::View>,
@@ -426,6 +437,8 @@ pub struct Doc {
     pub compiling: bool,
     /// Full compile runs still to make before the app quits (see `compile_for_quit`).
     quit_runs: u32,
+    /// The PDF exported as the app quits (see `export_for_quit`).
+    quit_export: QuitExport,
     /// rtex's events and stderr, oldest first.
     pub log: String,
     /// The last full run's errors and warnings.
@@ -486,6 +499,13 @@ pub struct Doc {
     /// source offsets of their starts. Right-click selects one; Shift extends; ⌘A takes all.
     selected: Option<(usize, usize)>,
     input: Entity<EditorState>,
+    /// The preamble as text in the sidebar's Document panel (see `preamble_panel`).
+    preamble: Entity<EditorState>,
+    /// A change to it has made this visit's undo step.
+    preamble_step: bool,
+    /// The source's preamble as the editor last had it: when the source's differs, something else
+    /// (a control, undo, a reload) changed it, and the editor takes it even while typed in.
+    preamble_seen: Option<String>,
     /// The whole file as source in a code editor: a .tex file's Source mode, any other text file.
     code: Entity<EditorState>,
     /// A .tex file shown as its source instead of its pages.
@@ -514,6 +534,10 @@ pub struct Doc {
     dragging: bool,
     /// A drag of the selected figure's picture handle under way.
     resizing: Option<image_resize::Resizing>,
+    /// The round handle of the selected figure's picture held, turning it.
+    turning: Option<image_resize::Turning>,
+    /// The size last written to a picture, until the page is typeset with it.
+    image_pending: Option<image_resize::Pending>,
     /// A line of the selected table's, held to size its column or row.
     line_drag: Option<table_handles::LineDrag>,
     /// A dot of the TikZ editor's canvas held, being dragged.
@@ -530,7 +554,7 @@ pub struct Doc {
     /// What the last edit made: the bytes it wrote.
     last_edit: Range<usize>,
     _tasks: Vec<Task<()>>,
-    _subs: [Subscription; 4],
+    _subs: [Subscription; 5],
 }
 
 impl Doc {
@@ -560,8 +584,14 @@ impl Doc {
             root: root.clone(),
             doc: cx.entity().downgrade(),
         });
+        let preamble = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("tex")
+                .line_number(false)
+                .soft_wrap(true)
+        });
         if tex {
-            for state in [&input, &code] {
+            for state in [&input, &code, &preamble] {
                 state.update(cx, |s, _| {
                     let lsp = s.lsp_mut();
                     lsp.completion_provider = Some(latex.clone());
@@ -576,6 +606,17 @@ impl Doc {
         });
         // Source mode: the caret on the pages follows the code editor's cursor
         let code_moves = cx.observe(&code, |this, _, cx| this.follow_code(cx));
+        let preamble_sub = cx.subscribe_in(
+            &preamble,
+            window,
+            |this, state, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change if !place_caret(state, window, cx) => {
+                    this.on_preamble(false, cx)
+                }
+                InputEvent::Blur => this.preamble_left(cx),
+                _ => {}
+            },
+        );
         let sub = cx.subscribe_in(
             &input,
             window,
@@ -605,6 +646,7 @@ impl Doc {
             status: String::new(),
             compiling: false,
             quit_runs: 0,
+            quit_export: QuitExport::No,
             log: String::new(),
             problems: vec![],
             notices: vec![],
@@ -649,6 +691,9 @@ impl Doc {
             redo: vec![],
             focus: cx.focus_handle(),
             input,
+            preamble,
+            preamble_step: false,
+            preamble_seen: None,
             code,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
             code_opts: (true, true),
@@ -664,13 +709,15 @@ impl Doc {
             caret_bounds: Default::default(),
             dragging: false,
             resizing: None,
+            turning: None,
+            image_pending: None,
             line_drag: None,
             pointing: None,
             tikz_ui: Default::default(),
             find: None,
             last_edit: 0..0,
             _tasks: vec![],
-            _subs: [sub, keys, code_sub, code_moves],
+            _subs: [sub, keys, code_sub, code_moves, preamble_sub],
         };
         if viewer::can_view(&this.path) {
             match viewer::open(&this.root.join(&this.path)) {
@@ -828,9 +875,44 @@ impl Doc {
         true
     }
 
-    /// Whether the runs asked for by `compile_for_quit` are not all made yet.
+    /// The app is quitting: this document's PDF exported beside its file, after the quit's
+    /// compile runs if there are any. False for what is not a whole TeX document (an included
+    /// chapter) or has no engine to typeset it.
+    pub fn export_for_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.tex || self.rtex.is_none() || !self.source.contains("\\begin{document}") {
+            return false;
+        }
+        self.save(cx);
+        self.quit_export = QuitExport::Wanted;
+        if self.quit_runs == 0 {
+            self.export_now_for_quit();
+        }
+        cx.notify();
+        true
+    }
+
+    /// The export wanted for the quit asked of rtex, the compile runs being over.
+    fn export_now_for_quit(&mut self) {
+        if self.quit_export != QuitExport::Wanted {
+            return;
+        }
+        let Some(r) = self.rtex.as_mut() else {
+            self.quit_export = QuitExport::No;
+            return;
+        };
+        let out = self.root.join(&self.path).with_extension("pdf");
+        r.export_pdf(&out);
+        self.quit_export = QuitExport::Asked;
+        let name = out
+            .file_name()
+            .map_or(String::new(), |n| n.to_string_lossy().to_string());
+        self.status = format!("Exporting {name} before quitting… (⌘Q again quits now)");
+    }
+
+    /// Whether what the quit asked for (`compile_for_quit`'s runs, `export_for_quit`'s PDF) is
+    /// not all done yet.
     pub fn quit_compiling(&self) -> bool {
-        self.quit_runs > 0
+        self.quit_runs > 0 || self.quit_export != QuitExport::No
     }
 
     /// A full run came back: the next of the quit's runs asked for, if there is one.
@@ -845,6 +927,9 @@ impl Doc {
                 self.compiling = true;
             }
             _ => self.quit_runs = 0,
+        }
+        if self.quit_runs == 0 {
+            self.export_now_for_quit();
         }
     }
 
@@ -991,14 +1076,10 @@ impl Doc {
                 self.zoom,
             )
         };
-        // the open source box, over its page: the column's top padding, the preamble strip and a
-        // gap come before the first page
+        // the end strip below the last page
         if !pages.is_empty() && !self.source_mode {
-            let (w0, w1) = (
-                width(self.preview.pages.values().next()),
-                width(self.preview.pages.values().last()),
-            );
-            pages.insert(0, self.render_frame("Preamble", w0, cx));
+            // the preamble is edited in the Document panel; only the end strip is on the desk
+            let w1 = width(self.preview.pages.values().last());
             pages.push(self.render_frame("Trailer", w1, cx));
         } else if self.tex {
             // no pages yet: what is happening, rather than an empty desk
@@ -1200,15 +1281,11 @@ impl Doc {
                     .flex_col()
                     .items_center()
                     .gap(px(PAGE_GAP))
-                    // page_y counts the preamble strip, which Source mode does not show
-                    .pt(px(if self.source_mode {
-                        PAGES_TOP
-                    } else {
-                        PAGES_TOP - FRAME_H - PAGE_GAP
-                    }))
+                    .pt(px(PAGES_TOP))
                     .pb(px(48.0))
                     .px_8()
                     .relative()
+                    .min_w(px(self.column_min_width()))
                     .children(pages)
                     .context_menu(self.page_menu(cx)),
             );

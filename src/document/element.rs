@@ -351,8 +351,8 @@ fn width_percent(v: &str) -> Option<String> {
 }
 
 /// The width of the picture in figure `el` as a percent of the line, when that and a height size
-/// it (no scale, angle or trim, a width given as a part of the line, and a height that is not
-/// fitted into a box with `keepaspectratio`).
+/// it (no scale or trim, a width given as a part of the line, and a height that is not fitted
+/// into a box with `keepaspectratio`). A turned picture (`angle`) has the width it is turned from.
 pub fn image_width_percent(src: &str, el: &Element) -> Option<f64> {
     let fields = fields(src, el);
     let get = |k: &str| {
@@ -361,10 +361,7 @@ pub fn image_width_percent(src: &str, el: &Element) -> Option<f64> {
             .find(|f| f.key == k)
             .map_or("", |f| f.value.trim())
     };
-    if ["scale", "angle", "trim"]
-        .iter()
-        .any(|k| !get(k).is_empty())
-    {
+    if ["scale", "trim"].iter().any(|k| !get(k).is_empty()) {
         return None;
     }
     // (`keepaspectratio` with a height fits the picture in a box: its size is neither alone)
@@ -376,6 +373,16 @@ pub fn image_width_percent(src: &str, el: &Element) -> Option<f64> {
         return None;
     }
     get("width").parse::<f64>().ok().filter(|p| *p > 0.0)
+}
+
+/// The angle in degrees the picture in figure `el` is turned by, counter-clockwise as
+/// `\includegraphics`'s `angle` takes it; 0 when it has none.
+pub fn image_angle(src: &str, el: &Element) -> f64 {
+    fields(src, el)
+        .iter()
+        .find(|f| f.key == "angle")
+        .and_then(|f| f.value.trim().parse().ok())
+        .unwrap_or(0.0)
 }
 
 /// The fields of `el`, with their values now.
@@ -1461,7 +1468,20 @@ mod size_tests {
             None,
             "a length is not a part of the line"
         );
-        assert_eq!(pct("width=0.5\\linewidth,angle=90").1, None);
+        assert_eq!(
+            pct("width=0.5\\linewidth,angle=90").1,
+            Some(50.0),
+            "a turned picture keeps its width"
+        );
+        let turned = |opts: &str| {
+            let f = fig(opts);
+            let el = element_at(&f, Some(0..f.len()), 0);
+            (image_width_percent(&f, &el), image_angle(&f, &el))
+        };
+        assert_eq!(turned("width=0.5\\linewidth,angle=30"), (Some(50.0), 30.0));
+        assert_eq!(turned("width=0.5\\linewidth"), (Some(50.0), 0.0));
+        assert_eq!(turned("width=0.5\\linewidth,angle=-45.5").1, -45.5);
+        assert_eq!(turned("scale=2,angle=30").0, None);
         assert_eq!(pct("").1, None);
         // a stretched picture (width and height) is still sized by its width and height
         assert_eq!(pct("width=0.5\\linewidth,height=3cm").1, Some(50.0));

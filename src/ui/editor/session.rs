@@ -60,6 +60,7 @@ impl Doc {
                 // a full run that caught up with the source
                 if stale_since.is_none() {
                     self.quit_run_done();
+                    self.image_pending = None;
                 }
                 if std::mem::take(&mut self.typeset_failed) {
                     self.typeset_notice = None;
@@ -87,6 +88,8 @@ impl Doc {
                 self.status.clear();
                 self.note_revision(source_revision);
                 self.overlay_seen(source_revision);
+                // the fast path typesets a resized picture's paragraph with no full run after it
+                self.image_typeset(source_revision);
             }
             engine::Msg::Spans(spans) => {
                 self.spans_pending = self.spans_pending.saturating_sub(1);
@@ -112,6 +115,8 @@ impl Doc {
                 }));
                 self.compiling = false;
                 self.quit_runs = 0;
+                self.quit_export = QuitExport::No;
+                self.image_pending = None;
             }
             engine::Msg::Compiling => self.compiling = true,
             engine::Msg::Exported { path, ok } => {
@@ -120,9 +125,12 @@ impl Doc {
                         .file_name()
                         .map_or(p.to_string(), |n| n.to_string_lossy().to_string())
                 };
+                // the export a quit asked for is no time to open a viewer
+                let quitting =
+                    std::mem::replace(&mut self.quit_export, QuitExport::No) == QuitExport::Asked;
                 if let Some(p) = path
                     .as_ref()
-                    .filter(|_| AppSettings::get(cx).open_after_export)
+                    .filter(|_| !quitting && AppSettings::get(cx).open_after_export)
                 {
                     cx.open_with_system(Path::new(p));
                 }
@@ -155,6 +163,9 @@ impl Doc {
                 self.rtex = None;
                 self.compiling = false;
                 self.quit_runs = 0;
+                self.quit_export = QuitExport::No;
+                // no typeset is coming: the handles come back
+                self.image_pending = None;
             }
         }
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);

@@ -150,6 +150,7 @@ impl Doc {
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
                     this.resize_end(cx);
+                    this.turn_end(cx);
                     this.line_drag_end(cx);
                     this.dragging = false;
                     if ev.click_count >= 2 && this.active.is_none() {
@@ -164,6 +165,13 @@ impl Doc {
                     match ev.pressed_button {
                         Some(MouseButton::Left) => this.line_drag_to(n, ev.position, cx),
                         _ => this.line_drag_end(cx),
+                    }
+                    return;
+                }
+                if this.turning.is_some() {
+                    match ev.pressed_button {
+                        Some(MouseButton::Left) => this.turn_to(n, ev.position, cx),
+                        _ => this.turn_end(cx),
                     }
                     return;
                 }
