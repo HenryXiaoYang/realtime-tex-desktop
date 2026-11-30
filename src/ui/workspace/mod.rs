@@ -402,7 +402,6 @@ impl Render for Workspace {
             .bg(crate::ui::palette::desk(cx))
             .children(self.tour_mark("pages"))
             .children(self.doc().map(|d| {
-                // a tab swap: the pages blend in, a pixel from where they settle
                 (div().size_full().child(d.clone())).enter(
                     ("pages-in", d.entity_id()),
                     design::motion::TAB,

@@ -427,7 +427,6 @@ impl Welcome {
                 transparent_black()
             })
             .child(option)
-            // the selected one lit, with its ×, and under the pointer the others
             .hover_fade(move |d, lit| {
                 let lit = if selected { 1. } else { lit };
                 d.bg(if selected { active } else { wash.opacity(lit) })

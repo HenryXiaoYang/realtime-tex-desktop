@@ -1,7 +1,7 @@
 // The design's primary button. Its gradient is the theme's: the theme file gives it to the kit's
 // primary buttons (`button.primary.background`). Its shadow, in the theme colour, grows over HOVER
-// while the pointer is over it. The kit takes the button's hover style for its own, and its `on_hover` for
-// the tooltip (a second one panics), so the pointer is followed here.
+// while the pointer is over it. The kit takes the button's hover style for its own, and its
+// `on_hover` for the tooltip (a second one panics), so the pointer is followed here.
 use super::{motion, shadow};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Disableable};

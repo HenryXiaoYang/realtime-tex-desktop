@@ -123,8 +123,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, _, cx| this.activate(ix, cx)))
                     .child(layout::measure_height(height.clone()))
                     .test_support()
-                    // the wash under the pointer, and the close button with it (the shown tab's
-                    // always), lit and unlit over HOVER
+                    // the shown tab's close button always, the others' under the pointer
                     .hover_fade(move |t, lit| {
                         let t = t.bg(wash.opacity(lit * (1. - glass)));
                         if rail {
@@ -520,7 +519,6 @@ mod tests {
         in_motion(cx);
         let tab = cx.debug_bounds("tab-1").unwrap();
         let wash = cx.update(|_, cx| cx.theme().sidebar_accent);
-        // how lit the tab's own fill is, 0 to 1
         let lit = |cx: &mut VisualTestContext| {
             let (quads, scale) =
                 cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
