@@ -4,6 +4,7 @@ use gpui_kit::{
 };
 use std::{any::TypeId, ops::Deref, rc::Rc};
 
+use crate::ui::design::space;
 use crate::ui::setting::{
     AnySettingField, ElementField, RenderOptions,
     fields::{
@@ -280,7 +281,7 @@ impl SettingItem {
                                 this.v_flex()
                             }
                         })
-                        .gap_3()
+                        .gap(space::S12)
                         .child(
                             v_flex()
                                 .map(|this| {

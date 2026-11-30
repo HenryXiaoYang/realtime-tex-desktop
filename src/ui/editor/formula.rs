@@ -407,7 +407,7 @@ impl Doc {
                 })
                 .min_w(px(30.0))
                 .h(px(28.0))
-                .px_1()
+                .px(space::S4)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -433,8 +433,8 @@ impl Doc {
                 .w(px(width))
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_2()
+                .gap(space::S4)
+                .p(space::S8)
                 .bg(theme.popover)
                 .text_color(theme.popover_foreground)
                 .card(cx)
@@ -460,7 +460,7 @@ impl Doc {
                         .child(self.box_editor(width - 18.0, fs, fs * 1.4, fs * 1.4, family, cx)),
                 )
                 .when(formula, |d| {
-                    d.child(div().flex().gap_1().children(tabs))
+                    d.child(div().flex().gap(space::S4).children(tabs))
                         .child(div().flex().flex_wrap().gap_0p5().children(symbols))
                 })
                 .when(!formula, |d| {

@@ -166,7 +166,7 @@ impl TexSetup {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(space::S8)
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(what))
             .child(
                 Progress::new("tex-progress")
@@ -178,7 +178,7 @@ impl TexSetup {
                 div()
                     .flex()
                     .justify_between()
-                    .gap_3()
+                    .gap(space::S12)
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(facts.join(" · "))
@@ -207,7 +207,7 @@ impl TexSetup {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(space::S8)
             .child(
                 div()
                     .text_sm()
@@ -224,7 +224,7 @@ impl TexSetup {
                 d.children(LINUX_COMMANDS.iter().map(|(who, cmd)| {
                     div()
                         .flex()
-                        .gap_3()
+                        .gap(space::S12)
                         .text_sm()
                         .child(
                             div()
@@ -238,8 +238,8 @@ impl TexSetup {
             .child(
                 div()
                     .flex()
-                    .gap_2()
-                    .pt_1()
+                    .gap(space::S8)
+                    .pt(space::S4)
                     .children(OWN_WAY.iter().enumerate().map(|(i, (label, url))| {
                         Button::new(("tex-own", i))
                             .label(*label)
@@ -291,7 +291,7 @@ impl Render for TexSetup {
                 .p(space::S16)
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap(space::S8)
                 .rounded(radius::CONTROL)
                 .bg(theme.muted)
         };
@@ -315,7 +315,7 @@ impl Render for TexSetup {
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(space::S8)
                         .child(
                             Icon::default()
                                 .path("icons/circle-check.svg")
@@ -357,7 +357,7 @@ impl Render for TexSetup {
             _ => div()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap(space::S16)
                 .child(
                     card()
                         .border_color(theme.primary)
@@ -385,7 +385,7 @@ impl Render for TexSetup {
                             },
                         )
                         .child(
-                            div().flex().pt_1().child(
+                            div().flex().pt(space::S4).child(
                                 design::primary("tex-install", true, window, cx)
                                     .label(if matches!(state, TexInstall::Failed(_)) {
                                         "Try Again"
@@ -429,7 +429,7 @@ impl Render for TexSetup {
                     .pane(cx)
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap(space::S16)
                     .child(div().text_sm().child(if self.tex.is_some() {
                         "The pages are typeset by LuaLaTeX, which comes with a TeX distribution."
                     } else {

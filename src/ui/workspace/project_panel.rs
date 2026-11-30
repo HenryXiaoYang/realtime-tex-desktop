@@ -192,7 +192,7 @@ impl Workspace {
                     .children(guides)
                     .flex()
                     .whitespace_nowrap()
-                    .gap_2()
+                    .gap(space::S8)
                     .text_sm()
                     .pl(px(12.0 + level as f32 * OUTLINE_INDENT))
                     .h(px(OUTLINE_ROW))
@@ -258,9 +258,9 @@ impl Workspace {
                         .flex()
                         .flex_1()
                         .items_center()
-                        .gap_1()
+                        .gap(space::S4)
                         .h_6()
-                        .px_1()
+                        .px(space::S4)
                         .cursor_pointer()
                         .child(
                             Icon::default()
@@ -331,7 +331,7 @@ impl Workspace {
                                         .flex_shrink_0()
                                         .min_w_full()
                                         .h_full()
-                                        .px_1()
+                                        .px(space::S4)
                                         .flex()
                                         .flex_col()
                                         .child(
@@ -373,7 +373,7 @@ impl Workspace {
                                     div()
                                         .flex_shrink_0()
                                         .min_w_full()
-                                        .px_1()
+                                        .px(space::S4)
                                         .flex()
                                         .flex_col()
                                         .children(outline),

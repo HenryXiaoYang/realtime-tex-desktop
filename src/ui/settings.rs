@@ -2,7 +2,7 @@
 // <app data>/Realtime Tex Desktop/settings.json (~/Library/Application Support on the Mac), and edited in the Settings
 // window (⌘,), built with ui/setting, our copy of gpui-kit's settings widget.
 use crate::ui::Tip;
-use crate::ui::design;
+use crate::ui::design::{self, space};
 use crate::ui::keymap;
 use crate::ui::palette;
 use crate::ui::setting::{
@@ -402,7 +402,7 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
     let picker = state.read(cx).picker.clone();
     show_in_picker(&picker, Some(shown), window, cx);
     h_flex()
-        .gap_1()
+        .gap(space::S4)
         .children(ACCENTS.map(|(name, value)| {
             let color = palette::hex_color(value).unwrap_or(own);
             Button::new(SharedString::from(format!("accent-{name}")))
@@ -526,7 +526,7 @@ fn shortcut_row(
         .flex()
         .items_center()
         .justify_between()
-        .gap_2()
+        .gap(space::S8)
         .child(div().text_sm().child(label));
     if let Some((_, new, other)) = clash {
         let other_label = all
@@ -538,7 +538,7 @@ fn shortcut_row(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(space::S8)
                     .child(
                         div()
                             .text_xs()
@@ -575,7 +575,7 @@ fn shortcut_row(
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(space::S4)
             .child(
                 Button::new(SharedString::from(format!("sc-{id}")))
                     .label(if recording {
@@ -757,7 +757,7 @@ fn path(
     let field = SettingField::render(move |options: &RenderOptions, window, cx| {
         h_flex()
             .w_full()
-            .gap_2()
+            .gap(space::S8)
             .child(text_input(placeholder, get, set, options, window, cx).flex_1())
             .child(
                 Button::new(field_key("choose", options))
@@ -1003,7 +1003,7 @@ fn with_theme_colors(page: SettingPage, cx: &App) -> SettingPage {
         let shows = shows.clone();
         h_flex()
             .justify_end()
-            .gap_2()
+            .gap(space::S8)
             .child(
                 Button::new("colors-export")
                     .label("Export theme")
@@ -1088,7 +1088,7 @@ fn color_field(
     let theme = cx.theme();
     let name: SharedString = color.map_or("Auto".into(), palette::hex).into();
     h_flex()
-        .gap_2()
+        .gap(space::S8)
         .when(changed, |row| {
             let key = key.to_string();
             row.child(

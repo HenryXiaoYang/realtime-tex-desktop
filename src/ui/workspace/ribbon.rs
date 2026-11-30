@@ -108,9 +108,9 @@ impl Workspace {
             .debug_selector(|| "ribbon-tabs-row".into())
             .flex()
             .items_center()
-            .gap_1()
-            .px_2()
-            .pt_1()
+            .gap(space::S4)
+            .px(space::S8)
+            .pt(space::S4)
             .tooltip(|window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new("Double-click a tab to fold the ribbon")
                     .build(window, cx)
@@ -146,10 +146,10 @@ impl Workspace {
         let body = div()
             .id("ribbon-body")
             .flex()
-            .gap_3()
-            .px_3()
-            .pt_2()
-            .pb_2()
+            .gap(space::S12)
+            .px(space::S12)
+            .pt(space::S8)
+            .pb(space::S8)
             .overflow_x_scroll()
             .track_scroll(&self.fit.ribbon_scroll)
             .children(groups);
@@ -190,8 +190,10 @@ impl Workspace {
             .flex_grow(1.0)
             .flex_shrink_0()
             .items_center()
-            .gap_1()
-            .when(rule, |d| d.pr_3().border_r_1().border_color(theme.border))
+            .gap(space::S4)
+            .when(rule, |d| {
+                d.pr(space::S12).border_r_1().border_color(theme.border)
+            })
             .children(rows)
             .child(
                 // at the group's foot, so the names line up across the ribbon
@@ -402,7 +404,7 @@ impl Workspace {
         };
         let top = div()
             .flex()
-            .gap_1()
+            .gap(space::S4)
             .child(font_menu)
             .child(size_menu)
             .child(self.tool(
@@ -595,9 +597,14 @@ impl Workspace {
             Style::Heading(_) => FontWeight::BOLD,
             _ => FontWeight::NORMAL,
         };
-        let mut row = div().w_full().flex().justify_center().gap_1();
+        let mut row = div().w_full().flex().justify_center().gap(space::S4);
         for (c, pair) in styles.chunks(2).enumerate() {
-            let mut column = div().flex_1().max_w(px(160.0)).flex().flex_col().gap_1();
+            let mut column = div()
+                .flex_1()
+                .max_w(px(160.0))
+                .flex()
+                .flex_col()
+                .gap(space::S4);
             for (k, &(label, style)) in pair.iter().enumerate() {
                 column = column.child(
                     Button::new(("rb-style", c * 2 + k))

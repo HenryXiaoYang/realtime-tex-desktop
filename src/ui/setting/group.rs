@@ -5,6 +5,7 @@ use gpui_kit::{
     Window, prelude::FluentBuilder as _,
 };
 
+use crate::ui::design::space;
 use crate::ui::setting::{RenderOptions, SettingItem};
 use gpui_kit::component::{
     ActiveTheme, StyledExt,
@@ -138,7 +139,7 @@ impl SettingGroup {
                 this.title_style(StyleRefinement::default().text_sm())
             })
             .when_some(self.title.clone(), |this, title| {
-                this.title(v_flex().gap_1().child(title).when_some(
+                this.title(v_flex().gap(space::S4).child(title).when_some(
                     self.description.clone(),
                     |this, description| {
                         this.child(
@@ -149,7 +150,7 @@ impl SettingGroup {
                     },
                 ))
             })
-            .gap_4()
+            .gap(space::S16)
             .children(self.items.iter().enumerate().filter_map(|(item_ix, item)| {
                 if item.is_match(&query, cx) {
                     Some(

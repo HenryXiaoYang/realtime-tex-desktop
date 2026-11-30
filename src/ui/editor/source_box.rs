@@ -293,10 +293,10 @@ impl Doc {
         });
         strip
             .h(px(FRAME_H))
-            .px_2()
+            .px(space::S8)
             .flex()
             .items_center()
-            .gap_2()
+            .gap(space::S8)
             .text_xs()
             .text_color(theme.muted_foreground)
             .border_1()

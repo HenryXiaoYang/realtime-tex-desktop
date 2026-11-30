@@ -379,7 +379,7 @@ impl Doc {
             .h(px(size))
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap(space::S4)
             .child(rule())
             .child(
                 div()

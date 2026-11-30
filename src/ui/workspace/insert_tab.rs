@@ -70,7 +70,7 @@ impl Render for Picker {
         if all.is_empty() {
             list = list.child(
                 div()
-                    .p_2()
+                    .p(space::S8)
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .child(if self.items.is_empty() {
@@ -88,9 +88,9 @@ impl Render for Picker {
                 group = Some(it.group.clone());
                 list = list.child(
                     div()
-                        .px_2()
-                        .pt_2()
-                        .pb_1()
+                        .px(space::S8)
+                        .pt(space::S8)
+                        .pb(space::S4)
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.muted_foreground)
@@ -113,7 +113,7 @@ impl Render for Picker {
                     .ghost()
                     .w_full()
                     .h_auto()
-                    .py_1()
+                    .py(space::S4)
                     .justify_start()
                     // ↑ and ↓ move through the rows: Tab goes past them
                     .tab_stop(false)
@@ -148,7 +148,7 @@ impl Render for Picker {
         if total > PICKER_ROWS {
             list = list.child(
                 div()
-                    .p_2()
+                    .p(space::S8)
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(format!(
@@ -160,7 +160,7 @@ impl Render for Picker {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(space::S8)
             .capture_key_down(cx.listener(|p, ev: &KeyDownEvent, _, cx| {
                 let n = p.matches(cx).len().min(PICKER_ROWS);
                 match ev.keystroke.key.as_str() {
@@ -196,7 +196,7 @@ impl Workspace {
     pub(super) fn insert_body(&self, enabled: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let pages = div()
             .flex()
-            .gap_1()
+            .gap(space::S4)
             .child(self.big_tool(
                 "ins-break",
                 "icons/separator-horizontal.svg",
@@ -228,7 +228,7 @@ impl Workspace {
             .into_any_element();
         let formulas = div()
             .flex()
-            .gap_1()
+            .gap(space::S4)
             .child(self.big_tool(
                 "ins-math",
                 "icons/radical.svg",
@@ -248,7 +248,7 @@ impl Workspace {
             .into_any_element();
         let links = div()
             .flex()
-            .gap_1()
+            .gap(space::S4)
             .child(self.big_tool(
                 "ins-link",
                 "icons/link.svg",
@@ -268,7 +268,7 @@ impl Workspace {
             .into_any_element();
         let refs = div()
             .flex()
-            .gap_1()
+            .gap(space::S4)
             .child(self.big_tool(
                 "ins-footnote",
                 "icons/superscript.svg",
@@ -518,7 +518,7 @@ impl Workspace {
                     div()
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap(space::S8)
                         .child(div().text_xs().child("Address"))
                         .child(Input::new(&url).rounded(radius::INPUT))
                         .child(div().text_xs().child("Text"))

@@ -213,7 +213,7 @@ impl Doc {
         let row = div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(space::S4)
             .child(
                 div()
                     .w(px(220.0))
@@ -262,7 +262,7 @@ impl Doc {
             div()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap(space::S4)
                 .child(
                     div()
                         .w(px(220.0))
@@ -293,8 +293,8 @@ impl Doc {
                 .right_6()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_2()
+                .gap(space::S4)
+                .p(space::S8)
                 .bg(theme.popover)
                 .card(cx)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

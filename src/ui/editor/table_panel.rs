@@ -543,14 +543,17 @@ impl Doc {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().flex().gap_1().children(line.iter().enumerate().map(
-                        |(ci, state)| {
-                            div()
-                                .w(px(col_px(ci)))
-                                .flex_none()
-                                .child(Input::new(state).small())
-                        },
-                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(space::S4)
+                            .children(line.iter().enumerate().map(|(ci, state)| {
+                                div()
+                                    .w(px(col_px(ci)))
+                                    .flex_none()
+                                    .child(Input::new(state).small())
+                            })),
+                    )
                     // under the row: the room it keeps, with an edge to drag
                     .child(
                         div()
@@ -579,7 +582,7 @@ impl Doc {
                 .id(id)
                 .role(Role::Button)
                 .aria_label(label)
-                .px_2()
+                .px(space::S8)
                 .h(px(24.0))
                 .flex()
                 .items_center()
@@ -707,8 +710,8 @@ impl Doc {
                 .w(px(width))
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_2()
+                .gap(space::S4)
+                .p(space::S8)
                 .bg(theme.popover)
                 .text_color(theme.popover_foreground)
                 .card(cx)
@@ -742,7 +745,7 @@ impl Doc {
                         .flex()
                         .flex_col()
                         .gap_0()
-                        .child(div().flex().gap_1().children(heads))
+                        .child(div().flex().gap(space::S4).children(heads))
                         .children(grid),
                 )
                 .child(

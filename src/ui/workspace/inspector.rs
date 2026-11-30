@@ -101,8 +101,8 @@ impl Workspace {
                     // its padding pulled out to the left, so its icon stays flush with the
                     // fields' labels
                     .self_start()
-                    .px_1p5()
-                    .ml(px(-6.0))
+                    .px(space::S8)
+                    .ml(-space::S8)
                     .icon(Icon::default().path(if advanced {
                         "icons/chevron-down.svg"
                     } else {
@@ -144,7 +144,7 @@ impl Workspace {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(space::S8)
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(
@@ -268,7 +268,7 @@ impl Workspace {
             // a float's placement: each letter on or off
             FieldInput::Text if key == "placement" => {
                 let now = f.value.clone();
-                let mut row = div().flex().gap_1();
+                let mut row = div().flex().gap(space::S4);
                 for (i, (c, tip)) in [
                     ('h', "Here"),
                     ('t', "Top of a page"),
@@ -357,7 +357,7 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(space::S4)
             .child(
                 div()
                     .text_xs()

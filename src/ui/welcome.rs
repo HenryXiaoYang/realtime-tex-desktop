@@ -131,7 +131,7 @@ impl Welcome {
             div()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap(space::S12)
                 .child(
                     Icon::default()
                         .path("icons/triangle-alert.svg")
@@ -149,7 +149,7 @@ impl Welcome {
                 .p(space::S16)
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap(space::S8)
                 .pane(cx)
                 .border_color(theme.warning)
                 .role(Role::Alert)
@@ -342,7 +342,7 @@ impl Welcome {
             .h_full()
             .flex()
             .items_center()
-            .gap_3()
+            .gap(space::S12)
             .role(Role::ListBoxOption)
             .aria_label(spoken)
             .aria_description("Return opens it; Command-Delete removes it from the list")
@@ -386,10 +386,10 @@ impl Welcome {
             .group("project-row")
             .flex()
             .items_center()
-            .gap_1()
+            .gap(space::S4)
             .h(px(52.0))
-            .pl_2()
-            .pr_3()
+            .pl(space::S8)
+            .pr(space::S12)
             .rounded_md()
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -445,9 +445,9 @@ impl Welcome {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_4()
-            .px_6()
-            .pb_6()
+            .gap(space::S16)
+            .px(space::S24)
+            .pb(space::S24)
             .bg(theme.sidebar)
             .children(self.icon.clone().map(|icon| {
                 img(icon)
@@ -461,7 +461,7 @@ impl Welcome {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap_1()
+                    .gap(space::S4)
                     .child(
                         div()
                             .text_xl()
@@ -477,7 +477,7 @@ impl Welcome {
                     )
                     .child(
                         div()
-                            .pt_1()
+                            .pt(space::S4)
                             .text_sm()
                             .text_center()
                             .text_color(theme.muted_foreground)
@@ -487,10 +487,10 @@ impl Welcome {
             .child(
                 div()
                     .w_full()
-                    .pt_2()
+                    .pt(space::S8)
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(space::S8)
                     .child(new_button(design::primary("welcome-new", true, window, cx)).w_full())
                     .child(open_button("welcome-open").outline().w_full())
                     .child(tour_button("welcome-tour").outline().w_full()),
@@ -507,9 +507,9 @@ impl Welcome {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap_2()
-            .px_8()
-            .pb_6()
+            .gap(space::S8)
+            .px(space::S32)
+            .pb(space::S24)
             .text_center()
             .child(
                 Icon::default()
@@ -659,15 +659,15 @@ impl Render for Welcome {
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll)
                         .track_focus(&self.list)
-                        .px_3()
-                        .pb_3()
+                        .px(space::S12)
+                        .pb(space::S12)
                         .role(Role::ListBox)
                         .aria_label("Recent projects")
                         .children(rows)
                         .when(shown.is_empty(), |d| {
                             d.child(
                                 div()
-                                    .pt_8()
+                                    .pt(space::S32)
                                     .text_center()
                                     .text_sm()
                                     .text_color(theme.muted_foreground)
@@ -701,7 +701,7 @@ impl Render for Welcome {
                             .items_center()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .gap_2()
+                            .gap(space::S8)
                             .on_mouse_down(MouseButton::Left, |ev, window, cx| {
                                 cx.stop_propagation();
                                 if ev.click_count == 2 {
@@ -712,7 +712,7 @@ impl Render for Welcome {
                             }),
                     )
                     .child(
-                        div().pr_2().child(
+                        div().pr(space::S8).child(
                             Button::new("welcome-settings")
                                 .ghost()
                                 .small()

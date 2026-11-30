@@ -6,6 +6,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::design::space;
 use crate::ui::setting::{RenderOptions, SettingGroup, settings::SettingsState};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
@@ -255,15 +256,15 @@ impl SettingPage {
             .size_full()
             .child(
                 v_flex()
-                    .p_4()
-                    .gap_3()
+                    .p(space::PANE)
+                    .gap(space::S12)
                     .refine_style(&self.header_style)
                     .child(
                         h_flex()
                             .justify_between()
                             .child(
                                 h_flex()
-                                    .gap_1()
+                                    .gap(space::S4)
                                     .child(self.title.clone())
                                     .when_some(self.title_suffix.clone(), |this, suffix| {
                                         this.child(suffix(window, cx))
@@ -311,8 +312,8 @@ impl SettingPage {
                                 // so focus rings can extend beyond the group's edges.
                                 div()
                                     .w_full()
-                                    .px_4()
-                                    .child(group.py_4().render(
+                                    .px(space::PANE)
+                                    .child(group.py(space::S16).render(
                                         &query,
                                         &options.with_page_ix(ix).with_group_ix(group_ix),
                                         window,

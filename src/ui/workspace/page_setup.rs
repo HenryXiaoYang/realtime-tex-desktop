@@ -35,7 +35,7 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(space::S8)
             .child(
                 div()
                     .text_sm()
@@ -47,7 +47,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap_1()
+                    .gap(space::S4)
                     .child(
                         div()
                             .id("page-shape")
@@ -81,14 +81,14 @@ impl Workspace {
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .gap(space::S8)
                     .child(cell("top", cx))
                     .child(cell("bottom", cx)),
             )
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .gap(space::S8)
                     .child(cell("left", cx))
                     .child(cell("right", cx)),
             )
@@ -158,7 +158,7 @@ impl Workspace {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(space::S4)
             .child(
                 div()
                     .text_sm()
@@ -196,7 +196,7 @@ impl Workspace {
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(space::S4)
                 .child(
                     div()
                         .text_sm()

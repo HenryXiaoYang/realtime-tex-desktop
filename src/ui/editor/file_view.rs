@@ -84,8 +84,8 @@ impl Doc {
                     .flex_col()
                     .items_center()
                     .gap(px(PAGE_GAP))
-                    .py(px(24.0))
-                    .px_8()
+                    .py(space::S24)
+                    .px(space::S32)
                     .children(pages),
             );
         div()

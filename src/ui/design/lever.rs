@@ -89,7 +89,7 @@ impl Kind {
             Kind::Colour => 3,
             Kind::Shadow => 3,
             Kind::Motion => 0,
-            Kind::Spacing => 189,
+            Kind::Spacing => 30,
         }
     }
 }

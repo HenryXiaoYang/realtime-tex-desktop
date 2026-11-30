@@ -95,7 +95,7 @@ pub(super) fn big_button(
                 .flex()
                 .items_center()
                 .gap_0p5()
-                .px_1()
+                .px(space::S4)
                 .h(px(34.0))
                 .child(tool_icon(icon, enabled, cx).size(px(20.0)))
                 .when(caret, |d| {
@@ -117,9 +117,9 @@ fn big_face(icon: &'static str, label: &'static str, caret: bool, enabled: bool,
         .flex()
         .flex_col()
         .items_center()
-        .gap_1()
+        .gap(space::S4)
         .px_1p5()
-        .pt_1()
+        .pt(space::S4)
         // one height for all, menu or not, so their names line up
         .h(px(50.0))
         .line_height(px(16.0))
@@ -276,8 +276,8 @@ pub(super) fn color_palette(
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .p_1()
+                .gap(space::S8)
+                .p(space::S4)
                 // the colour off again: the text's own
                 .child(
                     Button::new("xc-auto")
@@ -359,8 +359,8 @@ pub(super) fn table_grid(
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .p_1()
+                .gap(space::S8)
+                .p(space::S4)
                 .child(div().text_sm().child(if hr == 0 {
                     "Insert a table".to_string()
                 } else {
@@ -383,8 +383,8 @@ pub(super) fn table_grid(
                     div()
                         .flex()
                         .items_center()
-                        .gap_1()
-                        .pt_1()
+                        .gap(space::S4)
+                        .pt(space::S4)
                         .border_t_1()
                         .border_color(theme.border)
                         .text_xs()
@@ -417,7 +417,7 @@ pub(super) fn segmented(
     now: &str,
     on_pick: OnPick<&'static str>,
 ) -> AnyElement {
-    let mut row = div().flex().gap_1();
+    let mut row = div().flex().gap(space::S4);
     for (i, (value, icon, label)) in options.iter().copied().enumerate() {
         let on_pick = on_pick.clone();
         let mut b = Button::new((id, i))
