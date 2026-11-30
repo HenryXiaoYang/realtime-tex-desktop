@@ -47,7 +47,7 @@ impl Kind {
         match self {
             Kind::Radius => 27,
             Kind::TextSize => 107,
-            Kind::Colour => 4,
+            Kind::Colour => 3,
             Kind::Shadow => 3,
             Kind::Motion => 0,
         }

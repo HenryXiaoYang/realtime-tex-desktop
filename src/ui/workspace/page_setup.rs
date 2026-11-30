@@ -54,7 +54,7 @@ impl Workspace {
                             .relative()
                             .w(mm(width))
                             .h(mm(height))
-                            .bg(gpui::white())
+                            .bg(crate::ui::palette::paper(false, cx))
                             .border_1()
                             .border_color(theme.border)
                             .child(
