@@ -25,7 +25,8 @@ The theme colour (the gradient's start) fills primary buttons, with white text w
 reads 4.5:1 on it and Arc's ink where it does not. The buttons themselves (`button.primary.*`)
 take the theme's gradient from that colour to the gradient's end, at 135°, its end moved as far
 as the text needs to read on it too; hovered, the same (the app grows its shadow), pressed, both
-stops a step darker. The default button is the pane's glass.
+stops a step darker. The default button is the pane's glass. A pill, a tag, is the selected
+row's wash (the theme colour at 0.16) under the link colour, which reads on it too.
 
 Text reads 4.5:1 and the focus ring and caret 3:1 on what they are drawn on, a translucent surface
 checked over the background and over each stop of the gradient. A colour short of its floor moves the least lightness that meets it, and
@@ -156,6 +157,10 @@ def make(name, accent, stops, dark):
     c["accent.background"] = wash(SUBTLE_HOVER, "popover.background")
     c["list.hover.background"] = wash(SUBTLE_HOVER, "list.background")
     c["list.active.background"] = wash(PILL, "list.background")
+    # a pill is that wash under text in the link colour, the theme colour that reads as text
+    c["pill"] = over(c["list.active.background"], c["popover.background"])
+    floor("link", TEXT, ["pill"])
+    del c["pill"]
 
     for key in ["border", "sidebar.border", "title_bar.border", "status_bar.border", "window.border"]:
         c[key] = opaque(line, HAIRLINE)

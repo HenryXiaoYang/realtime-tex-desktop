@@ -1,8 +1,9 @@
 // The design's surfaces, made of the tokens and the theme's colours: the backdrop every window is
 // painted with, and the cards and panes that lie over it.
-use super::{radius, shadow};
+use super::{TextRole, Typography, radius, shadow, space};
 use crate::ui::themes;
-use gpui_kit::{App, Background, Styled, linear_color_stop, linear_gradient};
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::{App, Background, FontWeight, Styled, linear_color_stop, linear_gradient, px};
 
 /// A window's backdrop: the theme's gradient at 135°, its start top left. The window stays
 /// opaque: a Blurred one shows the desktop through what is translucent, and the text floors the
@@ -31,6 +32,17 @@ pub trait Surface: Styled + Sized {
     fn pane(self, cx: &App) -> Self {
         let (glass, _) = themes::glass(cx);
         self.card(cx).bg(glass)
+    }
+
+    /// A tag or chip: the theme colour's wash under text in its readable form, fully round, 12px
+    /// at 600.
+    fn pill(self, cx: &App) -> Self {
+        let t = cx.theme();
+        (self.py(space::S4).px(px(10.)).rounded(radius::PILL))
+            .bg(t.list_active)
+            .text_color(t.link)
+            .text_role(TextRole::Caption)
+            .font_weight(FontWeight::SEMIBOLD)
     }
 }
 

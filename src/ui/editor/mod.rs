@@ -29,7 +29,7 @@ mod typing;
 use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
-use crate::ui::design::{Surface, space};
+use crate::ui::design::{Surface, TextRole, Typography, radius, space};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 pub use formatting::{FormatOp, RibbonState};

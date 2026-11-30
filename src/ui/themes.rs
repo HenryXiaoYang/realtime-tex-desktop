@@ -790,6 +790,11 @@ mod tests {
                 for (what, fg, bg) in pairs {
                     floor(what.into(), fg, bg, 4.5);
                 }
+                // the design's themes: a pill's text on its wash, over a popover
+                if color("gradient.start").is_some() {
+                    let pill = t.popover.blend(t.list_active);
+                    floor("pill text".into(), t.link, pill, 4.5);
+                }
                 // a primary button's gradient, its text on each stop
                 for key in [
                     "button.primary.background",

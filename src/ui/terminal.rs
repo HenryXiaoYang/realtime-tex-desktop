@@ -2,6 +2,7 @@
 // the user: a shell in the project's folder, drawn from alacritty's terminal model. What the
 // agent writes to the files shows on the pages by the watch in `editor::disk`; nothing here
 // knows about it.
+use crate::ui::design::Surface;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -716,17 +717,7 @@ impl Render for Terminal {
                     .children(rows),
             )
             .when_some(note, |d, n| {
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom_1()
-                        .right_2()
-                        .px_2()
-                        .rounded_md()
-                        .bg(theme.popover)
-                        .text_color(theme.muted_foreground)
-                        .child(n),
-                )
+                d.child(div().absolute().bottom_1().right_2().pill(cx).child(n))
             })
     }
 }
