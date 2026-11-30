@@ -545,7 +545,7 @@ impl Workspace {
                 .collect()
         });
         let (marks, holes) = (t.marks.clone(), t.holes.clone());
-        let dim = hsla(0.0, 0.0, 0.0, 0.45);
+        let dim = cx.theme().overlay;
         // in window coordinates, as the marks are (a window drawing its own frame on Linux pads
         // the workspace in it)
         let layer = canvas(

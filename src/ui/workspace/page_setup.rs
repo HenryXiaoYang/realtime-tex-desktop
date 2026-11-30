@@ -202,7 +202,7 @@ impl Workspace {
                         .h(px(220.0))
                         .border_1()
                         .border_color(theme.border)
-                        .rounded_md()
+                        .rounded(radius::INPUT)
                         .overflow_hidden()
                         .child(
                             Editor::new(&state)

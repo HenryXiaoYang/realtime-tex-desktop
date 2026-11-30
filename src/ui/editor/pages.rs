@@ -82,7 +82,7 @@ impl Doc {
                 .w(px(w))
                 .h(px(h))
                 .bg(palette::paper(self.dark_pages(cx), cx))
-                .shadow_md()
+                .shadow(vec![shadow::pane()])
                 .cursor_pointer()
                 .child(spoken)
                 .child(
@@ -119,7 +119,7 @@ impl Doc {
             .w(px(w))
             // the paper, under the page image while it loads
             .bg(palette::paper(self.dark_pages(cx), cx))
-            .shadow_md()
+            .shadow(vec![shadow::pane()])
             .cursor_text()
             .child(spoken)
             .child(

@@ -1,7 +1,6 @@
-// The design check: the literal radii, text sizes and weights, colours, shadows, motion (a
-// duration, a curve, a hover with no fade) and spacing left in the interface's code, counted against a baseline that only goes
-// down. Each is to become a token of `design` or a colour of the theme; allow.txt lists those that
-// stay, and why.
+// The design check: no literal radius, text size or weight, colour, shadow, motion (a duration, a
+// curve, a hover with no fade) or spacing in the interface's code. Each is a token of `design` or
+// a colour of the theme; allow.txt lists those that stay, and why.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -89,19 +88,6 @@ impl Kind {
                 ".gap_x(px(",
                 ".gap_y(px(",
             ],
-        }
-    }
-
-    /// The count to hold. Lower it when the count falls; it never rises.
-    fn baseline(self) -> usize {
-        match self {
-            Kind::Radius => 26,
-            Kind::TextSize => 0,
-            Kind::Weight => 0,
-            Kind::Colour => 3,
-            Kind::Shadow => 3,
-            Kind::Motion => 0,
-            Kind::Spacing => 30,
         }
     }
 }
@@ -245,32 +231,27 @@ fn scan() -> (Found, Vec<usize>) {
     (found, used)
 }
 
-/// The literals per kind are at the baseline: a new one fails, and so does one taken out until
-/// the baseline comes down with it. `cargo test design_tokens -- --nocapture` lists them by file.
+/// No literal is left but those allow.txt lets stand, and each of its entries lets one stand.
+/// `cargo test design_tokens -- --nocapture` lists them by file.
 #[test]
-fn design_tokens_only_go_down() {
+fn design_tokens_only() {
     let (found, used) = scan();
     let stale: Vec<String> = (allowed().iter().zip(&used))
         .filter(|(_, n)| **n == 0)
         .map(|(a, _)| format!("{} | {}", a.path, a.text.as_deref().unwrap_or_default()))
         .collect();
     assert!(stale.is_empty(), "allow.txt lets nothing stand: {stale:?}");
-    let mut off = Vec::new();
-    for kind in Kind::ALL {
-        let files = found.get(&kind).cloned().unwrap_or_default();
+    for (kind, files) in &found {
         let total: usize = files.values().sum();
         println!("{kind:?}: {total}");
-        for (file, n) in &files {
+        for (file, n) in files {
             println!("  {n:4}  {file}");
-        }
-        if total != kind.baseline() {
-            off.push(format!("{kind:?} {total}, baseline {}", kind.baseline()));
         }
     }
     assert!(
-        off.is_empty(),
-        "above the baseline: use a token of ui::design or a theme colour; below: lower the \
-         baseline in design/lever.rs to the count. {off:?}"
+        found.is_empty(),
+        "a literal: use a token of ui::design or a theme colour, or let it stand in allow.txt, \
+         saying why. {found:?}"
     );
 }
 

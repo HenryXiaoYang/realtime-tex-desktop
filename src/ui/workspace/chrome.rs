@@ -101,7 +101,7 @@ impl Workspace {
                     .flex_1()
                     .h_full()
                     // full screen, the kit's bar pads its left: the row still starts at the edge
-                    .when(window.is_fullscreen(), |d| d.ml(px(-12.0)))
+                    .when(window.is_fullscreen(), |d| d.ml(-space::S12))
                     .on_mouse_down(MouseButton::Left, |ev, window, cx| {
                         cx.stop_propagation();
                         if ev.click_count == 2 {
@@ -563,7 +563,7 @@ impl Workspace {
                     .gap(space::S8)
                     .px(space::S8)
                     .py(space::S4)
-                    .rounded_sm()
+                    .rounded(radius::TAB)
                     .when(off.is_some(), |d| {
                         d.cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -577,7 +577,7 @@ impl Workspace {
                             .path(icon)
                             .text_color(color)
                             .xsmall()
-                            .mt(px(2.0)),
+                            .mt(space::S2),
                     )
                     .child(
                         div()

@@ -362,7 +362,7 @@ impl Welcome {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
+                    .gap(space::S2)
                     .child(
                         div()
                             .text_role(TextRole::TabTitle)
@@ -407,7 +407,7 @@ impl Welcome {
             .h(px(52.0))
             .pl(space::S8)
             .pr(space::S12)
-            .rounded_md()
+            .rounded(radius::TAB)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selected = ix;
@@ -576,7 +576,7 @@ fn avatar(name: &str, there: bool) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
+        .rounded(radius::TAB)
         .bg(bg)
         .text_color(white())
         .text_role(TextRole::Caption)

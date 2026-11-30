@@ -61,10 +61,9 @@ src/
 
 
 The interface takes its look from `ui::design` and the theme, not from literals. `cargo test
-design_tokens -- --nocapture` lists, per file, the literal radii, text sizes, colours, shadows,
-animation durations and spacing (padding, margins and gaps, in the kit's rem steps such as
-`.gap_2()` or in px) left in `src/ui`, and fails when a count differs from its baseline in
-`src/ui/design/lever.rs`: a new literal is an error, and a removed one lowers the baseline.
+design_tokens -- --nocapture` fails on a literal radius, text size or weight, colour, shadow,
+motion (a duration, a curve, a hover with no fade) or spacing (padding, margins and gaps, in the
+kit's rem steps such as `.gap_2()` or in px) in `src/ui`, and lists them by file.
 `src/ui/design/allow.txt` lists the literals that stay, each with its reason.
 
 Every new control in a bar, header or tab gets a `debug_selector` and an `assert_inset` check in `src/ui/workspace/insets.rs`, which runs under `cargo test` and on every pull request in CI (gpui records selectors only with debug assertions on).

@@ -236,7 +236,7 @@ impl Workspace {
         // paste, cut and copy above; undo and redo centred under them
         let top = div()
             .flex()
-            .gap_0p5()
+            .gap(space::S2)
             .child(act(
                 "rb-paste",
                 "icons/clipboard-paste.svg",
@@ -259,7 +259,7 @@ impl Workspace {
         let bottom = div()
             .flex()
             .justify_center()
-            .gap_0p5()
+            .gap(space::S2)
             .child(act(
                 "rb-undo",
                 "icons/undo.svg",
@@ -426,7 +426,7 @@ impl Workspace {
         };
         let bottom = div()
             .flex()
-            .gap_0p5()
+            .gap(space::S2)
             .child(
                 div()
                     .relative()
@@ -499,7 +499,7 @@ impl Workspace {
         let align = st.align;
         let top = div()
             .flex()
-            .gap_0p5()
+            .gap(space::S2)
             .child(self.tool(
                 "rb-bullets",
                 "icons/list.svg",
@@ -535,7 +535,7 @@ impl Workspace {
             .into_any_element();
         let bottom = div()
             .flex()
-            .gap_0p5()
+            .gap(space::S2)
             .child(self.tool(
                 "rb-left",
                 "icons/text-align-start.svg",

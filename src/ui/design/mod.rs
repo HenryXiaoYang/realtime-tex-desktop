@@ -21,6 +21,9 @@ use std::borrow::Cow;
 pub mod space {
     use gpui_kit::{Pixels, px};
 
+    /// Half the base unit: between the cells of a grid or the buttons of a group, and a nudge
+    /// onto a line of text.
+    pub const S2: Pixels = px(2.);
     pub const S4: Pixels = px(4.);
     pub const S8: Pixels = px(8.);
     pub const S12: Pixels = px(12.);
@@ -46,6 +49,9 @@ pub mod sidebar {
 pub mod radius {
     use gpui_kit::{Pixels, px};
 
+    /// A swatch, a grid's cell, a grip or a tag: things smaller than a tab, at half its radius.
+    pub const SMALL: Pixels = px(4.);
+    /// A tab, a row of a list, a chip.
     pub const TAB: Pixels = px(8.);
     /// Buttons, controls and small cards: the theme's `radius`.
     pub const CONTROL: Pixels = px(12.);

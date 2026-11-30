@@ -409,7 +409,7 @@ impl Doc {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
+                .rounded(radius::TAB)
                 .text_role(TextRole::Body)
                 .cursor_pointer()
                 .hover_fade(move |d, lit| d.bg(secondary.opacity(lit)))
@@ -452,14 +452,14 @@ impl Doc {
                 )
                 .child(
                     div()
-                        .rounded_md()
+                        .rounded(radius::INPUT)
                         .bg(box_bg)
                         .text_color(box_fg)
                         .child(self.box_editor(width - 18.0, fs, fs * 1.4, fs * 1.4, family, cx)),
                 )
                 .when(formula, |d| {
                     d.child(div().flex().gap(space::S4).children(tabs))
-                        .child(div().flex().flex_wrap().gap_0p5().children(symbols))
+                        .child(div().flex().flex_wrap().gap(space::S2).children(symbols))
                 })
                 .when(!formula, |d| {
                     d.children(self.render_points(width - 18.0, cx))

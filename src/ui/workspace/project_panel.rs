@@ -111,7 +111,7 @@ impl Workspace {
                                     .child(Input::new(state).xsmall())
                                     .children(field_error.clone().map(|e| {
                                         div()
-                                            .pt_0p5()
+                                            .pt(space::S2)
                                             .text_role(TextRole::Caption)
                                             .text_color(cx.theme().danger)
                                             .child(e)
@@ -145,7 +145,7 @@ impl Workspace {
             .map_while(|ix| tree_state.entry(ix))
             .map(|e| {
                 div()
-                    .pl(px(2.0 * TREE_PAD + (e.depth() + 1) as f32 * TREE_INDENT))
+                    .pl(px(TREE_PAD * 2.0 + (e.depth() + 1) as f32 * TREE_INDENT))
                     .child(e.item().label.clone())
             })
             .collect();
@@ -218,10 +218,10 @@ impl Workspace {
                     .whitespace_nowrap()
                     .gap(space::S8)
                     .text_role(TextRole::TabTitle)
-                    .pl(px(12.0 + level as f32 * OUTLINE_INDENT))
+                    .pl(space::S12 + px(level as f32 * OUTLINE_INDENT))
                     .h(px(OUTLINE_ROW))
                     .items_center()
-                    .rounded_md()
+                    .rounded(radius::TAB)
                     .cursor_pointer()
                     .children(number.map(|n| div().text_color(theme.link).child(n)))
                     .child(title)
@@ -242,7 +242,8 @@ impl Workspace {
                 .items_center()
                 .justify_between()
                 .py(space::S4)
-                .px_1p5()
+                // its arrow over the tree's
+                .px(px(TREE_PAD))
                 .debug_selector(move || format!("{id}-header"))
                 .text_role(TextRole::Caption)
                 .text_color(theme.muted_foreground)
@@ -291,7 +292,7 @@ impl Workspace {
                     h.child(
                         div()
                             .flex()
-                            .gap_0p5()
+                            .gap(space::S2)
                             .child(
                                 icon_button("new-file", "icons/file-plus.svg", "New File")
                                     .on_click(cx.listener(|this, _, w, cx| {

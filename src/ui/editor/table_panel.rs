@@ -518,7 +518,7 @@ impl Doc {
                             .top_0()
                             .w(px(6.0))
                             .h_full()
-                            .rounded_sm()
+                            .rounded(radius::SMALL)
                             .bg(theme.border)
                             .cursor_ew_resize()
                             .on_mouse_down(
@@ -565,7 +565,13 @@ impl Doc {
                             .flex()
                             .items_end()
                             .cursor_ns_resize()
-                            .child(div().w_full().h(px(2.0)).rounded_sm().bg(theme.border))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(2.0))
+                                    .rounded(radius::SMALL)
+                                    .bg(theme.border),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -587,7 +593,7 @@ impl Doc {
                 .h(px(24.0))
                 .flex()
                 .items_center()
-                .rounded_md()
+                .rounded(radius::TAB)
                 .text_role(TextRole::Caption)
                 .cursor_pointer()
                 .child(label)
@@ -640,7 +646,7 @@ impl Doc {
                 .aria_label(name)
                 .size(px(18.0))
                 .flex_none()
-                .rounded_sm()
+                .rounded(radius::SMALL)
                 .border_1()
                 .border_color(if on { theme.primary } else { theme.border })
                 .bg(gpui::rgb(rgb))
@@ -751,7 +757,7 @@ impl Doc {
                 .child(
                     div()
                         .flex()
-                        .gap_0p5()
+                        .gap(space::S2)
                         .child(tool("table-row-add", "+ Row", Op::RowBelow, cx))
                         .child(tool("table-row-del", "− Row", Op::DelRow, cx))
                         .child(tool("table-col-add", "+ Column", Op::ColRight, cx))
@@ -761,7 +767,7 @@ impl Doc {
                     div()
                         .flex()
                         .flex_wrap()
-                        .gap_0p5()
+                        .gap(space::S2)
                         .child(align_tool("table-align-l", "Left", 'l', cx))
                         .child(align_tool("table-align-c", "Center", 'c', cx))
                         .child(align_tool("table-align-r", "Right", 'r', cx))
@@ -777,7 +783,7 @@ impl Doc {
                     div()
                         .flex()
                         .flex_wrap()
-                        .gap_0p5()
+                        .gap(space::S2)
                         .child(border_tool(
                             "table-b-none",
                             "No rules",
@@ -808,7 +814,7 @@ impl Doc {
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap_0p5()
+                        .gap(space::S2)
                         .child(
                             div()
                                 .text_role(TextRole::Caption)

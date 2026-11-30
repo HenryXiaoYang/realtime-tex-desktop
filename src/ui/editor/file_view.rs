@@ -61,7 +61,7 @@ impl Doc {
                 .w(px(w))
                 .h(px(h))
                 .bg(palette::paper(false, cx))
-                .shadow_md()
+                .shadow(vec![shadow::pane()])
                 .children(
                     self.view_images
                         .get(&ix)

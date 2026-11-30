@@ -2,7 +2,7 @@
 // <app data>/Realtime Tex Desktop/settings.json (~/Library/Application Support on the Mac), and edited in the Settings
 // window (⌘,), built with ui/setting, our copy of gpui-kit's settings widget.
 use crate::ui::Tip;
-use crate::ui::design::{self, TextRole, Typography, space};
+use crate::ui::design::{self, TextRole, Typography, radius, space};
 use crate::ui::keymap;
 use crate::ui::palette;
 use crate::ui::setting::{
@@ -367,7 +367,7 @@ pub(crate) const ACCENTS: [(&str, &str); 9] = [
 fn ring(color: Hsla, on: bool) -> Div {
     div()
         .size(px(22.0))
-        .rounded_full()
+        .rounded(radius::PILL)
         .border_2()
         .border_color(if on { color } else { transparent_black() })
         .flex()
@@ -415,13 +415,13 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
                 .ghost()
                 .p_0()
                 .size(px(26.0))
-                .rounded_full()
+                .rounded(radius::PILL)
                 .disabled(options.is_disabled())
                 .accessibility_label(name)
                 .tooltip(name)
                 .child(
                     ring(color, !custom && current == value)
-                        .child(div().size(px(14.0)).rounded_full().bg(color)),
+                        .child(div().size(px(14.0)).rounded(radius::PILL).bg(color)),
                 )
                 .on_click(move |_, _, cx| {
                     let v = (!value.is_empty()).then(|| value.to_string());
@@ -433,7 +433,7 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
             ring(shown, custom).id("accent-custom").child(if custom {
                 div()
                     .size(px(14.0))
-                    .rounded_full()
+                    .rounded(radius::PILL)
                     .bg(shown)
                     .into_any_element()
             } else {

@@ -94,7 +94,7 @@ pub(super) fn big_button(
             div()
                 .flex()
                 .items_center()
-                .gap_0p5()
+                .gap(space::S2)
                 .px(space::S4)
                 .h(px(34.0))
                 .child(tool_icon(icon, enabled, cx).size(px(20.0)))
@@ -118,20 +118,20 @@ fn big_face(icon: &'static str, label: &'static str, caret: bool, enabled: bool,
         .flex_col()
         .items_center()
         .gap(space::S4)
-        .px_1p5()
+        .px(space::S4)
         .pt(space::S4)
         // one height for all, menu or not, so their names line up
         .h(px(50.0))
         .line_height(px(16.0))
         .min_w(px(48.0))
-        .rounded_md()
+        .rounded(radius::TAB)
         .text_role(TextRole::Caption)
         .child(tool_icon(icon, enabled, cx).size(px(20.0)))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_0p5()
+                .gap(space::S2)
                 .child(label)
                 .when(caret, |d| {
                     d.child(
@@ -158,7 +158,7 @@ fn swatch(id: impl Into<ElementId>, c: Hsla, name: SharedString, on: bool, cx: &
         .child(
             div()
                 .size(px(18.0))
-                .rounded_sm()
+                .rounded(radius::SMALL)
                 .bg(c)
                 .border_1()
                 .border_color(if on { theme.primary } else { theme.border }),
@@ -220,7 +220,13 @@ pub(super) fn color_palette(
                         .line_height(px(14.0))
                         .child("A"),
                 )
-                .child(div().w(px(14.0)).h(px(5.0)).rounded_sm().bg(shown)),
+                .child(
+                    div()
+                        .w(px(14.0))
+                        .h(px(5.0))
+                        .rounded(radius::SMALL)
+                        .bg(shown),
+                ),
         );
     let menu = Popover::new("rb-color-palette")
         .trigger(
@@ -240,7 +246,7 @@ pub(super) fn color_palette(
                     popover.update(cx, |p, cx| p.dismiss(window, cx));
                 }
             };
-            let mut named = div().flex().flex_wrap().gap_0p5().w(px(10.0 * 24.0));
+            let mut named = div().flex().flex_wrap().gap(space::S2).w(px(10.0 * 24.0));
             for (i, (name, label, x)) in XCOLORS.iter().enumerate() {
                 let on = now.as_deref() == Some(*name);
                 named = named.child(
@@ -249,9 +255,9 @@ pub(super) fn color_palette(
                 );
             }
             // ten hues, from light to dark
-            let mut shades = div().flex().flex_col().gap_0p5();
+            let mut shades = div().flex().flex_col().gap(space::S2);
             for l in [0.85, 0.7, 0.5, 0.35, 0.2] {
-                let mut row = div().flex().gap_0p5();
+                let mut row = div().flex().gap(space::S2);
                 for h in 0..10 {
                     let c = hsla(h as f32 / 10.0, 0.8, l, 1.0);
                     let spec = color_spec(c);
@@ -325,9 +331,9 @@ pub(super) fn table_grid(
             let theme = cx.theme().clone();
             let (hr, hc) = hover.get();
             let popover = cx.entity();
-            let mut grid = div().flex().flex_col().gap_0p5();
+            let mut grid = div().flex().flex_col().gap(space::S2);
             for r in 1..=ROWS {
-                let mut row = div().flex().gap_0p5();
+                let mut row = div().flex().gap(space::S2);
                 for c in 1..=COLS {
                     let on = r <= hr && c <= hc;
                     let (hover, popover, on_pick) =
@@ -337,7 +343,7 @@ pub(super) fn table_grid(
                         div()
                             .id(("cell", r * 16 + c))
                             .size(px(16.0))
-                            .rounded_sm()
+                            .rounded(radius::SMALL)
                             .border_1()
                             .border_color(if on { theme.primary } else { theme.border })
                             .bg(if on {

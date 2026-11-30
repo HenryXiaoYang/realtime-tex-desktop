@@ -270,7 +270,7 @@ impl Doc {
             .font_family(family.clone());
         if editing {
             return strip
-                .p(px(4.0 * self.zoom))
+                .p(space::S4 * self.zoom)
                 .bg(box_bg)
                 .text_color(box_fg)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

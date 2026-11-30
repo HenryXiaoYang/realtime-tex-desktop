@@ -30,7 +30,7 @@ use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
 use crate::ui::design::motion::{self, Enter, Hover};
-use crate::ui::design::{MONO, Surface, TextRole, Typography, radius, space};
+use crate::ui::design::{MONO, Surface, TextRole, Typography, radius, shadow, space};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 pub use formatting::{FormatOp, RibbonState};
@@ -1107,7 +1107,7 @@ impl Doc {
             let muted = theme.muted_foreground;
             pages.push(
                 div()
-                    .mt(px(120.0))
+                    .mt(space::S64 * 2.)
                     .flex()
                     .flex_col()
                     .items_center()

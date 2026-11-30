@@ -265,7 +265,9 @@ impl Doc {
             None => img.sized(percent, height),
         }
         .map(|v| page_px(v, self.zoom));
-        let accent = palette::marks(self.dark_pages(cx), cx).accent;
+        let palette::Marks {
+            accent, on_accent, ..
+        } = palette::marks(self.dark_pages(cx), cx);
         let size = 10.0;
         let dragging = self.resizing.is_some() || waiting.is_some();
         let turning = self.turning.as_ref().map(|t| t.angle);
@@ -323,7 +325,7 @@ impl Doc {
                             .size(px(size))
                             .bg(accent)
                             .border_1()
-                            .border_color(gpui::white());
+                            .border_color(on_accent);
                         let d = match (grip.dx, grip.dy) {
                             (0, _) => d.cursor_ns_resize(),
                             (_, 0) => d.cursor_ew_resize(),
@@ -354,11 +356,11 @@ impl Doc {
                         .left(px(hx - 9.0))
                         .top(px(hy - 9.0))
                         .size(px(18.0))
-                        .rounded_full()
+                        .rounded(radius::PILL)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(gpui::white())
+                        .bg(on_accent)
                         .border_1()
                         .border_color(accent)
                         .text_color(accent)
