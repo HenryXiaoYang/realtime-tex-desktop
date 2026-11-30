@@ -42,7 +42,7 @@ impl Kind {
         }
     }
 
-    /// The count the Arc units start from. Lower it when the count falls; it never rises.
+    /// The count the design units start from. Lower it when the count falls; it never rises.
     fn baseline(self) -> usize {
         match self {
             Kind::Radius => 27,

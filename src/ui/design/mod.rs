@@ -1,17 +1,17 @@
-// Arc's design tokens (open-design's Arc design system, MIT) that a theme file does not hold:
+// The design system's tokens that a theme file does not hold:
 // spacing, radii, the type roles, motion and shadows, and the surfaces made of them. Its colours
-// are the themes', made by scripts/themes/arc.py, the backdrop's gradient and the pane glass among
+// are the themes', made by scripts/themes/design.py, the backdrop's gradient and the pane glass among
 // them (themes::gradient, themes::glass).
 //
 // The kit fills what it draws opaque and GPUI blurs nothing behind a surface, so a theme colour
 // the kit paints (background, popover, muted, secondary, list, primary, inputs, dialogs, menus) is
-// opaque: what Arc's frosted glass shows over the middle of the gradient. Only a surface the app
-// paints straight onto the backdrop keeps Arc's alpha: the title, status and tab bars, the tabs,
+// opaque: what the design's frosted glass shows over the middle of the gradient. Only a surface the app
+// paints straight onto the backdrop keeps the design's alpha: the title, status and tab bars, the tabs,
 // the sidebar and its hover; so do the borders and the hover and selected-row washes, which lie
 // over whatever is under them.
 #![allow(
     dead_code,
-    reason = "the interface takes up the tokens over the Arc units; the last one drops this"
+    reason = "the interface takes up the tokens over the design units; the last one drops this"
 )]
 
 use gpui_kit::{FontWeight, Styled, TextSystem, relative, rems};
@@ -48,7 +48,7 @@ pub mod radius {
 
 /// The interface's family: the theme's `font.family`.
 pub const SANS: &str = "Inter";
-/// Code's: the theme's `mono_font.family`. Arc's Berkeley Mono is not free, and of its fallbacks
+/// Code's: the theme's `mono_font.family`. The design's Berkeley Mono is not free, and of its fallbacks
 /// (ui-monospace, Menlo) a family name finds only Menlo on macOS: SF Mono is a hidden system font.
 pub const MONO: &str = "Menlo";
 
@@ -65,7 +65,7 @@ pub fn add_fonts(ts: &TextSystem) -> anyhow::Result<()> {
     ts.add_fonts(INTER.iter().map(|f| Cow::Borrowed(*f)).collect())
 }
 
-/// Arc's type hierarchy in the product (its serif is for marketing only).
+/// The design's type hierarchy in the product (its serif is for marketing only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextRole {
     /// Settings and the command bar's header.
@@ -80,7 +80,7 @@ pub enum TextRole {
     Code,
 }
 
-/// A role's type, as Arc gives it.
+/// A role's type, as the design gives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextSpec {
     /// In px at the body size.
@@ -140,9 +140,9 @@ pub mod motion {
     /// A window or pane opening out.
     pub const EXPAND: Duration = Duration::from_millis(480);
 
-    /// Arc's curve, CSS's cubic-bezier(0.32, 0.72, 0, 1): `t`, the time gone, to the progress.
+    /// The design's curve, CSS's cubic-bezier(0.32, 0.72, 0, 1): `t`, the time gone, to the progress.
     /// For `Animation::with_easing`.
-    pub fn arc_ease(t: f32) -> f32 {
+    pub fn ease(t: f32) -> f32 {
         cubic_bezier(0.32, 0.72, 0., 1.)(t)
     }
 }
@@ -180,7 +180,7 @@ mod lever;
 
 #[cfg(test)]
 mod tests {
-    use super::motion::arc_ease;
+    use super::motion::ease;
 
     /// Once added, Inter, the themes' family, is a font of its own in the text system (not a
     /// fallback for a family it lacks), with a face at each weight.
@@ -217,12 +217,12 @@ mod tests {
     /// The curve as CSS draws cubic-bezier(0.32, 0.72, 0, 1): from 0 to 1, never back, and its
     /// points where an f64 bisection of the CSS definition puts them.
     #[test]
-    fn arc_ease_is_arcs_curve() {
-        assert_eq!(arc_ease(0.), 0.);
-        assert_eq!(arc_ease(1.), 1.);
+    fn ease_is_the_designs_curve() {
+        assert_eq!(ease(0.), 0.);
+        assert_eq!(ease(1.), 1.);
         let mut last = 0.;
         for step in 0..=1000 {
-            let y = arc_ease(step as f32 / 1000.);
+            let y = ease(step as f32 / 1000.);
             assert!(y >= last, "back at {step}: {y} < {last}");
             last = y;
         }
@@ -232,11 +232,7 @@ mod tests {
             (0.5, 0.954809),
             (0.75, 0.992349),
         ] {
-            assert!(
-                (arc_ease(t) - y).abs() < 1e-3,
-                "{t}: {} not {y}",
-                arc_ease(t)
-            );
+            assert!((ease(t) - y).abs() < 1e-3, "{t}: {} not {y}", ease(t));
         }
     }
 }

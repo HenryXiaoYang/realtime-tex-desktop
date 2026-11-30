@@ -210,9 +210,9 @@ Settings (⌘, or the gear in the status bar) has six pages:
 
 A change to the engine settings restarts the open documents' rtex. Settings are saved in
 `~/Library/Application Support/Realtime Tex Desktop/settings.json`. The app's own light and
-dark themes are the Arc design system's Sunset, set in Inter over a peach-to-coral gradient;
+dark themes are the design system's Sunset, set in Inter over a peach-to-coral gradient;
 Twilight (violet to fuchsia) and Aurora (mint to cyan) follow, each light and dark, and
-`python3 scripts/themes/arc.py` makes all six again. Besides these the app has Solarized, Nord,
+`python3 scripts/themes/design.py` makes all six again. Besides these the app has Solarized, Nord,
 Gruvbox and High Contrast, and from VS Code One Dark
 Pro, Dracula, GitHub (Dark, Light), Night Owl and Light Owl, Tokyo Night (and Light) and
 Catppuccin (Latte, Frappé, Macchiato, Mocha); a theme file (gpui-component's format) put in

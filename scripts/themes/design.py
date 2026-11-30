@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""The Arc themes, from open-design's Arc design system (nexu-io/open-design, MIT): Sunset as the
-app's own (src/ui/theme.json), Twilight and Aurora (src/ui/themes/arc.json), each light and dark.
+"""The design system's themes (its source is credited in NOTICE): Sunset as the app's own
+(src/ui/theme.json), Twilight and Aurora (src/ui/themes/design.json), each light and dark.
 
-    python3 scripts/themes/arc.py           write them
-    python3 scripts/themes/arc.py --check   exit 1 when a file on disk is not what it writes
+    python3 scripts/themes/design.py           write them
+    python3 scripts/themes/design.py --check   exit 1 when a file on disk is not what it writes
 
-Light is Arc's: ink on white frosted glass over the theme's gradient, white at 0.5 for hover, 0.7
-for a pane, 0.85 for what is active. Arc has no dark mode; this one is derived. The gradient's
+Light is the design's: ink on white frosted glass over the theme's gradient, white at 0.5 for
+hover, 0.7 for a pane, 0.85 for what is active. The design has no dark mode; this one is derived. The gradient's
 stops each go halfway to Glass Dark's colour (20, 20, 25), and its glass is Glass Dark at 0.4,
-0.6 and 0.8, the spec's 0.6 for a pane. Text is Arc's inverse ink, and hairlines and outlines
+0.6 and 0.8, the spec's 0.6 for a pane. Text is the design's inverse ink, and hairlines and outlines
 are white at the alphas light gives black.
 
 The kit fills its surfaces opaque and GPUI blurs nothing behind them, so a colour the kit paints
 is the colour its glass shows over the gradient's middle. The surfaces the app paints straight onto
-the backdrop keep Arc's alpha: the title, status and tab bars, the tabs, the sidebar and its
+the backdrop keep the design's alpha: the title, status and tab bars, the tabs, the sidebar and its
 hover. So do the borders and the hover and selected-row washes, which lie over whatever is under
 them.
 
@@ -22,7 +22,7 @@ The panes the app paints over the backdrop take colours of the app's own, as the
 light and at 0.1 in dark, an edge lighter than the dark glass as light's is than its own.
 
 The theme colour (the gradient's start) fills primary buttons, with white text where white
-reads 4.5:1 on it and Arc's ink where it does not. The buttons themselves (`button.primary.*`)
+reads 4.5:1 on it and the design's ink where it does not. The buttons themselves (`button.primary.*`)
 take the theme's gradient from that colour to the gradient's end, at 135°, its end moved as far
 as the text needs to read on it too; hovered, the same (the app grows its shadow), pressed, both
 stops a step darker. The default button is the pane's glass. A pill, a tag, is the selected
@@ -53,9 +53,9 @@ SHOWS = 1.1
 DARK_MARK_LIGHTNESS = 0.76
 
 FILES = [
-    ("theme.json", "Realtime Tex", "Realtime Tex Desktop, after the Arc design system (open-design, MIT)",
+    ("theme.json", "Realtime Tex", "Realtime Tex Desktop",
      [("Sunset", "#FF7E5F", "#FEB47B", "Realtime Tex Light", "Realtime Tex Dark")]),
-    ("themes/arc.json", "Arc", "The Arc design system (nexu-io/open-design, MIT), its gradients",
+    ("themes/design.json", "Twilight and Aurora", "Realtime Tex Desktop",
      [("Twilight", "#7F5AF0", "#E84393", "Twilight Light", "Twilight Dark"),
       ("Aurora", "#16F2B3", "#0DB4F7", "Aurora Light", "Aurora Dark")]),
 ]
@@ -205,7 +205,7 @@ def main():
             path.write_text(text, encoding="utf-8")
             print(f"wrote src/ui/{file}")
     if stale:
-        raise SystemExit(f"out of date (run scripts/themes/arc.py): {', '.join(stale)}")
+        raise SystemExit(f"out of date (run scripts/themes/design.py): {', '.join(stale)}")
 
 
 if __name__ == "__main__":

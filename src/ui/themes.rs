@@ -19,12 +19,12 @@ use std::sync::LazyLock;
 pub const DEFAULT_LIGHT: &str = "Realtime Tex Light";
 pub const DEFAULT_DARK: &str = "Realtime Tex Dark";
 
-/// The app's themes, in the order the theme lists show them: its own and Arc's others (made by
-/// scripts/themes/arc.py), then the others by name (those of VS Code made by
+/// The app's themes, in the order the theme lists show them: its own and the design's others (made
+/// by scripts/themes/design.py), then the others by name (those of VS Code made by
 /// scripts/themes/vscode_to_app.py); the themes folder's come after.
 const BUILT_IN: [&str; 12] = [
     include_str!("theme.json"),
-    include_str!("themes/arc.json"),
+    include_str!("themes/design.json"),
     include_str!("themes/catppuccin.json"),
     include_str!("themes/dracula.json"),
     include_str!("themes/github.json"),
@@ -915,7 +915,7 @@ mod tests {
         assert!(found[DEFAULT_DARK].keys().all(|k| !k.starts_with("pages.")));
     }
 
-    /// The app's own themes, as the registry reads them, are Arc's Sunset: its type, radii and ink,
+    /// The app's own themes, as the registry reads them, are the design's Sunset: its type, radii and ink,
     /// the theme colour on primary buttons, an opaque popover for the kit to fill, frosted glass
     /// on the sidebar and the panes, and the gradient, its stops halfway to Glass Dark (20, 20, 25)
     /// in dark mode.
