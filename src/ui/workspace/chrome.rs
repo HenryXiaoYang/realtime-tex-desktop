@@ -14,7 +14,7 @@ impl Workspace {
     /// One row: the project's name over the project panel, the tabs, then the tools.
     pub(super) fn render_title_bar(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -93,12 +93,10 @@ impl Workspace {
                 div()
                     .relative()
                     .child(
-                        Button::new("export")
+                        design::primary("export", can_export, window, cx)
                             .icon(Icon::default().path("icons/file-output.svg"))
                             .label("Export PDF")
                             .small()
-                            .primary()
-                            .disabled(!can_export)
                             .tooltip(crate::ui::keys_in(
                                 "Typeset the whole document to a PDF (⌘⌥E)",
                             ))
@@ -499,7 +497,11 @@ impl Workspace {
 
     /// A notice over the pages when the open file changed on disk while it has unsaved edits
     /// here: the user keeps their version or takes the file's.
-    pub(super) fn render_conflict(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_conflict(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let doc = self.doc()?.clone();
         let msg = doc.read(cx).conflict_summary()?;
         let theme = cx.theme().clone();
@@ -545,9 +547,8 @@ impl Workspace {
                                 })),
                         )
                         .child(
-                            Button::new("conflict-disk")
+                            design::primary("conflict-disk", true, window, cx)
                                 .label("Load from disk")
-                                .primary()
                                 .small()
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     disk.update(cx, |d, cx| d.resolve_conflict(false, window, cx))

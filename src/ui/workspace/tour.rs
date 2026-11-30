@@ -530,7 +530,7 @@ impl Workspace {
     /// The window dimmed but for the step's controls, and the step's card beside the first.
     pub(super) fn render_tour(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let ring = cx.theme().primary;
@@ -575,7 +575,8 @@ impl Workspace {
         .left_0()
         .size_full();
         let t = self.tour.as_ref()?;
-        let card = self.tour_card(t, t.holes.first().copied(), window.viewport_size(), cx);
+        let view = window.viewport_size();
+        let card = self.tour_card(t, t.holes.first().copied(), view, window, cx);
         // over the window's notifications and dialogs (drawn after the workspace), under its
         // menus and dropdowns (deferred at POPUP_PRIORITY), so one opened in a hole stays lit
         Some(
@@ -598,6 +599,7 @@ impl Workspace {
         t: &Tour,
         hole: Option<Bounds<Pixels>>,
         view: Size<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -674,9 +676,8 @@ impl Workspace {
                                 }),
                         )
                         .child(
-                            Button::new("tour-new")
+                            design::primary("tour-new", true, window, cx)
                                 .label("Start Your Own Project")
-                                .primary()
                                 .small()
                                 .on_click(|_, _, cx| crate::ui::projects::new_project(cx)),
                         ),
@@ -731,7 +732,9 @@ impl Workspace {
                                     .outline()
                                     .small()
                             } else {
-                                Button::new("tour-next").label("Next").primary().small()
+                                design::primary("tour-next", true, window, cx)
+                                    .label("Next")
+                                    .small()
                             }
                             .on_click(cx.listener(
                                 move |this, _, window, cx| this.tour_go(n + 1, window, cx),

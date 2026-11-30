@@ -505,7 +505,12 @@ fn shortcuts_page(cx: &App) -> SettingPage {
 
 /// A command's row: its name, its key (click to record another), and reset; or, after a
 /// recorded key another command has, Replace and Cancel.
-fn shortcut_row(id: &'static str, label: &'static str, _: &mut Window, cx: &mut App) -> AnyElement {
+fn shortcut_row(
+    id: &'static str,
+    label: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let all = keymap::commands();
     let Some(c) = all.iter().find(|c| c.id == id) else {
         return div().into_any_element();
@@ -541,10 +546,9 @@ fn shortcut_row(id: &'static str, label: &'static str, _: &mut Window, cx: &mut 
                             .child(format!("{} is {other_label}'s", keymap::display(&new))),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("sc-replace-{id}")))
+                        design::primary(format!("sc-replace-{id}"), true, window, cx)
                             .label("Replace")
                             .xsmall()
-                            .primary()
                             .on_click(move |_, window, cx| {
                                 cx.set_global(keymap::Recording::default());
                                 keymap::set_key(other, "", cx);

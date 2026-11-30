@@ -247,11 +247,10 @@ fn with_action(
     run: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Notification {
     let run = Rc::new(run);
-    note.action(move |_, _, cx| {
+    note.action(move |_, window, cx| {
         let run = run.clone();
-        Button::new("notice-action")
+        design::primary("notice-action", true, window, cx)
             .label(label)
-            .primary()
             .on_click(cx.listener(move |n, _, window, cx| {
                 run(window, cx);
                 n.dismiss(window, cx);

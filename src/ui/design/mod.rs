@@ -170,7 +170,9 @@ pub mod shadow {
     }
 }
 
+mod button;
 mod surface;
+pub use button::primary;
 pub use surface::{Surface, backdrop};
 
 #[cfg(test)]

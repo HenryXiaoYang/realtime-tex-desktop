@@ -533,9 +533,8 @@ impl Workspace {
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
-                            Button::new("link-ok")
+                            design::primary("link-ok", true, window, cx)
                                 .label("Insert")
-                                .primary()
                                 .on_click(move |_, window, cx| ok(window, cx)),
                         ),
                 )

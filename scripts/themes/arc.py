@@ -22,9 +22,13 @@ The panes the app paints over the backdrop take colours of the app's own, as the
 light and at 0.1 in dark, an edge lighter than the dark glass as light's is than its own.
 
 The theme colour (the gradient's start) fills primary buttons, with white text where white
-reads 4.5:1 on it and Arc's ink where it does not. Text reads 4.5:1 and the focus ring and caret
-3:1 on what they are drawn on, a translucent surface checked over the background and over each
-stop of the gradient. A colour short of its floor moves the least lightness that meets it, and
+reads 4.5:1 on it and Arc's ink where it does not. The buttons themselves (`button.primary.*`)
+take the theme's gradient from that colour to the gradient's end, at 135°, its end moved as far
+as the text needs to read on it too; hovered, the same (the app grows its shadow), pressed, both
+stops a step darker. The default button is the pane's glass.
+
+Text reads 4.5:1 and the focus ring and caret 3:1 on what they are drawn on, a translucent surface
+checked over the background and over each stop of the gradient. A colour short of its floor moves the least lightness that meets it, and
 every move is printed, as the app's contrast test (themes.rs) measures them.
 """
 import colorsys
@@ -129,6 +133,26 @@ def make(name, accent, stops, dark):
         floor(key, TEXT, ["background"])
     c["selection.background"] = accent
     c["list.active.border"] = c["ring"]
+    c["button.background"] = c["muted.background"]
+
+    def readable_stop(stop, what):
+        if contrast(c["primary.foreground"], stop) >= TEXT:
+            return stop
+        fixed = nudge(stop, [c["primary.foreground"]], TEXT * SPARE, c["background"])
+        if fixed is None:
+            raise SystemExit(f"{name}: no lightness of {what} {hexs(stop)} carries the button's text")
+        notes.append(f"{name}: {what} {hexs(stop)} -> {hexs(fixed)} (under the button's text)")
+        return fixed
+
+    ramp = lambda a, b: f"linear-gradient(135deg, {hexs(a)}, {hexs(b)})"
+    far = readable_stop(parse(stops[1]), "the button gradient's end")
+    pressed = -0.05 if dark else -0.1
+    ramps = {
+        "button.primary.background": ramp(c["primary.background"], far),
+        "button.primary.hover.background": ramp(c["primary.background"], far),
+        "button.primary.active.background": ramp(
+            c["primary.active.background"], readable_stop(shade(far, pressed), "its pressed end")),
+    }
     c["accent.background"] = wash(SUBTLE_HOVER, "popover.background")
     c["list.hover.background"] = wash(SUBTLE_HOVER, "list.background")
     c["list.active.background"] = wash(PILL, "list.background")
@@ -148,7 +172,7 @@ def make(name, accent, stops, dark):
     c["tab.foreground"] = c["muted.foreground"]
 
     c["gradient.start"], c["gradient.end"] = start, end
-    return {k: hexs(v) for k, v in c.items()}, notes
+    return {**{k: hexs(v) for k, v in c.items()}, **ramps}, notes
 
 
 def theme_file(set_name, author, palettes):

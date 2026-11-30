@@ -710,7 +710,11 @@ mod tests {
                 }
                 for (k, v) in named {
                     assert!(keys.contains(&k) || k == ACCENT, "{name}: {k}");
-                    assert!(palette::hex_rgba(v.as_str().unwrap()).is_some(), "{k}: {v}");
+                    // a primary button's colours can be gradients, as the kit reads them
+                    let v = v.as_str().unwrap();
+                    let gradient = k.starts_with("button.primary.")
+                        && gpui_kit::component::try_parse_background(v).is_ok();
+                    assert!(palette::hex_rgba(v).is_some() || gradient, "{k}: {v}");
                 }
             }
         }
@@ -785,6 +789,24 @@ mod tests {
                 ];
                 for (what, fg, bg) in pairs {
                     floor(what.into(), fg, bg, 4.5);
+                }
+                // a primary button's gradient, its text on each stop
+                for key in [
+                    "button.primary.background",
+                    "button.primary.active.background",
+                ] {
+                    let ramp = own[key]
+                        .as_str()
+                        .and_then(|g| g.strip_prefix("linear-gradient("));
+                    let stops = ramp.into_iter().flat_map(|g| g.split([',', ')']).skip(1));
+                    for stop in stops.filter_map(|c| palette::hex_rgba(c.trim())) {
+                        floor(
+                            format!("{key} text"),
+                            t.button_primary_foreground,
+                            stop,
+                            4.5,
+                        );
+                    }
                 }
                 floor("focus ring".into(), t.ring, t.background, 3.0);
                 floor("caret".into(), t.caret, editor, 3.0);

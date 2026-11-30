@@ -283,7 +283,7 @@ fn duration(s: u64) -> String {
 }
 
 impl Render for TexSetup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let state = cx.try_global::<TexInstall>().cloned().unwrap_or_default();
         let card = || {
@@ -386,13 +386,12 @@ impl Render for TexSetup {
                         )
                         .child(
                             div().flex().pt_1().child(
-                                Button::new("tex-install")
+                                design::primary("tex-install", true, window, cx)
                                     .label(if matches!(state, TexInstall::Failed(_)) {
                                         "Try Again"
                                     } else {
                                         "Install TeX Live"
                                     })
-                                    .primary()
                                     .small()
                                     .on_click(|_, _, cx| install(cx)),
                             ),

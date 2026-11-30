@@ -435,7 +435,7 @@ impl Welcome {
     }
 
     /// The left pane: the icon, the name, what the app is, and the ways in.
-    fn brand(&self, cx: &App) -> impl IntoElement {
+    fn brand(&self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         div()
             .w(px(280.0))
@@ -490,7 +490,7 @@ impl Welcome {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(new_button("welcome-new").primary().w_full())
+                    .child(new_button(design::primary("welcome-new", true, window, cx)).w_full())
                     .child(open_button("welcome-open").outline().w_full())
                     .child(tour_button("welcome-tour").outline().w_full()),
             )
@@ -531,8 +531,9 @@ impl Welcome {
     }
 }
 
-fn new_button(id: &'static str) -> Button {
-    Button::new(id)
+/// `primary` as New Project.
+fn new_button(primary: Button) -> Button {
+    primary
         .icon(Icon::default().path("icons/folder-plus.svg"))
         .label("New Project")
         .tooltip(crate::ui::keys_in("New Project (⌘⇧N)"))
@@ -729,7 +730,7 @@ impl Render for Welcome {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.brand(cx))
+                    .child(self.brand(window, cx))
                     .child(body),
             )
     }

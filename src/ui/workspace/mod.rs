@@ -366,7 +366,7 @@ impl Render for Workspace {
             .size_full()
             .children(self.tour_mark("pages"))
             .children(self.doc().cloned())
-            .children(self.render_conflict(cx))
+            .children(self.render_conflict(window, cx))
             .when(self.tabs.is_empty(), |d| {
                 d.flex()
                     .items_center()

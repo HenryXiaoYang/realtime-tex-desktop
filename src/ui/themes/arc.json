@@ -41,6 +41,7 @@
         "link.active": "#4915E9",
         "selection.background": "#7F5AF0",
         "list.active.border": "#7F5AF0",
+        "button.background": "#E8CAED",
         "accent.background": "#7F5AF01A",
         "list.hover.background": "#7F5AF01A",
         "list.active.background": "#7F5AF029",
@@ -65,7 +66,10 @@
         "tab.active.foreground": "#1A1A1F",
         "tab.foreground": "#48484D",
         "gradient.start": "#7F5AF0",
-        "gradient.end": "#E84393"
+        "gradient.end": "#E84393",
+        "button.primary.background": "linear-gradient(135deg, #7F5AF0, #DD1B79)",
+        "button.primary.hover.background": "linear-gradient(135deg, #7F5AF0, #DD1B79)",
+        "button.primary.active.background": "linear-gradient(135deg, #5B2BEC, #B01560)"
       }
     },
     {
@@ -107,6 +111,7 @@
         "link.active": "#BEABF7",
         "selection.background": "#7F5AF0",
         "list.active.border": "#A88FF5",
+        "button.background": "#34203B",
         "accent.background": "#7F5AF01A",
         "list.hover.background": "#7F5AF01A",
         "list.active.background": "#7F5AF029",
@@ -131,7 +136,10 @@
         "tab.active.foreground": "#FAFAFA",
         "tab.foreground": "#9C9CA2",
         "gradient.start": "#4A3784",
-        "gradient.end": "#7E2C56"
+        "gradient.end": "#7E2C56",
+        "button.primary.background": "linear-gradient(135deg, #7F5AF0, #DD1B79)",
+        "button.primary.hover.background": "linear-gradient(135deg, #7F5AF0, #DD1B79)",
+        "button.primary.active.background": "linear-gradient(135deg, #6D43EE, #C6186D)"
       }
     },
     {
@@ -173,6 +181,7 @@
         "link.active": "#044C38",
         "selection.background": "#16F2B3",
         "list.active.border": "#099E73",
+        "button.background": "#B8F2F2",
         "accent.background": "#16F2B342",
         "list.hover.background": "#16F2B342",
         "list.active.background": "#16F2B342",
@@ -197,7 +206,10 @@
         "tab.active.foreground": "#1A1A1F",
         "tab.foreground": "#54545A",
         "gradient.start": "#16F2B3",
-        "gradient.end": "#0DB4F7"
+        "gradient.end": "#0DB4F7",
+        "button.primary.background": "linear-gradient(135deg, #16F2B3, #0DB4F7)",
+        "button.primary.hover.background": "linear-gradient(135deg, #16F2B3, #0DB4F7)",
+        "button.primary.active.background": "linear-gradient(135deg, #0BCA93, #0792CA)"
       }
     },
     {
@@ -239,6 +251,7 @@
         "link.active": "#A8FAE3",
         "selection.background": "#16F2B3",
         "list.active.border": "#8BF9D9",
+        "button.background": "#133A3F",
         "accent.background": "#16F2B31A",
         "list.hover.background": "#16F2B31A",
         "list.active.background": "#16F2B329",
@@ -263,7 +276,10 @@
         "tab.active.foreground": "#FAFAFA",
         "tab.foreground": "#BEBEC2",
         "gradient.start": "#158366",
-        "gradient.end": "#106488"
+        "gradient.end": "#106488",
+        "button.primary.background": "linear-gradient(135deg, #16F2B3, #0DB4F7)",
+        "button.primary.hover.background": "linear-gradient(135deg, #16F2B3, #0DB4F7)",
+        "button.primary.active.background": "linear-gradient(135deg, #0DE2A5, #08A4E3)"
       }
     }
   ]
