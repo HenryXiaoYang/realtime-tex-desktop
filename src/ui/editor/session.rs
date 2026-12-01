@@ -4,6 +4,8 @@ use super::*;
 
 /// How long a failed full run stays failed before the notification says so.
 const TYPESET_NOTICE_AFTER: Duration = Duration::from_secs(2);
+/// How long the pages stay as they are before the words on them are counted again.
+const WORDS_AFTER: Duration = Duration::from_millis(500);
 
 /// The most of rtex's log a Doc keeps (bytes); past it the older half goes.
 const LOG_MAX: usize = 256 * 1024;
@@ -172,6 +174,7 @@ impl Doc {
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
         self.maps.borrow_mut().clear();
         self.page_text.borrow_mut().clear();
+        self.count_words_later(cx);
         self.render_live(window, cx);
         cx.notify();
     }
@@ -198,6 +201,34 @@ impl Doc {
             Some(line) => format!("Line {line}: {message}."),
             None => format!("{message}."),
         })
+    }
+
+    /// The words recounted once the pages have stopped changing for a moment.
+    fn count_words_later(&mut self, cx: &mut Context<Self>) {
+        self.words_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WORDS_AFTER).await;
+            let _ = this.update(cx, |d, cx| {
+                let words = d.count_words();
+                if words != d.words {
+                    d.words = words;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// The words printed on the pages: runs of characters between spaces that hold a letter or
+    /// a digit.
+    fn count_words(&self) -> usize {
+        let (_, total) = self.page_position();
+        (1..=total)
+            .map(|n| {
+                self.text_of_page(n)
+                    .split_whitespace()
+                    .filter(|w| w.chars().any(char::is_alphanumeric))
+                    .count()
+            })
+            .sum()
     }
 
     /// The headings with the numbers LaTeX printed: those worked out from the source, corrected

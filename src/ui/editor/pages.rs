@@ -4,7 +4,7 @@ use super::*;
 
 impl Doc {
     /// The text printed on page `n`, block by block, for VoiceOver.
-    fn text_of_page(&self, n: u32) -> SharedString {
+    pub(super) fn text_of_page(&self, n: u32) -> SharedString {
         if let Some(t) = self.page_text.borrow().get(&n) {
             return t.clone();
         }

@@ -5,6 +5,7 @@
 // \includegraphics option, the \caption, a [placement]), never the rest of what the user wrote.
 use super::caret::{group_close, item_at};
 use super::format::{add_package, heading_levels};
+use super::pagelayout;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -668,6 +669,50 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     has("landscape").to_string(),
                 ),
                 f(
+                    "spacing",
+                    "Line spacing",
+                    Input::Choice(vec![
+                        ("", "Single"),
+                        ("onehalf", "1.5 lines"),
+                        ("double", "Double"),
+                    ]),
+                    false,
+                    pagelayout::spacing(src),
+                ),
+                f(
+                    "parskip",
+                    "Between paragraphs",
+                    Input::Text,
+                    false,
+                    pagelayout::parskip(src),
+                ),
+                f(
+                    "pagenumber",
+                    "Page number",
+                    Input::Choice(vec![
+                        ("center", "Bottom centre"),
+                        ("right", "Bottom right"),
+                        ("headright", "Top right"),
+                        ("none", "None"),
+                    ]),
+                    false,
+                    pagelayout::head_foot(src).number.into(),
+                ),
+                f(
+                    "header",
+                    "Header",
+                    Input::Text,
+                    false,
+                    pagelayout::head_foot(src).header,
+                ),
+                f(
+                    "footer",
+                    "Footer",
+                    Input::Text,
+                    false,
+                    pagelayout::head_foot(src).footer,
+                ),
+                f(
                     "margin",
                     "All sides",
                     Input::Text,
@@ -844,7 +889,7 @@ fn checked(key: &str, v: &str) -> Option<String> {
         "width" => number(v.trim_end_matches('%').trim()) || is_length(v),
         "scale" | "angle" => number(v),
         "page" | "start" => v.parse::<u32>().is_ok(),
-        "height" | "margin" | "top" | "bottom" | "left" | "right" => is_length(v),
+        "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => is_length(v),
         "trim" => {
             let parts: Vec<&str> = v.split_whitespace().collect();
             parts.len() == 4 && parts.iter().all(|p| number(p) || is_length(p))
@@ -852,7 +897,7 @@ fn checked(key: &str, v: &str) -> Option<String> {
         "placement" => v.chars().all(|c| "htbpH!".contains(c)),
         "label" => !v.contains(['\\', '{', '}', '#', '%', '~', '$', '&', '^', ',']),
         "file" => !v.contains(['{', '}', '%', '#', '\\']),
-        "caption" | "short" | "label-format" => return tex_text(v),
+        "caption" | "short" | "label-format" | "header" | "footer" => return tex_text(v),
         _ => true,
     };
     ok.then(|| v.to_string())
@@ -870,7 +915,7 @@ pub fn hint(kind: Kind, key: &str, value: &str) -> Option<&'static str> {
         "width" => "A percentage of the line, or a length like 6cm",
         "scale" | "angle" => "A number",
         "page" | "start" => "A whole number",
-        "height" | "margin" | "top" | "bottom" | "left" | "right" => {
+        "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => {
             "A length like 2cm, 1in or 0.5\\textheight"
         }
         "trim" => "Four lengths: left bottom right top",
@@ -1045,6 +1090,11 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         }
         (Kind::Document, "margin" | "top" | "bottom" | "left" | "right") => {
             set_geometry(src, key, v)
+        }
+        (Kind::Document, "spacing") => pagelayout::set_spacing(src, v),
+        (Kind::Document, "parskip") => pagelayout::set_parskip(src, v),
+        (Kind::Document, "pagenumber" | "header" | "footer") => {
+            pagelayout::set_head_foot(src, key, v)
         }
         _ => None,
     }

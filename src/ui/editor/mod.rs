@@ -461,6 +461,11 @@ pub struct Doc {
     pub outline: Vec<document::Heading>,
     /// The contents file (`.toc`) of the last full run, when the document has one.
     toc: Option<String>,
+    /// The words on the pages as of the last full run (counted when it arrives, not as typed),
+    /// and whether a run has come in that they were not counted for yet.
+    pub words: usize,
+    /// The recount waiting for typing to pause.
+    words_task: Option<Task<()>>,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
     images: HashMap<u32, PageImage>,
@@ -664,6 +669,8 @@ impl Doc {
             blocks: vec![],
             outline: vec![],
             toc: None,
+            words: 0,
+            words_task: None,
             resources,
             layout_version: 0,
             images: HashMap::new(),

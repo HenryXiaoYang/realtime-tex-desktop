@@ -183,6 +183,52 @@ impl Render for Picker {
     }
 }
 
+/// The signs of the Symbol picker and the TeX each goes in as.
+const SYMBOLS: &[(&str, &str)] = &[
+    ("©", "\\textcopyright{}"),
+    ("®", "\\textregistered{}"),
+    ("™", "\\texttrademark{}"),
+    ("§", "\\S{}"),
+    ("¶", "\\P{}"),
+    ("†", "\\dag{}"),
+    ("‡", "\\ddag{}"),
+    ("•", "\\textbullet{}"),
+    ("…", "\\ldots{}"),
+    ("–", "--"),
+    ("—", "---"),
+    ("°", "\\textdegree{}"),
+    ("€", "\\texteuro{}"),
+    ("£", "\\pounds{}"),
+    ("±", "$\\pm$"),
+    ("×", "$\\times$"),
+    ("÷", "$\\div$"),
+    ("≠", "$\\neq$"),
+    ("≤", "$\\leq$"),
+    ("≥", "$\\geq$"),
+    ("≈", "$\\approx$"),
+    ("∞", "$\\infty$"),
+    ("→", "$\\rightarrow$"),
+    ("←", "$\\leftarrow$"),
+    ("⇒", "$\\Rightarrow$"),
+    ("∈", "$\\in$"),
+    ("∂", "$\\partial$"),
+    ("∑", "$\\sum$"),
+    ("√", "$\\surd$"),
+    ("∠", "$\\angle$"),
+    ("α", "$\\alpha$"),
+    ("β", "$\\beta$"),
+    ("γ", "$\\gamma$"),
+    ("δ", "$\\delta$"),
+    ("θ", "$\\theta$"),
+    ("λ", "$\\lambda$"),
+    ("μ", "$\\mu$"),
+    ("π", "$\\pi$"),
+    ("σ", "$\\sigma$"),
+    ("ω", "$\\omega$"),
+    ("Δ", "$\\Delta$"),
+    ("Ω", "$\\Omega$"),
+];
+
 impl Workspace {
     /// Whether the open document is a .tex file shown in Visual mode.
     pub(super) fn visual(&self, cx: &App) -> bool {
@@ -206,14 +252,7 @@ impl Workspace {
                 |this, _, cx| this.insert_block("\\newpage", cx),
             ))
             .child(self.space_menu(enabled, cx))
-            .child(self.big_tool(
-                "ins-toc",
-                "icons/list-tree.svg",
-                "Contents",
-                enabled,
-                cx,
-                |this, _, cx| this.insert_block("\\tableofcontents", cx),
-            ))
+            .child(self.contents_menu(enabled, cx))
             .into_any_element();
         let tables = self.table_menu(enabled, cx);
         let pictures = self
@@ -237,6 +276,7 @@ impl Workspace {
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_math(window, cx)),
             ))
+            .child(self.symbol_menu(enabled, cx))
             .child(self.big_tool(
                 "ins-display",
                 "icons/sigma.svg",
@@ -392,6 +432,96 @@ impl Workspace {
                     let (weak, popover) = (weak.clone(), popover.clone());
                     list = list.child(
                         Button::new(("space", i))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .label(label)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| this.insert_block(tex, cx));
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                list
+            })
+            .into_any_element()
+    }
+
+    /// Symbol: a grid of signs a keyboard lacks, put in at the caret as TeX (a text command, or
+    /// inline math for the mathematical ones).
+    fn symbol_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-symbol",
+            "icons/omega.svg",
+            "Symbol",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        if !enabled {
+            return face.disabled(true).into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-symbol-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut grid = div().flex().flex_wrap().gap_0p5().w(px(280.0)).p_1();
+                for (i, (sign, tex)) in SYMBOLS.iter().enumerate() {
+                    let (weak, popover) = (weak.clone(), popover.clone());
+                    grid = grid.child(
+                        Button::new(("symbol", i))
+                            .ghost()
+                            .small()
+                            .w(px(34.0))
+                            .label(*sign)
+                            .accessibility_label(*tex)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.with_doc(cx, |d, cx| d.insert_inline(tex, &[], cx))
+                                });
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                grid
+            })
+            .into_any_element()
+    }
+
+    /// Contents: the table of contents, or a list of the figures or the tables.
+    fn contents_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-toc",
+            "icons/list-tree.svg",
+            "Contents",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        if !enabled {
+            return face.disabled(true).into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-toc-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut list = div().flex().flex_col().min_w(px(180.0));
+                for (i, (label, tex)) in [
+                    ("Table of Contents", "\\tableofcontents"),
+                    ("List of Figures", "\\listoffigures"),
+                    ("List of Tables", "\\listoftables"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (weak, popover) = (weak.clone(), popover.clone());
+                    list = list.child(
+                        Button::new(("contents", i))
                             .ghost()
                             .small()
                             .w_full()

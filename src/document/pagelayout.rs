@@ -1,0 +1,291 @@
+// Line spacing, the space between paragraphs, and the page header and footer, as the Document
+// panel sets them: each is a few lines of the preamble (`\onehalfspacing`, `\setlength{\parskip}{…}`,
+// `fancyhdr`'s `\fancyhead`), found by the line they begin with and rewritten as a whole.
+use super::element::{Change, change};
+use super::preamble;
+
+/// The preamble: what comes before `\begin{document}`.
+fn preamble_end(src: &str) -> Option<usize> {
+    src.find("\\begin{document}")
+}
+
+/// The text of the first line of the preamble that begins with `prefix`, after it, and the
+/// `{…}` that follows it (when it has one).
+fn line_arg(src: &str, prefix: &str) -> Option<String> {
+    let pre = &src[..preamble_end(src)?];
+    let line = pre.lines().find(|l| l.trim_start().starts_with(prefix))?;
+    let rest = line.trim_start()[prefix.len()..].trim();
+    // a command with no argument (`\doublespacing`) gives the empty string
+    match rest.strip_prefix('{') {
+        Some(inner) => Some(
+            inner
+                .rfind('}')
+                .map_or(inner, |i| &inner[..i])
+                .trim()
+                .to_string(),
+        ),
+        None => Some(String::new()),
+    }
+}
+
+/// The preamble rewritten by `edit`, as one change; None when it comes out the same.
+fn rewrite(
+    src: &str,
+    packages: Vec<&'static str>,
+    edit: impl FnOnce(&mut String),
+) -> Option<Change> {
+    let end = preamble_end(src)?;
+    let mut pre = src[..end].to_string();
+    edit(&mut pre);
+    if pre == src[..end] {
+        return None;
+    }
+    let mut c = change(0..end, pre)?;
+    c.packages = packages;
+    Some(c)
+}
+
+/// `pre` without the lines that begin with any of `prefixes`.
+fn drop_lines(pre: &mut String, prefixes: &[&str]) {
+    let kept: Vec<&str> = pre
+        .split_inclusive('\n')
+        .filter(|l| !prefixes.iter().any(|p| l.trim_start().starts_with(p)))
+        .collect();
+    *pre = kept.concat();
+}
+
+fn append(pre: &mut String, line: &str) {
+    if !pre.is_empty() && !pre.ends_with('\n') {
+        pre.push('\n');
+    }
+    pre.push_str(line);
+    pre.push('\n');
+}
+
+const SPACING: &[&str] = &[
+    "\\singlespacing",
+    "\\onehalfspacing",
+    "\\doublespacing",
+    "\\setstretch",
+];
+
+/// `""` (single), `"onehalf"` or `"double"`.
+pub fn spacing(src: &str) -> String {
+    if line_arg(src, "\\doublespacing").is_some() {
+        "double".into()
+    } else if line_arg(src, "\\onehalfspacing").is_some() {
+        "onehalf".into()
+    } else {
+        String::new()
+    }
+}
+
+pub fn set_spacing(src: &str, v: &str) -> Option<Change> {
+    let cmd = match v {
+        "onehalf" => "\\onehalfspacing",
+        "double" => "\\doublespacing",
+        "" => "",
+        _ => return None,
+    };
+    let packages = if cmd.is_empty() {
+        vec![]
+    } else {
+        vec!["setspace"]
+    };
+    rewrite(src, packages, |pre| {
+        drop_lines(pre, SPACING);
+        if !cmd.is_empty() {
+            append(pre, cmd);
+        }
+    })
+}
+
+/// The space between paragraphs, as set (`6pt`), or empty.
+pub fn parskip(src: &str) -> String {
+    line_arg(src, "\\setlength{\\parskip}").unwrap_or_default()
+}
+
+pub fn set_parskip(src: &str, v: &str) -> Option<Change> {
+    rewrite(src, vec![], |pre| {
+        drop_lines(pre, &["\\setlength{\\parskip}"]);
+        if !v.is_empty() {
+            append(pre, &format!("\\setlength{{\\parskip}}{{{v}}}"));
+        }
+    })
+}
+
+/// What the page header and footer are: the header's text, the footer's, and where the page
+/// number goes (`center` is LaTeX's own, `right`, `headright`, `none`).
+pub struct HeadFoot {
+    pub header: String,
+    pub footer: String,
+    pub number: &'static str,
+}
+
+const PAGE: &str = "\\thepage";
+
+pub fn head_foot(src: &str) -> HeadFoot {
+    let arg = |p: &str| line_arg(src, p);
+    let header = arg("\\fancyhead[C]").unwrap_or_default();
+    let footer = arg("\\fancyfoot[L]").unwrap_or_default();
+    let number = if arg("\\pagestyle{empty}").is_some() {
+        "none"
+    } else if arg("\\pagestyle{fancy}").is_none() {
+        "center"
+    } else if arg("\\fancyfoot[R]").as_deref() == Some(PAGE) {
+        "right"
+    } else if arg("\\fancyhead[R]").as_deref() == Some(PAGE) {
+        "headright"
+    } else if arg("\\fancyfoot[C]").as_deref() == Some(PAGE) {
+        "center"
+    } else {
+        "none"
+    };
+    HeadFoot {
+        header,
+        footer,
+        number,
+    }
+}
+
+/// One of the header's text, the footer's, or the page number's place made `v`.
+pub fn set_head_foot(src: &str, key: &str, v: &str) -> Option<Change> {
+    let mut now = head_foot(src);
+    match key {
+        "header" => now.header = v.to_string(),
+        "footer" => now.footer = v.to_string(),
+        "pagenumber" if ["center", "right", "headright", "none"].contains(&v) => {
+            now.number = ["center", "right", "headright", "none"]
+                .into_iter()
+                .find(|n| *n == v)?
+        }
+        _ => return None,
+    }
+    // LaTeX's own (the number at the bottom centre, no text) needs none of it
+    let plain = now.header.is_empty() && now.footer.is_empty();
+    let packages = if plain && now.number != "right" && now.number != "headright" {
+        vec![]
+    } else {
+        vec!["fancyhdr"]
+    };
+    rewrite(src, packages, |pre| {
+        drop_lines(
+            pre,
+            &[
+                "\\pagestyle{",
+                "\\fancyhf{}",
+                "\\fancyhead",
+                "\\fancyfoot",
+                "\\renewcommand{\\headrulewidth}",
+            ],
+        );
+        if plain && now.number == "center" {
+            return;
+        }
+        if plain && now.number == "none" {
+            append(pre, "\\pagestyle{empty}");
+            return;
+        }
+        append(pre, "\\pagestyle{fancy}");
+        append(pre, "\\fancyhf{}");
+        if !now.header.is_empty() {
+            append(pre, &format!("\\fancyhead[C]{{{}}}", now.header));
+        }
+        if !now.footer.is_empty() {
+            append(pre, &format!("\\fancyfoot[L]{{{}}}", now.footer));
+        }
+        match now.number {
+            "center" => append(pre, &format!("\\fancyfoot[C]{{{PAGE}}}")),
+            "right" => append(pre, &format!("\\fancyfoot[R]{{{PAGE}}}")),
+            "headright" => append(pre, &format!("\\fancyhead[R]{{{PAGE}}}")),
+            _ => {}
+        }
+        append(pre, "\\renewcommand{\\headrulewidth}{0pt}");
+    })
+}
+
+/// Whether the packages of `src` already load `name`.
+#[allow(dead_code)]
+pub fn loads(src: &str, name: &str) -> bool {
+    preamble::packages(src).iter().any(|p| p == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOC: &str = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\nText.\n\\end{document}\n";
+
+    fn apply(src: &str, c: Change) -> String {
+        let mut s = src.to_string();
+        s.replace_range(c.range, &c.text);
+        s
+    }
+
+    #[test]
+    fn spacing_is_written_read_and_taken_out() {
+        assert_eq!(spacing(DOC), "");
+        let c = set_spacing(DOC, "double").unwrap();
+        assert_eq!(c.packages, ["setspace"]);
+        let s = apply(DOC, c);
+        assert!(s.contains("\\doublespacing\n\\begin{document}"), "{s}");
+        assert_eq!(spacing(&s), "double");
+        // changed to another, then back: nothing of it is left
+        let s2 = apply(&s, set_spacing(&s, "onehalf").unwrap());
+        assert!(s2.contains("\\onehalfspacing") && !s2.contains("\\doublespacing"));
+        let s3 = apply(&s2, set_spacing(&s2, "").unwrap());
+        assert_eq!(s3, DOC);
+        assert!(set_spacing(DOC, "").is_none());
+        assert!(set_spacing(DOC, "triple").is_none());
+    }
+
+    #[test]
+    fn a_line_of_the_body_is_not_the_preambles() {
+        let src = "\\documentclass{article}\n\\begin{document}\n\\doublespacing\n\\end{document}\n";
+        assert_eq!(spacing(src), "");
+    }
+
+    #[test]
+    fn the_space_between_paragraphs() {
+        let s = apply(DOC, set_parskip(DOC, "6pt").unwrap());
+        assert_eq!(parskip(&s), "6pt");
+        let s2 = apply(&s, set_parskip(&s, "1em").unwrap());
+        assert_eq!(parskip(&s2), "1em");
+        assert_eq!(s2.matches("parskip").count(), 1);
+        assert_eq!(apply(&s2, set_parskip(&s2, "").unwrap()), DOC);
+    }
+
+    #[test]
+    fn header_footer_and_the_page_number() {
+        let h = head_foot(DOC);
+        assert_eq!(
+            (h.header.as_str(), h.footer.as_str(), h.number),
+            ("", "", "center")
+        );
+        // text in the header turns fancyhdr on and keeps the number at the bottom
+        let c = set_head_foot(DOC, "header", "My notes").unwrap();
+        assert_eq!(c.packages, ["fancyhdr"]);
+        let s = apply(DOC, c);
+        assert!(s.contains("\\fancyhead[C]{My notes}") && s.contains("\\fancyfoot[C]{\\thepage}"));
+        let h = head_foot(&s);
+        assert_eq!((h.header.as_str(), h.number), ("My notes", "center"));
+        // the number moved to the right, then taken off; the header stays
+        let s = apply(&s, set_head_foot(&s, "pagenumber", "right").unwrap());
+        assert_eq!(head_foot(&s).number, "right");
+        let s = apply(&s, set_head_foot(&s, "pagenumber", "none").unwrap());
+        assert_eq!(head_foot(&s).number, "none");
+        assert_eq!(head_foot(&s).header, "My notes");
+        assert_eq!(s.matches("\\pagestyle").count(), 1);
+        // everything back to LaTeX's own leaves the preamble as it was
+        let s = apply(&s, set_head_foot(&s, "header", "").unwrap());
+        let s = apply(&s, set_head_foot(&s, "pagenumber", "center").unwrap());
+        assert_eq!(s, DOC);
+    }
+
+    #[test]
+    fn no_number_and_no_text_is_an_empty_page_style() {
+        let s = apply(DOC, set_head_foot(DOC, "pagenumber", "none").unwrap());
+        assert!(s.contains("\\pagestyle{empty}"), "{s}");
+        assert_eq!(head_foot(&s).number, "none");
+    }
+}

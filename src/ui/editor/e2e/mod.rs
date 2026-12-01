@@ -17,6 +17,7 @@ mod source_mode;
 mod stress;
 mod table;
 mod typing;
+mod words;
 mod zoom;
 
 use super::Doc;

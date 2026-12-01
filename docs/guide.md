@@ -13,7 +13,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - The window is laid out like Zed: the project name and **Export PDF** in the title bar, a
   project panel (files and outline) you can resize or hide, tabs for open files, and a status bar
-  with the engine state and page number.
+  with the engine state, the page number and the number of words on the pages.
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
@@ -82,10 +82,10 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 ## Insert blocks and change their settings
 
-- The Insert tab: a page break, space, the table of contents, a table (sized on a grid, as in
+- The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), a table (sized on a grid, as in
   Word), a picture, a formula
-  (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
-  cross-reference (the document's labels by kind, searchable; it goes in as "Figure~\\ref{…}"),
+  (⌘M) or a numbered equation, a symbol (a grid of signs a keyboard lacks, put in as TeX), a link (⌘K: over the selection it becomes the link's text), a
+  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable; it goes in as "Figure~\\ref{…}"),
   a footnote, and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
@@ -102,7 +102,9 @@ This page lists what the app does and how to reach each feature. To build and ru
 - With nothing selected the sidebar is the document's page setup: the paper drawn to scale with
   its text area, a margin field for all sides and one per side (written as `geometry` options,
   which are added when missing), landscape, and the packages the preamble loads — × stops
-  loading one, the field below adds one on Enter. Each change is one undo step. Custom macros
+  loading one, the field below adds one on Enter. Above the margins are the line spacing (single,
+  1.5 lines or double, by `setspace`), the space between paragraphs, where the page number goes
+  (bottom centre, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
   are not listed: they stay in the preamble's source, the editor under the controls, which
   holds everything before `\begin{document}` as text. What is typed there goes into the source
   as it is typed (one undo step for a visit), except a command still being typed (`\ti`), which

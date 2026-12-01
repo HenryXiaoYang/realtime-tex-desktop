@@ -12,6 +12,7 @@ pub mod html;
 pub mod insert;
 pub mod math;
 mod outline;
+pub mod pagelayout;
 pub mod preamble;
 mod preview;
 pub mod table;
