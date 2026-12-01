@@ -40,6 +40,9 @@ impl Workspace {
             .overflow_hidden()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
+            // the tabs' hairline carries on under the name
+            .border_b_1()
+            .border_color(theme.border)
             // over the project panel, its glass: one pane of it from the traffic lights down
             .bg(crate::ui::palette::glass(&theme)
                 .filter(|_| self.fit.left)
@@ -115,8 +118,8 @@ impl Workspace {
             // the row draws its own padding and hairline: the tabs' line, open under the active tab
             .pl_0()
             .border_b_0()
-            // the title paints its own part, the bar under the tabs the rest: nothing opaque lies
-            // under the title's glass
+            // the title paints its own part, the tabs theirs: nothing opaque lies under the
+            // title's glass
             .bg(transparent_black())
             .child(
                 // the bar's empty part moves the window: AppKit's drag starts from the press
@@ -124,7 +127,7 @@ impl Workspace {
                 // double-click zooms as in any Mac title bar; tabs and tools keep their presses
                 div()
                     .id("title-drag")
-                    .relative()
+                    .debug_selector(|| "title-drag".into())
                     .flex()
                     .flex_1()
                     .h_full()
@@ -138,29 +141,31 @@ impl Workspace {
                             window.start_window_move();
                         }
                     })
+                    .child(title)
+                    .children(divider)
+                    // the tabs' bar paints where the layout puts it, never at last frame's width
                     .child(
                         div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(px(title_w))
-                            .right_0()
-                            .bg(theme.title_bar),
-                    )
-                    .child(
-                        self.render_tabs(cx)
+                            .flex()
                             .flex_1()
+                            .min_w_0()
                             .h_full()
-                            .items_end()
-                            .bg(transparent_black())
-                            .prefix(div().flex().h_full().child(title).children(divider))
-                            // past the tabs, room to grab the window however many are open
-                            .suffix(
-                                div()
-                                    .flex()
+                            .bg(theme.title_bar)
+                            .debug_selector(|| "title-tabs".into())
+                            .child(
+                                self.render_tabs(cx)
+                                    .flex_1()
                                     .h_full()
-                                    .child(div().flex_none().w(px(40.0)))
-                                    .child(tools),
+                                    .items_end()
+                                    .bg(transparent_black())
+                                    // past the tabs, room to grab the window however many are open
+                                    .suffix(
+                                        div()
+                                            .flex()
+                                            .h_full()
+                                            .child(div().flex_none().w(px(40.0)))
+                                            .child(tools),
+                                    ),
                             ),
                     ),
             )

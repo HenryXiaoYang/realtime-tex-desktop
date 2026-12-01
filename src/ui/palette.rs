@@ -26,10 +26,21 @@ pub fn sidebar(theme: &Theme) -> Hsla {
     theme.sidebar.alpha(1.0)
 }
 
+/// Whether the window blurs the desktop behind it: gpui blurs on macOS and Windows (acrylic);
+/// on Linux only under a Wayland compositor with the blur protocol, elsewhere a see-through
+/// window shows the desktop sharp or, on X11 without a compositor, black.
+pub const BLURS: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
 /// The project panel's glass, as an Arc sidebar: the panel at the theme's sidebar opacity, over
-/// the desktop the window blurs behind it; None when the theme's sidebar is opaque.
+/// the desktop the window blurs behind it; None when the theme's sidebar is opaque, or where the
+/// window can't blur (the panel solid there).
 pub fn glass(theme: &Theme) -> Option<Hsla> {
-    (theme.sidebar.a < 1.0).then(|| panel(theme).alpha(theme.sidebar.a))
+    glass_where(theme, BLURS)
+}
+
+/// The glass on a platform that blurs or not, for the contrast checks to see it everywhere.
+pub(crate) fn glass_where(theme: &Theme, blurs: bool) -> Option<Hsla> {
+    (blurs && theme.sidebar.a < 1.0).then(|| panel(theme).alpha(theme.sidebar.a))
 }
 
 /// The window behind the workspace: the desktop blurred while the project panel is glass.
