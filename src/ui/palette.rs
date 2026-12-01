@@ -488,7 +488,7 @@ mod tests {
         let (light, dark) = themes();
         for (_, v) in crate::ui::settings::ACCENTS {
             let a = hex_color(v)
-                .or(hex_color(crate::ui::settings::THEME_BLUE))
+                .or(hex_color(crate::ui::settings::THEME_GREEN))
                 .unwrap();
             assert!(contrast(a, rgb(0xFFFFFF).into()) >= 4.5, "{v}");
             for t in [&light, &dark] {

@@ -343,18 +343,18 @@ impl AppSettings {
 }
 
 /// The accents offered beside a colour of one's own: each named, and its setting ("" is the
-/// theme's own blue, theme.json's).
+/// theme's own green, theme.json's).
 pub(crate) const ACCENTS: [(&str, &str); 8] = [
-    ("Blue", ""),
+    ("Green", ""),
+    ("Blue", "#3557D4"),
     ("Purple", "#7C4DDB"),
     ("Pink", "#C93A85"),
     ("Red", "#CF3A3A"),
     ("Orange", "#C2570C"),
-    ("Green", "#1E7F47"),
     ("Teal", "#0E7C86"),
     ("Graphite", "#5B6472"),
 ];
-pub(crate) const THEME_BLUE: &str = "#3557D4";
+pub(crate) const THEME_GREEN: &str = "#3D7A2E";
 
 /// A ring around a swatch, in its colour when `on`.
 fn ring(color: Hsla, on: bool) -> Div {
@@ -395,7 +395,7 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
     });
     // the picker opens at the accent in use
     let shown = palette::hex_color(if current.is_empty() {
-        THEME_BLUE
+        THEME_GREEN
     } else {
         &current
     })
@@ -405,7 +405,7 @@ fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> D
     h_flex()
         .gap_1()
         .children(ACCENTS.map(|(name, value)| {
-            let color = palette::hex_color(if value.is_empty() { THEME_BLUE } else { value })
+            let color = palette::hex_color(if value.is_empty() { THEME_GREEN } else { value })
                 .unwrap_or_default();
             Button::new(SharedString::from(format!("accent-{name}")))
                 .ghost()
@@ -2732,7 +2732,7 @@ mod tests {
             "the Source syntax group on screen"
         );
         click_entry("0-1-2", vcx);
-        let y = top("accent-Blue", vcx).expect("the accent on screen");
+        let y = top("accent-Green", vcx).expect("the accent on screen");
         assert!(y > px(60.0) && y < px(200.0), "{y:?}");
     }
 
