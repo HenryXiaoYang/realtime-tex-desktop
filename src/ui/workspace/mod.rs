@@ -483,48 +483,53 @@ impl Render for Workspace {
                 }),
             )
             .child(self.render_title_bar(window, cx))
+            // the project panel the window's full height under the title bar, as glass; the
+            // bottom panel and the status bar beside it, under the pages only
             .child(
                 div().flex_1().min_h_0().child(
-                    v_resizable("workspace-logs")
-                        .child(
-                            resizable_panel().child(
-                                h_resizable("workspace")
-                                    .child(
-                                        resizable_panel()
-                                            .size(px(260.0))
-                                            .size_range(px(160.0)..px(640.0))
-                                            .visible(self.fit.left)
-                                            .child(
-                                                div()
-                                                    .relative()
-                                                    .size_full()
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        cx.listener(leave),
-                                                    )
-                                                    .child(self.render_sidebar(cx))
-                                                    .children(self.tour_mark("files"))
-                                                    .child(layout::measure(
-                                                        self.fit.left_w.clone(),
-                                                    )),
-                                            ),
-                                    )
-                                    .child(resizable_panel().child(center)),
-                            ),
-                        )
+                    h_resizable("workspace")
                         .child(
                             resizable_panel()
-                                .size(px(200.0))
-                                .size_range(px(80.0)..px(800.0))
-                                .visible(self.bottom.is_some())
-                                .child(bottom),
+                                .size(px(260.0))
+                                .size_range(px(160.0)..px(640.0))
+                                .visible(self.fit.left)
+                                .child(
+                                    div()
+                                        .relative()
+                                        .size_full()
+                                        .on_mouse_down(MouseButton::Left, cx.listener(leave))
+                                        .child(self.render_sidebar(cx))
+                                        .children(self.tour_mark("files"))
+                                        .child(layout::measure(self.fit.left_w.clone())),
+                                ),
+                        )
+                        .child(
+                            resizable_panel().child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div().flex_1().min_h_0().child(
+                                            v_resizable("workspace-logs")
+                                                .child(resizable_panel().child(center))
+                                                .child(
+                                                    resizable_panel()
+                                                        .size(px(200.0))
+                                                        .size_range(px(80.0)..px(800.0))
+                                                        .visible(self.bottom.is_some())
+                                                        .child(bottom),
+                                                ),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .on_mouse_down(MouseButton::Left, cx.listener(leave))
+                                            .child(self.render_status_bar(cx)),
+                                    ),
+                            ),
                         ),
                 ),
-            )
-            .child(
-                div()
-                    .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                    .child(self.render_status_bar(cx)),
             )
             .children(self.render_tour(window, cx))
     }
