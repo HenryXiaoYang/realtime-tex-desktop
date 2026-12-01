@@ -126,7 +126,7 @@ impl Workspace {
             .flex_col()
             .border_l_1()
             .border_color(theme.border)
-            .bg(theme.sidebar)
+            .bg(crate::ui::palette::sidebar(&theme))
             .child(
                 div()
                     .flex()
