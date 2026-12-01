@@ -14,6 +14,7 @@ mod perf;
 mod quit;
 mod sidebar;
 mod source_mode;
+mod spell;
 mod stress;
 mod table;
 mod typing;

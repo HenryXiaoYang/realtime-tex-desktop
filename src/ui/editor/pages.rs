@@ -300,6 +300,7 @@ impl Doc {
                 .children(self.render_image_handle(n, cx))
                 .children(self.render_table_handles(n, cx))
                 .children(insert)
+                .children(self.render_spelling(n, cx))
                 .children(self.render_matches(n, cx))
                 .children(self.render_selection(n, cx))
                 .children(self.render_caret(n, window, cx))

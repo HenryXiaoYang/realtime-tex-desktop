@@ -175,6 +175,7 @@ impl Doc {
         self.maps.borrow_mut().clear();
         self.page_text.borrow_mut().clear();
         self.count_words_later(cx);
+        self.check_spelling_later(cx);
         self.render_live(window, cx);
         cx.notify();
     }

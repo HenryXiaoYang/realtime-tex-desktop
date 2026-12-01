@@ -93,7 +93,7 @@ This page lists what the app does and how to reach each feature. To build and ru
   its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
   list offers its settings in the sidebar.
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
-  of what the caret is in or what is selected — a figure (width, placement, caption, label), an
+  of what the caret is in or what is selected — a figure (width, whether text wraps around it, placement, caption, label), an
   image, a table, a heading (level, numbered, short title, label), an equation (numbered,
   environment, label), a list, or the document (class, font size, paper, orientation, columns, margins) — common ones
   first, the rest under Advanced. Changes apply as they are made, adding any package they need;
@@ -102,7 +102,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 - With nothing selected the sidebar is the document's page setup: the paper drawn to scale with
   its text area, a margin field for all sides and one per side (written as `geometry` options,
   which are added when missing), landscape, and the packages the preamble loads — × stops
-  loading one, the field below adds one on Enter. Above the margins are the line spacing (single,
+  loading one, the field below adds one on Enter. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the line spacing (single,
   1.5 lines or double, by `setspace`), the space between paragraphs, where the page number goes
   (bottom centre, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
   are not listed: they stay in the preamble's source, the editor under the controls, which
@@ -173,7 +173,9 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - Right-click a block for Edit Source, Show in Source, Cut, Copy, Paste Below, Duplicate, Delete,
   Insert Paragraph Above/Below and Insert Below (section, equation, list, figure, table…).
-  Right-click empty space to insert a paragraph, a template or the clipboard there.
+  Right-click empty space to insert a paragraph, a template or the clipboard there. A misspelled word is underlined in red
+  (the system's spell checker, so its language and your own dictionary; Settings → Underline misspelled words turns it off);
+  right-click it for the checker's guesses, Ignore Spelling and Add to Dictionary.
 - Selecting blocks, while no source box is open: a click or right-click selects one (outlined in blue),
   Shift-click or Shift-right-click extends to another, ⇧↑/⇧↓ extend by a block, ⌘A selects all.
   On the selection: Enter (or Edit Source) edits all of it in one box, Show in Source selects it there, ↑/↓ select the previous/next block, ⌃⇧↑/⌃⇧↓ move

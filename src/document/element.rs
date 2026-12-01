@@ -327,6 +327,82 @@ fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, us
     Some((name, opts, end))
 }
 
+/// Which side of the text a figure sits on: "none" for a plain `figure`, else the side its
+/// `wrapfigure` takes (`r`, `R`, `o`, `O` the right, `l`, `L`, `i`, `I` the left).
+fn wrap_side(src: &str, el: &Element) -> &'static str {
+    match wrap_head(src, el) {
+        Some((side, _)) => match src.as_bytes()[side].to_ascii_lowercase() {
+            b'l' | b'i' => "left",
+            _ => "right",
+        },
+        None => "none",
+    }
+}
+
+/// Where the side letter of a `wrapfigure`'s `{r}` is, and where its head ends.
+fn wrap_head(src: &str, el: &Element) -> Option<(usize, usize)> {
+    let t = &src[el.range.clone()];
+    let name = "\\begin{wrapfigure}";
+    if !t.starts_with(name) {
+        return None;
+    }
+    let mut at = el.range.start + name.len();
+    if src[at..].starts_with('[') {
+        at = src[at..].find(']').map(|e| at + e + 1)?;
+    }
+    let side = at + 1;
+    let (_, _, end) = env_head(src, el)?;
+    (src[at..].starts_with('{') && side < end).then_some((side, end))
+}
+
+/// A figure as a `wrapfigure` on `side` (`r` or `l`), the picture's width as the width the text
+/// leaves for it, or back as a plain figure.
+fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
+    let letter = match v {
+        "right" => "r",
+        "left" => "l",
+        _ => "",
+    };
+    if v == wrap_side(src, el) {
+        return None;
+    }
+    let r = el.range.clone();
+    if let Some((side, head_end)) = wrap_head(src, el) {
+        if !letter.is_empty() {
+            return change(side..side + 1, letter);
+        }
+        let end = "\\end{wrapfigure}";
+        let body = src[head_end..r.end].strip_suffix(end)?;
+        return change(r, format!("\\begin{{figure}}[h]{body}\\end{{figure}}"));
+    }
+    if letter.is_empty() || !src[r.clone()].starts_with("\\begin{figure}") {
+        return None;
+    }
+    let (_, _, head_end) = env_head(src, el)?;
+    let body = src[head_end..r.end].strip_suffix("\\end{figure}")?;
+    let width = fields(src, el)
+        .into_iter()
+        .find(|f| f.key == "width")
+        .map(|f| f.value)
+        .unwrap_or_default();
+    let width = match width.trim().parse::<f64>() {
+        Ok(p) if p > 0.0 && p <= 60.0 => {
+            let f = format!("{:.4}", p / 100.0);
+            let f = f.trim_end_matches('0').trim_end_matches('.');
+            format!("{f}\\textwidth")
+        }
+        // empty, or too wide to leave the text room beside it
+        Ok(_) => "0.4\\textwidth".to_string(),
+        Err(_) if width.trim().is_empty() => "0.4\\textwidth".to_string(),
+        Err(_) => width.trim().to_string(),
+    };
+    Some(Change {
+        range: r,
+        text: format!("\\begin{{wrapfigure}}{{{letter}}}{{{width}}}{body}\\end{{wrapfigure}}"),
+        packages: vec!["wrapfig"],
+    })
+}
+
 fn graphics(src: &str, el: &Element) -> Option<Cmd> {
     find_cmd(src, el.range.clone(), "includegraphics")
 }
@@ -438,6 +514,17 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     ]),
                     false,
                     align.into(),
+                ));
+                out.push(f(
+                    "wrap",
+                    "Text around it",
+                    Input::Choice(vec![
+                        ("none", "Above and below"),
+                        ("right", "Wraps, picture on the right"),
+                        ("left", "Wraps, picture on the left"),
+                    ]),
+                    false,
+                    wrap_side(src, el).into(),
                 ));
                 out.push(f(
                     "caption",
@@ -678,6 +765,19 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     ]),
                     false,
                     pagelayout::spacing(src),
+                ),
+                f(
+                    "headings",
+                    "Headings",
+                    Input::Choice(vec![
+                        ("", "As the class sets them"),
+                        ("sans", "Sans-serif"),
+                        ("smallcaps", "Small capitals"),
+                        ("centered", "Centred"),
+                        ("sans-centered", "Sans-serif, centred"),
+                    ]),
+                    false,
+                    pagelayout::headings(src),
                 ),
                 f(
                     "parskip",
@@ -960,6 +1060,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         (Kind::Figure | Kind::Image, "height" | "scale" | "angle" | "trim" | "page") => {
             set_graphics_opt(src, el, key, (!v.is_empty()).then(|| v.to_string()))
         }
+        (Kind::Figure, "wrap") => set_wrap(src, el, v),
         (Kind::Figure, "align") => {
             let decl = match v {
                 "center" => "\\centering",
@@ -1092,6 +1193,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             set_geometry(src, key, v)
         }
         (Kind::Document, "spacing") => pagelayout::set_spacing(src, v),
+        (Kind::Document, "headings") => pagelayout::set_headings(src, v),
         (Kind::Document, "parskip") => pagelayout::set_parskip(src, v),
         (Kind::Document, "pagenumber" | "header" | "footer") => {
             pagelayout::set_head_foot(src, key, v)
@@ -1427,6 +1529,45 @@ mod tests {
                 set(fig, &el, "caption", "50% & #1 {x} $y_2$ a_b").unwrap()
             )
             .contains("\\caption{50\\% \\& \\#1 {x} $y_2$ a\\_b}")
+        );
+    }
+
+    #[test]
+    fn a_figure_wraps_the_text_and_stops() {
+        let fig = "\\begin{figure}[h]\n  \\includegraphics[width=0.4\\linewidth]{a}\n  \\caption{A}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        assert_eq!(value(fig, &el, "wrap"), "none");
+        let c = set(fig, &el, "wrap", "right").unwrap();
+        assert_eq!(c.packages, vec!["wrapfig"]);
+        let w = apply(fig, c);
+        assert!(
+            w.starts_with("\\begin{wrapfigure}{r}{0.4\\textwidth}\n  \\includegraphics"),
+            "{w}"
+        );
+        assert!(w.ends_with("\\end{wrapfigure}"), "{w}");
+        let el = element_at(&w, Some(0..w.len()), 0);
+        assert_eq!(value(&w, &el, "wrap"), "right");
+        // the other side changes only the letter
+        let l = apply(&w, set(&w, &el, "wrap", "left").unwrap());
+        assert!(
+            l.starts_with("\\begin{wrapfigure}{l}{0.4\\textwidth}"),
+            "{l}"
+        );
+        // and back to a figure
+        let el = element_at(&l, Some(0..l.len()), 0);
+        let b = apply(&l, set(&l, &el, "wrap", "none").unwrap());
+        assert!(
+            b.starts_with("\\begin{figure}[h]\n  \\includegraphics"),
+            "{b}"
+        );
+        assert!(b.ends_with("\\end{figure}"), "{b}");
+        // nothing to do when it is already so
+        assert_eq!(set(&l, &el, "wrap", "left"), None);
+        // a picture too wide to leave room gets a narrower wrap
+        let wide = "\\begin{figure}\n  \\includegraphics[width=\\linewidth]{a}\n\\end{figure}";
+        let el = element_at(wide, Some(0..wide.len()), 0);
+        assert!(
+            apply(wide, set(wide, &el, "wrap", "left").unwrap()).contains("{l}{0.4\\textwidth}")
         );
     }
 

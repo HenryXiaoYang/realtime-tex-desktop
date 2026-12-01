@@ -20,6 +20,7 @@ mod preamble_panel;
 mod selection;
 mod session;
 mod source_box;
+mod spell;
 mod table_handles;
 mod table_panel;
 mod text_selection;
@@ -42,6 +43,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use source_box::*;
+use spell::Spelling;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -466,6 +468,9 @@ pub struct Doc {
     pub words: usize,
     /// The recount waiting for typing to pause.
     words_task: Option<Task<()>>,
+    /// The misspelled words (see `spell`) and the check in wait.
+    spelling: Spelling,
+    spell_task: Option<Task<()>>,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
     images: HashMap<u32, PageImage>,
@@ -671,6 +676,8 @@ impl Doc {
             toc: None,
             words: 0,
             words_task: None,
+            spelling: Spelling::default(),
+            spell_task: None,
             resources,
             layout_version: 0,
             images: HashMap::new(),

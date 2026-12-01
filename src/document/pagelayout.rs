@@ -100,6 +100,44 @@ pub fn set_spacing(src: &str, v: &str) -> Option<Change> {
     })
 }
 
+const HEADINGS: &[(&str, &str)] = &[
+    ("sans", "\\sffamily"),
+    ("smallcaps", "\\scshape"),
+    ("centered", "\\centering"),
+    ("sans-centered", "\\sffamily\\centering"),
+];
+
+/// How headings are set (`sectsty`'s `\allsectionsfont`): "" for the class's own, or a name from
+/// HEADINGS.
+pub fn headings(src: &str) -> String {
+    let Some(arg) = line_arg(src, "\\allsectionsfont") else {
+        return String::new();
+    };
+    HEADINGS
+        .iter()
+        .find(|(_, d)| *d == arg)
+        .map(|(n, _)| (*n).to_string())
+        .unwrap_or_default()
+}
+
+pub fn set_headings(src: &str, v: &str) -> Option<Change> {
+    let decl = HEADINGS.iter().find(|(n, _)| *n == v).map(|(_, d)| *d);
+    if !v.is_empty() && decl.is_none() {
+        return None;
+    }
+    let packages = if decl.is_some() {
+        vec!["sectsty"]
+    } else {
+        vec![]
+    };
+    rewrite(src, packages, |pre| {
+        drop_lines(pre, &["\\allsectionsfont"]);
+        if let Some(d) = decl {
+            append(pre, &format!("\\allsectionsfont{{{d}}}"));
+        }
+    })
+}
+
 /// The space between paragraphs, as set (`6pt`), or empty.
 pub fn parskip(src: &str) -> String {
     line_arg(src, "\\setlength{\\parskip}").unwrap_or_default()
@@ -237,6 +275,24 @@ mod tests {
         assert_eq!(s3, DOC);
         assert!(set_spacing(DOC, "").is_none());
         assert!(set_spacing(DOC, "triple").is_none());
+    }
+
+    #[test]
+    fn headings_are_styled_and_set_back() {
+        assert_eq!(headings(DOC), "");
+        let c = set_headings(DOC, "sans-centered").unwrap();
+        assert_eq!(c.packages, ["sectsty"]);
+        let s = apply(DOC, c);
+        assert!(
+            s.contains("\\allsectionsfont{\\sffamily\\centering}\n\\begin{document}"),
+            "{s}"
+        );
+        assert_eq!(headings(&s), "sans-centered");
+        let s2 = apply(&s, set_headings(&s, "smallcaps").unwrap());
+        assert_eq!(headings(&s2), "smallcaps");
+        assert_eq!(s2.matches("allsectionsfont").count(), 1);
+        assert_eq!(apply(&s2, set_headings(&s2, "").unwrap()), DOC);
+        assert!(set_headings(DOC, "huge").is_none());
     }
 
     #[test]

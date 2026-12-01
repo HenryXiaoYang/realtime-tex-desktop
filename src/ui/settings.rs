@@ -67,6 +67,8 @@ pub struct AppSettings {
     /// Enter in running text puts two line breaks (`\\\\`) in the same paragraph, so what
     /// follows has no first-line indent; off, it starts a paragraph (a blank line).
     pub enter_no_indent: bool,
+    /// Misspelled words are underlined on the pages, and the right-click menu offers corrections.
+    pub spell_check: bool,
     pub line_numbers: bool,
     pub soft_wrap: bool,
     /// The LaTeX completion menu opens as you type.
@@ -178,6 +180,7 @@ impl Default for AppSettings {
             live_preview: true,
             backslash_opens_source: true,
             enter_no_indent: false,
+            spell_check: true,
             line_numbers: true,
             soft_wrap: true,
             autocomplete: true,
@@ -1390,6 +1393,11 @@ fn pages(cx: &App) -> Vec<SettingPage> {
                     "Enter makes a gap with \\\\\\\\ (no first-line indent), not a paragraph",
                     switch(|s| s.enter_no_indent, |s, v| s.enter_no_indent = v),
                 ),
+                SettingItem::new(
+                    "Underline misspelled words",
+                    switch(|s| s.spell_check, |s, v| s.spell_check = v),
+                )
+                .keywords(["spelling", "spell check"]),
                 SettingItem::new(
                     "Typing \\ opens the source",
                     switch(
