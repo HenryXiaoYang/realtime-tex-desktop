@@ -62,6 +62,10 @@ pub(super) enum Op {
     DelRow,
     ColRight,
     DelCol,
+    /// The focused cell and the one to its right made one (`\multicolumn`).
+    Merge,
+    /// A merged cell made separate cells again.
+    Split,
 }
 
 /// A cell's TeX the table can take: its braces balance and it holds no `&` or `\\` of its own
@@ -234,6 +238,8 @@ impl Doc {
             Op::DelRow => t.del_row(src, r).map(|c| vec![c]),
             Op::ColRight => t.add_col(src, c),
             Op::DelCol => t.del_col(src, c),
+            Op::Merge => t.merge_right(src, r, c).map(|c| vec![c]),
+            Op::Split => t.split(src, r, c).map(|c| vec![c]),
         };
         let Some(changes) = changes else {
             return;
@@ -246,6 +252,7 @@ impl Doc {
             Op::DelRow => (r.min(rows.saturating_sub(2)), c),
             Op::ColRight => (r, c + 1),
             Op::DelCol => (r, c.min(cols.saturating_sub(2))),
+            Op::Merge | Op::Split => (r, c),
         };
         self.build_table(focus, window, cx);
     }
@@ -755,7 +762,9 @@ impl Doc {
                         .child(tool("table-row-add", "+ Row", Op::RowBelow, cx))
                         .child(tool("table-row-del", "− Row", Op::DelRow, cx))
                         .child(tool("table-col-add", "+ Column", Op::ColRight, cx))
-                        .child(tool("table-col-del", "− Column", Op::DelCol, cx)),
+                        .child(tool("table-col-del", "− Column", Op::DelCol, cx))
+                        .child(tool("table-merge", "Merge →", Op::Merge, cx))
+                        .child(tool("table-split", "Split", Op::Split, cx)),
                 )
                 .child(
                     div()

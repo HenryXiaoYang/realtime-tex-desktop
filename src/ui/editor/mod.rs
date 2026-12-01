@@ -71,8 +71,9 @@ pub enum Notice {
     EngineMissing(String),
     EngineStopped(String),
     EngineRunning,
-    /// The full run failed on the last change; later, one that worked again.
-    TypesetFailed,
+    /// The full run failed on the last change, with the first error LaTeX gave (if it gave
+    /// one); later, one that worked again.
+    TypesetFailed(Option<String>),
     Typeset,
     /// A PDF export ended: where (None: no PDF made) and whether LaTeX ran clean.
     Exported {

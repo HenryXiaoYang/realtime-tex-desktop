@@ -112,10 +112,14 @@ impl Workspace {
                     },
                 )
             }
-            Notice::TypesetFailed => with_action(
-                Notification::warning(
-                    "The pages still show the document from before it. Undo it, or fix the TeX.",
-                )
+            Notice::TypesetFailed(why) => with_action(
+                Notification::warning(match why {
+                    Some(why) => format!(
+                        "{why} The pages still show the document from before it. Undo it, or fix the TeX."
+                    ),
+                    None => "The pages still show the document from before it. Undo it, or fix the TeX."
+                        .to_string(),
+                })
                 .title("LaTeX couldn’t typeset your last change")
                 .id1::<NoticeId>(key("typeset")),
                 "Undo",

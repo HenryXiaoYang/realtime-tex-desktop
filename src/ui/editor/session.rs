@@ -109,7 +109,7 @@ impl Doc {
                     cx.background_executor().timer(TYPESET_NOTICE_AFTER).await;
                     let _ = this.update(cx, |d, cx| {
                         if d.typeset_failed {
-                            d.notices.push(Notice::TypesetFailed);
+                            d.notices.push(Notice::TypesetFailed(d.first_error()));
                             cx.notify();
                         }
                     });
@@ -174,6 +174,30 @@ impl Doc {
         self.page_text.borrow_mut().clear();
         self.render_live(window, cx);
         cx.notify();
+    }
+
+    /// The first error of the last LaTeX run, as "line 12: Undefined control sequence." (the
+    /// line left out when LaTeX gave none, or it is in another file).
+    pub(super) fn first_error(&self) -> Option<String> {
+        let p = self.problems.iter().find(|p| p.severity == "error")?;
+        // a run that died is reported with the log's tail: the "! …" line says why
+        let message = p
+            .message
+            .lines()
+            .find_map(|l| l.strip_prefix("! "))
+            .or_else(|| p.message.lines().next())
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('.');
+        let message = &message[..message.floor_char_boundary(200)];
+        let here = p
+            .file
+            .as_deref()
+            .is_none_or(|f| f.trim_start_matches("./") == self.path);
+        Some(match p.line.filter(|_| here) {
+            Some(line) => format!("Line {line}: {message}."),
+            None => format!("{message}."),
+        })
     }
 
     /// The headings with the numbers LaTeX printed: those worked out from the source, corrected

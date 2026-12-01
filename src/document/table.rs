@@ -224,6 +224,44 @@ impl Table {
         Some(Change { range: r, text })
     }
 
+    /// Cell (`row`, `col`) and the one to its right made one, as `\multicolumn{2}{c}{…}` (the
+    /// column's alignment) holding both texts. None for the last column, or when either cell is a
+    /// `\multicolumn` already.
+    pub fn merge_right(&self, src: &str, row: usize, col: usize) -> Option<Change> {
+        let cells = &self.rows.get(row)?.cells;
+        let (a, b) = (cells.get(col)?, cells.get(col + 1)?);
+        let (left, right) = (src[a.clone()].trim(), src[b.clone()].trim());
+        if left.contains("\\multicolumn") || right.contains("\\multicolumn") {
+            return None;
+        }
+        let both = [left, right]
+            .iter()
+            .filter(|t| !t.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let align = self.align(src, col).unwrap_or('c');
+        Some(Change {
+            range: a.start..b.end,
+            text: format!("\\multicolumn{{2}}{{{align}}}{{{both}}}"),
+        })
+    }
+
+    /// The `\multicolumn{n}{…}{text}` in cell (`row`, `col`) made `text` and `n - 1` empty cells.
+    /// None for a cell that is not one (or is one with something around it).
+    pub fn split(&self, src: &str, row: usize, col: usize) -> Option<Change> {
+        let r = self.rows.get(row)?.cells.get(col)?.clone();
+        let (n, text) = multicolumn(src[r.clone()].trim())?;
+        let mut out = text;
+        for _ in 1..n {
+            out.push_str(" &");
+        }
+        Some(Change {
+            range: r,
+            text: out,
+        })
+    }
+
     /// A row of empty cells after row `row`, after the rules under it.
     pub fn add_row(&self, src: &str, row: usize) -> Option<Change> {
         let r = self.rows.get(row)?;
@@ -625,6 +663,40 @@ impl Table {
 }
 
 /// `cell` with its whole text in `\\cmd{…}` (a bold or italic cell), or out of it again.
+/// The cell count and text of a cell that is nothing but `\multicolumn{n}{spec}{text}`.
+pub fn multicolumn(cell: &str) -> Option<(usize, String)> {
+    let mut rest = cell.strip_prefix("\\multicolumn")?.trim_start();
+    let mut groups = vec![];
+    for _ in 0..3 {
+        if !rest.starts_with('{') {
+            return None;
+        }
+        let mut depth = 0;
+        let mut end = None;
+        for (i, ch) in rest.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end?;
+        groups.push(&rest[1..end]);
+        rest = rest[end + 1..].trim_start();
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    let n: usize = groups[0].trim().parse().ok().filter(|n| *n >= 2)?;
+    Some((n, groups[2].trim().to_string()))
+}
+
 pub fn toggle_cell(cell: &str, cmd: &str) -> String {
     let (cell, comment) = split_comment(cell);
     let (shade, text) = split_shade(cell);
@@ -1170,5 +1242,35 @@ mod tests {
         let c = toggle_cell(&c, "textbf");
         assert_eq!(c, "\\cellcolor{yellow!30}Total");
         assert_eq!(shade_cell(&c, None), "Total");
+    }
+
+    #[test]
+    fn merges_two_cells_and_splits_them_again() {
+        let src = "\\begin{tabular}{lr}\na & b \\\\\nc & d\n\\end{tabular}";
+        let tb = find(src, 0..src.len()).unwrap();
+        let ch = tb.merge_right(src, 0, 0).unwrap();
+        let merged = apply(src, vec![ch]);
+        assert!(merged.contains("\\multicolumn{2}{l}{a b} \\\\"), "{merged}");
+        // the merged cell is one cell of its row, and splits into the text and an empty cell
+        let tb = find(&merged, 0..merged.len()).unwrap();
+        assert_eq!(tb.rows[0].cells.len(), 1);
+        let ch = tb.split(&merged, 0, 0).unwrap();
+        let back = apply(&merged, vec![ch]);
+        assert!(back.contains("a b & \\\\"), "{back}");
+        // nothing to merge at the last column, nothing to split in a plain cell
+        let tb = find(src, 0..src.len()).unwrap();
+        assert!(tb.merge_right(src, 0, 1).is_none());
+        assert!(tb.split(src, 0, 0).is_none());
+    }
+
+    #[test]
+    fn a_multicolumn_is_read_whole_or_not_at_all() {
+        assert_eq!(
+            multicolumn("\\multicolumn{3}{|c|}{A {b} c}"),
+            Some((3, "A {b} c".to_string()))
+        );
+        assert_eq!(multicolumn("\\multicolumn{3}{c}{A} x"), None);
+        assert_eq!(multicolumn("\\multicolumn{1}{c}{A}"), None);
+        assert_eq!(multicolumn("text"), None);
     }
 }
