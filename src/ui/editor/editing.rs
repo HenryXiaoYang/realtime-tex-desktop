@@ -532,7 +532,7 @@ impl Doc {
         if self.find.is_some() {
             self.refind(cx);
         }
-        self.outline = document::outline(&self.source);
+        self.refresh_outline();
         self.dirty = true;
         let s = AppSettings::get(cx);
         if s.autosave {

@@ -59,6 +59,7 @@ impl Doc {
                 self.compiling = stale_since.is_some();
                 // a full run that caught up with the source
                 if stale_since.is_none() {
+                    self.read_toc();
                     self.quit_run_done();
                     self.image_pending = None;
                 }
@@ -173,6 +174,35 @@ impl Doc {
         self.page_text.borrow_mut().clear();
         self.render_live(window, cx);
         cx.notify();
+    }
+
+    /// The headings with the numbers LaTeX printed: those worked out from the source, corrected
+    /// by the contents file of the last full run (see `document::reconcile`) where it lists them.
+    pub(super) fn refresh_outline(&mut self) {
+        let mut outline = document::outline(&self.source);
+        if let Some(toc) = &self.toc {
+            document::reconcile(&mut outline, toc);
+        }
+        self.outline = outline;
+    }
+
+    /// The `.toc` of the newest pass, if the document has a contents page: only the main file
+    /// has one, named after it.
+    fn read_toc(&mut self) {
+        let name = std::path::Path::new(&self.path).with_extension("toc");
+        let Some(name) = name.file_name() else {
+            return;
+        };
+        let passes = engine::build_dir(&self.root, &self.path).join("bg");
+        let newest = std::fs::read_dir(passes)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join(name))
+            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+            .max_by_key(|(t, _)| *t);
+        self.toc = newest.and_then(|(_, p)| std::fs::read_to_string(p).ok());
+        self.refresh_outline();
     }
 
     /// rtex copies each installed layout to bg/layout-<version>.pdf; one still being written

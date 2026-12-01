@@ -458,6 +458,8 @@ pub struct Doc {
     preview: document::Preview,
     blocks: Vec<document::Block>,
     pub outline: Vec<document::Heading>,
+    /// The contents file (`.toc`) of the last full run, when the document has one.
+    toc: Option<String>,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
     images: HashMap<u32, PageImage>,
@@ -660,6 +662,7 @@ impl Doc {
             preview: Default::default(),
             blocks: vec![],
             outline: vec![],
+            toc: None,
             resources,
             layout_version: 0,
             images: HashMap::new(),
@@ -743,7 +746,7 @@ impl Doc {
                 return this;
             }
         }
-        this.outline = document::outline(&this.source);
+        this.refresh_outline();
         this.disk = disk::Disk::of(&this.source, &this.root, &this.path);
         this._watch = Self::watch_disk(window, cx);
         let text = this.source.clone();

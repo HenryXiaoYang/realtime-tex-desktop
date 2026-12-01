@@ -7,6 +7,7 @@ mod disk;
 mod formula;
 mod image;
 mod insert;
+mod outline;
 mod page_setup;
 mod perf;
 mod quit;

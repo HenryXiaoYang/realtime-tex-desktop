@@ -176,6 +176,98 @@ pub fn outline(src: &str) -> Vec<Heading> {
         .collect()
 }
 
+/// One entry of a `.toc` file: the number LaTeX printed (none for an unnumbered one) and the
+/// title as TeX has it.
+struct TocEntry {
+    number: Option<String>,
+    title: String,
+}
+
+/// The text of the brace group that begins at or after `from` in `s` (only spaces before it),
+/// and where it ends.
+fn brace_group(s: &str, from: usize) -> Option<(&str, usize)> {
+    let rest = s.get(from..)?;
+    let open = from + rest.find('{').filter(|n| rest[..*n].trim().is_empty())?;
+    let mut depth = 0;
+    for (n, b) in s.as_bytes()[open..].iter().enumerate() {
+        match b {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&s[open + 1..open + n], open + n + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The entries of a `.toc` file, in order: `\contentsline {section}{\numberline {1}Title}{3}{..}`,
+/// and the `0\hskip 1em\relax Title` that `\addcontentsline` makes of a number typed by hand.
+fn toc_entries(toc: &str) -> Vec<TocEntry> {
+    let mut out = vec![];
+    for line in toc.lines() {
+        let Some(at) = line.find("\\contentsline") else {
+            continue;
+        };
+        let Some((_level, after)) = brace_group(line, at + "\\contentsline".len()) else {
+            continue;
+        };
+        let Some((title, _)) = brace_group(line, after) else {
+            continue;
+        };
+        let (number, title) = if let Some(rest) = title.strip_prefix("\\numberline") {
+            match brace_group(rest, 0) {
+                Some((n, end)) => (Some(n.trim()), &rest[end..]),
+                None => (None, title),
+            }
+        } else if let Some((n, rest)) = title.split_once("\\hskip 1em\\relax") {
+            (Some(n.trim()), rest)
+        } else {
+            (None, title)
+        };
+        // a number with TeX in it is not one to show
+        let number = number
+            .filter(|n| !n.is_empty() && !n.contains(['\\', '{', '}']))
+            .map(str::to_string);
+        out.push(TocEntry {
+            number,
+            title: title.trim().to_string(),
+        });
+    }
+    out
+}
+
+/// A title as it is compared: the letters and digits it prints, in lower case.
+fn title_key(title: &str) -> String {
+    crate::document::glyphmap::plain_text(title)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Take the numbers from the contents file LaTeX wrote (`toc`, the text of the `.toc`) where it
+/// lists a heading: each of its entries, in order, is matched to the next heading with the same
+/// title, and that heading gets the number the entry has (or none). A heading the file does not
+/// list, or whose title has changed since, keeps the number worked out from the source.
+pub fn reconcile(headings: &mut [Heading], toc: &str) {
+    let keys: Vec<String> = headings.iter().map(|h| title_key(&h.title)).collect();
+    let mut from = 0;
+    for e in toc_entries(toc) {
+        let key = title_key(&e.title);
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(j) = (from..headings.len()).find(|&j| keys[j] == key) {
+            headings[j].number = e.number;
+            from = j + 1;
+        }
+    }
+}
+
 /// The heading the reader is under: the last of `headings` (their offsets, in order) at or
 /// before `at`.
 pub fn heading_at(headings: impl IntoIterator<Item = usize>, at: usize) -> Option<usize> {
@@ -329,5 +421,38 @@ mod tests {
             got,
             vec![(0, Some("1"), "A"), (3, None, "P"), (1, Some("1.1"), "B")]
         );
+    }
+
+    #[test]
+    fn the_contents_file_gives_the_numbers_it_printed() {
+        let src = "\\section*{Experimental Premises}\n\\subsection{SI Units \\& Prefixes}\n\\subsection{Error}\n\\section{Next}";
+        let toc = "\\babel@toc {nil}{}\\relax \n\\contentsline {section}{0\\hskip 1em\\relax Experimental Premises}{5}{section*.3}%\n\\contentsline {subsection}{\\numberline {0.1}SI Units \\& Prefixes}{5}{subsection.0.1}%\n\\contentsline {subsection}{\\numberline {0.2}Error}{5}{subsection.0.2}%\n\\contentsline {section}{\\numberline {1}Next}{7}{section.1}%\n";
+        let mut o = outline(src);
+        // from the source alone, the starred section has no number and the rest count from 1
+        assert_eq!(o[0].number, None);
+        reconcile(&mut o, toc);
+        let nums: Vec<_> = o.iter().map(|h| h.number.as_deref()).collect();
+        assert_eq!(nums, [Some("0"), Some("0.1"), Some("0.2"), Some("1")]);
+    }
+
+    #[test]
+    fn a_heading_the_contents_file_does_not_list_keeps_its_number() {
+        // renamed since the file was written; and one below the contents depth
+        let src = "\\section{Renamed}\n\\subsubsection{Deep}\n\\section{Two}";
+        let toc = "\\contentsline {section}{\\numberline {1}Old name}{1}{section.1}%\n\\contentsline {section}{\\numberline {2}Two}{2}{section.2}%\n";
+        let mut o = outline(src);
+        reconcile(&mut o, toc);
+        let nums: Vec<_> = o.iter().map(|h| h.number.as_deref()).collect();
+        assert_eq!(nums, [Some("1"), Some("1.0.1"), Some("2")]);
+    }
+
+    #[test]
+    fn a_title_that_comes_twice_is_matched_in_order() {
+        let src = "\\section{Intro}\n\\section{Middle}\n\\section{Intro}";
+        let toc = "\\contentsline {section}{\\numberline {1}Intro}{1}{section.1}%\n\\contentsline {section}{\\numberline {7}Middle}{2}{section.2}%\n\\contentsline {section}{\\numberline {8}Intro}{3}{section.3}%\n";
+        let mut o = outline(src);
+        reconcile(&mut o, toc);
+        let nums: Vec<_> = o.iter().map(|h| h.number.as_deref()).collect();
+        assert_eq!(nums, [Some("1"), Some("7"), Some("8")]);
     }
 }
