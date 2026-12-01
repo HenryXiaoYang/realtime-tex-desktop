@@ -40,6 +40,10 @@ impl Workspace {
             .overflow_hidden()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
+            // over the project panel, its glass: one pane of it from the traffic lights down
+            .bg(crate::ui::palette::glass(&theme)
+                .filter(|_| self.fit.left)
+                .unwrap_or(theme.title_bar))
             .when(self.fit.left, |d| {
                 d.pr_2()
                     .child(Icon::default().path("icons/folder-open.svg").small())
@@ -111,13 +115,16 @@ impl Workspace {
             // the row draws its own padding and hairline: the tabs' line, open under the active tab
             .pl_0()
             .border_b_0()
-            .bg(theme.title_bar)
+            // the title paints its own part, the bar under the tabs the rest: nothing opaque lies
+            // under the title's glass
+            .bg(transparent_black())
             .child(
                 // the bar's empty part moves the window: AppKit's drag starts from the press
                 // itself (the title bar's own start-on-move did not drag here), and a
                 // double-click zooms as in any Mac title bar; tabs and tools keep their presses
                 div()
                     .id("title-drag")
+                    .relative()
                     .flex()
                     .flex_1()
                     .h_full()
@@ -132,11 +139,20 @@ impl Workspace {
                         }
                     })
                     .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(title_w))
+                            .right_0()
+                            .bg(theme.title_bar),
+                    )
+                    .child(
                         self.render_tabs(cx)
                             .flex_1()
                             .h_full()
                             .items_end()
-                            .bg(theme.title_bar)
+                            .bg(transparent_black())
                             .prefix(div().flex().h_full().child(title).children(divider))
                             // past the tabs, room to grab the window however many are open
                             .suffix(
