@@ -1806,10 +1806,10 @@ mod tests {
             AppSettings::set(cx, |s| s.theme = "light".into());
             assert_eq!(hex(cx.theme().primary), "#C93A85");
             assert_eq!(accent(cx).as_deref(), Some("#C93A85"));
-            // the theme's own: theme.json's light and dark blues
+            // the theme's own: theme.json's light green and dark blue
             themes::set_color(themes::ACCENT, None, cx);
-            assert_eq!(hex(cx.theme().primary), "#3557D4");
-            assert_eq!(hex(cx.theme().ring), "#3557D4");
+            assert_eq!(hex(cx.theme().primary), "#3D7A2E");
+            assert_eq!(hex(cx.theme().ring), "#3D7A2E");
             assert_eq!(accent(cx), None);
             AppSettings::set(cx, |s| s.theme = "dark".into());
             assert_eq!(hex(cx.theme().primary), "#1E7F47");
@@ -2064,7 +2064,7 @@ mod tests {
             v
         };
         let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // as the editor drew them before: the theme's selection blue (opaque for the block and
+        // as the editor drew them before: the theme's selection colour (opaque for the block and
         // insert line, 60% under selected text, 40% on white) and warning amber, the source box a
         // step off the paper, black paper with light gray ink
         let dark_before = strings(&[
@@ -2079,10 +2079,10 @@ mod tests {
             "#FFFFFF",
         ]);
         let light_before = strings(&[
-            "#3557D466",
+            "#3D7A2E66",
             "#CA8A0499",
             "#CA8A0447",
-            "#3557D4",
+            "#3D7A2E",
             "#EBEBEB",
             "#1F1F1F",
             "[0, 0, 0]",

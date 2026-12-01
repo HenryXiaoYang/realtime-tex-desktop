@@ -315,7 +315,7 @@ mod surface_tests {
     #[test]
     fn the_tools_colours_read_on_the_ribbon() {
         // the theme's ribbon (title bar), light and dark
-        let (light, dark) = (hex(0xF3F4F7), hex(0x26282D));
+        let (light, dark) = (hex(0xF3F3F3), hex(0x26282D));
         for (l, d) in [AMBER, BLUE, GREEN, TEAL, VIOLET, SLATE] {
             assert!(contrast(hex(l), light) >= 3.0, "{l:06X} on light");
             assert!(contrast(hex(d), dark) >= 3.0, "{d:06X} on dark");
