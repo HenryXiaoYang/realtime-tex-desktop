@@ -23,7 +23,9 @@ This page lists what the app does and how to reach each feature. To build and ru
   shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), the
   ribbon, the sidebar and the pickers work from the keyboard (↑/↓ in the cross-reference and
   citation lists, a typed size for a table), and each page exposes its text to VoiceOver.
-- Zoom: pinch on the trackpad, ⌘= / ⌘- / ⌘0, or the controls at the right of the tab bar.
+- Zoom: pinch on the trackpad, ⌘= / ⌘- / ⌘0, or the controls at the right of the tab bar. A pinch
+  keeps the spot under the pointer where it is, and a page wider than the window scrolls
+  sideways to both of its edges.
 
 ## Type on the pages
 
@@ -56,8 +58,10 @@ This page lists what the app does and how to reach each feature. To build and ru
 - Adding a block: hover between two blocks, or above the first or below the last, and an insert
   line with a + appears; click the + for an empty box there. What you type becomes a new
   paragraph at that point.
-- The preamble (`\documentclass` … `\begin{document}`) and `\end{document}` print nothing, so
-  they sit in thin strips above the first page and below the last; click one to edit it.
+- The preamble (`\documentclass` … `\begin{document}`) prints nothing: it is edited as text at
+  the bottom of the sidebar's Document panel (nothing selected), where the controls above it
+  (class, size, paper, margins, packages) change the same text. `\end{document}` prints nothing
+  either, so it sits in a thin strip below the last page; click it to edit it.
 
 ## Format text and find it
 
@@ -99,8 +103,10 @@ This page lists what the app does and how to reach each feature. To build and ru
   its text area, a margin field for all sides and one per side (written as `geometry` options,
   which are added when missing), landscape, and the packages the preamble loads — × stops
   loading one, the field below adds one on Enter. Each change is one undo step. Custom macros
-  are not listed: they stay in the preamble, which opens as source from the strip above the
-  first page.
+  are not listed: they stay in the preamble's source, the editor under the controls, which
+  holds everything before `\begin{document}` as text. What is typed there goes into the source
+  as it is typed (one undo step for a visit), except a command still being typed (`\ti`), which
+  waits until it is whole or the editor loses focus.
 
 ## Edit formulas, tables and TikZ pictures
 
@@ -117,10 +123,25 @@ This page lists what the app does and how to reach each feature. To build and ru
   its TeX (a `\multicolumn`, `\&`), and one holding an unescaped `&`, a `\\` or an open brace
   waits until it is whole. Rows with a `\multicolumn` are left as they are when columns change.
   Escape closes it.
+- A selected table has a handle on each column's right line and each row's bottom line, on the
+  page. Dragging a column's line sets that column's width (`p{…}`); dragging a row's sets the room
+  under it (`\\[…pt]`). The table is typeset as it is dragged, and one drag is one undo step.
+- A selected figure's picture has eight handles and a round one above it. A corner scales the
+  picture with its shape kept; a side stretches it, the width alone (left, right) or the height
+  alone (top, bottom); the round handle turns it about its middle, to whole degrees and snapping
+  at 0°, 90° and 180° (written as `angle=`). A dashed outline shows the new size from the release
+  until the page has been typeset with it. Each drag is one undo step.
 - TikZ pictures: Insert → TikZ starts one from a template (shapes, axes and a curve, a flowchart,
   a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
-  (TikZ is not on the millisecond path, so after a moment). Escape closes it.
+  (TikZ is not on the millisecond path, so after a moment). Escape closes it. Under the code, a
+  small canvas shows each point of the picture as a dot to drag, and offers a line, a rectangle,
+  a circle or a text label to place; a label's text is edited in place, a circle's radius is
+  dragged, and a shape's colour, line width, dashes and arrow are set from the panel. Before a change from the canvas is made,
+  the picture's TeX is checked (brackets that do not match, a path without its `;`, a path that
+  ends on `--`, an empty coordinate, a `\node` without its text): a change that would add a
+  problem is not made, and the panel says which line and why. The panel also says when the
+  picture has no problems.
 
 ## Edit the TeX source
 
@@ -161,7 +182,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - Right-click a file or folder in the project panel: Open, Open in Default App, New File, New
   Folder, Reveal in Finder, Copy Path, Copy Relative Path, Rename… (in place; Enter renames,
-  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
+  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one). It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
   Go to Section, Edit Heading, Show in Source, Copy Title.
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
   open as source, PDFs and PNG/JPEG images open in a viewer (zoom and pinch work there too). Closing a tab or the window saves its edits. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
@@ -195,7 +216,8 @@ changes are saved, under `shortcuts` in the settings file.
 Settings (⌘, or the gear in the status bar) has six pages:
 
 - General: what opens at launch, recent projects kept, auto-save and its delay, compiling when
-  quitting and how many full runs, opening an exported PDF.
+  quitting and how many full runs, exporting each document's PDF beside its file when quitting
+  (⌘Q again quits without waiting), opening an exported PDF.
 - Appearance: light, dark or system, the theme for each mode, the themes folder, the accent
   color, font size, dark pages, blinking caret, ribbon and sidebar. Under it, a group named
   after the theme on screen holds every color of that theme, the source editor's and its syntax
