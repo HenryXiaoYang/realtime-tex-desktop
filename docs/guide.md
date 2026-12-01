@@ -119,7 +119,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 - Tables have a cell editor: right-click a table → Edit Table (or double-click the table beside
   its text) and a grid of inputs opens under it, one per cell, written into the `tabular` as you
   type. Tab and Enter move between cells (past the last, a new row), ⇧Tab and ⇧Enter back, ↑ ↓
-  between rows; + Row, − Row, + Column and − Column act next to the focused cell. A cell keeps
+  between rows; + Row, − Row, + Column and − Column act next to the focused cell, and Merge → joins the focused cell with the one to its right (a `\multicolumn`) while Split makes a merged cell separate cells again. A cell keeps
   its TeX (a `\multicolumn`, `\&`), and one holding an unescaped `&`, a `\\` or an open brace
   waits until it is whole. Rows with a `\multicolumn` are left as they are when columns change.
   Escape closes it.
@@ -182,7 +182,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - Right-click a file or folder in the project panel: Open, Open in Default App, New File, New
   Folder, Reveal in Finder, Copy Path, Copy Relative Path, Rename… (in place; Enter renames,
-  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one). It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
+  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one), and once a full run has finished it takes the numbers from the contents page LaTeX wrote, where that lists the heading. It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
   Go to Section, Edit Heading, Show in Source, Copy Title.
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
   open as source, PDFs and PNG/JPEG images open in a viewer (zoom and pinch work there too). Closing a tab or the window saves its edits. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
