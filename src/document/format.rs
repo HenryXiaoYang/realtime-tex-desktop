@@ -36,6 +36,7 @@ pub fn inline_package(cmd: &str) -> Option<&'static str> {
     match cmd {
         "textcolor" => Some("xcolor"),
         "sout" | "uline" => Some("ulem"),
+        "added" | "deleted" => Some("changes"),
         _ => None,
     }
 }

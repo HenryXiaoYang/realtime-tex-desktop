@@ -94,6 +94,34 @@ impl Doc {
         cx.notify();
     }
 
+    /// How many marked changes (`\added`, `\deleted`, `\replaced`) the document has.
+    pub fn marked_changes(&self) -> usize {
+        document::review::count(&self.source)
+    }
+
+    /// Every marked change accepted (or rejected), as one undo step; false when there are none.
+    pub fn resolve_changes(&mut self, accept: bool, cx: &mut Context<Self>) -> bool {
+        let Some(new) = document::review::resolve(&self.source, accept) else {
+            self.status = "No marked changes".to_string();
+            cx.notify();
+            return false;
+        };
+        let n = self.marked_changes();
+        self.checkpoint();
+        self.typing = None;
+        self.overlay = None;
+        let end = self.source.len();
+        self.replace(0..end, &new, cx);
+        self.status = format!(
+            "{} {n} change{}. Undo (⌘Z) puts {} back",
+            if accept { "Accepted" } else { "Rejected" },
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "it" } else { "them" }
+        );
+        cx.notify();
+        true
+    }
+
     /// The text styles the preamble defines (name, and what each does to its text).
     pub fn styles(&self) -> Vec<(String, String)> {
         document::styles::styles(&self.source)

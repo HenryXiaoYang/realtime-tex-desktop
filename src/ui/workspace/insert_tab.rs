@@ -356,7 +356,14 @@ impl Workspace {
             ),
             Self::group("Formulas", vec![formulas], cx),
             Self::group("Links", vec![links], cx),
-            Self::group("Styles", vec![self.styles_menu(enabled, cx)], cx),
+            Self::group(
+                "Styles",
+                vec![
+                    self.styles_menu(enabled, cx),
+                    self.changes_menu(enabled, cx),
+                ],
+                cx,
+            ),
             Self::last_group("References", vec![refs], cx),
         ]
     }
@@ -622,6 +629,71 @@ impl Workspace {
                             popover.update(cx, |p, cx| p.dismiss(window, cx));
                         }),
                 )
+            })
+            .into_any_element()
+    }
+
+    /// Changes: mark the selected text as added or deleted (the `changes` package), and accept
+    /// or reject every marked change at once.
+    fn changes_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-changes",
+            "icons/diff.svg",
+            "Changes",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        if !enabled {
+            return face.disabled(true).into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-changes-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut list = div().flex().flex_col().min_w(px(200.0));
+                for (i, label) in [
+                    "Mark as Added",
+                    "Mark as Deleted",
+                    "Accept All Changes",
+                    "Reject All Changes",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (weak, popover) = (weak.clone(), popover.clone());
+                    list = list.child(
+                        Button::new(("change", i))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .label(label)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.with_doc(cx, |d, cx| match i {
+                                        0 => d.format(
+                                            crate::ui::editor::FormatOp::Inline("added"),
+                                            window,
+                                            cx,
+                                        ),
+                                        1 => d.format(
+                                            crate::ui::editor::FormatOp::Inline("deleted"),
+                                            window,
+                                            cx,
+                                        ),
+                                        _ => {
+                                            d.resolve_changes(i == 2, cx);
+                                        }
+                                    })
+                                });
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                list
             })
             .into_any_element()
     }

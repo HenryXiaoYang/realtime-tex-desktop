@@ -14,6 +14,7 @@ mod outline;
 mod page_setup;
 mod perf;
 mod quit;
+mod review;
 mod sidebar;
 mod source_mode;
 mod spell;
