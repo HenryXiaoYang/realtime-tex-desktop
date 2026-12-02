@@ -484,7 +484,12 @@ fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     let g = graphics(src, el)?;
     let mut crop = crop_of(src, el);
     let i = CROPS.iter().position(|k| *k == key)?;
-    crop[i] = if v.is_empty() { 0.0 } else { v.parse().ok()? };
+    crop[i] = if v.is_empty() {
+        0.0
+    } else {
+        // a share of the picture: not negative, not NaN, and some of it left
+        v.parse::<f64>().ok().filter(|c| (0.0..=90.0).contains(c))?
+    };
     // nothing would be left of the picture
     if crop[0] + crop[2] >= 100.0 || crop[1] + crop[3] >= 100.0 {
         return None;
@@ -1767,6 +1772,9 @@ mod tests {
         let el = element_at(&s, Some(0..s.len()), 0);
         assert_eq!(set(&s, &el, "crop_r", "40"), None);
         assert_eq!(set(&s, &el, "crop_b", "x"), None);
+        for bad in ["-5", "nan", "inf", "95"] {
+            assert_eq!(set(&s, &el, "crop_b", bad), None, "{bad}");
+        }
     }
 
     #[test]

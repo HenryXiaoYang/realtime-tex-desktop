@@ -333,6 +333,10 @@ impl Doc {
                 at_end,
             )
         };
+        // nothing changes when it is let go where it was: no undo step for that
+        if moving.is_none() && text == self.source[range.clone()] {
+            return;
+        }
         self.checkpoint();
         match moving {
             Some((region, new, start)) => {
