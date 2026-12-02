@@ -142,6 +142,10 @@ impl Doc {
                     // (which it would take as selecting a word)
                     if ev.click_count < 2 {
                         this.on_page_click(n, ev.position, 1, ev.modifiers.shift, window, cx);
+                        // a press on a figure's picture selects it and can carry on as a drag
+                        if !ev.modifiers.shift {
+                            this.grab_picture_at(n, ev.position);
+                        }
                     }
                     cx.stop_propagation();
                 }),
@@ -171,7 +175,10 @@ impl Doc {
                 }
                 if this.moving.is_some() {
                     match ev.pressed_button {
-                        Some(MouseButton::Left) => this.move_to(n, ev.position, cx),
+                        Some(MouseButton::Left) => {
+                            this.move_to(n, ev.position, cx);
+                            this.drag_pointer(ev.position, cx);
+                        }
                         _ => this.move_end(cx),
                     }
                     return;
@@ -193,6 +200,7 @@ impl Doc {
                 }
                 if ev.pressed_button == Some(MouseButton::Left) {
                     this.drag_to(n, ev.position, cx);
+                    this.drag_pointer(ev.position, cx);
                 } else {
                     this.dragging = false;
                     this.on_page_hover(n, ev.position, cx)
@@ -307,6 +315,7 @@ impl Doc {
                 .children(outline)
                 .children(self.render_image_handle(n, cx))
                 .children(self.render_image_move(n, cx))
+                .children(self.render_block_grip(n, cx))
                 .children(self.render_table_handles(n, cx))
                 .children(insert)
                 .children(self.render_spelling(n, cx))

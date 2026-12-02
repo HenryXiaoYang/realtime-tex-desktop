@@ -43,6 +43,16 @@ fn a_figure_is_dragged(cx: &mut TestAppContext) {
         });
     };
 
+    // a press on the picture takes hold of it; one beside the picture does not
+    let [l, t, r, b] = img.rect;
+    doc.update(cx, |d, _| {
+        d.grab_picture_at(page, pos((l + r) / 2.0, (t + b) / 2.0));
+        assert!(d.moving.is_some(), "held");
+        d.moving = None;
+        d.grab_picture_at(page, pos(r + (r - l), (t + b) / 2.0));
+        assert!(d.moving.is_none(), "not held beside it");
+    });
+
     // a release where it started moves nothing
     doc.update(cx, |d, cx| {
         d.move_start(img.clone(), point(px(0.0), px(0.0)));
@@ -82,4 +92,21 @@ fn a_figure_is_dragged(cx: &mut TestAppContext) {
         "{moved}"
     );
     calm(cx, &doc);
+
+    // any block moves by its grip, and keeps its alignment: the last paragraph goes first
+    doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+    calm(cx, &doc);
+    let last = cx.read(|cx| doc.read(cx).blocks.len() - 1);
+    doc.update(cx, |d, cx| d.set_selection(last, last, cx));
+    doc.update(cx, |d, cx| {
+        d.move_block_start(point(px(0.0), px(0.0)));
+        d.move_to(page, pos(line_left + line_w * 0.5, first_top), cx);
+        d.move_end(cx);
+    });
+    let moved = src(cx);
+    assert!(
+        moved.find("After.").unwrap() < moved.find("Before.").unwrap(),
+        "{moved}"
+    );
+    assert!(moved.contains("\\centering"), "{moved}");
 }

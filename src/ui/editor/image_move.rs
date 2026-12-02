@@ -10,7 +10,14 @@ use image_resize::ImageBox;
 
 /// A drag of a picture under way.
 pub(super) struct Moving {
-    pub(super) img: ImageBox,
+    /// Where the block is now: its page, box (sp), the line it sits in and where it starts in the
+    /// source.
+    pub(super) page: u32,
+    pub(super) rect: [f64; 4],
+    pub(super) line: (f64, f64),
+    start: usize,
+    /// It is a figure, which the thirds of the line align (any other block only changes place).
+    figure: bool,
     /// The figure's block.
     ix: usize,
     /// Where the button went down (window px): the drag begins once the pointer is a few px away.
@@ -145,6 +152,13 @@ pub(super) fn moved(
     Some((lo..hi, region, start))
 }
 
+impl Moving {
+    /// The pointer has gone far enough for this to be a drag.
+    pub(super) fn began(&self) -> bool {
+        self.began
+    }
+}
+
 impl Doc {
     /// The rows of each block as (page, top, bottom), for `drop_slot`.
     fn block_rows(&self) -> Vec<Vec<(u32, f64, f64)>> {
@@ -159,18 +173,87 @@ impl Doc {
             .collect()
     }
 
+    /// The button went down on the grip of the selected block (any kind): it can be moved among
+    /// the others, though not aligned.
+    pub(super) fn move_block_start(&mut self, from: Point<Pixels>) {
+        let Some((ix, _)) = self.selection().filter(|(lo, hi)| lo == hi) else {
+            return;
+        };
+        let Some(first) = self.blocks.get(ix).and_then(|b| b.rows.first()) else {
+            return;
+        };
+        let page = first.page;
+        let rect = self.blocks[ix].rows.iter().filter(|r| r.page == page).fold(
+            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+            |a, r| {
+                [
+                    a[0].min(r.bbox[0]),
+                    a[1].min(r.bbox[1]),
+                    a[2].max(r.bbox[2]),
+                    a[3].max(r.bbox[3]),
+                ]
+            },
+        );
+        // the line is as wide as any block on the page
+        let (lo, hi) = self
+            .blocks
+            .iter()
+            .flat_map(|b| b.rows.iter().filter(|r| r.page == page))
+            .fold((f64::MAX, f64::MIN), |a, r| {
+                (a.0.min(r.bbox[0]), a.1.max(r.bbox[2]))
+            });
+        self.moving = Some(Moving {
+            page,
+            rect,
+            line: (lo, hi - lo),
+            start: self.blocks[ix].range.start,
+            figure: false,
+            ix,
+            from,
+            began: false,
+            drop: None,
+        });
+    }
+
     /// The button went down on the selected figure's picture.
     pub(super) fn move_start(&mut self, img: ImageBox, from: Point<Pixels>) {
         let Some((ix, _)) = self.selection() else {
             return;
         };
         self.moving = Some(Moving {
-            img,
+            page: img.page,
+            rect: img.rect,
+            line: img.line(),
+            start: img.start,
+            figure: true,
             ix,
             from,
             began: false,
             drop: None,
         });
+    }
+
+    /// The button went down at `pos` on page `page`, and a figure is selected with its picture
+    /// there: the press goes on as a drag of it (a first click selects the figure, and moves it if
+    /// the pointer then moves).
+    pub(super) fn grab_picture_at(&mut self, page: u32, pos: Point<Pixels>) {
+        if self.moving.is_some() {
+            return;
+        }
+        let Some(img) = self
+            .image_box()
+            .filter(|i| i.page == page && i.angle == 0.0)
+        else {
+            return;
+        };
+        let Some((x, y, _)) = self.hit(page, pos) else {
+            return;
+        };
+        let [l, t, r, b] = img.rect;
+        if (l..=r).contains(&x) && (t..=b).contains(&y) {
+            self.dragging = false;
+            self.move_start(img, pos);
+        }
     }
 
     /// The pointer is at `pos` on page `page` with the button down: where a drop would go.
@@ -182,7 +265,7 @@ impl Doc {
         if !m.began && f32::from(far) < SLACK {
             return;
         }
-        let (ix, line) = (m.ix, m.img.line());
+        let (ix, line) = (m.ix, m.line);
         let Some((x, y, _)) = self.hit(page, pos) else {
             return;
         };
@@ -211,16 +294,14 @@ impl Doc {
         let Some(drop) = m.drop.filter(|_| m.began) else {
             return;
         };
-        if self.spans_pending > 0
-            || self.blocks.get(m.ix).map(|b| b.range.start) != Some(m.img.start)
-        {
+        if self.spans_pending > 0 || self.blocks.get(m.ix).map(|b| b.range.start) != Some(m.start) {
             return;
         }
         let range = self.blocks[m.ix].range.clone();
         let mut text = self.source[range.clone()].to_string();
         // the alignment first, on the figure's own text
         let el = element::element_at(&text, Some(0..text.len()), 0);
-        if el.kind == Kind::Figure {
+        if m.figure && el.kind == Kind::Figure {
             let wrapped = element::fields(&text, &el)
                 .iter()
                 .any(|f| f.key == "wrap" && f.value != "none");
@@ -268,6 +349,53 @@ impl Doc {
         }
     }
 
+    /// A grip in the left margin by the selected block's first line: held and dragged, it moves
+    /// the block among the others.
+    pub(super) fn render_block_grip(&self, n: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.active.is_some() || self.moving.is_some() || self.resizing.is_some() {
+            return None;
+        }
+        let (lo, hi) = self.selection()?;
+        let row = self
+            .blocks
+            .get(lo)
+            .filter(|_| lo == hi)?
+            .rows
+            .iter()
+            .find(|r| r.page == n)?;
+        let accent = palette::marks(self.dark_pages(cx), cx).accent;
+        let x = (page_px(row.bbox[0], self.zoom) - 24.0).max(2.0);
+        Some(
+            div()
+                .id("block-grip")
+                .role(Role::Button)
+                .aria_label("Move the block")
+                .absolute()
+                .left(px(x))
+                .top(px(page_px(row.bbox[1], self.zoom)))
+                .w(px(18.0))
+                .h(px(24.0))
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(accent)
+                .text_sm()
+                .cursor_grab()
+                .hover(|s| s.bg(accent.opacity(0.15)))
+                .child("⋮⋮")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.move_block_start(ev.position);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The line showing where the figure would go, and the outline of what is dragged, on page `n`.
     pub(super) fn render_image_move(&self, n: u32, cx: &App) -> Vec<AnyElement> {
         let Some(m) = self.moving.as_ref().filter(|m| m.began) else {
@@ -278,7 +406,7 @@ impl Doc {
         };
         let accent = palette::marks(self.dark_pages(cx), cx).accent;
         let mut out = vec![];
-        let (line_left, line_w) = m.img.line();
+        let (line_left, line_w) = m.line;
         // the line between two blocks
         if let Some((page, y)) = d.line.filter(|l| l.0 == n) {
             out.push(
@@ -296,12 +424,13 @@ impl Doc {
         // the picture's outline where it would sit
         let (page, top) = match d.line {
             Some((page, y)) => (page, y),
-            None => (m.img.page, m.img.rect[1]),
+            None => (m.page, m.rect[1]),
         };
         if page == n {
-            let [l, t, r, b] = m.img.rect;
+            let [l, t, r, b] = m.rect;
             let (w, h) = (r - l, b - t);
             let left = match d.align {
+                _ if !m.figure => l,
                 "left" => line_left,
                 "right" => line_left + line_w - w,
                 _ => line_left + (line_w - w) / 2.0,

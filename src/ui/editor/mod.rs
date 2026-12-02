@@ -1,6 +1,7 @@
 // One open file: for a .tex file, its typeset pages from `rtex serve`, where the block under the
 // cursor (a paragraph, a heading, a display formula) turns into its TeX source in place and every
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
+mod autoscroll;
 mod complete;
 mod disk;
 #[cfg(test)]
@@ -546,6 +547,9 @@ pub struct Doc {
     caret_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A drag that began on text is under way: moving the pointer selects.
     dragging: bool,
+    /// Where the pointer is during a drag, and the scrolling it is making at an edge.
+    drag_pos: Option<Point<Pixels>>,
+    scroll_task: Option<Task<()>>,
     /// A drag of the selected figure's picture handle under way.
     resizing: Option<image_resize::Resizing>,
     /// The selected figure's picture held, being moved among the blocks.
@@ -729,6 +733,8 @@ impl Doc {
             blink: None,
             caret_bounds: Default::default(),
             dragging: false,
+            drag_pos: None,
+            scroll_task: None,
             resizing: None,
             moving: None,
             turning: None,
