@@ -110,8 +110,26 @@ impl Doc {
         self.checkpoint();
         self.typing = None;
         self.overlay = None;
-        let end = self.source.len();
-        self.replace(0..end, &new, cx);
+        // only the span that differs is replaced, so the caret and the view stay where they are
+        let old = self.source.clone();
+        let mut lo = old
+            .bytes()
+            .zip(new.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(lo) || !new.is_char_boundary(lo) {
+            lo -= 1;
+        }
+        let mut tail = old[lo..]
+            .bytes()
+            .rev()
+            .zip(new[lo..].bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(old.len() - tail) || !new.is_char_boundary(new.len() - tail) {
+            tail -= 1;
+        }
+        self.replace(lo..old.len() - tail, &new[lo..new.len() - tail], cx);
         self.status = format!(
             "{} {n} change{}. Undo (⌘Z) puts {} back",
             if accept { "Accepted" } else { "Rejected" },

@@ -5,29 +5,37 @@ use super::caret::group_close;
 
 const MARKS: [&str; 3] = ["added", "deleted", "replaced"];
 
-/// The source with every marked change accepted (`accept`) or rejected, or None when it has none
-/// or a mark is cut short (an unclosed brace).
+/// The source with every marked change accepted (`accept`) or rejected, or None when it has
+/// none. A mark that is cut short (an unclosed brace) is left as it is.
 pub fn resolve(src: &str, accept: bool) -> Option<String> {
     let start = src.find("\\begin{document}")?;
     let (head, body) = src.split_at(start);
+    let mut any = false;
+    let out = walk(body, accept, &mut any);
+    any.then(|| format!("{head}{out}"))
+}
+
+/// `body` with its marks settled (those inside a kept text too), noting in `any` when it did.
+fn walk(body: &str, accept: bool, any: &mut bool) -> String {
     let mut out = String::with_capacity(body.len());
     let mut i = 0;
-    let mut any = false;
     while i < body.len() {
         let rest = &body[i..];
-        let Some(mark) = rest
-            .starts_with('\\')
-            .then(|| MARKS.iter().find(|m| is_command(rest, m)))
-            .flatten()
-            .filter(|_| !commented(&body[..i]))
-        else {
-            let c = rest.chars().next()?;
+        // `\\` is a line break: the second backslash starts nothing
+        if rest.starts_with("\\\\") {
+            out.push_str("\\\\");
+            i += 2;
+            continue;
+        }
+        let taken = mark_at(body, i).and_then(|m| take(body, i, m, accept));
+        let Some((kept, end)) = taken else {
+            let Some(c) = rest.chars().next() else { break };
             out.push(c);
             i += c.len_utf8();
             continue;
         };
-        let (kept, end) = take(body, i, mark, accept)?;
-        any = true;
+        *any = true;
+        let kept = walk(&kept, accept, any);
         // dropping a word between two spaces leaves one
         if kept.is_empty() && out.ends_with(' ') && body[end..].starts_with(' ') {
             i = end + 1;
@@ -36,7 +44,20 @@ pub fn resolve(src: &str, accept: bool) -> Option<String> {
         }
         out.push_str(&kept);
     }
-    any.then(|| format!("{head}{out}"))
+    out
+}
+
+/// The mark whose command starts at `i` of `body` (not in a comment).
+fn mark_at(body: &str, i: usize) -> Option<&'static str> {
+    let rest = &body[i..];
+    if !rest.starts_with('\\') {
+        return None;
+    }
+    MARKS
+        .iter()
+        .find(|m| is_command(rest, m))
+        .filter(|_| !commented(&body[..i]))
+        .copied()
 }
 
 /// Whether `s` begins with `\name` and the name ends there.
@@ -44,13 +65,14 @@ fn is_command(s: &str, name: &str) -> bool {
     s[1..].starts_with(name) && !s[1 + name.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
 }
 
-/// Whether the line `before` ends in has a `%` that starts a comment.
+/// Whether the line `before` ends in has a `%` that starts a comment (one not escaped by an
+/// odd number of backslashes).
 fn commented(before: &str) -> bool {
     let line = before.rsplit('\n').next().unwrap_or("");
     let b = line.as_bytes();
-    b.iter()
-        .enumerate()
-        .any(|(i, c)| *c == b'%' && (i == 0 || b[i - 1] != b'\\'))
+    b.iter().enumerate().any(|(i, c)| {
+        *c == b'%' && b[..i].iter().rev().take_while(|x| **x == b'\\').count() % 2 == 0
+    })
 }
 
 /// What the mark at `at` leaves, and where it ends.
@@ -79,17 +101,35 @@ fn take(body: &str, at: usize, mark: &str, accept: bool) -> Option<(String, usiz
     Some((kept, j))
 }
 
-/// How many marked changes the document has.
+/// How many marked changes the document has (a cut-short mark is not one).
 pub fn count(src: &str) -> usize {
     let Some(start) = src.find("\\begin{document}") else {
         return 0;
     };
-    let body = &src[start..];
-    body.match_indices('\\')
-        .filter(|(i, _)| {
-            MARKS.iter().any(|m| is_command(&body[*i..], m)) && !commented(&body[..*i])
-        })
-        .count()
+    let mut any = 0;
+    count_in(&src[start..], &mut any);
+    any
+}
+
+fn count_in(body: &str, n: &mut usize) {
+    let mut i = 0;
+    while i < body.len() {
+        if body[i..].starts_with("\\\\") {
+            i += 2;
+            continue;
+        }
+        if let Some((kept, end)) = mark_at(body, i).and_then(|m| take(body, i, m, true)) {
+            *n += 1;
+            // every text in the mark: both ways of settling it
+            count_in(&kept, n);
+            if let Some((other, _)) = mark_at(body, i).and_then(|m| take(body, i, m, false)) {
+                count_in(&other, n);
+            }
+            i = end;
+        } else {
+            i += body[i..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -109,6 +149,33 @@ mod tests {
     fn rejecting_keeps_what_was_deleted() {
         let s = resolve(DOC, false).unwrap();
         assert!(s.contains("A word, old text and stale ones."), "{s}");
+    }
+
+    #[test]
+    fn a_line_break_before_a_name_is_not_a_mark() {
+        let src = "\\begin{document}\nx\\\\added{y} \\added{z}\n\\end{document}";
+        assert_eq!(count(src), 1);
+        let s = resolve(src, true).unwrap();
+        assert!(s.contains("x\\\\added{y} z"), "{s}");
+    }
+
+    #[test]
+    fn a_cut_short_mark_is_left_and_the_rest_settled() {
+        let src = "\\begin{document}\n\\added{a} \\deleted{oops\n";
+        let s = resolve(src, true).unwrap();
+        assert!(s.contains("a \\deleted{oops"), "{s}");
+    }
+
+    #[test]
+    fn nested_marks_are_settled_too() {
+        let src = "\\begin{document}\n\\added{a \\deleted{b}}\n";
+        assert_eq!(resolve(src, true).unwrap(), "\\begin{document}\na \n");
+    }
+
+    #[test]
+    fn an_escaped_backslash_before_a_percent_starts_a_comment() {
+        assert!(commented("x \\\\% "));
+        assert!(!commented("x \\% "));
     }
 
     #[test]
