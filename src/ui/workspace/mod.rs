@@ -46,6 +46,7 @@ actions!(
         Quit,
         CloseTab,
         Export,
+        ExportWord,
         ZoomIn,
         ZoomOut,
         ZoomReset,
@@ -416,6 +417,9 @@ impl Render for Workspace {
                 cx.listener(|this, _: &CloseTab, window, cx| this.close(this.active, window, cx)),
             )
             .on_action(cx.listener(|this, _: &Export, _, cx| this.export(cx)))
+            .on_action(cx.listener(|this, _: &ExportWord, _, cx| {
+                this.with_doc(cx, |d, cx| d.export_word(cx))
+            }))
             .on_action(cx.listener(|this, _: &Recompile, window, cx| this.recompile(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
                 this.with_doc(cx, |d, cx| d.zoom_step(1, window, cx))

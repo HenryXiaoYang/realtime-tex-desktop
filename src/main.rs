@@ -65,6 +65,7 @@ fn main() {
                     MenuItem::action("Save", Save),
                     MenuItem::action("Recompile", Recompile),
                     MenuItem::action("Export PDF…", Export),
+                    MenuItem::action("Export for Word (.odt)…", ExportWord),
                     MenuItem::separator(),
                     MenuItem::action("Close Tab", CloseTab),
                     MenuItem::action("Close Project", CloseProject),

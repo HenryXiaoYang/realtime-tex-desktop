@@ -1015,6 +1015,102 @@ impl Doc {
     }
 }
 
+impl Doc {
+    /// Ask where, then convert the document to OpenDocument text (`.odt`, which Word, Pages and
+    /// LibreOffice open) with TeX4ht, which comes with a TeX distribution.
+    pub fn export_word(&mut self, cx: &mut Context<Self>) {
+        if !self.tex {
+            return;
+        }
+        let file = self.root.join(&self.path);
+        let stem = file
+            .file_stem()
+            .map_or("document".into(), |s| s.to_string_lossy().to_string());
+        let dir = file.parent().map_or(self.root.clone(), Path::to_path_buf);
+        let rx = cx.prompt_for_new_path(&dir, Some(&format!("{stem}.odt")));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(out))) = rx.await else {
+                return;
+            };
+            let name = out
+                .file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().to_string());
+            let _ = this.update(cx, |this, cx| {
+                this.status = format!("Exporting {name}…");
+                cx.notify();
+            });
+            let (from, to) = (file.clone(), out.clone());
+            let result = cx
+                .background_executor()
+                .spawn(async move { convert_to_odt(&from, &to) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.status = match result {
+                    Ok(()) => format!("Exported {name}"),
+                    Err(e) => format!("Could not export {name}: {e}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// `tex` converted to `out` (an .odt) by `make4ht` in a folder of its own, so the project is not
+/// littered with its working files. A copy of the project folder is the working folder: the
+/// document finds its pictures and `\input` files there.
+fn convert_to_odt(tex: &Path, out: &Path) -> Result<(), String> {
+    let project = tex.parent().ok_or("no folder")?;
+    let work = std::env::temp_dir().join(format!("rtd-odt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    copy_dir(project, &work, 0).map_err(|e| e.to_string())?;
+    let name = tex.file_name().ok_or("no file name")?;
+    let run = std::process::Command::new("make4ht")
+        .current_dir(&work)
+        .env("PATH", crate::engine::tex_path())
+        .args(["-f", "odt"])
+        .arg(name)
+        .output()
+        .map_err(|e| format!("make4ht (part of TeX Live) did not start: {e}"));
+    let made = work.join(Path::new(name).with_extension("odt"));
+    let result = match run {
+        Ok(_) if made.exists() => std::fs::copy(&made, out)
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr)
+            .lines()
+            .last()
+            .unwrap_or("the conversion made no file")
+            .to_string()),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+/// `from` copied into `to`, folders and all, up to a few levels (hidden folders and build folders
+/// are left out).
+fn copy_dir(from: &Path, to: &Path, depth: usize) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    if depth > 4 {
+        return Ok(());
+    }
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let name = e.file_name();
+        if name.to_string_lossy().starts_with('.') || name == "target" || name == "node_modules" {
+            continue;
+        }
+        let (src, dst) = (e.path(), to.join(&name));
+        if e.file_type()?.is_dir() {
+            copy_dir(&src, &dst, depth + 1)?;
+        } else {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
 impl Render for Doc {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.view.is_some() {

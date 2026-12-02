@@ -55,6 +55,14 @@ pub fn commands() -> Vec<Command> {
         cmd!("close-tab", "File", "Close Tab", ANY, "cmd-w", CloseTab),
         cmd!("export", "File", "Export PDF", ANY, "cmd-alt-e", Export),
         cmd!(
+            "export-word",
+            "File",
+            "Export for Word (.odt)",
+            ANY,
+            "cmd-alt-shift-e",
+            ExportWord
+        ),
+        cmd!(
             "recompile",
             "File",
             "Recompile",
