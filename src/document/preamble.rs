@@ -9,7 +9,7 @@ const DEFAULT_MARGIN_MM: f32 = 25.4;
 
 /// Each `\usepackage` of the preamble that is not commented out, with the packages it names.
 fn uses(src: &str) -> Vec<(super::element::Cmd, Vec<String>)> {
-    let Some(begin) = src.find("\\begin{document}") else {
+    let Some(begin) = begin_document(src) else {
         return vec![];
     };
     let (mut out, mut from) = (vec![], 0);
@@ -28,17 +28,20 @@ fn uses(src: &str) -> Vec<(super::element::Cmd, Vec<String>)> {
     out
 }
 
-/// Whether `at` is after a `%` on its line.
-fn commented(src: &str, at: usize) -> bool {
-    let line = src[..at].rsplit('\n').next().unwrap_or("");
-    let mut prev = ' ';
-    for c in line.chars() {
-        if c == '%' && prev != '\\' {
-            return true;
-        }
-        prev = c;
-    }
-    false
+/// Whether `at` is after a `%` on its line (one not escaped by an odd run of backslashes).
+pub(super) fn commented(src: &str, at: usize) -> bool {
+    let line = src[..at].rsplit('\n').next().unwrap_or("").as_bytes();
+    line.iter().enumerate().any(|(i, c)| {
+        *c == b'%' && line[..i].iter().rev().take_while(|x| **x == b'\\').count() % 2 == 0
+    })
+}
+
+/// Where `\begin{document}` is: the first one that is not commented out (`% \begin{document}`
+/// in the preamble is a note, not the start of the text).
+pub(super) fn begin_document(src: &str) -> Option<usize> {
+    src.match_indices("\\begin{document}")
+        .map(|(i, _)| i)
+        .find(|i| !commented(src, *i))
 }
 
 /// The packages the preamble loads, in order.
@@ -210,5 +213,14 @@ mod tests {
     fn package_names_are_plain() {
         assert!(is_package_name("amsmath") && is_package_name("pgf-plots_2"));
         assert!(!is_package_name("") && !is_package_name("a b") && !is_package_name("a}{b"));
+    }
+
+    #[test]
+    fn a_commented_begin_document_is_a_note() {
+        let src =
+            "\\documentclass{article}\n% \\begin{document} goes below\n\\begin{document}\nText\n";
+        assert_eq!(begin_document(src), src.rfind("\\begin{document}"));
+        assert_eq!(begin_document("x \\\\% \\begin{document}"), None);
+        assert_eq!(begin_document("x \\% \\begin{document}"), Some(5));
     }
 }

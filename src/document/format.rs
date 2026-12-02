@@ -984,7 +984,7 @@ pub fn set_style_each(src: &str, blocks: &[Range<usize>], style: Style) -> Optio
 
 /// `\title{text}` in the preamble (replacing one there), and the block made `\maketitle`.
 fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
-    let begin = src.find("\\begin{document}")?;
+    let begin = super::preamble::begin_document(src)?;
     let has_make = src[begin..].contains("\\maketitle");
     let title = format!("\\title{{{text}}}");
     // one edit from the preamble's \title (or \begin{document}) to the block's end
@@ -1019,7 +1019,7 @@ fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
 /// Where `\usepackage{name}` goes when the preamble does not load `name` yet: after its last
 /// `\usepackage`, else before `\begin{document}`. None when it is loaded already.
 pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
-    let begin = src.find("\\begin{document}")?;
+    let begin = super::preamble::begin_document(src)?;
     let pre = &src[..begin];
     let mut last = None;
     let mut from = 0;

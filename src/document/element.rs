@@ -1092,7 +1092,7 @@ fn label_after(src: &str, el: &Element) -> Option<(Range<usize>, String)> {
 
 /// The value of option `key` of the `geometry` package, when the preamble loads it with one.
 fn geometry_opt(src: &str, key: &str) -> Option<String> {
-    let begin = src.find("\\begin{document}").unwrap_or(src.len());
+    let begin = super::preamble::begin_document(src).unwrap_or(src.len());
     let mut from = 0;
     while let Some(c) = find_cmd(src, from..begin, "usepackage") {
         if c.arg
@@ -1525,7 +1525,7 @@ fn set_equation_env(src: &str, el: &Element, env: &str, starred: bool) -> Option
 /// Option `key` (a margin, or one side's) of the `geometry` package made `v`: changing its option,
 /// or adding the package when `v` is not empty.
 fn set_geometry(src: &str, key: &str, v: &str) -> Option<Change> {
-    let begin = src.find("\\begin{document}")?;
+    let begin = super::preamble::begin_document(src)?;
     let mut from = 0;
     while let Some(c) = find_cmd(src, from..begin, "usepackage") {
         if c.arg

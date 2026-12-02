@@ -6,7 +6,7 @@ use super::preamble;
 
 /// The preamble: what comes before `\begin{document}`.
 fn preamble_end(src: &str) -> Option<usize> {
-    src.find("\\begin{document}")
+    super::preamble::begin_document(src)
 }
 
 /// Where the first command of the preamble that begins with `prefix` is: the offset of its line,

@@ -69,7 +69,7 @@ pub fn outline(src: &str) -> Vec<Heading> {
     // each heading, with its counters and whether it is in the appendix when it is numbered
     let mut found = vec![];
     // a preamble's `\appendix` is a definition (`\renewcommand{\appendix}`, `\let`), not the switch
-    let body = src.find("\\begin{document}").unwrap_or(0);
+    let body = super::preamble::begin_document(src).unwrap_or(0);
     let mut i = 0;
     while let Some(k) = src[i..].find('\\') {
         i += k;

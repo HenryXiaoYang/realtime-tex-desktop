@@ -18,7 +18,7 @@ pub const LOOKS: &[(&str, &str, &str)] = &[
 /// The styles the preamble defines: each one's name (without the backslash) and what it does to
 /// its argument (the macro's body).
 pub fn styles(src: &str) -> Vec<(String, String)> {
-    let Some(end) = src.find("\\begin{document}") else {
+    let Some(end) = super::preamble::begin_document(src) else {
         return vec![];
     };
     src[..end]

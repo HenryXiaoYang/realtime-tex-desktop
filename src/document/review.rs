@@ -8,7 +8,7 @@ const MARKS: [&str; 3] = ["added", "deleted", "replaced"];
 /// The source with every marked change accepted (`accept`) or rejected, or None when it has
 /// none. A mark that is cut short (an unclosed brace) is left as it is.
 pub fn resolve(src: &str, accept: bool) -> Option<String> {
-    let start = src.find("\\begin{document}")?;
+    let start = super::preamble::begin_document(src)?;
     let (head, body) = src.split_at(start);
     let mut any = false;
     let out = walk(body, accept, &mut any);
@@ -103,7 +103,7 @@ fn take(body: &str, at: usize, mark: &str, accept: bool) -> Option<(String, usiz
 
 /// How many marked changes the document has (a cut-short mark is not one).
 pub fn count(src: &str) -> usize {
-    let Some(start) = src.find("\\begin{document}") else {
+    let Some(start) = super::preamble::begin_document(src) else {
         return 0;
     };
     let mut any = 0;

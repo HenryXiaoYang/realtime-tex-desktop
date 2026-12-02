@@ -557,4 +557,69 @@ mod tests {
         let next = SRC.find("Last para.").unwrap();
         assert!(moved(SRC, r, false, fig, next, false).is_none());
     }
+
+    /// Every block to every slot, in documents with different gaps between blocks, a trailing
+    /// newline or none, and multi-byte text: the blocks come out in the order asked for, whole.
+    #[test]
+    fn any_block_to_any_slot_keeps_every_block() {
+        let words = [
+            "alpha",
+            "é日 beta",
+            "\\begin{figure}\nF\n\\end{figure}",
+            "gamma",
+        ];
+        for gaps in [["\n\n"; 4], ["\n\n\n", "\n \n", "\n\n", "\n\n"]] {
+            for tail in ["", "\n"] {
+                for n in 1..=4 {
+                    let mut src = String::new();
+                    let mut blocks = vec![];
+                    for (i, w) in words.iter().take(n).enumerate() {
+                        let start = src.len();
+                        src.push_str(w);
+                        blocks.push(start..src.len());
+                        if i + 1 < n {
+                            src.push_str(gaps[i]);
+                        }
+                    }
+                    src.push_str(tail);
+                    for ix in 0..n {
+                        for slot in 0..=n {
+                            let last = n - 1;
+                            let (before, at_end) = match blocks.get(slot) {
+                                Some(b) => (b.start, false),
+                                None => (blocks[last].end, true),
+                            };
+                            let text = &src[blocks[ix].clone()];
+                            let got =
+                                moved(&src, blocks[ix].clone(), ix == last, text, before, at_end);
+                            if slot == ix || slot == ix + 1 {
+                                assert!(got.is_none(), "{src:?} {ix} {slot}");
+                                continue;
+                            }
+                            let (region, new, start) =
+                                got.unwrap_or_else(|| panic!("{src:?} {ix}->{slot}"));
+                            let mut out = src.clone();
+                            out.replace_range(region, &new);
+                            let mut order: Vec<usize> = (0..n).filter(|i| *i != ix).collect();
+                            order.insert(if slot > ix { slot - 1 } else { slot }, ix);
+                            let want: Vec<&str> =
+                                order.iter().map(|i| &src[blocks[*i].clone()]).collect();
+                            let found: Vec<&str> = out
+                                .split("\n\n")
+                                .map(str::trim)
+                                .filter(|b| !b.is_empty())
+                                .collect();
+                            // blocks that held a blank line apart ("\n \n") are still one to a word
+                            let found: Vec<String> = found
+                                .iter()
+                                .flat_map(|b| b.split("\n \n").map(|x| x.trim().to_string()))
+                                .collect();
+                            assert_eq!(found, want, "{src:?} {ix}->{slot}: {out:?}");
+                            assert!(out[start..].starts_with(text), "{src:?} {ix}->{slot}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
