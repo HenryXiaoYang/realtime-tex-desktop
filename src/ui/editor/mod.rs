@@ -11,6 +11,7 @@ mod file_view;
 mod find_bar;
 mod formatting;
 mod formula;
+mod image_move;
 mod image_resize;
 mod inserting;
 mod menu;
@@ -547,6 +548,8 @@ pub struct Doc {
     dragging: bool,
     /// A drag of the selected figure's picture handle under way.
     resizing: Option<image_resize::Resizing>,
+    /// The selected figure's picture held, being moved among the blocks.
+    moving: Option<image_move::Moving>,
     /// The round handle of the selected figure's picture held, turning it.
     turning: Option<image_resize::Turning>,
     /// The size last written to a picture, until the page is typeset with it.
@@ -727,6 +730,7 @@ impl Doc {
             caret_bounds: Default::default(),
             dragging: false,
             resizing: None,
+            moving: None,
             turning: None,
             image_pending: None,
             line_drag: None,

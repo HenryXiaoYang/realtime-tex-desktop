@@ -149,6 +149,7 @@ impl Doc {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
+                    this.move_end(cx);
                     this.resize_end(cx);
                     this.turn_end(cx);
                     this.line_drag_end(cx);
@@ -165,6 +166,13 @@ impl Doc {
                     match ev.pressed_button {
                         Some(MouseButton::Left) => this.line_drag_to(n, ev.position, cx),
                         _ => this.line_drag_end(cx),
+                    }
+                    return;
+                }
+                if this.moving.is_some() {
+                    match ev.pressed_button {
+                        Some(MouseButton::Left) => this.move_to(n, ev.position, cx),
+                        _ => this.move_end(cx),
                     }
                     return;
                 }
@@ -298,6 +306,7 @@ impl Doc {
                 .children(blank)
                 .children(outline)
                 .children(self.render_image_handle(n, cx))
+                .children(self.render_image_move(n, cx))
                 .children(self.render_table_handles(n, cx))
                 .children(insert)
                 .children(self.render_spelling(n, cx))

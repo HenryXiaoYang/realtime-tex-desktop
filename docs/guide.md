@@ -132,7 +132,12 @@ This page lists what the app does and how to reach each feature. To build and ru
   picture with its shape kept; a side stretches it, the width alone (left, right) or the height
   alone (top, bottom); the round handle turns it about its middle, to whole degrees and snapping
   at 0°, 90° and 180° (written as `angle=`). A dashed outline shows the new size from the release
-  until the page has been typeset with it. Each drag is one undo step.
+  until the page has been typeset with it. Each drag is one undo step. Dragging the picture
+  itself moves the figure: a blue line shows which two blocks it will go between (up or down the
+  pointer decides), and the left, middle or right third of the line sets its alignment (for a
+  figure the text wraps around, the side it is on). Releasing writes the new order and alignment
+  as one undo step. LaTeX places a figure in the flow of the text, so there is no free position;
+  a figure moves only between blocks, and the pages do not scroll by themselves while dragging.
 - TikZ pictures: Insert → TikZ starts one from a template (shapes, axes and a curve, a flowchart,
   a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
