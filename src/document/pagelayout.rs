@@ -100,6 +100,51 @@ pub fn set_spacing(src: &str, v: &str) -> Option<Change> {
     })
 }
 
+/// The title page's `key` (`title`, `author` or `date`) as the preamble has it. A `\date{}` reads
+/// as "none" (no date printed); no `\date` at all as "" (LaTeX prints today's).
+pub fn meta(src: &str, key: &str) -> String {
+    let prefix = format!("\\{key}");
+    match line_arg(src, &prefix) {
+        Some(v) if v.is_empty() && key == "date" => "none".into(),
+        Some(v) => v,
+        None => String::new(),
+    }
+}
+
+/// `\title{…}`, `\author{…}` or `\date{…}` in the preamble made to say `v`; "" takes it out, and
+/// for the date "none" is `\date{}`.
+pub fn set_meta(src: &str, key: &str, v: &str) -> Option<Change> {
+    let line = match (key, v) {
+        (_, "") => String::new(),
+        ("date", "none") => "\\date{}".to_string(),
+        _ => format!("\\{key}{{{v}}}"),
+    };
+    let prefix = format!("\\{key}");
+    rewrite(src, vec![], |pre| {
+        // replaced where it stands, else added at the end of the preamble
+        let at = pre
+            .split_inclusive('\n')
+            .scan(0, |off, l| {
+                let start = *off;
+                *off += l.len();
+                Some((start, l))
+            })
+            .find(|(_, l)| {
+                let t = l.trim_start();
+                t.starts_with(&prefix)
+                    && !t[prefix.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
+            });
+        match (at, line.is_empty()) {
+            (Some((start, l)), true) => pre.replace_range(start..start + l.len(), ""),
+            (Some((start, l)), false) => {
+                pre.replace_range(start..start + l.len(), &format!("{line}\n"))
+            }
+            (None, false) => append(pre, &line),
+            (None, true) => {}
+        }
+    })
+}
+
 const HEADINGS: &[(&str, &str)] = &[
     ("sans", "\\sffamily"),
     ("smallcaps", "\\scshape"),
@@ -275,6 +320,35 @@ mod tests {
         assert_eq!(s3, DOC);
         assert!(set_spacing(DOC, "").is_none());
         assert!(set_spacing(DOC, "triple").is_none());
+    }
+
+    #[test]
+    fn the_title_author_and_date_are_read_and_written() {
+        let src = "\\documentclass{article}\n\\title{A Title}\n\\begin{document}\nText.\n\\end{document}\n";
+        assert_eq!(meta(src, "title"), "A Title");
+        assert_eq!(meta(src, "author"), "");
+        assert_eq!(meta(src, "date"), "");
+        // added at the end of the preamble
+        let s = apply(src, set_meta(src, "author", "Ann Lee").unwrap());
+        assert!(
+            s.contains("\\title{A Title}\n\\author{Ann Lee}\n\\begin{document}"),
+            "{s}"
+        );
+        // changed where it stands
+        let s = apply(&s, set_meta(&s, "title", "Other").unwrap());
+        assert_eq!(meta(&s, "title"), "Other");
+        assert_eq!(s.matches("\\title").count(), 1);
+        // no date is `\date{}`
+        let s = apply(&s, set_meta(&s, "date", "none").unwrap());
+        assert!(s.contains("\\date{}"), "{s}");
+        assert_eq!(meta(&s, "date"), "none");
+        // and taken out again
+        let s = apply(&s, set_meta(&s, "date", "").unwrap());
+        assert_eq!(meta(&s, "date"), "");
+        assert!(set_meta(&s, "date", "").is_none());
+        // `\authors` is not `\author`
+        let other = "\\documentclass{article}\n\\authors{x}\n\\begin{document}\n\\end{document}\n";
+        assert!(set_meta(other, "author", "").is_none());
     }
 
     #[test]

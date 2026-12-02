@@ -110,3 +110,38 @@ fn a_figure_is_dragged(cx: &mut TestAppContext) {
     );
     assert!(moved.contains("\\centering"), "{moved}");
 }
+
+/// A picture cropped by its sidebar fields typesets with real TeX (adjustbox is added), and
+/// taking the crop out brings the plain command back: `cargo test --release a_picture_is_cropped
+/// -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn a_picture_is_cropped(cx: &mut TestAppContext) {
+    let (doc, cx) = open(cx, scratch("image-crop", DOC), "main.tex", 2);
+    let off = cx.read(|cx| {
+        let d = doc.read(cx);
+        d.blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("figure"))
+            .unwrap()
+    });
+    doc.update(cx, |d, cx| d.set_selection(off, off, cx));
+    doc.update(cx, |d, cx| {
+        d.set_element_fields(&[("crop_l", "20".into()), ("crop_t", "10".into())], cx)
+    });
+    let src = cx.read(|cx| doc.read(cx).source.clone());
+    assert!(src.contains("\\usepackage{adjustbox}"), "{src}");
+    assert!(src.contains("\\adjincludegraphics["), "{src}");
+    calm(cx, &doc);
+    let status = cx.read(|cx| doc.read(cx).status.clone());
+    assert!(!status.contains("LaTeX"), "{status}");
+    // the figure still has its picture to size
+    assert!(cx.read(|cx| doc.read(cx).image_box()).is_some());
+    doc.update(cx, |d, cx| {
+        d.set_element_fields(&[("crop_l", String::new()), ("crop_t", String::new())], cx)
+    });
+    let src = cx.read(|cx| doc.read(cx).source.clone());
+    assert!(src.contains("\\includegraphics[width"), "{src}");
+    assert!(!src.contains("adjincludegraphics"), "{src}");
+    calm(cx, &doc);
+}

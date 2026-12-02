@@ -141,7 +141,9 @@ pub fn element_at(src: &str, block: Option<Range<usize>>, at: usize) -> Element 
         Kind::Heading
     } else if begins("itemize") || begins("enumerate") || begins("description") {
         Kind::List
-    } else if t.contains("\\includegraphics") && !t.contains("\\begin{tabular") {
+    } else if (t.contains("\\includegraphics") || t.contains("\\adjincludegraphics"))
+        && !t.contains("\\begin{tabular")
+    {
         Kind::Image
     } else {
         return doc;
@@ -404,7 +406,138 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
 }
 
 fn graphics(src: &str, el: &Element) -> Option<Cmd> {
-    find_cmd(src, el.range.clone(), "includegraphics")
+    graphics_in(src, el.range.clone())
+}
+
+/// The picture command in `r`: `\includegraphics`, or `\adjincludegraphics` (adjustbox's, which
+/// a cropped picture uses), whichever comes first.
+fn graphics_in(src: &str, r: Range<usize>) -> Option<Cmd> {
+    let plain = find_cmd(src, r.clone(), "includegraphics");
+    let adj = find_cmd(src, r, "adjincludegraphics");
+    match (plain, adj) {
+        (Some(a), Some(b)) => Some(if a.start <= b.start { a } else { b }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The keys of the four crops, in the order `trim` takes them: left, bottom, right, top.
+const CROPS: [&str; 4] = ["crop_l", "crop_b", "crop_r", "crop_t"];
+
+/// How much of the picture in `el` is cropped off each side, in percent (left, bottom, right,
+/// top): the `trim={0.1\width …}` an `\adjincludegraphics` has. Zeros for any other picture (a
+/// `trim` in lengths is the Trim field's).
+fn crop_of(src: &str, el: &Element) -> [f64; 4] {
+    let none = [0.0; 4];
+    let Some(g) = graphics(src, el).filter(|g| src[g.start..].starts_with("\\adjincludegraphics"))
+    else {
+        return none;
+    };
+    let Some(Some(trim)) = opt_of(src, &g, "trim") else {
+        return none;
+    };
+    let trim = trim.trim().trim_start_matches('{').trim_end_matches('}');
+    let mut out = [0.0; 4];
+    let parts: Vec<&str> = trim.split_whitespace().collect();
+    if parts.len() != 4 {
+        return none;
+    }
+    for (o, p) in out.iter_mut().zip(parts) {
+        *o = match p.split_once('\\') {
+            Some((n, unit)) if unit == "width" || unit == "height" => {
+                let n = if n.is_empty() {
+                    1.0
+                } else {
+                    n.parse::<f64>().unwrap_or(f64::NAN)
+                };
+                n * 100.0
+            }
+            None if p.parse::<f64>() == Ok(0.0) => 0.0,
+            _ => return none,
+        };
+        if !o.is_finite() {
+            return none;
+        }
+    }
+    out
+}
+
+/// Crop `i` for the field: empty when nothing is cropped there.
+fn crop_value(src: &str, el: &Element, i: usize) -> String {
+    let c = crop_of(src, el)[i];
+    if c > 0.0 {
+        format!("{}", (c * 100.0).round() / 100.0)
+    } else {
+        String::new()
+    }
+}
+
+/// A crop in percent as the fraction of the picture `trim` is given: `0.1`.
+fn crop_fraction(percent: f64) -> String {
+    let f = format!("{:.4}", percent / 100.0);
+    f.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// One side of the picture cropped to `v` percent (empty: none), the other three kept: the
+/// picture is `\adjincludegraphics` with `trim` and `clip` while anything is cropped, and
+/// `\includegraphics` again when nothing is.
+fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+    let g = graphics(src, el)?;
+    let mut crop = crop_of(src, el);
+    let i = CROPS.iter().position(|k| *k == key)?;
+    crop[i] = if v.is_empty() { 0.0 } else { v.parse().ok()? };
+    // nothing would be left of the picture
+    if crop[0] + crop[2] >= 100.0 || crop[1] + crop[3] >= 100.0 {
+        return None;
+    }
+    let adj = src[g.start..].starts_with("\\adjincludegraphics");
+    let cropped = crop.iter().any(|c| *c > 0.0);
+    // a trim in lengths of the user's is theirs to keep until something is cropped
+    if !cropped && !adj {
+        return None;
+    }
+    let old = if adj {
+        "adjincludegraphics"
+    } else {
+        "includegraphics"
+    };
+    let star = &src[g.start + 1 + old.len()..g.after_name];
+    let mut opts = g
+        .opts
+        .clone()
+        .map(|o| parse_opts(&src[o]))
+        .unwrap_or_default();
+    opts.retain(|(k, _)| k != "trim" && k != "clip");
+    if cropped {
+        let f = |p: f64| crop_fraction(p);
+        opts.push((
+            "trim".into(),
+            Some(format!(
+                "{{{}\\width {}\\height {}\\width {}\\height}}",
+                f(crop[0]),
+                f(crop[1]),
+                f(crop[2]),
+                f(crop[3])
+            )),
+        ));
+        opts.push(("clip".into(), None));
+    }
+    let name = if cropped {
+        "adjincludegraphics"
+    } else {
+        "includegraphics"
+    };
+    let list = if opts.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", render_opts(&opts))
+    };
+    let text = format!("\\{name}{star}{list}");
+    let range = g.start..g.opts.map_or(g.after_name, |o| o.end + 1);
+    (src[range.clone()] != text).then_some(Change {
+        range,
+        text,
+        packages: vec![if cropped { "adjustbox" } else { "graphicx" }],
+    })
 }
 
 fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> {
@@ -438,7 +571,9 @@ pub fn image_width_percent(src: &str, el: &Element) -> Option<f64> {
             .find(|f| f.key == k)
             .map_or("", |f| f.value.trim())
     };
-    if ["scale", "trim"].iter().any(|k| !get(k).is_empty()) {
+    // (a crop of ours leaves the picture the width the source gives it; a trim in lengths does not)
+    let cropped = crop_of(src, el).iter().any(|c| *c > 0.0);
+    if !get("scale").is_empty() || (!get("trim").is_empty() && !cropped) {
         return None;
     }
     // (`keepaspectratio` with a height fits the picture in a box: its size is neither alone)
@@ -552,6 +687,34 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     Input::Toggle,
                     true,
                     opt("keepaspectratio"),
+                ),
+                f(
+                    "crop_l",
+                    "Crop left (% of the picture)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 0),
+                ),
+                f(
+                    "crop_b",
+                    "Crop bottom (%)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 1),
+                ),
+                f(
+                    "crop_r",
+                    "Crop right (%)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 2),
+                ),
+                f(
+                    "crop_t",
+                    "Crop top (%)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 3),
                 ),
                 f(
                     "trim",
@@ -765,6 +928,27 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     ]),
                     false,
                     pagelayout::spacing(src),
+                ),
+                f(
+                    "title",
+                    "Title",
+                    Input::Text,
+                    false,
+                    pagelayout::meta(src, "title"),
+                ),
+                f(
+                    "author",
+                    "Author",
+                    Input::Text,
+                    false,
+                    pagelayout::meta(src, "author"),
+                ),
+                f(
+                    "date",
+                    "Date (none for no date)",
+                    Input::Text,
+                    false,
+                    pagelayout::meta(src, "date"),
                 ),
                 f(
                     "headings",
@@ -988,6 +1172,9 @@ fn checked(key: &str, v: &str) -> Option<String> {
     let ok = match key {
         "width" => number(v.trim_end_matches('%').trim()) || is_length(v),
         "scale" | "angle" => number(v),
+        "crop_l" | "crop_b" | "crop_r" | "crop_t" => {
+            v.parse::<f64>().is_ok_and(|n| (0.0..=90.0).contains(&n))
+        }
         "page" | "start" => v.parse::<u32>().is_ok(),
         "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => is_length(v),
         "trim" => {
@@ -997,7 +1184,10 @@ fn checked(key: &str, v: &str) -> Option<String> {
         "placement" => v.chars().all(|c| "htbpH!".contains(c)),
         "label" => !v.contains(['\\', '{', '}', '#', '%', '~', '$', '&', '^', ',']),
         "file" => !v.contains(['{', '}', '%', '#', '\\']),
-        "caption" | "short" | "label-format" | "header" | "footer" => return tex_text(v),
+        "caption" | "short" | "label-format" | "header" | "footer" | "title" | "author"
+        | "date" => {
+            return tex_text(v);
+        }
         _ => true,
     };
     ok.then(|| v.to_string())
@@ -1014,6 +1204,9 @@ pub fn hint(kind: Kind, key: &str, value: &str) -> Option<&'static str> {
     checked(key, value.trim()).is_none().then_some(match key {
         "width" => "A percentage of the line, or a length like 6cm",
         "scale" | "angle" => "A number",
+        "crop_l" | "crop_b" | "crop_r" | "crop_t" => {
+            "A number from 0 to 90 (percent of the picture)"
+        }
         "page" | "start" => "A whole number",
         "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => {
             "A length like 2cm, 1in or 0.5\\textheight"
@@ -1053,6 +1246,9 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 Some(v.to_string())
             };
             set_graphics_opt(src, el, "width", val)
+        }
+        (Kind::Figure | Kind::Image, "crop_l" | "crop_b" | "crop_r" | "crop_t") => {
+            set_crop(src, el, key, v)
         }
         (Kind::Figure | Kind::Image, "keepaspectratio" | "clip") => {
             set_graphics_opt(src, el, key, (v == "true").then(String::new))
@@ -1194,6 +1390,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         }
         (Kind::Document, "spacing") => pagelayout::set_spacing(src, v),
         (Kind::Document, "headings") => pagelayout::set_headings(src, v),
+        (Kind::Document, "title" | "author" | "date") => pagelayout::set_meta(src, key, v),
         (Kind::Document, "parskip") => pagelayout::set_parskip(src, v),
         (Kind::Document, "pagenumber" | "header" | "footer") => {
             pagelayout::set_head_foot(src, key, v)
@@ -1220,19 +1417,17 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
         (None, false) => {
             let r = el.range.clone();
             // what it shows: the picture or the tabular
-            let content = find_cmd(src, r.clone(), "includegraphics")
-                .map(|c| c.end)
-                .or_else(|| {
-                    [
-                        "\\end{tabular}",
-                        "\\end{tabularx}",
-                        "\\end{tabular*}",
-                        "\\end{longtable}",
-                    ]
-                    .iter()
-                    .filter_map(|e| src[r.clone()].find(e).map(|i| r.start + i + e.len()))
-                    .min()
-                });
+            let content = graphics_in(src, r.clone()).map(|c| c.end).or_else(|| {
+                [
+                    "\\end{tabular}",
+                    "\\end{tabularx}",
+                    "\\end{tabular*}",
+                    "\\end{longtable}",
+                ]
+                .iter()
+                .filter_map(|e| src[r.clone()].find(e).map(|i| r.start + i + e.len()))
+                .min()
+            });
             let head = || env_head(src, el).map(|(_, _, e)| e);
             // a label follows the caption (\ref numbers what came before it); a caption goes in
             // before a label already there
@@ -1530,6 +1725,59 @@ mod tests {
             )
             .contains("\\caption{50\\% \\& \\#1 {x} $y_2$ a\\_b}")
         );
+    }
+
+    #[test]
+    fn a_picture_is_cropped_by_percent_and_uncropped() {
+        let fig = "\\begin{figure}[h]\n  \\includegraphics[width=0.5\\linewidth]{a.png}\n  \\caption{A}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        assert_eq!(value(fig, &el, "crop_l"), "");
+        let c = set(fig, &el, "crop_l", "10").unwrap();
+        assert_eq!(c.packages, vec!["adjustbox"]);
+        let s = apply(fig, c);
+        assert!(
+            s.contains("\\adjincludegraphics[width=0.5\\linewidth, trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{a.png}"),
+            "{s}"
+        );
+        let el = element_at(&s, Some(0..s.len()), 0);
+        assert_eq!(el.kind, Kind::Figure);
+        assert_eq!(value(&s, &el, "crop_l"), "10");
+        assert_eq!(value(&s, &el, "width"), "50");
+        // the other sides add to it
+        let s = apply(&s, set(&s, &el, "crop_t", "25.5").unwrap());
+        assert!(
+            s.contains("trim={0.1\\width 0\\height 0\\width 0.255\\height}"),
+            "{s}"
+        );
+        let el = element_at(&s, Some(0..s.len()), 0);
+        assert_eq!(value(&s, &el, "crop_t"), "25.5");
+        // the picture is still sized by its width alone
+        assert_eq!(image_width_percent(&s, &el), Some(50.0));
+        // a side taken out; and all of them: the plain command comes back
+        let s = apply(&s, set(&s, &el, "crop_l", "").unwrap());
+        assert!(
+            s.contains("trim={0\\width 0\\height 0\\width 0.255\\height}"),
+            "{s}"
+        );
+        let s = apply(&s, set(&s, &el, "crop_t", "").unwrap());
+        assert_eq!(s, fig);
+        // nothing left of the picture is refused; so is a crop that is not a number
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        let s = apply(fig, set(fig, &el, "crop_l", "60").unwrap());
+        let el = element_at(&s, Some(0..s.len()), 0);
+        assert_eq!(set(&s, &el, "crop_r", "40"), None);
+        assert_eq!(set(&s, &el, "crop_b", "x"), None);
+    }
+
+    #[test]
+    fn a_trim_in_lengths_is_left_alone() {
+        let fig = "\\begin{figure}\n  \\includegraphics[trim=1cm 0 0 0, clip, width=5cm]{a.png}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        assert_eq!(value(fig, &el, "crop_l"), "");
+        // setting no crop does not touch it
+        assert_eq!(set(fig, &el, "crop_l", ""), None);
+        // and a trim like that is not what the handles size from
+        assert_eq!(image_width_percent(fig, &el), None);
     }
 
     #[test]

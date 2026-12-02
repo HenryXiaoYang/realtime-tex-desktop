@@ -39,6 +39,17 @@ fn misspelled_words_are_found(cx: &mut TestAppContext) {
     // the guesses include the right word
     let guesses = super::super::spell::suggestions("wrold");
     assert!(guesses.iter().any(|g| g == "world"), "{guesses:?}");
+    // the next misspelled word is selected, and the one after it, and round again
+    for want in ["wrold", "texxt", "wrold"] {
+        doc.update(cx, |d, cx| d.next_misspelling(cx));
+        let sel = cx.read(|cx| {
+            let d = doc.read(cx);
+            let c = d.caret.as_ref().unwrap();
+            let (a, b) = (c.anchor.unwrap_or(c.off), c.off);
+            d.source[a.min(b)..a.max(b)].to_string()
+        });
+        assert!(sel.contains(want), "{sel:?} for {want}");
+    }
     // a corrected word is no longer flagged
     doc.update(cx, |d, cx| {
         let at = d.source.find("wrold").unwrap();

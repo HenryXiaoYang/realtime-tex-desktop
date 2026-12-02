@@ -156,7 +156,8 @@ actions!(
         OpenReplace,
         FindNext,
         FindPrev,
-        CloseFind
+        CloseFind,
+        NextMisspelling
     ]
 );
 
@@ -1172,6 +1173,7 @@ impl Doc {
             }))
             .on_action(cx.listener(|d, _: &OpenReplace, w, cx| d.open_find(true, w, cx)))
             .on_action(cx.listener(|d, _: &FindNext, w, cx| d.find_step(1, w, cx)))
+            .on_action(cx.listener(|d, _: &NextMisspelling, _, cx| d.next_misspelling(cx)))
             .on_action(cx.listener(|d, _: &FindPrev, w, cx| d.find_step(-1, w, cx)));
         let view = view
             .key_context(if typing { "Caret" } else { "Pages" })

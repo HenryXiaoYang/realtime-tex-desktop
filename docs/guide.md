@@ -102,7 +102,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 - With nothing selected the sidebar is the document's page setup: the paper drawn to scale with
   its text area, a margin field for all sides and one per side (written as `geometry` options,
   which are added when missing), landscape, and the packages the preamble loads — × stops
-  loading one, the field below adds one on Enter. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the line spacing (single,
+  loading one, the field below adds one on Enter. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
   1.5 lines or double, by `setspace`), the space between paragraphs, where the page number goes
   (bottom centre, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
   are not listed: they stay in the preamble's source, the editor under the controls, which
@@ -131,13 +131,16 @@ This page lists what the app does and how to reach each feature. To build and ru
 - A selected figure's picture has eight handles and a round one above it. A corner scales the
   picture with its shape kept; a side stretches it, the width alone (left, right) or the height
   alone (top, bottom); the round handle turns it about its middle, to whole degrees and snapping
-  at 0°, 90° and 180° (written as `angle=`). A dashed outline shows the new size from the release
+  at 0°, 90° and 180° (written as `angle=`). Under Advanced, Crop left, bottom, right and top (percent of the picture) cut the picture's edges: the picture becomes an `\adjincludegraphics` with `trim` and `clip` (`adjustbox` is added), and taking all crops out brings back `\includegraphics`. A dashed outline shows the new size from the release
   until the page has been typeset with it. Each drag is one undo step. Dragging the picture
   itself moves the figure: a blue line shows which two blocks it will go between (up or down the
   pointer decides), and the left, middle or right third of the line sets its alignment (for a
   figure the text wraps around, the side it is on). Releasing writes the new order and alignment
   as one undo step. LaTeX places a figure in the flow of the text, so there is no free position;
-  a figure moves only between blocks, and the pages do not scroll by themselves while dragging.
+  a figure moves only between blocks. A press on a figure's picture selects it and drags it in one go. Any selected block
+  has a grip (⋮⋮) in the left margin by its first line: drag it to move that block among the others (no alignment
+  change). While you drag a figure, a block or a text selection, the pages scroll by themselves when the pointer
+  is near the top or bottom edge of the view.
 - TikZ pictures: Insert → TikZ starts one from a template (shapes, axes and a curve, a flowchart,
   a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
@@ -180,7 +183,8 @@ This page lists what the app does and how to reach each feature. To build and ru
   Insert Paragraph Above/Below and Insert Below (section, equation, list, figure, table…).
   Right-click empty space to insert a paragraph, a template or the clipboard there. A misspelled word is underlined in red
   (the system's spell checker, so its language and your own dictionary; Settings → Underline misspelled words turns it off);
-  right-click it for the checker's guesses, Ignore Spelling and Add to Dictionary.
+  right-click it for the checker's guesses, Ignore Spelling and Add to Dictionary. ⌘; (Edit → Find → Next Misspelled Word) selects the next misspelled word.
+  The language follows the system's spelling settings.
 - Selecting blocks, while no source box is open: a click or right-click selects one (outlined in blue),
   Shift-click or Shift-right-click extends to another, ⇧↑/⇧↓ extend by a block, ⌘A selects all.
   On the selection: Enter (or Edit Source) edits all of it in one box, Show in Source selects it there, ↑/↓ select the previous/next block, ⌃⇧↑/⌃⇧↓ move

@@ -66,25 +66,70 @@ pub(super) struct Spelling {
     cache: HashMap<String, bool>,
     /// Words left alone for this session (lower case).
     pub ignored: HashSet<String>,
+    /// A check of a long document, done a few words at a time so the window stays alive.
+    run: Option<Run>,
+}
+
+/// A check under way.
+struct Run {
+    /// The source it is of.
+    of: String,
+    words: Vec<(String, Range<usize>)>,
+    next: usize,
+    found: Vec<(Range<usize>, String)>,
 }
 
 impl Spelling {
+    /// Check the document without stopping.
+    #[cfg(test)]
     fn check(&mut self, source: &str, blocks: &[Range<usize>]) {
-        let mut found = vec![];
-        for (word, range) in document::spell::words(source, blocks) {
-            if !self.ignored.contains(&word.to_lowercase()) && !known(&word, &mut self.cache) {
-                found.push((range, word));
-            }
+        while !self.step(source, blocks, usize::MAX) {}
+    }
+
+    /// Ask the checker about up to `budget` words it has not been asked about yet; true when the
+    /// whole document is done (and `found` is its result).
+    fn step(&mut self, source: &str, blocks: &[Range<usize>], budget: usize) -> bool {
+        if self.run.as_ref().is_none_or(|r| r.of != source) {
+            self.run = Some(Run {
+                of: source.to_string(),
+                words: document::spell::words(source, blocks),
+                next: 0,
+                found: vec![],
+            });
         }
-        self.found = found;
-        self.of = source.to_string();
+        let Some(run) = self.run.as_mut() else {
+            return true;
+        };
+        let mut asked = 0;
+        while let Some((word, range)) = run.words.get(run.next) {
+            if !self.ignored.contains(&word.to_lowercase()) {
+                if !self.cache.contains_key(word) {
+                    if asked >= budget {
+                        return false;
+                    }
+                    asked += 1;
+                }
+                if !known(word, &mut self.cache) {
+                    run.found.push((range.clone(), word.clone()));
+                }
+            }
+            run.next += 1;
+        }
+        if let Some(run) = self.run.take() {
+            self.found = run.found;
+            self.of = run.of;
+        }
+        true
     }
 }
 
 const SPELL_AFTER: std::time::Duration = std::time::Duration::from_millis(900);
+/// How many new words are asked about before the window gets a moment, and that moment.
+const SLICE: usize = 40;
+const BREATH: std::time::Duration = std::time::Duration::from_millis(2);
 
 impl Doc {
-    /// The words checked once the pages have stopped changing for a moment.
+    /// The words checked once the pages have stopped changing for a moment, a slice at a time.
     pub(super) fn check_spelling_later(&mut self, cx: &mut Context<Self>) {
         if !AppSettings::get(cx).spell_check {
             if !self.spelling.found.is_empty() {
@@ -94,13 +139,23 @@ impl Doc {
         }
         self.spell_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SPELL_AFTER).await;
-            let _ = this.update(cx, |d, cx| {
-                let ranges: Vec<Range<usize>> = d.blocks.iter().map(|b| b.range.clone()).collect();
-                let mut spelling = std::mem::take(&mut d.spelling);
-                spelling.check(&d.source, &ranges);
-                d.spelling = spelling;
-                cx.notify();
-            });
+            loop {
+                let done = this.update(cx, |d, cx| {
+                    let ranges: Vec<Range<usize>> =
+                        d.blocks.iter().map(|b| b.range.clone()).collect();
+                    let mut spelling = std::mem::take(&mut d.spelling);
+                    let done = spelling.step(&d.source, &ranges, SLICE);
+                    d.spelling = spelling;
+                    if done {
+                        cx.notify();
+                    }
+                    done
+                });
+                if done.unwrap_or(true) {
+                    return;
+                }
+                cx.background_executor().timer(BREATH).await;
+            }
         }));
     }
 
@@ -117,6 +172,33 @@ impl Doc {
             .cloned()
     }
 
+    /// Select the next misspelled word after the caret (the first one past the end of the
+    /// document), and bring it into view; a note says when there is none.
+    pub(super) fn next_misspelling(&mut self, cx: &mut Context<Self>) {
+        let from = self
+            .caret
+            .as_ref()
+            .map_or(0, |c| c.off.max(c.anchor.unwrap_or(c.off)));
+        let s = &self.spelling;
+        let found = (s.of == self.source)
+            .then(|| {
+                s.found
+                    .iter()
+                    .find(|(r, _)| r.start >= from)
+                    .or_else(|| s.found.first())
+                    .map(|(r, _)| r.clone())
+            })
+            .flatten();
+        let Some(r) = found else {
+            self.status = "No misspelled words".to_string();
+            cx.notify();
+            return;
+        };
+        self.set_caret(r.start, cx);
+        self.extending(cx, |d, cx| d.set_caret(r.end, cx));
+        self.scroll_to(r.start, true, cx);
+    }
+
     /// Red underlines under the misspelled words on page `n`.
     pub(super) fn render_spelling(&self, n: u32, cx: &App) -> Vec<AnyElement> {
         let s = &self.spelling;
@@ -124,8 +206,16 @@ impl Doc {
             return vec![];
         }
         let color = cx.theme().danger;
-        s.found
+        // only the words in blocks that have lines on this page (`found` is in source order)
+        self.blocks
             .iter()
+            .filter(|b| b.rows.iter().any(|r| r.page == n))
+            .flat_map(|b| {
+                let from = s.found.partition_point(|(r, _)| r.start < b.range.start);
+                s.found[from..]
+                    .iter()
+                    .take_while(|(r, _)| r.start < b.range.end)
+            })
             .flat_map(|(r, _)| self.underlines(n, r.clone(), color))
             .collect()
     }
@@ -144,5 +234,53 @@ impl Doc {
         learn(word);
         self.spelling.cache.remove(word);
         self.ignore_word(word, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Spelling;
+
+    /// A long document (about 100,000 printed words, 6,000 of them different) is checked in
+    /// well under a second the second time round and a few seconds the first: `cargo test
+    /// --release a_long_document_is_checked -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn a_long_document_is_checked() {
+        let dict = std::fs::read_to_string("/usr/share/dict/words").unwrap_or_default();
+        let vocab: Vec<&str> = dict
+            .lines()
+            .filter(|w| w.chars().all(|c| c.is_ascii_lowercase()) && w.len() > 2)
+            .step_by(40)
+            .take(6000)
+            .collect();
+        assert!(vocab.len() > 1000, "needs /usr/share/dict/words");
+        let mut src = String::from("\\begin{document}\n");
+        let mut blocks = vec![];
+        let mut seed = 12345u64;
+        for _ in 0..2000 {
+            let start = src.len();
+            for _ in 0..50 {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                src.push_str(vocab[(seed >> 33) as usize % vocab.len()]);
+                src.push(' ');
+            }
+            blocks.push(start..src.len());
+            src.push_str("\n\n");
+        }
+        let mut spelling = Spelling::default();
+        let t = std::time::Instant::now();
+        spelling.check(&src, &blocks);
+        let first = t.elapsed();
+        let t = std::time::Instant::now();
+        spelling.check(&src, &blocks);
+        let again = t.elapsed();
+        eprintln!(
+            "first {first:?}, again {again:?}, {} flagged of {} blocks",
+            spelling.found.len(),
+            blocks.len()
+        );
     }
 }

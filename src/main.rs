@@ -36,7 +36,7 @@ fn main() {
         use editor::{
             AlignCenter, AlignJustify, AlignLeft, AlignRight, CloseFind, FindNext, FindPrev,
             FontBigger, FontSmaller, FormatBold, FormatItalic, FormatUnderline, Heading1, Heading2,
-            Heading3, InsertMath, OpenFind, OpenReplace, PastePlain,
+            Heading3, InsertMath, NextMisspelling, OpenFind, OpenReplace, PastePlain,
         };
         let menu = |name: &str, items: Vec<MenuItem>| Menu {
             name: name.to_string().into(),
@@ -89,6 +89,7 @@ fn main() {
                             MenuItem::action("Find and Replace…", OpenReplace),
                             MenuItem::action("Find Next", FindNext),
                             MenuItem::action("Find Previous", FindPrev),
+                            MenuItem::action("Next Misspelled Word", NextMisspelling),
                             MenuItem::action("Hide Find Bar", CloseFind),
                         ],
                     )),

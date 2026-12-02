@@ -297,6 +297,7 @@ const HIDDEN_ARG: &[&str] = &[
     "begin",
     "end",
     "includegraphics",
+    "adjincludegraphics",
     "input",
     "include",
     "hspace",
