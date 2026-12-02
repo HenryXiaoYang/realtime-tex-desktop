@@ -9,23 +9,50 @@ fn preamble_end(src: &str) -> Option<usize> {
     src.find("\\begin{document}")
 }
 
-/// The text of the first line of the preamble that begins with `prefix`, after it, and the
-/// `{…}` that follows it (when it has one).
-fn line_arg(src: &str, prefix: &str) -> Option<String> {
-    let pre = &src[..preamble_end(src)?];
-    let line = pre.lines().find(|l| l.trim_start().starts_with(prefix))?;
-    let rest = line.trim_start()[prefix.len()..].trim();
-    // a command with no argument (`\doublespacing`) gives the empty string
-    match rest.strip_prefix('{') {
-        Some(inner) => Some(
-            inner
-                .rfind('}')
-                .map_or(inner, |i| &inner[..i])
-                .trim()
-                .to_string(),
-        ),
-        None => Some(String::new()),
+/// Where the first command of the preamble that begins with `prefix` is: the offset of its line,
+/// the offset after its last line (a `{…}` can run over several), and its `{…}` argument ("" when
+/// it has none, as `\doublespacing`). A longer name (`\authorrunning` for `\author`) is another
+/// command.
+fn find_cmd(pre: &str, prefix: &str) -> Option<(usize, usize, String)> {
+    let word = prefix.ends_with(|c: char| c.is_ascii_alphabetic());
+    let mut start = 0;
+    for line in pre.split_inclusive('\n') {
+        let t = line.trim_start();
+        let rest = t
+            .strip_prefix(prefix)
+            .filter(|r| !word || !r.starts_with(|c: char| c.is_ascii_alphabetic()));
+        if let Some(rest) = rest {
+            let rest = rest.trim();
+            let mut end = start + line.len();
+            let arg = match rest.strip_prefix('{') {
+                Some(inner) => {
+                    // the group may close on a later line
+                    let open = start + line.len() - line.trim_start().len() + prefix.len();
+                    let open = open + pre[open..].find('{').unwrap_or(0);
+                    match super::caret::group_close(pre, open) {
+                        Some(close) => {
+                            end = pre[close..].find('\n').map_or(pre.len(), |n| close + n + 1);
+                            pre[open + 1..close].trim().to_string()
+                        }
+                        None => inner
+                            .rfind('}')
+                            .map_or(inner, |i| &inner[..i])
+                            .trim()
+                            .to_string(),
+                    }
+                }
+                None => String::new(),
+            };
+            return Some((start, end.max(start + line.len()), arg));
+        }
+        start += line.len();
     }
+    None
+}
+
+/// The `{…}` after the first preamble command that begins with `prefix`.
+fn line_arg(src: &str, prefix: &str) -> Option<String> {
+    find_cmd(&src[..preamble_end(src)?], prefix).map(|c| c.2)
 }
 
 /// The preamble rewritten by `edit`, as one change; None when it comes out the same.
@@ -114,6 +141,11 @@ pub fn meta(src: &str, key: &str) -> String {
 /// `\title{…}`, `\author{…}` or `\date{…}` in the preamble made to say `v`; "" takes it out, and
 /// for the date "none" is `\date{}`.
 pub fn set_meta(src: &str, key: &str, v: &str) -> Option<Change> {
+    // a value must be one balanced group, or the rest of the preamble is swallowed
+    let v = v.trim();
+    if v.contains('\n') || super::caret::group_close(&format!("{{{v}}}"), 0) != Some(v.len() + 1) {
+        return None;
+    }
     let line = match (key, v) {
         (_, "") => String::new(),
         ("date", "none") => "\\date{}".to_string(),
@@ -121,24 +153,11 @@ pub fn set_meta(src: &str, key: &str, v: &str) -> Option<Change> {
     };
     let prefix = format!("\\{key}");
     rewrite(src, vec![], |pre| {
-        // replaced where it stands, else added at the end of the preamble
-        let at = pre
-            .split_inclusive('\n')
-            .scan(0, |off, l| {
-                let start = *off;
-                *off += l.len();
-                Some((start, l))
-            })
-            .find(|(_, l)| {
-                let t = l.trim_start();
-                t.starts_with(&prefix)
-                    && !t[prefix.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
-            });
+        // replaced where it stands (all its lines), else added at the end of the preamble
+        let at = find_cmd(pre, &prefix).map(|(start, end, _)| (start, end));
         match (at, line.is_empty()) {
-            (Some((start, l)), true) => pre.replace_range(start..start + l.len(), ""),
-            (Some((start, l)), false) => {
-                pre.replace_range(start..start + l.len(), &format!("{line}\n"))
-            }
+            (Some((start, end)), true) => pre.replace_range(start..end, ""),
+            (Some((start, end)), false) => pre.replace_range(start..end, &format!("{line}\n")),
             (None, false) => append(pre, &line),
             (None, true) => {}
         }
@@ -417,5 +436,37 @@ mod tests {
         let s = apply(DOC, set_head_foot(DOC, "pagenumber", "none").unwrap());
         assert!(s.contains("\\pagestyle{empty}"), "{s}");
         assert_eq!(head_foot(&s).number, "none");
+    }
+
+    #[test]
+    fn a_title_over_several_lines_is_replaced_whole() {
+        let src = "\\documentclass{article}\n\\author{Ann \\and\n  Bob}\n\\begin{document}\n\\end{document}\n";
+        assert_eq!(meta(src, "author"), "Ann \\and\n  Bob");
+        let s = apply(src, set_meta(src, "author", "Cy").unwrap());
+        assert_eq!(
+            s,
+            "\\documentclass{article}\n\\author{Cy}\n\\begin{document}\n\\end{document}\n"
+        );
+    }
+
+    #[test]
+    fn a_longer_command_is_not_the_title_or_author() {
+        let src = "\\documentclass{article}\n\\authorrunning{Lee}\n\\titlerunning{Short}\n\\begin{document}\n\\end{document}\n";
+        assert_eq!(meta(src, "author"), "");
+        assert_eq!(meta(src, "title"), "");
+        let s = apply(src, set_meta(src, "author", "Ann").unwrap());
+        assert!(
+            s.contains("\\authorrunning{Lee}\n") && s.contains("\\author{Ann}\n"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn an_unbalanced_value_is_refused() {
+        let src = "\\documentclass{article}\n\\begin{document}\n\\end{document}\n";
+        assert!(set_meta(src, "title", "A } B").is_none());
+        assert!(set_meta(src, "title", "A { B").is_none());
+        assert!(set_meta(src, "title", "A\nB").is_none());
+        assert!(set_meta(src, "title", "A {B} C").is_some());
     }
 }

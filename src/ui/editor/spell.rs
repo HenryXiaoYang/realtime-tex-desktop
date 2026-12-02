@@ -116,7 +116,13 @@ impl Spelling {
             run.next += 1;
         }
         if let Some(run) = self.run.take() {
-            self.found = run.found;
+            // words ignored while the check ran are not flagged
+            let ignored = &self.ignored;
+            self.found = run
+                .found
+                .into_iter()
+                .filter(|(_, w)| !ignored.contains(&w.to_lowercase()))
+                .collect();
             self.of = run.of;
         }
         true
