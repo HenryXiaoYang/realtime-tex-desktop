@@ -94,6 +94,33 @@ impl Doc {
         cx.notify();
     }
 
+    /// The text styles the preamble defines (name, and what each does to its text).
+    pub fn styles(&self) -> Vec<(String, String)> {
+        document::styles::styles(&self.source)
+    }
+
+    /// Why `name` cannot be a new style's name; None when it can.
+    pub fn style_name_problem(&self, name: &str) -> Option<&'static str> {
+        document::styles::name_problem(&self.source, name, super::complete::known_command)
+    }
+
+    /// A style `name` with `looks` written into the preamble, as one undo step; false when the
+    /// name or the looks will not do.
+    pub fn define_style(&mut self, name: &str, looks: &[&str], cx: &mut Context<Self>) -> bool {
+        if self.style_name_problem(name).is_some() {
+            return false;
+        }
+        let Some(change) = document::styles::define(&self.source, name, looks) else {
+            return false;
+        };
+        self.checkpoint();
+        self.typing = None;
+        self.overlay = None;
+        self.replace(change.range, &change.text, cx);
+        cx.notify();
+        true
+    }
+
     /// The packages the preamble loads.
     pub fn packages(&self) -> Vec<String> {
         preamble::packages(&self.source)

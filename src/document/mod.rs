@@ -16,6 +16,7 @@ pub mod pagelayout;
 pub mod preamble;
 mod preview;
 pub mod spell;
+pub mod styles;
 pub mod table;
 pub mod table_lines;
 pub mod tikz;

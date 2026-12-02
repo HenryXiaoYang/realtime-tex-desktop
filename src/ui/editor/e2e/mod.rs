@@ -18,6 +18,7 @@ mod sidebar;
 mod source_mode;
 mod spell;
 mod stress;
+mod styles;
 mod table;
 mod typing;
 mod words;

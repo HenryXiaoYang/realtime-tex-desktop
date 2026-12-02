@@ -18,6 +18,18 @@ struct PickItem {
 type OnPick = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnOk = dyn Fn(&mut Window, &mut App);
 
+/// A command name as the `&'static str` a format takes: each name is kept once, for good (a
+/// handful of styles at most).
+fn intern(name: &str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let mut names = NAMES.get_or_init(Default::default).lock().unwrap();
+    names
+        .entry(name.to_string())
+        .or_insert_with(|| Box::leak(name.to_string().into_boxed_str()))
+}
+
 /// The most rows a picker draws at once (a .bib can hold thousands): typing narrows them down.
 const PICKER_ROWS: usize = 200;
 
@@ -344,6 +356,7 @@ impl Workspace {
             ),
             Self::group("Formulas", vec![formulas], cx),
             Self::group("Links", vec![links], cx),
+            Self::group("Styles", vec![self.styles_menu(enabled, cx)], cx),
             Self::last_group("References", vec![refs], cx),
         ]
     }
@@ -544,6 +557,180 @@ impl Workspace {
                 list
             })
             .into_any_element()
+    }
+
+    /// Styles: the text styles the preamble defines, applied to the selected text, and a dialog
+    /// to make a new one.
+    fn styles_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-styles",
+            "icons/palette.svg",
+            "Styles",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        let Some(doc) = self.doc().cloned().filter(|_| enabled) else {
+            return face.disabled(true).into_any_element();
+        };
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-styles-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut list = div().flex().flex_col().min_w(px(200.0));
+                let styles = doc.read(cx).styles();
+                for (i, (name, body)) in styles.iter().enumerate() {
+                    let (weak, popover, name) = (weak.clone(), popover.clone(), name.clone());
+                    let look = body.replace("#1", "text");
+                    list = list.child(
+                        Button::new(("style", i))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .label(name.clone())
+                            .tooltip(look)
+                            .on_click(move |_, window, cx| {
+                                let op = crate::ui::editor::FormatOp::Inline(intern(&name));
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.with_doc(cx, |d, cx| d.format(op, window, cx))
+                                });
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                if styles.is_empty() {
+                    list = list.child(
+                        div()
+                            .p_2()
+                            .text_xs()
+                            .child("No styles yet. Make one, then apply it to selected text."),
+                    );
+                }
+                let (weak, popover) = (weak.clone(), popover.clone());
+                list.child(
+                    Button::new("style-new")
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .justify_start()
+                        .label("New Style…")
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| this.open_style_dialog(window, cx));
+                            popover.update(cx, |p, cx| p.dismiss(window, cx));
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// A dialog to name a style and choose its looks.
+    pub(super) fn open_style_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        if !self.visual(cx) {
+            return;
+        }
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Name, letters only (keyterm)"));
+        let looks = Rc::new(std::cell::RefCell::new(vec![
+            false;
+            crate::document::styles::LOOKS
+                .len()
+        ]));
+        let ok: Rc<OnOk> = {
+            let (doc, name, looks) = (doc.clone(), name.clone(), looks.clone());
+            Rc::new(move |window, cx| {
+                let n = name.read(cx).value().trim().to_string();
+                let chosen: Vec<&str> = crate::document::styles::LOOKS
+                    .iter()
+                    .zip(looks.borrow().iter())
+                    .filter(|(_, on)| **on)
+                    .map(|(l, _)| l.0)
+                    .collect();
+                if chosen.is_empty() || doc.read(cx).style_name_problem(&n).is_some() {
+                    return;
+                }
+                if doc.update(cx, |d, cx| d.define_style(&n, &chosen, cx)) {
+                    window.close_dialog(cx);
+                }
+            })
+        };
+        self._dialog_subs = {
+            let ok = ok.clone();
+            vec![
+                cx.subscribe_in(&name, window, move |_, _, ev: &InputEvent, window, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        ok(window, cx);
+                    }
+                }),
+            ]
+        };
+        let first = std::cell::Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                name.focus_handle(cx).focus(window, cx);
+            }
+            let ok = ok.clone();
+            let n = name.read(cx).value().trim().to_string();
+            let problem = if n.is_empty() {
+                None
+            } else {
+                doc.read(cx).style_name_problem(&n)
+            };
+            let mut row = div().flex().flex_wrap().gap_1();
+            for (i, (label, _, _)) in crate::document::styles::LOOKS.iter().enumerate() {
+                let looks = looks.clone();
+                let on = looks.borrow()[i];
+                row = row.child(
+                    Button::new(("style-look", i))
+                        .small()
+                        .outline()
+                        .selected(on)
+                        .label(*label)
+                        .on_click(move |_, window, _| {
+                            let v = !looks.borrow()[i];
+                            looks.borrow_mut()[i] = v;
+                            window.refresh();
+                        }),
+                );
+            }
+            dialog
+                .title("New Style")
+                .w(px(440.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_xs().child("Name"))
+                        .child(Input::new(&name))
+                        .when_some(problem, |d, p| d.child(div().text_xs().child(p)))
+                        .child(div().text_xs().child("Looks"))
+                        .child(row)
+                        .child(div().text_xs().child(
+                            "It is saved in the preamble as a macro: change it there to change every use.",
+                        )),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("style-cancel")
+                                .label("Cancel")
+                                .outline()
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("style-ok")
+                                .label("Create")
+                                .primary()
+                                .on_click(move |_, window, cx| ok(window, cx)),
+                        ),
+                )
+        });
     }
 
     /// Table: a grid to size it, as in Word.

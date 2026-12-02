@@ -29,7 +29,7 @@ fn line_arg(src: &str, prefix: &str) -> Option<String> {
 }
 
 /// The preamble rewritten by `edit`, as one change; None when it comes out the same.
-fn rewrite(
+pub(super) fn rewrite(
     src: &str,
     packages: Vec<&'static str>,
     edit: impl FnOnce(&mut String),
@@ -46,7 +46,7 @@ fn rewrite(
 }
 
 /// `pre` without the lines that begin with any of `prefixes`.
-fn drop_lines(pre: &mut String, prefixes: &[&str]) {
+pub(super) fn drop_lines(pre: &mut String, prefixes: &[&str]) {
     let kept: Vec<&str> = pre
         .split_inclusive('\n')
         .filter(|l| !prefixes.iter().any(|p| l.trim_start().starts_with(p)))
@@ -54,7 +54,7 @@ fn drop_lines(pre: &mut String, prefixes: &[&str]) {
     *pre = kept.concat();
 }
 
-fn append(pre: &mut String, line: &str) {
+pub(super) fn append(pre: &mut String, line: &str) {
     if !pre.is_empty() && !pre.ends_with('\n') {
         pre.push('\n');
     }
