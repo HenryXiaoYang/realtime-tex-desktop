@@ -744,7 +744,9 @@ type FmtFn = Box<dyn Fn(&str, Range<usize>, Range<usize>) -> Option<format::Fmt>
 
 fn fmt_ops() -> Vec<(String, FmtFn)> {
     let mut v: Vec<(String, FmtFn)> = vec![];
-    for cmd in ["textbf", "textit", "uline", "sout", "texttt"] {
+    for cmd in [
+        "textbf", "textit", "uline", "sout", "texttt", "added", "deleted", "keyterm",
+    ] {
         v.push((
             format!("toggle {cmd}"),
             Box::new(move |s, b, sel| format::toggle_inline(s, b, sel, cmd)),
@@ -1290,6 +1292,10 @@ const PIECES: &[&str] = &[
     "Some text with \\textbf{bold}, 50\\% and é日.\n\n",
     "\\begin{figure}[ht]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{pic.png}\n\\caption{A caption}\n\\label{fig:a}\n\\end{figure}\n\n",
     "\\includegraphics[width=3cm,angle=90]{pic.png}\n\n",
+    "\\begin{wrapfigure}{r}{0.4\\textwidth}\n\\centering\n\\includegraphics[width=\\linewidth]{pic.png}\n\\caption{Wrapped}\n\\end{wrapfigure}\n\n",
+    "\\begin{wrapfigure}[8]{L}{5cm}\n\\adjincludegraphics[width=5cm,trim={0.1\\width 0\\height 0\\width 0.2\\height},clip]{pic.png}\n\\end{wrapfigure}\n\n",
+    "\\begin{figure}[h]\n\\adjincludegraphics[trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{é.png}\n\\end{figure}\n\n",
+    "\\begin{figure}\n\\includegraphics[trim=1cm 0 0 0, clip, width=5cm]{pic.png}\n\\caption{Trimmed}\n\\end{figure}\n\n",
     "\\begin{figure}\n\\includegraphics{pic.png}\n\\end{figure}\n\n",
     "\\begin{table}[h]\n\\caption{T}\n\\begin{tabular}{ll}\nA & B \\\\\n\\end{tabular}\n\\end{table}\n\n",
     "\\begin{equation}\nx^2 % note\n\\end{equation}\n\n",
