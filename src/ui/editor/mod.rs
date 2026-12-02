@@ -474,6 +474,8 @@ pub struct Doc {
     /// The misspelled words (see `spell`) and the check in wait.
     spelling: Spelling,
     spell_task: Option<Task<()>>,
+    /// Whether spell checking was on when last drawn: the settings switch is acted on once.
+    spell_seen: bool,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
     images: HashMap<u32, PageImage>,
@@ -686,6 +688,7 @@ impl Doc {
             words_task: None,
             spelling: Spelling::default(),
             spell_task: None,
+            spell_seen: true,
             resources,
             layout_version: 0,
             images: HashMap::new(),
@@ -1118,6 +1121,12 @@ impl Render for Doc {
         }
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
+        // the spelling switch in the settings takes effect at once: off clears the underlines,
+        // on checks what is there
+        if st.spell_check != self.spell_seen {
+            self.spell_seen = st.spell_check;
+            self.spell_changed(cx);
+        }
         let fs = st.source_font_size as f32;
         if !self.tex || self.source_mode {
             let family = st.source_family();

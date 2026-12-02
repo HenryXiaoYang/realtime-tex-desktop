@@ -158,11 +158,18 @@ impl Doc {
                     done
                 });
                 if done.unwrap_or(true) {
+                    let _ = this.update(cx, |d, _| d.spell_task = None);
                     return;
                 }
                 cx.background_executor().timer(BREATH).await;
             }
         }));
+    }
+
+    /// The settings switch for spelling was turned on or off.
+    pub(super) fn spell_changed(&mut self, cx: &mut Context<Self>) {
+        self.spell_task = None;
+        self.check_spelling_later(cx);
     }
 
     /// The misspelled word at source offset `off`, and where it is, when the check is of the
