@@ -318,6 +318,14 @@ impl Workspace {
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_footnote(window, cx)),
             ))
             .child(self.big_tool(
+                "ins-comment",
+                "icons/message-square.svg",
+                "Comment",
+                enabled,
+                cx,
+                |this, window, cx| this.with_doc(cx, |d, cx| d.insert_comment(window, cx)),
+            ))
+            .child(self.big_tool(
                 "ins-cite",
                 "icons/quote.svg",
                 "Citation",

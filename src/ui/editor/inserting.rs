@@ -110,6 +110,26 @@ impl Doc {
         self.edit_tex_at_caret(&format!("{p}\\footnote{{{}}}", complete::MARK), window, cx);
     }
 
+    /// A comment at the caret (a note to yourself or a co-author, shown in a box in the text by
+    /// `todonotes`), written in the source box.
+    pub fn insert_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.caret.is_none() {
+            return;
+        }
+        // the package first: the box opened below keeps offsets into the source as it is then
+        self.add_packages(&["todonotes"], cx);
+        let p = if self.caret_for_box(true) {
+            "\\protect"
+        } else {
+            ""
+        };
+        self.edit_tex_at_caret(
+            &format!("{p}\\todo[inline]{{{}}}", complete::MARK),
+            window,
+            cx,
+        );
+    }
+
     /// A numbered display formula at the caret, written in the source box.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = complete::MARK;

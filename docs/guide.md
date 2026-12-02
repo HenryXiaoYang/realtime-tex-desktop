@@ -86,7 +86,7 @@ This page lists what the app does and how to reach each feature. To build and ru
   Word), a picture, a formula
   (⌘M) or a numbered equation, a symbol (a grid of signs a keyboard lacks, put in as TeX), a link (⌘K: over the selection it becomes the link's text), a
   symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable; it goes in as "Figure~\\ref{…}"),
-  a footnote, and a citation (the entries of the .bib files the document names, or of those
+  a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
   beside the document (GIF, TIFF, HEIC, WebP converted to PNG) and goes in as a figure with
