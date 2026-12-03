@@ -36,6 +36,13 @@ pub(super) fn commented(src: &str, at: usize) -> bool {
     })
 }
 
+/// Where `pat` first stands in `src` outside a comment.
+pub(super) fn find_live(src: &str, pat: &str) -> Option<usize> {
+    src.match_indices(pat)
+        .map(|(i, _)| i)
+        .find(|i| !commented(src, *i))
+}
+
 /// Where `\begin{document}` is: the first one that is not commented out (`% \begin{document}`
 /// in the preamble is a note, not the start of the text).
 pub(super) fn begin_document(src: &str) -> Option<usize> {

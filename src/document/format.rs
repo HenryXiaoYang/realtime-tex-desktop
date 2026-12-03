@@ -983,10 +983,10 @@ pub fn set_style_each(src: &str, blocks: &[Range<usize>], style: Style) -> Optio
 /// `\title{text}` in the preamble (replacing one there), and the block made `\maketitle`.
 fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
     let begin = super::preamble::begin_document(src)?;
-    let has_make = src[begin..].contains("\\maketitle");
+    let has_make = super::preamble::find_live(&src[begin..], "\\maketitle").is_some();
     let title = format!("\\title{{{text}}}");
     // one edit from the preamble's \title (or \begin{document}) to the block's end
-    let (from, old_title) = match src[..begin].find("\\title{") {
+    let (from, old_title) = match super::preamble::find_live(&src[..begin], "\\title{") {
         Some(i) => (i, group_close(src, i + 6).map(|c| i..c + 1)?),
         None => (begin, begin..begin),
     };
@@ -1023,6 +1023,11 @@ pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
     let mut from = 0;
     while let Some(i) = pre[from..].find("\\usepackage").map(|i| i + from) {
         let line_end = pre[i..].find('\n').map_or(begin, |j| i + j + 1);
+        // one toggled off with a % loads nothing
+        if super::preamble::commented(pre, i) {
+            from = line_end;
+            continue;
+        }
         // \usepackage[opts]{a,b,name}
         let args = &pre[i..line_end];
         let list = args
@@ -1334,6 +1339,29 @@ mod tests {
         assert!(add_lualatex(src).is_some());
         assert!(add_lualatex("% !TEX program = xelatex\nx").is_none());
     }
+    #[test]
+    fn a_package_or_title_in_a_comment_is_not_there() {
+        // % \usepackage{xcolor} loads nothing: xcolor is added, after the live line
+        let src = "\\documentclass{article}\n% \\usepackage{xcolor}\n\\usepackage{amsmath}\n\\begin{document}\nx\n\\end{document}";
+        let (at, text) = add_package(src, "xcolor").unwrap();
+        assert_eq!(
+            &src[..at],
+            "\\documentclass{article}\n% \\usepackage{xcolor}\n\\usepackage{amsmath}\n"
+        );
+        assert_eq!(text, "\\usepackage{xcolor}\n");
+        assert_eq!(add_package(src, "amsmath"), None);
+        // a title toggled off above the real one: the real one is replaced, the note stays
+        let src = "\\documentclass{article}\n%\\title{Old}\n\\title{Live}\n\\begin{document}\n% \\maketitle\nNew name\n\\end{document}";
+        let b = src.find("New name").unwrap();
+        let t = set_style(src, b..b + 8, Style::Title).unwrap();
+        let mut out = src.to_string();
+        out.replace_range(t.range.clone(), &t.text);
+        assert_eq!(
+            out,
+            "\\documentclass{article}\n%\\title{Old}\n\\title{New name}\n\\begin{document}\n% \\maketitle\n\\maketitle\n\\end{document}"
+        );
+    }
+
     #[test]
     fn the_font_and_colour_at_the_caret() {
         let s = "a {\\fontspec{Avenir Next} b \\textcolor[HTML]{1A2B3C}{c \\textcolor{red}{d}}}";
