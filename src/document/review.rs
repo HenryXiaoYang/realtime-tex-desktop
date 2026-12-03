@@ -1,14 +1,11 @@
 // Marked changes, as the `changes` package has them: `\added{text}`, `\deleted{text}` and
 // `\replaced{new}{old}` (each with an optional `[id=…]`). Accepting every change keeps what was
 // added and drops what was deleted; rejecting does the reverse. Comments and highlights are left.
-use super::caret::{apart, defines, opts_close, verbatim_regions};
+use super::caret::{Groups, apart_from, defines, verbatim_regions, word_start};
 use std::ops::Range;
 
 /// Each mark, and how many texts it has.
 const MARKS: [(&str, usize); 3] = [("added", 1), ("deleted", 1), ("replaced", 2)];
-
-/// The longest `[options]` a mark or a definition may have: what makes looking for them quick.
-const OPTS_MAX: usize = 1000;
 
 /// The source with every marked change accepted (`accept`) or rejected, or None when it has
 /// none. A mark that is cut short (an unclosed brace) is left as it is.
@@ -22,8 +19,9 @@ pub fn resolve(src: &str, accept: bool) -> Option<String> {
 /// A text read once from its start to its end.
 struct Text<'a> {
     body: &'a str,
-    /// Where the group opening at each byte closes.
-    closes: Vec<Option<usize>>,
+    groups: Groups,
+    /// Its braces that are in no comment, in order.
+    braces: Vec<usize>,
     verbatim: std::iter::Peekable<std::vec::IntoIter<Range<usize>>>,
 }
 
@@ -37,25 +35,25 @@ enum Piece {
 
 impl<'a> Text<'a> {
     fn new(body: &'a str) -> Self {
-        let (mut closes, mut open) = (vec![None; body.len()], vec![]);
+        let mut braces = vec![];
+        let mut comment = false;
         let mut bytes = body.bytes().enumerate();
         while let Some((i, b)) = bytes.next() {
             match b {
+                b'\n' => comment = false,
+                _ if comment => {}
+                b'%' => comment = true,
                 b'\\' => {
                     bytes.next();
                 }
-                b'{' => open.push(i),
-                b'}' => {
-                    if let Some(o) = open.pop() {
-                        closes[o] = Some(i);
-                    }
-                }
+                b'{' | b'}' => braces.push(i),
                 _ => {}
             }
         }
         Self {
             body,
-            closes,
+            groups: Groups::new(body),
+            braces,
             verbatim: verbatim_regions(body).into_iter().peekable(),
         }
     }
@@ -93,14 +91,32 @@ impl<'a> Text<'a> {
         Piece::Same(len.map_or(limit, |l| i + l))
     }
 
-    /// Past the white space at `at`, but not past a blank line.
+    /// Past the white space and the comments at `at`, but not past a blank line.
     fn blank(&self, at: usize) -> usize {
-        let rest = &self.body[at..];
-        let len = rest.len() - rest.trim_start().len();
-        if rest[..len].matches('\n').count() > 1 {
-            return at;
+        let mut to = at;
+        loop {
+            let rest = &self.body[to..];
+            let len = rest.len() - rest.trim_start().len();
+            if rest[..len].matches('\n').count() > 1 {
+                return at;
+            }
+            to += len;
+            if !self.body[to..].starts_with('%') {
+                return to;
+            }
+            match self.body[to..].find('\n') {
+                // (a blank line after it is still one)
+                Some(n)
+                    if self.body[to + n + 1..]
+                        .trim_start_matches([' ', '\t'])
+                        .starts_with('\n') =>
+                {
+                    return at;
+                }
+                Some(n) => to += n + 1,
+                None => return at,
+            }
         }
-        at + len
     }
 
     /// Past the `[options]` at `at`, if there are any.
@@ -108,14 +124,13 @@ impl<'a> Text<'a> {
         if !self.body[at..].starts_with('[') {
             return Some(at);
         }
-        let end = self.body.floor_char_boundary(at + OPTS_MAX);
-        Some(opts_close(&self.body[..end], at)? + 1)
+        Some(self.groups.bracket(at)? + 1)
     }
 
     /// Where the group at `at` closes.
     fn group(&self, at: usize) -> Option<usize> {
         self.body[at..].starts_with('{').then_some(())?;
-        self.closes[at]
+        self.groups.brace(at)
     }
 
     /// Where the definition of a macro or an environment by `\name` at `i` ends.
@@ -125,31 +140,14 @@ impl<'a> Text<'a> {
             return None;
         }
         let mut at = i + 1 + name.len();
-        // `\def\name#1{…}`, what it takes on the same line
+        // `\def\name#1{…}`: what it takes, over lines and comments too, is all up to its brace
         if ["def", "edef", "gdef", "xdef"].contains(&name) {
-            let rest = &self.body[at..];
-            let spaces = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-            let named = rest[spaces..].strip_prefix('\\')?;
-            let line = &named[..named.floor_char_boundary(200)];
-            let line = line.split('\n').next().unwrap_or("");
-            let open = line.find('{')?;
-            let takes = &line[word(line).len().min(open)..open];
-            if takes.contains('\\') {
-                return None;
-            }
-            return self.group(at + spaces + 1 + open).map(|c| c + 1);
+            let to = self.blank(at);
+            self.body[to..].starts_with('\\').then_some(())?;
+            let open = *self.braces.get(self.braces.partition_point(|b| *b < to))?;
+            return self.group(open).map(|c| c + 1);
         }
-        if !defines(name) {
-            return None;
-        }
-        // how many arguments it has; a name may be one without braces
-        let args = match name {
-            "newcommand" | "renewcommand" | "providecommand" | "DeclareRobustCommand" => 2,
-            "newenvironment" | "renewenvironment" => 3,
-            n if n.ends_with("DocumentCommand") => 3,
-            n if n.ends_with("DocumentEnvironment") => 4,
-            _ => usize::MAX,
-        };
+        let args = defines(name)?;
         at += usize::from(self.body[at..].starts_with('*'));
         let mut n = 0;
         while n < args {
@@ -208,10 +206,16 @@ struct Out {
     line: Option<usize>,
     /// It has more than white space.
     shows: bool,
+    /// Where the letters it ends in start.
+    word: usize,
 }
 
 impl Out {
     fn push(&mut self, s: &str) {
+        let word = word_start(s);
+        if word > 0 {
+            self.word = self.text.len() + word;
+        }
         let last = match s.rfind('\n') {
             Some(i) => {
                 self.line = Some(self.text.len() + i + 1);
@@ -247,7 +251,7 @@ fn settle(body: &str, accept: bool) -> Option<String> {
                     let (blank, same) = same.split_at(spaces);
                     for part in [blank, same] {
                         if joined && !part.is_empty() {
-                            let glue = apart(&out.text, part);
+                            let glue = apart_from(&out.text, out.word, part);
                             out.push(glue);
                         }
                         out.push(part);
@@ -280,6 +284,7 @@ fn settle(body: &str, accept: bool) -> Option<String> {
         // all its line had: the line goes too, as a blank one would end the paragraph
         if let (Some(line), Some(n), false) = (out.line, line_end, out.shows) {
             out.text.truncate(line);
+            out.word = line;
             i = end + n + 1;
         } else if out.text.ends_with(' ') && rest.starts_with(' ') {
             // dropping a word between two spaces leaves one
@@ -366,7 +371,12 @@ mod tests {
             "\\newtcolorbox{e}[2][]{title=\\added{#2},#1}",
             "\\newtcolorbox[auto counter]{e}{title=\\deleted{z}}",
             "\\newrobustcmd{\\new}{\\added{z}}",
-            "\\DeclareNewFootnote{A}{\\added{z}}",
+            "\\def\\new#1% {\n#2{\\added{z}}",
+            "\\def\\new#1\\par#2{\\added{z}}",
+            "\\def\\new\n  #1\n{\\added{z}}",
+            "\\def\n  \\new#1{\\added{z}}",
+            "\\def% {\n\\new{\\added{z}}",
+            "\\newcommand % {\n  \\new [1]{\\added{z}}",
             "\\apptocmd{\\maketitle}{\\added{z}}{}{}",
             "\\xpatchcmd\\new{a}{\\added{z}}{}{}",
             "\\newenvironment{e}[1]{\\added{#1}}{\\deleted{z}}",
@@ -532,6 +542,47 @@ mod tests {
     }
 
     #[test]
+    fn only_a_definitions_own_text_is_left() {
+        for text in [
+            "\\newacronym{x}{X}{\\added{y}}",
+            "\\newglossaryentry{x}{description={\\added{y}}}",
+            "\\newrefsection\n{\\added{y}}",
+            "\\newton{\\added{y}}",
+            "\\newcommand{\\x}{z}{\\added{y}}",
+            "\\newtcolorbox{x}{z}\n{\\added{y}}",
+            "\\newtheorem{x}{X}\n{\\added{y}}",
+        ] {
+            assert_eq!(count(text), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_option_or_command_is_read_whole() {
+        let long = "x".repeat(50_000);
+        let body = format!("a \\added[comment={{{long}]}}]{{new}} b");
+        assert_eq!(count(&body), 1);
+        assert_eq!(settled(&body, true), "a new b");
+        let body = format!("\\newtcolorbox[a={long}]{{e}}{{\\added{{z}}}} \\added{{y}}");
+        assert_eq!(count(&body), 1);
+        let body = format!("\\{long}\\added{{y}}");
+        assert_eq!(settled(&body, true), format!("\\{long} y"));
+        for verbatim in [
+            format!("\\verb|{long}\\added{{z}}|"),
+            format!("\\lstinline[a={long}]{{\\added{{z}}}}"),
+            format!("\\lstinline {{{long}\\added{{z}}}}"),
+            format!("\\mintinline[a] {{{long}}} |\\added{{z}}|"),
+        ] {
+            assert_eq!(count(&verbatim), 0);
+        }
+    }
+
+    #[test]
+    fn tikzs_path_is_not_verbatim() {
+        assert_eq!(count("\\path+(1,0) node {\\added{x}} +(2,0);"), 1);
+        assert_eq!(count("\\path (1,0) node {\\added{x}} (2,0);"), 1);
+    }
+
+    #[test]
     fn a_def_that_is_text_hides_nothing() {
         for text in [
             "\\string\\def is a command: \\added{x}",
@@ -571,6 +622,15 @@ mod tests {
             "\\deleted{x}\\\\ ",
             "\\added{x}            ",
             "\\LaTeX\\deleted{x} ",
+            "\\added[x{]}",
+            "{\\added[",
+            "\\added[}",
+            "\\def\\x",
+            "\\def\\x#1%\n",
+            "\\newcommand\\x[",
+            "\\verb\u{e9}a",
+            "\\lstinline[a]",
+            "ab",
         ] {
             let body = unit.repeat(1_000_000 / unit.len());
             let src = format!("\\begin{{document}}\n{body}\n\\end{{document}}");

@@ -1553,57 +1553,49 @@ const SILENT: &[&str] = &[
     "Huge",
 ];
 
+/// Where the letters `s` ends in start.
+pub fn word_start(s: &str) -> usize {
+    s.trim_end_matches(char::is_alphabetic).len()
+}
+
 /// What keeps `next` from being read as part of the command `before` ends in, when it would be:
 /// `\item` and a letter are another command, `\LaTeX` takes the space after it, and `\item` or
 /// `\\` and a `[` (a space or a comment between them or not) take it as an option.
 pub fn apart(before: &str, next: &str) -> &'static str {
-    // the command at the end of `s`: a word (`\item`; none is as long as that), or a line break
-    let command = |s: &str| {
-        let letters = s.chars().rev().take(100).take_while(|c| c.is_alphabetic());
-        let word = letters.map(char::len_utf8).sum::<usize>();
-        let stem = &s[..s.len() - word];
+    apart_from(before, word_start(before), next)
+}
+
+/// `apart`, with where the letters `before` ends in start already known.
+pub fn apart_from(before: &str, start: usize, next: &str) -> &'static str {
+    // the command at the end of `s`: a word (`\item`), or a line break
+    fn command(s: &str, start: usize) -> (Option<&str>, bool) {
+        let stem = &s[..start];
         let slashes = stem.len() - stem.trim_end_matches('\\').len();
+        let word = start < s.len();
         (
-            (word > 0 && slashes % 2 == 1).then(|| s[stem.len()..].to_string()),
-            word == 0 && slashes > 0 && slashes.is_multiple_of(2),
+            (word && slashes % 2 == 1).then(|| &s[start..]),
+            !word && slashes > 0 && slashes.is_multiple_of(2),
         )
-    };
+    }
     let blank = |c: char| c.is_ascii_whitespace();
     if next.starts_with(|c: char| c.is_alphabetic() || blank(c))
-        && let (Some(word), _) = command(before)
+        && let (Some(word), _) = command(before, start)
     {
         if next.starts_with(char::is_alphabetic) {
             return " ";
         }
-        if !SILENT.contains(&word.as_str()) {
+        if !SILENT.contains(&word) {
             return "{}";
         }
     }
     if !next.trim_start_matches(blank).starts_with(['[', '*']) {
         return "";
     }
-    // what comes before, the spaces and the comments LaTeX looks past left out
-    let mut end = before;
-    loop {
-        let cut = end.trim_end_matches(blank);
-        let lines = end[cut.len()..].matches('\n').count();
-        end = cut;
-        // a blank line ends what the command looks for
-        if lines > 1 {
-            return "";
-        }
-        // (a comment ends at a line end: on one line there is none between)
-        if lines == 0 {
-            break;
-        }
-        let line = end.rfind('\n').map_or(0, |i| i + 1);
-        match comment_start(&end[line..]) {
-            Some(i) => end = &end[..line + i],
-            None => break,
-        }
-    }
+    let Some(end) = looked_past(before) else {
+        return "";
+    };
     let takes = |s: &str| {
-        let (word, line_break) = command(s);
+        let (word, line_break) = command(s, word_start(s));
         word.is_some() || line_break
     };
     if takes(end) || end.strip_suffix('*').is_some_and(takes) {
@@ -1612,25 +1604,188 @@ pub fn apart(before: &str, next: &str) -> &'static str {
     ""
 }
 
-/// Whether `\word` defines or changes the command or environment it is given
-/// (`\newtcolorbox`, `\DeclareDocumentCommand`, `\xapptocmd`).
-pub fn defines(word: &str) -> bool {
-    const OTHERS: [&str; 5] = [
-        "newpage",
-        "newline",
-        "newblock",
-        "newsavebox",
-        "renewwarning",
+/// `before` without the spaces, line ends and comments LaTeX looks past for an argument; None when
+/// a blank line is among them, past which it does not look.
+pub fn looked_past(before: &str) -> Option<&str> {
+    let mut end = before;
+    loop {
+        let cut = end.trim_end_matches(|c: char| c.is_ascii_whitespace());
+        let lines = end[cut.len()..].matches('\n').count();
+        end = cut;
+        if lines > 1 {
+            return None;
+        }
+        // (a comment ends at a line end: on one line there is none between)
+        if lines == 0 {
+            return Some(end);
+        }
+        let line = end.rfind('\n').map_or(0, |i| i + 1);
+        match comment_start(&end[line..]) {
+            Some(i) => end = &end[..line + i],
+            None => return Some(end),
+        }
+    }
+}
+
+/// How many arguments a command has that defines or changes the command or environment it is
+/// given (`\newtcolorbox`, `\DeclareDocumentCommand`, `\xapptocmd`); None for any other.
+pub fn defines(word: &str) -> Option<usize> {
+    const DEFINE: &[(&str, usize)] = &[
+        ("newcommand", 2),
+        ("renewcommand", 2),
+        ("providecommand", 2),
+        ("DeclareRobustCommand", 2),
+        ("newrobustcmd", 2),
+        ("renewrobustcmd", 2),
+        ("providerobustcmd", 2),
+        ("newenvironment", 3),
+        ("renewenvironment", 3),
+        ("provideenvironment", 3),
+        ("NewDocumentCommand", 3),
+        ("RenewDocumentCommand", 3),
+        ("ProvideDocumentCommand", 3),
+        ("DeclareDocumentCommand", 3),
+        ("NewExpandableDocumentCommand", 3),
+        ("RenewExpandableDocumentCommand", 3),
+        ("ProvideExpandableDocumentCommand", 3),
+        ("DeclareExpandableDocumentCommand", 3),
+        ("NewDocumentEnvironment", 4),
+        ("RenewDocumentEnvironment", 4),
+        ("ProvideDocumentEnvironment", 4),
+        ("DeclareDocumentEnvironment", 4),
+        ("NewEnviron", 2),
+        ("RenewEnviron", 2),
+        ("newtheorem", 2),
+        ("newtheoremstyle", 9),
+        ("declaretheorem", 1),
+        ("declaretheoremstyle", 1),
+        ("newtcolorbox", 2),
+        ("renewtcolorbox", 2),
+        ("newtcbox", 2),
+        ("renewtcbox", 2),
+        ("newtcblisting", 2),
+        ("renewtcblisting", 2),
+        ("newtcbtheorem", 4),
+        ("renewtcbtheorem", 4),
+        ("NewTColorBox", 3),
+        ("RenewTColorBox", 3),
+        ("ProvideTColorBox", 3),
+        ("DeclareTColorBox", 3),
+        ("NewTotalTColorBox", 4),
+        ("DeclareTotalTColorBox", 4),
+        ("NewTCBox", 3),
+        ("DeclareTCBox", 3),
+        ("NewTCBListing", 3),
+        ("DeclareTCBListing", 3),
+        ("newmdenv", 1),
+        ("renewmdenv", 1),
+        ("newmdtheoremenv", 2),
+        ("lstnewenvironment", 3),
+        ("newminted", 2),
+        ("newmintinline", 2),
+        ("newmintedfile", 2),
+        ("DefineVerbatimEnvironment", 3),
+        ("newfloat", 3),
+        ("DeclareFloatingEnvironment", 1),
+        ("newcolumntype", 2),
+        ("newlist", 3),
+        ("newunicodechar", 2),
+        ("DeclareUnicodeCharacter", 2),
+        ("DeclareMathOperator", 2),
+        ("DeclarePairedDelimiter", 3),
+        ("DeclarePairedDelimiterX", 4),
+        ("DeclarePairedDelimiterXPP", 6),
+        ("DeclareTextFontCommand", 2),
+        ("DeclareMathAlphabet", 5),
+        ("DeclareCaptionFormat", 2),
+        ("DeclareCaptionLabelFormat", 2),
+        ("DeclareCaptionLabelSeparator", 2),
+        ("DeclareCaptionFont", 2),
+        ("DeclareFieldFormat", 2),
+        ("DeclareNameFormat", 2),
+        ("DeclareListFormat", 2),
+        ("DeclareBibliographyDriver", 2),
+        ("newbibmacro", 2),
+        ("renewbibmacro", 2),
+        ("providebibmacro", 2),
+        ("titleformat", 5),
+        ("patchcmd", 5),
+        ("xpatchcmd", 5),
+        ("apptocmd", 4),
+        ("xapptocmd", 4),
+        ("pretocmd", 4),
+        ("xpretocmd", 4),
+        ("csdef", 2),
+        ("csgdef", 2),
+        ("csedef", 2),
+        ("robustify", 1),
+        ("MakeRobust", 1),
     ];
-    let begins = [
-        "new", "renew", "provide", "New", "Renew", "Provide", "Declare",
-    ];
-    let patches = ["patchcmd", "apptocmd", "pretocmd"];
-    (begins.iter().any(|b| word.starts_with(b)) && !OTHERS.contains(&word))
-        || patches
-            .iter()
-            .any(|p| word.strip_prefix('x').unwrap_or(word) == *p)
-        || ["robustify", "csdef", "lstnewenvironment", "declaretheorem"].contains(&word)
+    DEFINE.iter().find(|d| d.0 == word).map(|d| d.1)
+}
+
+/// Where the groups of a text close, worked out in one reading of it.
+pub struct Groups {
+    braces: Vec<u32>,
+    brackets: Vec<u32>,
+}
+
+impl Groups {
+    pub fn new(src: &str) -> Self {
+        const NONE: u32 = u32::MAX;
+        let s = src.as_bytes();
+        let (mut braces, mut brackets) = (vec![NONE; s.len()], vec![NONE; s.len()]);
+        // the brackets and braces that are not escaped
+        let (mut marks, mut open) = (vec![], vec![]);
+        let mut i = 0;
+        while i < s.len() {
+            match s[i] {
+                b'\\' => i += 1,
+                b'{' => open.push(i),
+                b'}' => {
+                    if let Some(o) = open.pop() {
+                        braces[o] = i as u32;
+                    }
+                }
+                b'[' | b']' => {}
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            }
+            marks.push(i);
+            i += 1;
+        }
+        // from the end: the next `]` in each group open there
+        let mut next = vec![NONE];
+        for &i in marks.iter().rev() {
+            let Some(top) = next.last_mut() else { break };
+            match s.get(i) {
+                Some(b']') => *top = i as u32,
+                Some(b'[') => brackets[i] = *top,
+                Some(b'}') => next.push(NONE),
+                // (one that does not close holds all that follows)
+                Some(b'{') if braces[i] == NONE => *top = NONE,
+                Some(b'{') if next.len() > 1 => {
+                    next.pop();
+                }
+                _ => {}
+            }
+        }
+        Self { braces, brackets }
+    }
+
+    /// Where the `{` at `at` closes (as `group_close`).
+    pub fn brace(&self, at: usize) -> Option<usize> {
+        let close = *self.braces.get(at)?;
+        (close != u32::MAX).then_some(close as usize)
+    }
+
+    /// Where the `[` at `at` closes (as `opts_close`).
+    pub fn bracket(&self, at: usize) -> Option<usize> {
+        let close = *self.brackets.get(at)?;
+        (close != u32::MAX).then_some(close as usize)
+    }
 }
 
 /// Environments whose text is taken as it is, markup and all (with and without a star).
@@ -1655,29 +1810,32 @@ const VERBATIM: &[&str] = &[
 pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
     let s = src.as_bytes();
     let mut out = vec![];
+    let mut inline = Inline::new(src);
     let mut i = 0;
     while i < s.len() {
         match s[i] {
             b'%' => i += src[i..].find('\n').unwrap_or(src.len() - i),
             b'\\' => {
                 let rest = &src[i..];
+                // (a name that is none of them may be as long as it likes)
                 let env = rest
                     .strip_prefix("\\begin{")
-                    .and_then(|r| r[..r.floor_char_boundary(40)].split('}').next())
+                    .and_then(|r| r[..r.floor_char_boundary(40)].split_once('}'))
+                    .map(|(n, _)| n)
                     .filter(|n| VERBATIM.contains(&n.strip_suffix('*').unwrap_or(n)));
-                let len = match env {
+                let end = match env {
                     Some(n) => {
                         let end = format!("\\end{{{n}}}");
-                        Some(rest.find(&end).map_or(rest.len(), |e| e + end.len()))
+                        Some(rest.find(&end).map_or(src.len(), |e| i + e + end.len()))
                     }
-                    None => verb_len(rest),
+                    None => inline.end(i),
                 };
-                let Some(len) = len else {
+                let Some(end) = end else {
                     i += 2;
                     continue;
                 };
-                out.push(i..i + len);
-                i += len;
+                out.push(i..end);
+                i = end;
             }
             _ => i += 1,
         }
@@ -1685,38 +1843,83 @@ pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// How long the `\verb|…|`, `\Verb|…|`, `\lstinline[…]|…|`, `\mintinline[…]{…}|…|` or `\path|…|`
-/// at the start of `s` is.
-fn verb_len(s: &str) -> Option<usize> {
-    let name = ["\\verb", "\\Verb", "\\lstinline", "\\mintinline", "\\path"]
-        .into_iter()
-        .find(|c| s.starts_with(c))?;
-    // (more than it is ever given, and little to look through)
-    let s = &s[..s.floor_char_boundary(2000)];
-    let mut at = name.len();
-    at += usize::from(s[at..].starts_with('*'));
-    if name != "\\verb" && s[at..].starts_with('[') {
-        at = opts_close(s, at)? + 1;
+/// Finds the ends of a text's `\verb|…|`s and the like, each without looking through it again.
+struct Inline<'a> {
+    src: &'a str,
+    /// Worked out when the first one needs it.
+    groups: Option<Groups>,
+    /// Where each character is on one line, and where that line is.
+    line: Range<usize>,
+    chars: std::collections::HashMap<char, Vec<usize>>,
+}
+
+impl<'a> Inline<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            groups: None,
+            line: 0..0,
+            chars: Default::default(),
+        }
     }
-    if name == "\\mintinline" {
-        at = group_close(s, s[at..].starts_with('{').then_some(at)?)? + 1;
+
+    /// Where the `\verb|…|`, `\Verb|…|`, `\lstinline[…]|…|`, `\mintinline[…]{…}|…|` or `\path|…|`
+    /// at `at` ends.
+    fn end(&mut self, at: usize) -> Option<usize> {
+        let src = self.src;
+        let name = ["\\verb", "\\Verb", "\\lstinline", "\\mintinline", "\\path"]
+            .into_iter()
+            .find(|c| src[at..].starts_with(c))?;
+        let mut at = at + name.len();
+        at += usize::from(src[at..].starts_with('*'));
+        let spaces =
+            |at: usize| at + src[at..].len() - src[at..].trim_start_matches([' ', '\t']).len();
+        at = spaces(at);
+        if src[at..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        if name != "\\verb" && src[at..].starts_with('[') {
+            at = spaces(self.groups().bracket(at)? + 1);
+        }
+        if name == "\\mintinline" {
+            src[at..].starts_with('{').then_some(())?;
+            at = spaces(self.groups().brace(at)? + 1);
+        }
+        let open = src[at..]
+            .chars()
+            .next()
+            .filter(|d| !d.is_ascii_alphabetic() && !d.is_whitespace())?;
+        // (TikZ's `\path (0,0)`, `\path[draw]` and `\path+(1,0)` are another command)
+        if name == "\\path" && !"|!".contains(open) {
+            return None;
+        }
+        if open == '{' && name != "\\verb" {
+            return Some(self.groups().brace(at)? + 1);
+        }
+        let from = at + open.len_utf8();
+        Some(self.next_on_line(open, from)? + open.len_utf8())
     }
-    let open = s[at..]
-        .chars()
-        .next()
-        .filter(|d| !d.is_ascii_alphabetic() && !d.is_whitespace())?;
-    // (TikZ's `\path (0,0)` and `\path[draw]` are another command)
-    if name == "\\path" && !"|!+\"".contains(open) {
-        return None;
+
+    fn groups(&mut self) -> &Groups {
+        self.groups.get_or_insert_with(|| Groups::new(self.src))
     }
-    if open == '{' && name != "\\verb" {
-        return Some(group_close(s, at)? + 1);
+
+    /// Where `c` next is from `from` on, on the same line.
+    fn next_on_line(&mut self, c: char, from: usize) -> Option<usize> {
+        if !self.line.contains(&from) {
+            let start = self.src[..from].rfind('\n').map_or(0, |i| i + 1);
+            let end = self.src[from..]
+                .find('\n')
+                .map_or(self.src.len(), |i| from + i);
+            self.line = start..end + 1;
+            self.chars.clear();
+            for (i, c) in self.src[start..end].char_indices() {
+                self.chars.entry(c).or_default().push(start + i);
+            }
+        }
+        let at = self.chars.get(&c)?;
+        at.get(at.partition_point(|i| *i < from)).copied()
     }
-    let from = at + open.len_utf8();
-    let end = s[from..].find([open, '\n'])?;
-    s[from + end..]
-        .starts_with(open)
-        .then_some(from + end + open.len_utf8())
 }
 
 /// Enter at `off` in a paragraph, `block` its range: before its text, a new paragraph above

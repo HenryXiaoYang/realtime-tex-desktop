@@ -1,7 +1,7 @@
 // Line spacing, the space between paragraphs, and the page header and footer, as the Document
 // panel sets them: each is a few lines of the preamble (`\onehalfspacing`, `\setlength{\parskip}{…}`,
 // `fancyhdr`'s `\fancyhead`), found by the line they begin with and rewritten as a whole.
-use super::caret::{defines, group_close, opts_close, verbatim_regions};
+use super::caret::{defines, group_close, looked_past, opts_close, verbatim_regions};
 use super::element::{Change, change};
 use super::format::add_package;
 use std::ops::Range;
@@ -79,7 +79,7 @@ fn find_cmds(pre: &str, prefix: &str) -> Vec<Cmd> {
 fn taken(before: &str) -> bool {
     // the control word `s` ends in, and what comes before it
     fn last(s: &str) -> Option<(&str, &str)> {
-        let s = s.trim_end_matches([' ', '\t', '*', '=']);
+        let s = looked_past(s)?.trim_end_matches(['*', '=', ' ']);
         let stem = s.trim_end_matches(|c: char| c.is_alphabetic() || c == '@');
         Some((s[stem.len()..].trim(), stem.strip_suffix('\\')?)).filter(|w| !w.0.is_empty())
     }
@@ -103,7 +103,9 @@ fn taken(before: &str) -> bool {
     let Some((word, rest)) = last(before) else {
         return false;
     };
-    ONE.contains(&word) || defines(word) || last(rest).is_some_and(|(w, _)| TWO.contains(&w))
+    ONE.contains(&word)
+        || defines(word).is_some()
+        || last(rest).is_some_and(|(w, _)| TWO.contains(&w))
 }
 
 /// The `{…}` of the preamble's last command that begins with `prefix` (the one that counts).
@@ -630,6 +632,9 @@ mod tests {
             "\\DeclareDocumentCommand\\title{m}{x#1}\n",
             "\\newrobustcmd*\\title[1]{x}\n",
             "\\robustify\\title\n",
+            "\\newcommand\n\\title[1]{x}\n",
+            "\\newcommand* % its own\n  \\title[1]{x}\n",
+            "\\let\n\\oldtitle\n\\title\n",
             "\\expandafter\\def\\expandafter\\title\\expandafter{x}\n",
         ] {
             let pre = format!("\\documentclass{{article}}\n{used}");
