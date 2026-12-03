@@ -10,10 +10,11 @@ const DOC: &str = "\\documentclass{article}\r\n\\begin{document}\r\nFirst one.\r
 fn a_crlf_document_is_edited_like_any_other(cx: &mut TestAppContext) {
     let dir = scratch("crlf", DOC);
     let (doc, cx) = open(cx, dir.clone(), "main.tex", 1);
-    // opened with Unix line endings, the file too (rtex counts what is on disk)
+    // opened with Unix line endings, the file left as it was
     let src = cx.read(|cx| doc.read(cx).source.clone());
     assert!(!src.contains('\r'), "{src:?}");
-    assert_eq!(std::fs::read_to_string(dir.join("main.tex")).unwrap(), src);
+    let on_disk = || std::fs::read_to_string(dir.join("main.tex")).unwrap();
+    assert_eq!(on_disk(), DOC);
     let shown: Vec<String> = cx.read(|cx| {
         let d = doc.read(cx);
         d.blocks
@@ -32,6 +33,17 @@ fn a_crlf_document_is_edited_like_any_other(cx: &mut TestAppContext) {
     assert!(!src.contains('\r'), "{src:?}");
     // what an Enter there does in any document: the paragraph ends and an empty one starts
     assert!(src.contains("Second one.\n\n\n\nThird one."), "{src:?}");
+    assert_eq!(cx.read(|cx| doc.read(cx).blocks.len()), 3, "{src:?}");
+    // saved with its own line endings, and typeset again from what is open here
+    doc.update(cx, |d, cx| d.save(cx));
+    assert_eq!(on_disk(), src.replace('\n', "\r\n"));
+    doc.update_in(cx, |d, window, cx| d.recompile(window, cx));
+    calm(cx, &doc);
+    let page = cx.read(|cx| doc.read(cx).text_of_page(1).to_string());
+    assert!(page.contains("Third one."), "{page}");
+    // and through an rtex started on the saved file
+    doc.update_in(cx, |d, window, cx| d.restart_engine(window, cx));
+    calm(cx, &doc);
     assert_eq!(cx.read(|cx| doc.read(cx).blocks.len()), 3, "{src:?}");
 }
 

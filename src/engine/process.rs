@@ -132,6 +132,12 @@ impl Rtex {
         self.send(json!({"cmd": "edit", "path": path, "start": start, "end": end, "text": text}));
     }
 
+    /// The file edited made to read `text`, whatever it has on disk.
+    pub fn set_document(&mut self, text: &str) {
+        let path = self.file.clone();
+        self.send(json!({"cmd": "set_document", "path": path, "text": text}));
+    }
+
     /// Typeset the whole document to a PDF at `out`; answered by a PdfExported event.
     pub fn export_pdf(&mut self, out: &Path) {
         self.send(json!({"cmd": "export_pdf", "out": out}));

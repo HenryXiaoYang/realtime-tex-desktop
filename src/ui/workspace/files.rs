@@ -57,12 +57,15 @@ impl Workspace {
         let binary = Path::new(&path)
             .extension()
             .is_some_and(|e| BINARY.iter().any(|b| e.eq_ignore_ascii_case(b)));
-        if !viewer::can_view(&path)
-            && (binary
-                || std::fs::read(self.root.join(&path))
-                    .map_or(true, |b| std::str::from_utf8(&b).is_err()))
-        {
-            self.status = format!("Can’t open {path}: it isn’t a text file");
+        let why = if viewer::can_view(&path) {
+            None
+        } else if binary {
+            Some(NOT_TEXT.to_string())
+        } else {
+            unreadable(&self.root.join(&path))
+        };
+        if let Some(why) = why {
+            self.status = format!("Can’t open {path}: {why}");
             cx.notify();
             return;
         }
@@ -475,6 +478,22 @@ impl Workspace {
     }
 }
 
+const NOT_TEXT: &str = "it isn’t a text file";
+
+/// Why the file cannot open as text, if it cannot: a document in another encoding is text all
+/// the same, and says what to do about it.
+fn unreadable(path: &Path) -> Option<String> {
+    let e = std::fs::read_to_string(path).err()?;
+    let binary = e.kind() == std::io::ErrorKind::InvalidData
+        && path.extension().is_none_or(|e| e != "tex")
+        && std::fs::read(path).is_ok_and(|b| b.contains(&0));
+    Some(if binary {
+        NOT_TEXT.into()
+    } else {
+        crate::ui::plain_error(&e)
+    })
+}
+
 /// The names in the project's top folder and in each open folder, sorted: what changes when a
 /// file is made, renamed or removed there.
 fn names_under(root: &Path, expanded: &std::collections::HashSet<String>) -> Vec<String> {
@@ -596,9 +615,24 @@ fn trash_command(path: &Path) -> std::process::Command {
 
 #[cfg(test)]
 mod tests {
-    use super::{PLACEHOLDER, hidden, list_dir};
+    use super::{NOT_TEXT, PLACEHOLDER, hidden, list_dir, unreadable};
     use crate::ui::settings::AppSettings;
     use std::collections::HashSet;
+
+    #[test]
+    fn a_document_in_another_encoding_says_what_to_do() {
+        let dir = std::env::temp_dir().join(format!("rtd-encoding-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let why = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            unreadable(&dir.join(name))
+        };
+        assert!(why("gbk.tex", b"\xc4\xe3").unwrap().contains("not UTF-8"));
+        assert!(why("notes.txt", b"caf\xe9").unwrap().contains("not UTF-8"));
+        assert_eq!(why("data.bin", b"\0\xff\x01").as_deref(), Some(NOT_TEXT));
+        assert_eq!(why("fine.tex", "é".as_bytes()), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn folders_are_read_only_when_open() {

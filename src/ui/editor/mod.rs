@@ -589,7 +589,7 @@ impl Doc {
         cx: &mut Context<Self>,
     ) -> Self {
         let tex = path.ends_with(".tex");
-        let (source, converted) = disk::open(&root.join(&path), tex);
+        let source = disk::read(&root.join(&path), tex);
         // an editor (not a textarea) for its completion menu; it never scrolls: the box grows to
         // its text and the page below moves
         let input = cx.new(|cx| box_state(tex, window, cx));
@@ -764,8 +764,11 @@ impl Doc {
             }
             return this;
         }
-        match source {
-            Ok(s) => this.source = s,
+        let crlf = match source {
+            Ok((s, crlf)) => {
+                this.source = s;
+                crlf
+            }
             Err(e) => {
                 this.status = format!("Couldn’t open {}: {e}", this.path);
                 this.notices.push(Notice::Failed {
@@ -774,9 +777,9 @@ impl Doc {
                 });
                 return this;
             }
-        }
+        };
         this.refresh_outline();
-        this.disk = disk::Disk::of(&this.source, &this.root, &this.path);
+        this.disk = disk::Disk::of(&this.source, crlf, &this.root, &this.path);
         this._watch = Self::watch_disk(window, cx);
         let text = this.source.clone();
         this.code.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -784,12 +787,6 @@ impl Doc {
             return this;
         }
         this.start_engine(window, cx);
-        if converted {
-            this.status = format!(
-                "{} had Windows line endings: it is saved with Unix ones",
-                this.path
-            );
-        }
         this
     }
 
@@ -798,6 +795,12 @@ impl Doc {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         match engine::Rtex::start(&self.root, &self.path, tx) {
             Ok(mut r) => {
+                // rtex read the file itself: its offsets must be those of the text here
+                // (which has Unix line endings whatever the file has)
+                let file = self.root.join(&self.path);
+                if std::fs::read_to_string(file).is_ok_and(|t| t != self.source) {
+                    r.set_document(&self.source);
+                }
                 r.request_spans();
                 self.spans_pending = 1;
                 (self.edits_sent, self.first_revision) = (0, None);
@@ -861,7 +864,7 @@ impl Doc {
             cx.notify();
             return;
         }
-        match std::fs::write(self.root.join(&self.path), &self.source) {
+        match std::fs::write(self.root.join(&self.path), self.to_write().as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
                 self.written();
