@@ -938,7 +938,9 @@ impl Doc {
             self.quit_export = QuitExport::No;
             return;
         };
-        let out = self.root.join(&self.path).with_extension("pdf");
+        // the PDF is of the whole document, named after its main file (a chapter's too)
+        let main = engine::main_for(&self.root, &self.path);
+        let out = self.root.join(main).with_extension("pdf");
         r.export_pdf(&out);
         self.quit_export = QuitExport::Asked;
         let name = out
@@ -996,15 +998,13 @@ impl Doc {
         if self.rtex.is_none() {
             return;
         }
-        let stem = Path::new(&self.path)
+        // the PDF is of the whole document, so named after its main file (from a chapter too)
+        let main = self.root.join(engine::main_for(&self.root, &self.path));
+        let stem = main
             .file_stem()
             .map_or("document".into(), |s| s.to_string_lossy().to_string());
-        let dir = into.unwrap_or_else(|| {
-            self.root
-                .join(&self.path)
-                .parent()
-                .map_or(self.root.clone(), Path::to_path_buf)
-        });
+        let dir =
+            into.unwrap_or_else(|| main.parent().map_or(self.root.clone(), Path::to_path_buf));
         let rx = cx.prompt_for_new_path(&dir, Some(&format!("{stem}.pdf")));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(out))) = rx.await {
