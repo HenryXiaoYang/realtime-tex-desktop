@@ -14,7 +14,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 - The window is laid out like Zed: the project name and **Export PDF** in the title bar, a
   project panel (files and outline) you can resize or hide, tabs for open files, and a status bar
   with the engine state, the page number and the number of words on the pages.
-- File > **Export for Word (.odt)…** converts the document with TeX4ht (part of TeX Live) to an OpenDocument file that Word, Pages and LibreOffice open; headings, lists, pictures and simple formulas come across, complex layout may not. Word's own .docx is not written.
+- File > **Export for Word (.odt)…** converts the document with TeX4ht (part of TeX Live) to an OpenDocument file that Word, Pages and LibreOffice open; headings, lists, pictures and simple formulas come across, complex layout may not. From a chapter it converts the whole document the chapter belongs to, and what is typed in the window counts even before it is saved. Word's own .docx is not written.
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);

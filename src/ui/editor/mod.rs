@@ -1031,7 +1031,12 @@ impl Doc {
         if !self.tex {
             return;
         }
-        let file = self.root.join(&self.path);
+        // a chapter is exported with the document it is part of, and the text as it is open
+        // here (unsaved edits too) goes into the converted copy
+        let file = self
+            .root
+            .join(crate::engine::main_for(&self.root, &self.path));
+        let current = (self.root.join(&self.path), self.source.clone());
         let stem = file
             .file_stem()
             .map_or("document".into(), |s| s.to_string_lossy().to_string());
@@ -1051,7 +1056,7 @@ impl Doc {
             let (from, to) = (file.clone(), out.clone());
             let result = cx
                 .background_executor()
-                .spawn(async move { convert_to_odt(&from, &to) })
+                .spawn(async move { convert_to_odt(&from, &to, Some((&current.0, &current.1))) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.status = match result {
@@ -1068,11 +1073,18 @@ impl Doc {
 /// `tex` converted to `out` (an .odt) by `make4ht` in a folder of its own, so the project is not
 /// littered with its working files. A copy of the project folder is the working folder: the
 /// document finds its pictures and `\input` files there.
-fn convert_to_odt(tex: &Path, out: &Path) -> Result<(), String> {
+/// `current` is a file of the project and its text as it is open (not yet saved): the copy has
+/// that text, the project's file is not touched.
+fn convert_to_odt(tex: &Path, out: &Path, current: Option<(&Path, &str)>) -> Result<(), String> {
     let project = tex.parent().ok_or("no folder")?;
     let work = std::env::temp_dir().join(format!("rtd-odt-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     copy_dir(project, &work, 0).map_err(|e| e.to_string())?;
+    if let Some((file, text)) = current
+        && let Ok(rel) = file.strip_prefix(project)
+    {
+        std::fs::write(work.join(rel), text).map_err(|e| e.to_string())?;
+    }
     let name = tex.file_name().ok_or("no file name")?;
     let run = std::process::Command::new("make4ht")
         .current_dir(&work)
