@@ -63,15 +63,26 @@ impl Doc {
     }
 }
 
-/// `convert` as the app runs it.
+/// The export as the app runs it.
 pub(super) fn export(
     root: &Path,
     main: &str,
     texts: &[(String, String)],
     out: &Path,
 ) -> Result<(), String> {
+    export_by("texlua".as_ref(), root, main, texts, out)
+}
+
+/// The export by `texlua`, in macOS's sandbox there.
+fn export_by(
+    texlua: &OsStr,
+    root: &Path,
+    main: &str,
+    texts: &[(String, String)],
+    out: &Path,
+) -> Result<(), String> {
     let sandboxed = cfg!(target_os = "macos");
-    convert("texlua".as_ref(), LIMIT, root, main, texts, out, sandboxed)
+    convert(texlua, LIMIT, root, main, texts, out, sandboxed)
 }
 
 /// What runs make4ht.
@@ -558,18 +569,8 @@ mod tests {
         // and the app asks for it, where there is one
         let case = Case::new("sandbox", "main.tex", "echo \"$4\" > \"$odt\"");
         let (tool, out) = (case.0.join("make4ht"), case.0.join("out.odt"));
-        let limit = Duration::from_secs(20);
         if cfg!(target_os = "macos") {
-            convert(
-                tool.as_os_str(),
-                limit,
-                &case.root(),
-                "main.tex",
-                &[],
-                &out,
-                true,
-            )
-            .unwrap();
+            super::export_by(tool.as_os_str(), &case.root(), "main.tex", &[], &out).unwrap();
             let given = std::fs::read_to_string(&out).unwrap();
             assert!(given.starts_with("/usr/bin/sandbox-exec -f "), "{given}");
         }
