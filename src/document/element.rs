@@ -266,7 +266,10 @@ pub(super) fn find_cmd(src: &str, r: Range<usize>, name: &str) -> Option<Cmd> {
     loop {
         let i = src[from..end].find(&pat)? + from;
         let after = i + pat.len();
-        if src[after..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+        // a longer name, or one in a comment (`%\\documentclass[12pt]{report}` toggled off)
+        if src[after..].starts_with(|c: char| c.is_ascii_alphabetic())
+            || super::preamble::commented(src, i)
+        {
             from = after;
             continue;
         }
@@ -1674,6 +1677,23 @@ mod tests {
             apply(l, c),
             "\\begin{itemize}[nosep]\n  \\item a\n\\end{itemize}"
         );
+    }
+
+    #[test]
+    fn a_class_toggled_off_in_a_comment_is_not_the_class() {
+        let d = "%\\documentclass[12pt]{report}\n\\documentclass[a4paper]{article}\n\\begin{document}\nx\n\\end{document}";
+        let el = element_at(d, None, 0);
+        assert_eq!(el.kind, Kind::Document);
+        assert_eq!(value(d, &el, "class"), "article");
+        assert_eq!(value(d, &el, "fontsize"), "10pt");
+        let s = apply(d, set(d, &el, "fontsize", "11pt").unwrap());
+        assert!(
+            s.starts_with(
+                "%\\documentclass[12pt]{report}\n\\documentclass[a4paper, 11pt]{article}"
+            ),
+            "{s}"
+        );
+        assert!(!crate::document::format::heading_levels(d).contains(&"chapter"));
     }
 
     #[test]

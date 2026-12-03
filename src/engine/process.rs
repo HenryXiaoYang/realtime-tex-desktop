@@ -225,7 +225,16 @@ pub fn find_main(root: &Path) -> Option<String> {
 }
 
 fn is_document(path: &Path) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|t| t.contains("\\documentclass"))
+    std::fs::read_to_string(path).is_ok_and(|t| has_documentclass(&t))
+}
+
+/// Whether a line of `text` begins with `\documentclass`: not one in a comment (a chapter
+/// that has its standalone setup commented out) or in the middle of a line.
+fn has_documentclass(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.trim_start_matches(['\u{feff}', ' ', '\t'])
+            .starts_with("\\documentclass")
+    })
 }
 
 /// The file LaTeX runs to typeset `file`: itself when it is a document, else the main file of
@@ -665,6 +674,17 @@ mod tests {
             .into_iter()
             .map(|c| c.bin_dir)
             .collect()
+    }
+
+    #[test]
+    fn a_documentclass_in_a_comment_does_not_make_a_document() {
+        use super::has_documentclass as has;
+        assert!(has("\\documentclass{article}\n\\begin{document}"));
+        assert!(has("\u{feff}\\documentclass[12pt]{article}\r\n"));
+        assert!(has("% a note\n  \\documentclass{article}"));
+        assert!(!has("%\\documentclass[../main]{subfiles}\nText"));
+        assert!(!has("% \\documentclass{article}\nText"));
+        assert!(!has("The \\documentclass command starts a file."));
     }
 
     #[test]
