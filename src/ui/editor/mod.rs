@@ -589,7 +589,7 @@ impl Doc {
         cx: &mut Context<Self>,
     ) -> Self {
         let tex = path.ends_with(".tex");
-        let source = std::fs::read_to_string(root.join(&path));
+        let (source, converted) = disk::open(&root.join(&path), tex);
         // an editor (not a textarea) for its completion menu; it never scrolls: the box grows to
         // its text and the page below moves
         let input = cx.new(|cx| box_state(tex, window, cx));
@@ -784,6 +784,12 @@ impl Doc {
             return this;
         }
         this.start_engine(window, cx);
+        if converted {
+            this.status = format!(
+                "{} had Windows line endings: it is saved with Unix ones",
+                this.path
+            );
+        }
         this
     }
 

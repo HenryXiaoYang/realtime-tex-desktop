@@ -32,6 +32,39 @@ impl Disk {
     }
 }
 
+/// A TeX file's text with Unix line endings: the editor looks for blank lines as `\n\n`, and
+/// a `\r\n` file would have no paragraphs to it. Other files are read as they are.
+pub(super) fn read(path: &Path, tex: bool) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(if tex { unix_endings(text) } else { text })
+}
+
+pub(super) fn unix_endings(text: String) -> String {
+    if text.contains("\r\n") {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    }
+}
+
+/// A file as it is opened: a TeX file with Windows line endings is rewritten with Unix ones
+/// first (rtex starts on the file, and its offsets must be the ones the editor counts). The
+/// text, and whether the file was converted; one that cannot be written is used as it is.
+pub(super) fn open(path: &Path, tex: bool) -> (std::io::Result<String>, bool) {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) => return (Err(e), false),
+    };
+    if !tex || !raw.contains("\r\n") {
+        return (Ok(raw), false);
+    }
+    let unix = unix_endings(raw.clone());
+    match std::fs::write(path, &unix) {
+        Ok(()) => (Ok(unix), true),
+        Err(_) => (Ok(raw), false),
+    }
+}
+
 fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok(), m.len()))
@@ -85,7 +118,7 @@ impl Doc {
             return;
         }
         // gone or half written: the next look sees it whole
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = read(&path, self.tex) else {
             return;
         };
         self.disk.stamp = now;
@@ -172,7 +205,7 @@ impl Doc {
         if now.is_none() || now == self.disk.stamp {
             return false;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = read(&path, self.tex) else {
             return false;
         };
         self.disk.stamp = now;
@@ -216,7 +249,7 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::lines_apart;
+    use super::{lines_apart, open, read, unix_endings};
 
     #[test]
     fn lines_apart_counts_the_middle() {
@@ -224,5 +257,44 @@ mod tests {
         assert_eq!(lines_apart("a\nb\nc", "a\nX\nc"), 1);
         assert_eq!(lines_apart("a\nb\nc", "a\nX\nY\nZ\nc"), 3);
         assert_eq!(lines_apart("a", "a\nb"), 1);
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rtd-disk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_tex_file_with_windows_endings_is_rewritten_with_unix_ones() {
+        let d = dir("crlf");
+        let f = d.join("main.tex");
+        std::fs::write(&f, "a\r\n\r\nb\r\n").unwrap();
+        let (text, converted) = open(&f, true);
+        assert_eq!((text.unwrap().as_str(), converted), ("a\n\nb\n", true));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "a\n\nb\n");
+        // already Unix: left alone and not reported
+        let (text, converted) = open(&f, true);
+        assert_eq!((text.unwrap().as_str(), converted), ("a\n\nb\n", false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn other_files_keep_their_endings() {
+        let d = dir("other");
+        let f = d.join("refs.bib");
+        std::fs::write(&f, "a\r\nb\r\n").unwrap();
+        let (text, converted) = open(&f, false);
+        assert_eq!((text.unwrap().as_str(), converted), ("a\r\nb\r\n", false));
+        assert_eq!(read(&f, false).unwrap(), "a\r\nb\r\n");
+        assert_eq!(read(&f, true).unwrap(), "a\nb\n");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "a\r\nb\r\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_lone_carriage_return_is_not_a_line_ending_here() {
+        assert_eq!(unix_endings("a\rb\r\n".into()), "a\rb\n");
     }
 }

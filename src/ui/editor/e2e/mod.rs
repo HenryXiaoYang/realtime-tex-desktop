@@ -4,6 +4,7 @@
 // --nocapture`, with RTD_TYPE=/abs/copy.tex for those that take a document (use a copy: rtex
 // writes beside it).
 mod comment;
+mod crlf;
 mod disk;
 mod errors;
 mod formula;
