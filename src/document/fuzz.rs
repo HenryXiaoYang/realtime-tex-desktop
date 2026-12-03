@@ -466,8 +466,12 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 continue;
             }
             match what {
-                "add_col" if t2.cols() != cols + 1 => f.note("add_col: cols != before + 1", src),
-                "del_col" if t2.cols() + 1 != cols => f.note("del_col: cols != before - 1", src),
+                "add_col" if t2.width(&out) != t.width(src) + 1 => {
+                    f.note("add_col: cols != before + 1", src)
+                }
+                "del_col" if t2.width(&out) + 1 != t.width(src) => {
+                    f.note("del_col: cols != before - 1", src)
+                }
                 "set_align" if t2.align(&out, col) != Some('r') => {
                     f.note("set_align: the column is not right-aligned after", src)
                 }

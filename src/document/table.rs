@@ -230,20 +230,94 @@ impl Table {
     pub fn merge_right(&self, src: &str, row: usize, col: usize) -> Option<Change> {
         let cells = &self.rows.get(row)?.cells;
         let (a, b) = (cells.get(col)?, cells.get(col + 1)?);
-        let (left, right) = (src[a.clone()].trim(), src[b.clone()].trim());
+        let (left, left_note) = split_comment(&src[a.clone()]);
+        let (right, right_note) = split_comment(&src[b.clone()]);
         if left.contains("\\multicolumn") || right.contains("\\multicolumn") {
             return None;
         }
-        let both = [left, right]
-            .iter()
-            .filter(|t| !t.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let align = self.align(src, col).unwrap_or('c');
+        let some = |parts: [&str; 2]| {
+            let parts: Vec<&str> = parts.iter().map(|t| t.trim()).collect();
+            parts.join(" ").trim().to_string()
+        };
+        let both = some([left, right]);
+        let at = self.col_of(src, row, col);
+        let align = self.align(src, at).unwrap_or('c');
+        let (before, after) = self.bars(src, at, at + 1);
+        let merged = format!("\\multicolumn{{2}}{{{before}{align}{after}}}{{{both}}}");
+        let mut text = with_comment(merged, &some([left_note, right_note]));
+        // a comment would hide the rest of its line
+        let rest = src[b.end..].split('\n').next().unwrap_or("");
+        if text.ends_with(left_note) && !left_note.is_empty() && !rest.trim().is_empty() {
+            text.push('\n');
+        }
         Some(Change {
             range: a.start..b.end,
-            text: format!("\\multicolumn{{2}}{{{align}}}{{{both}}}"),
+            text,
+        })
+    }
+
+    /// The bars of the spec a cell over columns `from` to `to` has of its own: before the first
+    /// column of the table, and after its last.
+    fn bars(&self, src: &str, from: usize, to: usize) -> (String, String) {
+        let spec = &src[self.spec.clone()];
+        let cols = spec_cols(spec);
+        let start = |i: usize| {
+            cols.get(i).map_or(spec.len(), |(prefix, t)| {
+                prefix.as_ref().map_or(t.start, |p| p.start)
+            })
+        };
+        let bars = |s: &str| s.chars().filter(|c| *c == '|').collect::<String>();
+        let before = if from == 0 {
+            bars(&spec[..start(0)])
+        } else {
+            String::new()
+        };
+        let after = cols
+            .get(to)
+            .map_or(String::new(), |(_, t)| bars(&spec[t.end..start(to + 1)]));
+        (before, after)
+    }
+
+    /// The columns each cell of row `row` is over (a `\multicolumn` more than one).
+    fn spans(&self, src: &str, row: usize) -> Vec<Range<usize>> {
+        let mut at = 0;
+        let cells = self.rows.get(row).map_or(&[][..], |r| &r.cells);
+        cells
+            .iter()
+            .map(|c| {
+                let n = span(&src[c.clone()]).map_or(1, |(n, _)| n);
+                at += n;
+                at - n..at
+            })
+            .collect()
+    }
+
+    /// How many columns the widest row is over.
+    pub fn width(&self, src: &str) -> usize {
+        let ends = (0..self.rows.len()).filter_map(|r| Some(self.spans(src, r).last()?.end));
+        ends.max().unwrap_or(0)
+    }
+
+    /// The first column cell `cell` of row `row` is over.
+    pub fn col_of(&self, src: &str, row: usize, cell: usize) -> usize {
+        self.spans(src, row).get(cell).map_or(cell, |s| s.start)
+    }
+
+    /// The cell of row `row` over column `col`, and the columns it is over.
+    fn cell_over(&self, src: &str, row: usize, col: usize) -> Option<(usize, Range<usize>)> {
+        self.spans(src, row)
+            .into_iter()
+            .enumerate()
+            .find(|(_, s)| s.contains(&col))
+    }
+
+    /// The `\multicolumn` cell `cell` of row `row` made `n` columns wide.
+    fn set_span(&self, src: &str, row: usize, cell: usize, n: usize) -> Option<Change> {
+        let c = self.rows[row].cells[cell].clone();
+        let (_, at) = span(&src[c.clone()])?;
+        Some(Change {
+            range: c.start + at.start..c.start + at.end,
+            text: n.to_string(),
         })
     }
 
@@ -341,12 +415,20 @@ impl Table {
 
     /// A column after column `col`, in the spec and every row.
     pub fn add_col(&self, src: &str, col: usize) -> Option<Vec<Change>> {
+        if col >= self.width(src) {
+            return None;
+        }
         let mut out = vec![];
-        for r in &self.rows {
-            if r.cells.len() != self.cols() {
-                continue; // a `\multicolumn` row: left as it is
+        for (row, r) in self.rows.iter().enumerate() {
+            // (a row that ends before the column stays as it is)
+            let Some((i, over)) = self.cell_over(src, row, col) else {
+                continue;
+            };
+            if col + 1 < over.end {
+                out.push(self.set_span(src, row, i, over.len() + 1)?);
+                continue;
             }
-            let at = past_comment(src, r.cells.get(col)?.end);
+            let at = past_comment(src, r.cells[i].end);
             out.push(Change {
                 range: at..at,
                 text: " &".into(),
@@ -366,17 +448,25 @@ impl Table {
 
     /// Column `col` removed from the spec and every row (never the only one).
     pub fn del_col(&self, src: &str, col: usize) -> Option<Vec<Change>> {
-        if self.cols() < 2 || col >= self.cols() {
+        let cols = self.width(src);
+        if cols < 2 || col >= cols {
             return None;
         }
         let mut out = vec![];
-        for r in &self.rows {
-            if r.cells.len() != self.cols() {
+        for (row, r) in self.rows.iter().enumerate() {
+            let Some((col, over)) = self.cell_over(src, row, col) else {
+                continue;
+            };
+            // one over more columns is over one less
+            if over.len() > 1 {
+                out.push(self.set_span(src, row, col, over.len() - 1)?);
                 continue;
             }
             // from this cell to the next one's start, or (the last) from the one before's end
             let range = if col + 1 < r.cells.len() {
                 r.cells[col].start..r.cells[col + 1].start
+            } else if col == 0 {
+                r.cells[0].clone()
             } else {
                 // a comment ending the one before would swallow what follows it: the `&` goes too
                 let prev = r.cells[col - 1].end;
@@ -662,7 +752,28 @@ impl Table {
     }
 }
 
-/// `cell` with its whole text in `\\cmd{…}` (a bold or italic cell), or out of it again.
+/// How many columns a cell that starts with `\multicolumn{n}` is over, and where its `n` is.
+fn span(cell: &str) -> Option<(usize, Range<usize>)> {
+    // (comments before it are no part of it)
+    let mut at = 0;
+    loop {
+        at += cell[at..].len() - cell[at..].trim_start().len();
+        if !cell[at..].starts_with('%') {
+            break;
+        }
+        at += cell[at..].find('\n')?;
+    }
+    let rest = cell[at..].strip_prefix("\\multicolumn")?;
+    let open = at + "\\multicolumn".len() + rest.len() - rest.trim_start().len();
+    let close = group_end(cell, cell[open..].starts_with('{').then_some(open)?)?;
+    let n = cell[open + 1..close]
+        .trim()
+        .parse()
+        .ok()
+        .filter(|n| *n >= 1)?;
+    Some((n, open + 1..close))
+}
+
 /// The cell count and text of a cell that is nothing but `\multicolumn{n}{spec}{text}`.
 pub fn multicolumn(cell: &str) -> Option<(usize, String)> {
     let mut rest = cell.strip_prefix("\\multicolumn")?.trim_start();
@@ -697,6 +808,7 @@ pub fn multicolumn(cell: &str) -> Option<(usize, String)> {
     Some((n, groups[2].trim().to_string()))
 }
 
+/// `cell` with its whole text in `\cmd{…}` (a bold or italic cell), or out of it again.
 pub fn toggle_cell(cell: &str, cmd: &str) -> String {
     let (cell, comment) = split_comment(cell);
     let (shade, text) = split_shade(cell);
@@ -1261,6 +1373,62 @@ mod tests {
         let tb = find(src, 0..src.len()).unwrap();
         assert!(tb.merge_right(src, 0, 1).is_none());
         assert!(tb.split(src, 0, 0).is_none());
+    }
+
+    #[test]
+    fn a_merge_keeps_comments_out_of_its_braces() {
+        for (src, want) in [
+            (
+                "\\begin{tabular}{lr}\na % one\n& b \\\\\nc & d\n\\end{tabular}",
+                "\\multicolumn{2}{l}{a b} % one\n \\\\\nc",
+            ),
+            (
+                "\\begin{tabular}{lr}\na % one\n& b % two\n\\\\\nc & d\n\\end{tabular}",
+                "\\multicolumn{2}{l}{a b} % one % two\n\\\\\nc",
+            ),
+        ] {
+            let out = apply(src, vec![table(src).merge_right(src, 0, 0).unwrap()]);
+            assert!(out.contains(want), "{out}");
+            assert_eq!(table(&out).rows.len(), 2, "{out}");
+        }
+    }
+
+    #[test]
+    fn a_merge_keeps_the_bars() {
+        let merged = |spec: &str, col: usize| {
+            let src = format!("\\begin{{tabular}}{{{spec}}}\na & b & c \\\\\n\\end{{tabular}}");
+            apply(&src, vec![table(&src).merge_right(&src, 0, col).unwrap()])
+        };
+        assert!(merged("|l|c|r|", 0).contains("\\multicolumn{2}{|l|}{a b}"));
+        assert!(merged("|l|c|r|", 1).contains("\\multicolumn{2}{c|}{b c}"));
+        assert!(merged("l|c||>{\\x}r", 0).contains("\\multicolumn{2}{l||}{a b}"));
+    }
+
+    #[test]
+    fn a_column_taken_or_added_under_a_merge_keeps_its_width_right() {
+        let src = "\\begin{tabular}{lcr}\n\\multicolumn{2}{l}{ab} & c \\\\\nd & e & f \\\\\ng \\\\\n\\end{tabular}";
+        let tb = table(src);
+        // the cell after the merge is over the third column
+        assert_eq!(tb.col_of(src, 0, 1), 2);
+        let out = apply(src, tb.del_col(src, 2).unwrap());
+        assert!(
+            out.contains("{lc}\n\\multicolumn{2}{l}{ab} \\\\\nd & e \\\\\ng \\\\"),
+            "{out}"
+        );
+        let out = apply(src, tb.del_col(src, 1).unwrap());
+        assert!(
+            out.contains("{lr}\n\\multicolumn{1}{l}{ab} & c \\\\\nd & f \\\\\ng \\\\"),
+            "{out}"
+        );
+        let out = apply(src, tb.add_col(src, 0).unwrap());
+        assert!(
+            out.contains("{llcr}\n\\multicolumn{3}{l}{ab} & c \\\\\nd & & e & f"),
+            "{out}"
+        );
+        // every row merged: the columns are still counted
+        let src = "\\begin{tabular}{lc}\n\\multicolumn{2}{l}{ab} \\\\\n\\end{tabular}";
+        let out = apply(src, table(src).del_col(src, 0).unwrap());
+        assert!(out.contains("{c}\n\\multicolumn{1}{l}{ab} \\\\"), "{out}");
     }
 
     #[test]

@@ -233,11 +233,12 @@ impl Doc {
             return;
         };
         let src = &self.source;
+        let col = t.col_of(src, r, c);
         let changes = match op {
             Op::RowBelow => t.add_row(src, r).map(|c| vec![c]),
             Op::DelRow => t.del_row(src, r).map(|c| vec![c]),
-            Op::ColRight => t.add_col(src, c),
-            Op::DelCol => t.del_col(src, c),
+            Op::ColRight => t.add_col(src, col),
+            Op::DelCol => t.del_col(src, col),
             Op::Merge => t.merge_right(src, r, c).map(|c| vec![c]),
             Op::Split => t.split(src, r, c).map(|c| vec![c]),
         };
