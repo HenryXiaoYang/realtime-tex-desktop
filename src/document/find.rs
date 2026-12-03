@@ -169,7 +169,9 @@ mod tests {
             }
             after_comment = caret::comment_start(line).is_some();
         }
-        let blank_lines = out.matches("\n\n").count();
+        let blank = |l: &&str| l.trim().is_empty();
+        let lines: Vec<&str> = src.trim_end().split('\n').collect();
+        let blank_lines = lines.iter().filter(|l| blank(*l)).count();
         let words: Vec<&str> = out.split_whitespace().collect();
         format!("{blank_lines} {}", words.join(" "))
     }

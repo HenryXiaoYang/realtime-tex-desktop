@@ -219,7 +219,9 @@ local function run(command, execute)
   if command:match("^zip %-r \"[%w_-]+%.odt\" %*$") then
     return execute(sandbox .. command:gsub("%*$", "."))
   end
-  if command:match("^ebb %-x %-O odt%d+/Pictures/[%w_][%w_.-]*$") then
+  local image = command:match("^ebb %-x %-O (odt%d+/Pictures/[%w_][%w_.-]*)$")
+  local head = image and contents(image) or ""
+  if head:sub(1, 4) == "\137PNG" or head:sub(1, 3) == "\255\216\255" then
     return execute(sandbox .. command)
   end
   if command:match("^ebb ") or command:match("^tidy ") or command == "miktex-zip -v" then
