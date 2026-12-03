@@ -1,7 +1,7 @@
 // Line spacing, the space between paragraphs, and the page header and footer, as the Document
 // panel sets them: each is a few lines of the preamble (`\onehalfspacing`, `\setlength{\parskip}{…}`,
 // `fancyhdr`'s `\fancyhead`), found by the line they begin with and rewritten as a whole.
-use super::caret::{group_close, opts_close, verbatim_regions};
+use super::caret::{defines, group_close, opts_close, verbatim_regions};
 use super::element::{Change, change};
 use super::format::add_package;
 use std::ops::Range;
@@ -83,20 +83,13 @@ fn taken(before: &str) -> bool {
         let stem = s.trim_end_matches(|c: char| c.is_alphabetic() || c == '@');
         Some((s[stem.len()..].trim(), stem.strip_suffix('\\')?)).filter(|w| !w.0.is_empty())
     }
-    const ONE: [&str; 24] = [
+    const ONE: [&str; 14] = [
         "let",
         "futurelet",
         "def",
         "edef",
         "gdef",
         "xdef",
-        "newcommand",
-        "renewcommand",
-        "providecommand",
-        "DeclareRobustCommand",
-        "NewDocumentCommand",
-        "RenewDocumentCommand",
-        "ProvideDocumentCommand",
         "expandafter",
         "noexpand",
         "string",
@@ -104,16 +97,13 @@ fn taken(before: &str) -> bool {
         "show",
         "ifx",
         "ifdefined",
-        "patchcmd",
-        "apptocmd",
-        "pretocmd",
         "AtBeginDocument",
     ];
     const TWO: [&str; 3] = ["let", "futurelet", "ifx"];
     let Some((word, rest)) = last(before) else {
         return false;
     };
-    ONE.contains(&word) || last(rest).is_some_and(|(w, _)| TWO.contains(&w))
+    ONE.contains(&word) || defines(word) || last(rest).is_some_and(|(w, _)| TWO.contains(&w))
 }
 
 /// The `{…}` of the preamble's last command that begins with `prefix` (the one that counts).
@@ -636,6 +626,10 @@ mod tests {
             "\\let\\title=\\relax\n",
             "\\ifx\\title\\undefined\\fi\n",
             "\\apptocmd\\title{x}{}{}\n",
+            "\\xapptocmd\\title{x}{}{}\n",
+            "\\DeclareDocumentCommand\\title{m}{x#1}\n",
+            "\\newrobustcmd*\\title[1]{x}\n",
+            "\\robustify\\title\n",
             "\\expandafter\\def\\expandafter\\title\\expandafter{x}\n",
         ] {
             let pre = format!("\\documentclass{{article}}\n{used}");

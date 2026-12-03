@@ -1,177 +1,292 @@
 // Marked changes, as the `changes` package has them: `\added{text}`, `\deleted{text}` and
 // `\replaced{new}{old}` (each with an optional `[id=…]`). Accepting every change keeps what was
 // added and drops what was deleted; rejecting does the reverse. Comments and highlights are left.
-use super::caret::{apart, group_close, opts_close, verbatim_regions};
+use super::caret::{apart, defines, opts_close, verbatim_regions};
+use std::ops::Range;
 
-const MARKS: [&str; 3] = ["added", "deleted", "replaced"];
+/// Each mark, and how many texts it has.
+const MARKS: [(&str, usize); 3] = [("added", 1), ("deleted", 1), ("replaced", 2)];
+
+/// The longest `[options]` a mark or a definition may have: what makes looking for them quick.
+const OPTS_MAX: usize = 4096;
 
 /// The source with every marked change accepted (`accept`) or rejected, or None when it has
 /// none. A mark that is cut short (an unclosed brace) is left as it is.
 pub fn resolve(src: &str, accept: bool) -> Option<String> {
     let start = body_start(src);
     let (head, body) = src.split_at(start);
-    let mut any = false;
-    let out = walk(body, accept, &mut any);
-    any.then(|| format!("{head}{out}"))
+    let out = settle(body, accept)?;
+    Some(format!("{head}{out}"))
 }
 
-/// `body` with its marks settled (those inside a kept text too), noting in `any` when it did.
-fn walk(body: &str, accept: bool, any: &mut bool) -> String {
-    let verbatim = verbatim_regions(body);
-    let mut out = String::with_capacity(body.len());
-    let mut i = 0;
-    // a mark was just settled: what follows it is now against what is before it
-    let mut joined = false;
-    while i < body.len() {
-        let rest = &body[i..];
-        let taken = match verbatim.iter().find(|v| v.start == i) {
-            // `\\` is a line break: the second backslash starts nothing
-            _ if rest.starts_with("\\\\") => Err(2),
-            Some(v) => Err(v.len()),
-            // (a macro's own text is not the document's)
-            None => match definition(body, i) {
-                Some(end) => Err(end - i),
-                None => mark_at(body, i)
-                    .and_then(|m| take(body, i, m, accept))
-                    .ok_or_else(|| rest.chars().next().map_or(1, char::len_utf8)),
-            },
-        };
-        let (kept, end) = match taken {
-            Ok(t) => t,
-            Err(len) => {
-                let same = &rest[..len];
-                if joined {
-                    let glue = apart(&out, same);
-                    out.push_str(glue);
-                    joined = same.trim().is_empty();
+/// A text read once from its start to its end.
+struct Text<'a> {
+    body: &'a str,
+    /// Where the group opening at each byte closes.
+    closes: Vec<Option<usize>>,
+    verbatim: std::iter::Peekable<std::vec::IntoIter<Range<usize>>>,
+}
+
+/// What a text has next.
+enum Piece {
+    /// Text to leave, to here.
+    Same(usize),
+    /// A mark: what it leaves when accepted and when rejected, and where it ends.
+    Mark(Range<usize>, Range<usize>, usize),
+}
+
+impl<'a> Text<'a> {
+    fn new(body: &'a str) -> Self {
+        let (mut closes, mut open) = (vec![None; body.len()], vec![]);
+        let mut bytes = body.bytes().enumerate();
+        while let Some((i, b)) = bytes.next() {
+            match b {
+                b'\\' => {
+                    bytes.next();
                 }
-                out.push_str(same);
-                i += len;
-                continue;
-            }
-        };
-        *any = true;
-        let kept = walk(&kept, accept, any);
-        i = end;
-        if kept.is_empty() {
-            let line = out.rfind('\n').map(|n| n + 1);
-            let after = body[end..].find('\n').map(|n| end + n);
-            // all its line had: the line goes too, as a blank one would end the paragraph
-            if let (Some(line), Some(after)) = (line, after)
-                && out[line..].trim().is_empty()
-                && body[end..after].trim().is_empty()
-            {
-                out.truncate(line);
-                i = after + 1;
-            } else if out.ends_with(' ') && body[end..].starts_with(' ') {
-                // dropping a word between two spaces leaves one
-                i = end + 1;
+                b'{' => open.push(i),
+                b'}' => {
+                    if let Some(o) = open.pop() {
+                        closes[o] = Some(i);
+                    }
+                }
+                _ => {}
             }
         }
-        out.push_str(apart(&out, &kept));
-        out.push_str(&kept);
-        joined = true;
-    }
-    out
-}
-
-/// Where the definition of a macro or an environment that starts at `i` of `body` ends.
-fn definition(body: &str, i: usize) -> Option<usize> {
-    // each with how many arguments it has (a name may be one without braces)
-    const DEFINE: [(&str, usize); 10] = [
-        ("newcommand", 2),
-        ("renewcommand", 2),
-        ("providecommand", 2),
-        ("DeclareRobustCommand", 2),
-        ("newenvironment", 3),
-        ("renewenvironment", 3),
-        ("NewDocumentCommand", 3),
-        ("RenewDocumentCommand", 3),
-        ("ProvideDocumentCommand", 3),
-        ("NewDocumentEnvironment", 4),
-    ];
-    let rest = &body[i..];
-    if !rest.starts_with('\\') || commented(&body[..i]) {
-        return None;
-    }
-    // `\def\name#1{…}`
-    if ["def", "edef", "gdef", "xdef"]
-        .iter()
-        .any(|d| is_command(rest, d))
-    {
-        return group_close(body, i + rest.find('{')?).map(|c| c + 1);
-    }
-    let (name, args) = DEFINE.iter().find(|(d, _)| is_command(rest, d))?;
-    let mut at = i + 1 + name.len();
-    at += usize::from(body[at..].starts_with('*'));
-    for _ in 0..*args {
-        loop {
-            at += body[at..].len() - body[at..].trim_start().len();
-            if !body[at..].starts_with('[') {
-                break;
-            }
-            at = opts_close(body, at)? + 1;
+        Self {
+            body,
+            closes,
+            verbatim: verbatim_regions(body).into_iter().peekable(),
         }
-        at = match body[at..].strip_prefix('\\') {
-            Some(n) => at + 1 + n.len() - n.trim_start_matches(char::is_alphabetic).len(),
-            None => group_close(body, body[at..].starts_with('{').then_some(at)?)? + 1,
+    }
+
+    /// What is at `i`, in the part of the text that ends at `limit`.
+    fn piece(&mut self, i: usize, limit: usize) -> Piece {
+        while self.verbatim.next_if(|v| v.start < i).is_some() {}
+        let rest = &self.body[i..limit];
+        if let Some(v) = self.verbatim.peek().filter(|v| v.start == i)
+            && v.end <= limit
+        {
+            return Piece::Same(v.end);
+        }
+        let first = rest.chars().next().unwrap_or(' ');
+        let len = match first {
+            '%' => rest.find('\n'),
+            '\\' => {
+                let name = word(&rest[1..]);
+                // a command's name, or the one character it is
+                let len = match name.len() {
+                    0 => rest[1..].chars().next().map(char::len_utf8),
+                    n => Some(n),
+                };
+                // (a macro's own text is not the document's)
+                if let Some(end) = self.definition(i, name).filter(|e| *e <= limit) {
+                    return Piece::Same(end);
+                }
+                if let Some(m) = self.mark(i, name).filter(|m| m.2 <= limit) {
+                    return Piece::Mark(m.0, m.1, m.2);
+                }
+                len.map(|l| 1 + l)
+            }
+            _ => rest.find(['\\', '%']),
         };
+        Piece::Same(len.map_or(limit, |l| i + l))
     }
-    Some(at)
-}
 
-/// The mark whose command starts at `i` of `body` (not in a comment).
-fn mark_at(body: &str, i: usize) -> Option<&'static str> {
-    let rest = &body[i..];
-    if !rest.starts_with('\\') {
-        return None;
+    /// Past the white space at `at`, but not past a blank line.
+    fn blank(&self, at: usize) -> usize {
+        let rest = &self.body[at..];
+        let len = rest.len() - rest.trim_start().len();
+        if rest[..len].matches('\n').count() > 1 {
+            return at;
+        }
+        at + len
     }
-    MARKS
-        .iter()
-        .find(|m| is_command(rest, m))
-        .filter(|_| !commented(&body[..i]))
-        .copied()
-}
 
-/// Whether `s` begins with `\name` and the name ends there.
-fn is_command(s: &str, name: &str) -> bool {
-    s[1..].starts_with(name) && !s[1 + name.len()..].starts_with(char::is_alphabetic)
-}
-
-/// Whether the line `before` ends in has a `%` that starts a comment (one not escaped by an
-/// odd number of backslashes).
-fn commented(before: &str) -> bool {
-    let line = before.rsplit('\n').next().unwrap_or("");
-    let b = line.as_bytes();
-    b.iter().enumerate().any(|(i, c)| {
-        *c == b'%' && b[..i].iter().rev().take_while(|x| **x == b'\\').count() % 2 == 0
-    })
-}
-
-/// What the mark at `at` leaves, and where it ends.
-fn take(body: &str, at: usize, mark: &str, accept: bool) -> Option<(String, usize)> {
-    let mut j = at + 1 + mark.len();
-    if body[j..].starts_with('[') {
-        j = opts_close(body, j)? + 1;
+    /// Past the `[options]` at `at`, if there are any.
+    fn options(&self, at: usize) -> Option<usize> {
+        if !self.body[at..].starts_with('[') {
+            return Some(at);
+        }
+        let end = self.body.floor_char_boundary(at + OPTS_MAX);
+        Some(opts_close(&self.body[..end], at)? + 1)
     }
-    let args = if mark == "replaced" { 2 } else { 1 };
-    let mut groups = vec![];
-    for _ in 0..args {
-        let open = j + body[j..].len() - body[j..].trim_start().len();
-        if !body[open..].starts_with('{') {
+
+    /// Where the group at `at` closes.
+    fn group(&self, at: usize) -> Option<usize> {
+        self.body[at..].starts_with('{').then_some(())?;
+        self.closes[at]
+    }
+
+    /// Where the definition of a macro or an environment by `\name` at `i` ends.
+    fn definition(&self, i: usize, name: &str) -> Option<usize> {
+        // (one that is only shown)
+        if self.body[..i].ends_with("\\string") {
             return None;
         }
-        let close = group_close(body, open)?;
-        groups.push(body[open + 1..close].to_string());
-        j = close + 1;
+        let mut at = i + 1 + name.len();
+        // `\def\name#1{…}`, what it takes on the same line
+        if ["def", "edef", "gdef", "xdef"].contains(&name) {
+            let rest = &self.body[at..];
+            let spaces = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            let named = rest[spaces..].strip_prefix('\\')?;
+            let line = named.split('\n').next().unwrap_or("");
+            let line = &line[..line.floor_char_boundary(200)];
+            let open = line.find('{')?;
+            let takes = &line[word(line).len().min(open)..open];
+            if takes.contains('\\') {
+                return None;
+            }
+            return self.group(at + spaces + 1 + open).map(|c| c + 1);
+        }
+        if !defines(name) {
+            return None;
+        }
+        // how many arguments it has; a name may be one without braces
+        let args = match name {
+            "newcommand" | "renewcommand" | "providecommand" | "DeclareRobustCommand" => 2,
+            "newenvironment" | "renewenvironment" => 3,
+            n if n.ends_with("DocumentCommand") => 3,
+            n if n.ends_with("DocumentEnvironment") => 4,
+            _ => usize::MAX,
+        };
+        at += usize::from(self.body[at..].starts_with('*'));
+        let mut n = 0;
+        while n < args {
+            let mut to = self.blank(at);
+            while self.body[to..].starts_with('[') {
+                at = self.options(to)?;
+                to = self.blank(at);
+            }
+            at = match self.group(to) {
+                Some(close) => close + 1,
+                None if n == 0 && self.body[to..].starts_with('\\') => {
+                    to + 1 + word(&self.body[to + 1..]).len()
+                }
+                None => break,
+            };
+            n += 1;
+        }
+        (n > 0).then_some(at)
     }
-    let kept = match (mark, accept) {
-        ("added", true) | ("deleted", false) => groups.remove(0),
-        ("added", false) | ("deleted", true) => String::new(),
-        ("replaced", true) => groups.remove(0),
-        _ => groups.remove(1),
-    };
-    Some((kept, j))
+
+    /// The mark `\name` at `i` is: what it leaves accepted, and rejected, and where it ends.
+    fn mark(&self, i: usize, name: &str) -> Option<(Range<usize>, Range<usize>, usize)> {
+        let (_, texts) = MARKS.iter().find(|m| m.0 == name)?;
+        let mut at = self.options(i + 1 + name.len())?;
+        let mut text = || {
+            let rest = &self.body[at..];
+            let open = at + rest.len() - rest.trim_start().len();
+            let close = self.group(open)?;
+            at = close + 1;
+            Some(open + 1..close)
+        };
+        let first = text()?;
+        let second = if *texts == 2 {
+            text()?
+        } else {
+            first.end..first.end
+        };
+        let (accepted, rejected) = match name {
+            "deleted" => (second, first),
+            _ => (first, second),
+        };
+        Some((accepted, rejected, at))
+    }
+}
+
+/// The command name `s` begins with.
+fn word(s: &str) -> &str {
+    &s[..s.len() - s.trim_start_matches(char::is_alphabetic).len()]
+}
+
+/// What has been written of a text, and its last line.
+#[derive(Default)]
+struct Out {
+    text: String,
+    /// Where the last line starts, once there has been a line end.
+    line: Option<usize>,
+    /// It has more than white space.
+    shows: bool,
+}
+
+impl Out {
+    fn push(&mut self, s: &str) {
+        let last = match s.rfind('\n') {
+            Some(i) => {
+                self.line = Some(self.text.len() + i + 1);
+                self.shows = false;
+                &s[i + 1..]
+            }
+            None => s,
+        };
+        self.shows |= !last.trim().is_empty();
+        self.text.push_str(s);
+    }
+}
+
+/// `body` with its marks settled (those inside a kept text too), or None when it has none.
+fn settle(body: &str, accept: bool) -> Option<String> {
+    let mut text = Text::new(body);
+    let mut out = Out::default();
+    let mut any = false;
+    let mut i = 0;
+    // the marks being read: where the text kept of each ends, where it ends itself, and how much
+    // was written before it
+    let mut inside: Vec<(usize, usize, usize)> = vec![];
+    // a mark was just opened or settled: what follows it is now against what is before it
+    let mut joined = false;
+    loop {
+        let limit = inside.last().map_or(body.len(), |m| m.0);
+        if i < limit {
+            match text.piece(i, limit) {
+                Piece::Same(end) => {
+                    let same = &body[i..end];
+                    // (what keeps them apart goes after the spaces)
+                    let spaces = same.len() - same.trim_start().len();
+                    let (blank, same) = same.split_at(spaces);
+                    for part in [blank, same] {
+                        if joined && !part.is_empty() {
+                            let glue = apart(&out.text, part);
+                            out.push(glue);
+                        }
+                        out.push(part);
+                    }
+                    joined &= same.is_empty();
+                    i = end;
+                }
+                Piece::Mark(accepted, rejected, end) => {
+                    let kept = if accept { accepted } else { rejected };
+                    any = true;
+                    joined = true;
+                    inside.push((kept.end, end, out.text.len()));
+                    i = kept.start;
+                }
+            }
+            continue;
+        }
+        let Some((_, end, before)) = inside.pop() else {
+            break;
+        };
+        i = end;
+        joined = true;
+        if out.text.len() > before {
+            continue;
+        }
+        let limit = inside.last().map_or(body.len(), |m| m.0);
+        let rest = &body[end..limit];
+        let spaces = rest.len() - rest.trim_start().len();
+        let line_end = rest[..spaces].find('\n');
+        // all its line had: the line goes too, as a blank one would end the paragraph
+        if let (Some(line), Some(n), false) = (out.line, line_end, out.shows) {
+            out.text.truncate(line);
+            i = end + n + 1;
+        } else if out.text.ends_with(' ') && rest.starts_with(' ') {
+            // dropping a word between two spaces leaves one
+            i = end + 1;
+        }
+    }
+    any.then_some(out.text)
 }
 
 /// How many marked changes the document has (a cut-short mark is not one).
@@ -196,32 +311,17 @@ pub fn count_in_title(src: &str) -> usize {
 }
 
 fn count_in(body: &str, n: &mut usize) {
-    let verbatim = verbatim_regions(body);
+    let mut text = Text::new(body);
     let mut i = 0;
     while i < body.len() {
-        if let Some(v) = verbatim.iter().find(|v| v.start == i) {
-            i = v.end;
-            continue;
-        }
-        if let Some(end) = definition(body, i) {
-            i = end;
-            continue;
-        }
-        if body[i..].starts_with("\\\\") {
-            i += 2;
-            continue;
-        }
-        if let Some((kept, end)) = mark_at(body, i).and_then(|m| take(body, i, m, true)) {
-            *n += 1;
-            // every text in the mark: both ways of settling it
-            count_in(&kept, n);
-            if let Some((other, _)) = mark_at(body, i).and_then(|m| take(body, i, m, false)) {
-                count_in(&other, n);
+        i = match text.piece(i, body.len()) {
+            Piece::Same(end) => end,
+            // its texts are read on into: the marks in them count too
+            Piece::Mark(..) => {
+                *n += 1;
+                i + 1
             }
-            i = end;
-        } else {
-            i += body[i..].chars().next().map_or(1, char::len_utf8);
-        }
+        };
     }
 }
 
@@ -262,6 +362,13 @@ mod tests {
             "\\renewcommand*{\\new}{\\added{y}}",
             "\\def\\new#1{\\deleted{#1}}",
             "\\NewDocumentCommand{\\new}{m}{\\added{#1}}",
+            "\\DeclareDocumentCommand\\new{m}{\\added{#1}}",
+            "\\newtcolorbox{e}[2][]{title=\\added{#2},#1}",
+            "\\newtcolorbox[auto counter]{e}{title=\\deleted{z}}",
+            "\\newrobustcmd{\\new}{\\added{z}}",
+            "\\DeclareNewFootnote{A}{\\added{z}}",
+            "\\apptocmd{\\maketitle}{\\added{z}}{}{}",
+            "\\xpatchcmd\\new{a}{\\added{z}}{}{}",
             "\\newenvironment{e}[1]{\\added{#1}}{\\deleted{z}}",
         ] {
             let src = format!("{def}\nOne \\added{{two}}.");
@@ -314,7 +421,7 @@ mod tests {
             );
         }
         assert_eq!(settled("a\\\\\\deleted{z} [b]", true), "a\\\\ {}[b]");
-        assert_eq!(settled("a\\\\\\added{ [b]}", true), "a\\\\{} [b]");
+        assert_eq!(settled("a\\\\\\added{ [b]}", true), "a\\\\ {}[b]");
         // and the space after a command is the document's
         assert_eq!(settled("\\added{\\LaTeX} s", true), "\\LaTeX{} s");
         assert_eq!(settled("\\added{\\LaTeX}\ns", true), "\\LaTeX{}\ns");
@@ -375,6 +482,10 @@ mod tests {
             "\\lstinline{\\added{x}}",
             "\\mintinline{tex}|\\added{x}|",
             "\\mintinline[a]{tex}{\\added{x}}",
+            "\\Verb|\\added{x}|",
+            "\\Verb[a=b]{\\added{x}}",
+            "\\path|\\added{x}|",
+            "\\begin{luacode*}\n\\added{x}\n\\end{luacode*}",
         ] {
             let body = format!("{v}\n\\added{{y}}");
             assert_eq!(settled(&body, true), format!("{v}\ny"));
@@ -405,8 +516,64 @@ mod tests {
 
     #[test]
     fn an_escaped_backslash_before_a_percent_starts_a_comment() {
-        assert!(commented("x \\\\% "));
-        assert!(!commented("x \\% "));
+        assert_eq!(count("x \\\\% \\added{y}"), 0);
+        assert_eq!(count("x \\% \\added{y}"), 1);
+    }
+
+    #[test]
+    fn the_space_after_a_command_that_prints_nothing_is_not_printed() {
+        assert_eq!(
+            settled("\\noindent\\deleted{Old.} New", true),
+            "\\noindent New"
+        );
+        assert_eq!(settled("\\item\\deleted{a} b", true), "\\item b");
+        assert_eq!(settled("{\\small\\added{x} y}", false), "{\\small y}");
+        assert_eq!(settled("\\LaTeX\\deleted{s} is", true), "\\LaTeX{} is");
+    }
+
+    #[test]
+    fn a_def_that_is_text_hides_nothing() {
+        for text in [
+            "\\string\\def is a command: \\added{x}",
+            "The \\texttt{\\string\\def} \\added{x}",
+            "\\string\\def\\added{x}",
+        ] {
+            assert_eq!(count(text), 1, "{text}");
+        }
+        assert_eq!(
+            settled("\\string\\def: \\added{x} y", true),
+            "\\string\\def: x y"
+        );
+    }
+
+    /// A very long line is settled in about the time its length takes, whatever it is made of.
+    #[test]
+    fn a_long_line_is_settled_in_time() {
+        for unit in [
+            "word \\added{new} and \\deleted{old} text ",
+            "a\\added{b}",
+            "\\deleted{x} [y] ",
+            "\\added{[x]} ",
+            "\\verb|a| \\added{x}",
+            "\\added[",
+            "\\added{",
+            "\\newcommand{\\x}{y}\\added{z}",
+            "\\def\\x ",
+            "\\newtcolorbox[",
+            "\\added{x}            ",
+            "\\LaTeX\\deleted{x} ",
+        ] {
+            let body = unit.repeat(1_000_000 / unit.len());
+            let src = format!("\\begin{{document}}\n{body}\n\\end{{document}}");
+            let since = std::time::Instant::now();
+            resolve(&src, true);
+            count(&src);
+            assert!(
+                since.elapsed().as_secs() < 10,
+                "{unit}: {:?}",
+                since.elapsed()
+            );
+        }
     }
 
     #[test]

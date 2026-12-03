@@ -1509,52 +1509,128 @@ pub fn opts_close(src: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// Commands that print nothing where they stand: the space after one was never to be seen.
+const SILENT: &[&str] = &[
+    "noindent",
+    "indent",
+    "item",
+    "par",
+    "centering",
+    "raggedright",
+    "raggedleft",
+    "maketitle",
+    "newline",
+    "linebreak",
+    "newpage",
+    "clearpage",
+    "pagebreak",
+    "smallskip",
+    "medskip",
+    "bigskip",
+    "hfill",
+    "vfill",
+    "quad",
+    "qquad",
+    "bfseries",
+    "itshape",
+    "scshape",
+    "ttfamily",
+    "sffamily",
+    "rmfamily",
+    "normalfont",
+    "em",
+    "bf",
+    "it",
+    "tiny",
+    "scriptsize",
+    "footnotesize",
+    "small",
+    "normalsize",
+    "large",
+    "Large",
+    "LARGE",
+    "huge",
+    "Huge",
+];
+
 /// What keeps `next` from being read as part of the command `before` ends in, when it would be:
-/// `\\item` and a letter are another command, `\\LaTeX` takes the space after it, and `\\item` or
-/// `\\\\` and a `[` (a space or a comment between them or not) take it as an option.
+/// `\item` and a letter are another command, `\LaTeX` takes the space after it, and `\item` or
+/// `\\` and a `[` (a space or a comment between them or not) take it as an option.
 pub fn apart(before: &str, next: &str) -> &'static str {
-    // the command at the end of `s`: a word (`\\item`), or a line break
+    // the command at the end of `s`: a word (`\item`; none is as long as that), or a line break
     let command = |s: &str| {
-        let stem = s.trim_end_matches(char::is_alphabetic);
+        let letters = s.chars().rev().take(100).take_while(|c| c.is_alphabetic());
+        let word = letters.map(char::len_utf8).sum::<usize>();
+        let stem = &s[..s.len() - word];
         let slashes = stem.len() - stem.trim_end_matches('\\').len();
-        let word = stem.len() < s.len();
         (
-            word && slashes % 2 == 1,
-            !word && slashes > 0 && slashes % 2 == 0,
+            (word > 0 && slashes % 2 == 1).then(|| s[stem.len()..].to_string()),
+            word == 0 && slashes > 0 && slashes.is_multiple_of(2),
         )
     };
     let blank = |c: char| c.is_ascii_whitespace();
-    let (word, _) = command(before);
-    if word && next.starts_with(char::is_alphabetic) {
-        return " ";
+    if next.starts_with(|c: char| c.is_alphabetic() || blank(c))
+        && let (Some(word), _) = command(before)
+    {
+        if next.starts_with(char::is_alphabetic) {
+            return " ";
+        }
+        if !SILENT.contains(&word.as_str()) {
+            return "{}";
+        }
     }
-    if word && next.starts_with(blank) {
-        return "{}";
+    if !next.trim_start_matches(blank).starts_with(['[', '*']) {
+        return "";
     }
-    // what comes before, the comments and the spaces LaTeX looks past left out
+    // what comes before, the spaces and the comments LaTeX looks past left out
     let mut end = before;
     loop {
-        let line = end.rfind('\n').map_or(0, |i| i + 1);
-        let cut = match comment_start(&end[line..]) {
-            Some(i) => &end[..line + i],
-            None => end.trim_end_matches(blank),
-        };
-        if cut.len() == end.len() {
-            break;
-        }
+        let cut = end.trim_end_matches(blank);
+        let lines = end[cut.len()..].matches('\n').count();
+        end = cut;
         // a blank line ends what the command looks for
-        if end[cut.len()..].matches('\n').count() > 1 {
+        if lines > 1 {
             return "";
         }
-        end = cut;
+        // (a comment ends at a line end: on one line there is none between)
+        if lines == 0 {
+            break;
+        }
+        let line = end.rfind('\n').map_or(0, |i| i + 1);
+        match comment_start(&end[line..]) {
+            Some(i) => end = &end[..line + i],
+            None => break,
+        }
     }
-    let (word, line_break) = command(end);
-    let starred = end.strip_suffix('*').map_or((false, false), command);
-    let takes = word || line_break || starred.0 || starred.1;
-    if takes && next.trim_start_matches(blank).starts_with(['[', '*']) {
+    let takes = |s: &str| {
+        let (word, line_break) = command(s);
+        word.is_some() || line_break
+    };
+    if takes(end) || end.strip_suffix('*').is_some_and(takes) {
         return "{}";
     }
     ""
+}
+
+/// Whether `\word` defines or changes the command or environment it is given
+/// (`\newtcolorbox`, `\DeclareDocumentCommand`, `\xapptocmd`).
+pub fn defines(word: &str) -> bool {
+    const OTHERS: [&str; 5] = [
+        "newpage",
+        "newline",
+        "newblock",
+        "newsavebox",
+        "renewwarning",
+    ];
+    let begins = [
+        "new", "renew", "provide", "New", "Renew", "Provide", "Declare",
+    ];
+    let patches = ["patchcmd", "apptocmd", "pretocmd"];
+    (begins.iter().any(|b| word.starts_with(b)) && !OTHERS.contains(&word))
+        || patches
+            .iter()
+            .any(|p| word.strip_prefix('x').unwrap_or(word) == *p)
+        || ["robustify", "csdef", "lstnewenvironment", "declaretheorem"].contains(&word)
 }
 
 /// Environments whose text is taken as it is, markup and all (with and without a star).
@@ -1569,6 +1645,7 @@ const VERBATIM: &[&str] = &[
     "lstlisting",
     "minted",
     "tcblisting",
+    "luacode",
     "comment",
     "filecontents",
 ];
@@ -1608,9 +1685,10 @@ pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// How long the `\verb|…|`, `\lstinline[…]|…|` or `\mintinline[…]{…}|…|` at the start of `s` is.
+/// How long the `\verb|…|`, `\Verb|…|`, `\lstinline[…]|…|`, `\mintinline[…]{…}|…|` or `\path|…|`
+/// at the start of `s` is.
 fn verb_len(s: &str) -> Option<usize> {
-    let name = ["\\verb", "\\lstinline", "\\mintinline"]
+    let name = ["\\verb", "\\Verb", "\\lstinline", "\\mintinline", "\\path"]
         .into_iter()
         .find(|c| s.starts_with(c))?;
     let mut at = name.len();
@@ -1625,6 +1703,10 @@ fn verb_len(s: &str) -> Option<usize> {
         .chars()
         .next()
         .filter(|d| !d.is_ascii_alphabetic() && !d.is_whitespace())?;
+    // (TikZ's `\path (0,0)` and `\path[draw]` are another command)
+    if name == "\\path" && !"|!+\"".contains(open) {
+        return None;
+    }
     if open == '{' && name != "\\verb" {
         return Some(group_close(s, at)? + 1);
     }

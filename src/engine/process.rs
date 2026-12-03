@@ -1,6 +1,8 @@
 // The `rtex serve` child process: JSON commands on its stdin, a reader thread turning its stdout
 // into messages. Also where rtex, its build files and TeX are found.
 use super::protocol::{Msg, parse};
+use crate::document::caret::verbatim_regions;
+use crate::document::preamble::begin_document;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
@@ -313,19 +315,27 @@ fn is_document(path: &Path) -> bool {
 /// standalone setup commented out), in a sentence or in a command's argument.
 fn has_documentclass(text: &str) -> bool {
     const NAME: &str = "\\documentclass";
-    text.lines().any(|l| {
-        let l = l.trim_start_matches(['\u{feff}', ' ', '\t']);
-        l.match_indices(NAME).any(|(i, _)| {
-            let (before, after) = (&l[..i], &l[i + NAME.len()..]);
-            let commands = before.starts_with('\\')
-                && !["\\verb", "\\lstinline", "\\mintinline"]
-                    .iter()
-                    .any(|v| before.contains(v))
-                && !before.contains('%')
-                && before.matches('{').count() == before.matches('}').count();
-            (before.is_empty() || commands) && !after.starts_with(|c: char| c.is_ascii_alphabetic())
-        })
+    if !text.contains(NAME) {
+        return false;
+    }
+    let verbatim = verbatim_regions(text);
+    text.match_indices(NAME).any(|(i, _)| {
+        let line = text[..i].rfind('\n').map_or(0, |n| n + 1);
+        let before = text[line..i].trim_start_matches(['\u{feff}', ' ', '\t']);
+        let commands = before.starts_with('\\')
+            && !before.contains('%')
+            && before.matches('{').count() == before.matches('}').count();
+        (before.is_empty() || commands)
+            && !text[i + NAME.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
+            && !verbatim.iter().any(|v| v.contains(&i))
     })
+}
+
+/// Whether `text` has a `\begin{document}` that is not in a comment or verbatim.
+fn begins_document(text: &str) -> bool {
+    let verbatim = verbatim_regions(text);
+    let at = begin_document(text);
+    at.is_some_and(|i| !verbatim.iter().any(|v| v.contains(&i)))
 }
 
 /// The file LaTeX runs to typeset `file`: itself when it is a document, else the main file of
@@ -396,9 +406,8 @@ fn tex_root(root: &Path, file: &str) -> Option<String> {
     // (the `.tex` may be left out; a file that is no document is not what it belongs to, though
     // its class may be named in a file it \inputs)
     let whole = |m: &String| {
-        std::fs::read_to_string(root.join(m)).is_ok_and(|t| {
-            has_documentclass(&t) || m.ends_with(".tex") && t.contains("\\begin{document}")
-        })
+        std::fs::read_to_string(root.join(m))
+            .is_ok_and(|t| has_documentclass(&t) || m.ends_with(".tex") && begins_document(&t))
     };
     [format!("{main}.tex"), main]
         .into_iter()
@@ -833,6 +842,14 @@ mod tests {
         assert!(!has("\\texttt{\\documentclass{x}}"));
         assert!(!has("\\verb|\\documentclass{x}|"));
         assert!(!has("\\lstinline|\\documentclass{x}|"));
+        assert!(!has("\\Verb|\\documentclass{x}|"));
+        assert!(!has("\\path|\\documentclass{x}|"));
+        assert!(!has("\\path{\\documentclass{x}}"));
+        assert!(!has(
+            "\\begin{verbatim}\n\\documentclass{x}\n\\end{verbatim}"
+        ));
+        assert!(!has("\\begin{luacode}\n\\documentclass{x}\n\\end{luacode}"));
+        assert!(has("\\verb|a| \\documentclass{x}"));
         assert!(!has("\\mintinline{tex}|\\documentclass{x}|"));
     }
 
@@ -1011,6 +1028,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(run("% !TEX root = ../thin"), "thin.tex");
+        // one that only notes or shows a \begin{document} is no document
+        for text in [
+            "% \\begin{document}\nWords.\n",
+            "\\begin{verbatim}\n\\begin{document}\n\\end{verbatim}\n",
+        ] {
+            std::fs::write(r.join("notes.tex"), text).unwrap();
+            assert_eq!(run("% !TEX root = ../notes"), "main.tex");
+        }
         std::fs::write(r.join("refs.bib"), "@book{a}").unwrap();
         std::fs::write(r.join("chapters/two.tex"), "Words.").unwrap();
         assert_eq!(run("% !TEX root = ../refs.bib"), "main.tex");

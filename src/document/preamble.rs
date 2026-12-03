@@ -45,7 +45,7 @@ pub fn find_live(src: &str, pat: &str) -> Option<usize> {
 
 /// Where `\begin{document}` is: the first one that is not commented out (`% \begin{document}`
 /// in the preamble is a note, not the start of the text).
-pub(super) fn begin_document(src: &str) -> Option<usize> {
+pub fn begin_document(src: &str) -> Option<usize> {
     src.match_indices("\\begin{document}")
         .map(|(i, _)| i)
         .find(|i| !commented(src, *i))
