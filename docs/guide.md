@@ -242,7 +242,9 @@ Settings (⌘, or the gear in the status bar) has six pages:
   color, font size, dark pages, blinking caret, ribbon and sidebar. Under it, a group named
   after the theme on screen holds every color of that theme, the source editor's and its syntax
   colors too, each changeable and kept per theme. Export theme writes the theme with those
-  changes as a file in the themes folder, ready to share.
+  changes as a file in the themes folder, ready to share. A translucent sidebar color, the
+  default themes' or an imported theme's, makes the project panel glass over the blurred desktop
+  on macOS and Windows; on Linux the panel stays solid.
 - Editor: the zoom files open at, Visual or Source, live formula preview, the `\` key, pinch to
   zoom, source fonts, line numbers, soft wrap, autocomplete, Find's match case.
 - Files: hidden files, names to hide, outline depth.

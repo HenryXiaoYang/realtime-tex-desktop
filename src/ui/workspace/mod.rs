@@ -90,6 +90,8 @@ pub struct Workspace {
     ribbon_tab: ribbon::RibbonTab,
     /// What the window's width allows: which panels show, how wide the ribbon is.
     fit: layout::Fit,
+    /// The window's background as last set: the desktop blurred behind a glass project panel.
+    backdrop: Option<WindowBackgroundAppearance>,
     /// The colour palette's hex field.
     color_hex: Entity<InputState>,
     /// The colour the text colour button puts on (the last one picked), as Word's does.
@@ -149,6 +151,7 @@ impl Workspace {
             inspector: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
+            backdrop: None,
             color_hex: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1A2B3C")),
             last_color: "red".into(),
             table_rows: cx.new(|cx| InputState::new(window, cx).default_value("3")),
@@ -311,6 +314,11 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tour_check(window, cx);
         let theme = cx.theme().clone();
+        let backdrop = crate::ui::palette::backdrop(&theme);
+        if self.backdrop != Some(backdrop) {
+            window.set_background_appearance(backdrop);
+            self.backdrop = Some(backdrop);
+        }
         window.set_window_edited(self.tabs.iter().any(|d| d.read(cx).dirty));
         // a click outside the page view (project panel, tabs, status bar) closes the source box
         let leave =
@@ -342,6 +350,7 @@ impl Render for Workspace {
         let bottom = div()
             .relative()
             .size_full()
+            .bg(theme.background)
             .child(bottom)
             .child(layout::measure_height(self.fit.bottom_h.clone()))
             .children(self.tour_mark("bottom"));
@@ -380,6 +389,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
+            .bg(theme.background)
             .child(
                 div()
                     .relative()
@@ -404,7 +414,8 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            // no fill of its own: each part paints its own, the project panel glass when the
+            // theme's sidebar is translucent
             .text_color(theme.foreground)
             .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
@@ -483,48 +494,53 @@ impl Render for Workspace {
                 }),
             )
             .child(self.render_title_bar(window, cx))
+            // the project panel the window's full height under the title bar, as glass; the
+            // bottom panel and the status bar beside it, under the pages only
             .child(
                 div().flex_1().min_h_0().child(
-                    v_resizable("workspace-logs")
-                        .child(
-                            resizable_panel().child(
-                                h_resizable("workspace")
-                                    .child(
-                                        resizable_panel()
-                                            .size(px(260.0))
-                                            .size_range(px(160.0)..px(640.0))
-                                            .visible(self.fit.left)
-                                            .child(
-                                                div()
-                                                    .relative()
-                                                    .size_full()
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        cx.listener(leave),
-                                                    )
-                                                    .child(self.render_sidebar(cx))
-                                                    .children(self.tour_mark("files"))
-                                                    .child(layout::measure(
-                                                        self.fit.left_w.clone(),
-                                                    )),
-                                            ),
-                                    )
-                                    .child(resizable_panel().child(center)),
-                            ),
-                        )
+                    h_resizable("workspace")
                         .child(
                             resizable_panel()
-                                .size(px(200.0))
-                                .size_range(px(80.0)..px(800.0))
-                                .visible(self.bottom.is_some())
-                                .child(bottom),
+                                .size(px(260.0))
+                                .size_range(px(160.0)..px(640.0))
+                                .visible(self.fit.left)
+                                .child(
+                                    div()
+                                        .relative()
+                                        .size_full()
+                                        .on_mouse_down(MouseButton::Left, cx.listener(leave))
+                                        .child(self.render_sidebar(cx))
+                                        .children(self.tour_mark("files"))
+                                        .child(layout::measure(self.fit.left_w.clone())),
+                                ),
+                        )
+                        .child(
+                            resizable_panel().child(
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div().flex_1().min_h_0().child(
+                                            v_resizable("workspace-logs")
+                                                .child(resizable_panel().child(center))
+                                                .child(
+                                                    resizable_panel()
+                                                        .size(px(200.0))
+                                                        .size_range(px(80.0)..px(800.0))
+                                                        .visible(self.bottom.is_some())
+                                                        .child(bottom),
+                                                ),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .on_mouse_down(MouseButton::Left, cx.listener(leave))
+                                            .child(self.render_status_bar(cx)),
+                                    ),
+                            ),
                         ),
                 ),
-            )
-            .child(
-                div()
-                    .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                    .child(self.render_status_bar(cx)),
             )
             .children(self.render_tour(window, cx))
     }

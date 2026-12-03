@@ -7,7 +7,7 @@ use crate::render::{DARK, DarkPaper};
 use crate::ui::settings::AppSettings;
 use crate::ui::themes;
 use gpui_kit::component::{ActiveTheme, Colorize, Theme, ThemeConfig};
-use gpui_kit::{App, Hsla, SharedString, rgb, rgba};
+use gpui_kit::{App, Hsla, SharedString, WindowBackgroundAppearance, rgb, rgba};
 
 /// The desk the pages lie on, from the theme: its muted surface; in a dark theme, a third of
 /// the way from its background to that (near-black, between the panel and a black page).
@@ -18,7 +18,38 @@ pub fn desk(theme: &Theme) -> Hsla {
 /// The project panel, from the theme: its sidebar, unless a dark theme's sidebar is as dark as
 /// the desk (the default's is its background); then its muted surface, set off from the pages.
 pub fn panel(theme: &Theme) -> Hsla {
-    panel_of(theme.sidebar, theme.muted, desk(theme))
+    panel_of(sidebar(theme), theme.muted, desk(theme))
+}
+
+/// The theme's sidebar, opaque: a translucent one is the project panel's glass alone.
+pub fn sidebar(theme: &Theme) -> Hsla {
+    theme.sidebar.alpha(1.0)
+}
+
+/// Whether the window blurs the desktop behind it: gpui blurs on macOS and Windows (acrylic);
+/// on Linux only under a Wayland compositor with the blur protocol, elsewhere a see-through
+/// window shows the desktop sharp or, on X11 without a compositor, black.
+pub const BLURS: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// The project panel's glass, as an Arc sidebar: the panel at the theme's sidebar opacity, over
+/// the desktop the window blurs behind it; None when the theme's sidebar is opaque, or where the
+/// window can't blur (the panel solid there).
+pub fn glass(theme: &Theme) -> Option<Hsla> {
+    glass_where(theme, BLURS)
+}
+
+/// The glass on a platform that blurs or not, for the contrast checks to see it everywhere.
+pub(crate) fn glass_where(theme: &Theme, blurs: bool) -> Option<Hsla> {
+    (blurs && theme.sidebar.a < 1.0).then(|| panel(theme).alpha(theme.sidebar.a))
+}
+
+/// The window behind the workspace: the desktop blurred while the project panel is glass.
+pub fn backdrop(theme: &Theme) -> WindowBackgroundAppearance {
+    if glass(theme).is_some() {
+        WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
+    }
 }
 
 fn desk_of(dark: bool, background: Hsla, muted: Hsla) -> Hsla {

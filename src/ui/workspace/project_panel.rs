@@ -416,8 +416,8 @@ impl Workspace {
         };
         div()
             .size_full()
-            // the theme's sidebar, set off from the pages
-            .bg(crate::ui::palette::panel(&theme))
+            // the theme's sidebar, set off from the pages; glass when it is translucent
+            .bg(crate::ui::palette::glass(&theme).unwrap_or(crate::ui::palette::panel(&theme)))
             .text_color(theme.sidebar_foreground)
             .child(sections)
     }
