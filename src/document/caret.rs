@@ -1509,6 +1509,54 @@ pub fn opts_close(src: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// What keeps `next` from being read as part of the command `before` ends in, when it would be:
+/// `\\item` and a letter are another command, `\\LaTeX` takes the space after it, and `\\item` or
+/// `\\\\` and a `[` (a space or a comment between them or not) take it as an option.
+pub fn apart(before: &str, next: &str) -> &'static str {
+    // the command at the end of `s`: a word (`\\item`), or a line break
+    let command = |s: &str| {
+        let stem = s.trim_end_matches(char::is_alphabetic);
+        let slashes = stem.len() - stem.trim_end_matches('\\').len();
+        let word = stem.len() < s.len();
+        (
+            word && slashes % 2 == 1,
+            !word && slashes > 0 && slashes % 2 == 0,
+        )
+    };
+    let blank = |c: char| c.is_ascii_whitespace();
+    let (word, _) = command(before);
+    if word && next.starts_with(char::is_alphabetic) {
+        return " ";
+    }
+    if word && next.starts_with(blank) {
+        return "{}";
+    }
+    // what comes before, the comments and the spaces LaTeX looks past left out
+    let mut end = before;
+    loop {
+        let line = end.rfind('\n').map_or(0, |i| i + 1);
+        let cut = match comment_start(&end[line..]) {
+            Some(i) => &end[..line + i],
+            None => end.trim_end_matches(blank),
+        };
+        if cut.len() == end.len() {
+            break;
+        }
+        // a blank line ends what the command looks for
+        if end[cut.len()..].matches('\n').count() > 1 {
+            return "";
+        }
+        end = cut;
+    }
+    let (word, line_break) = command(end);
+    let starred = end.strip_suffix('*').map_or((false, false), command);
+    let takes = word || line_break || starred.0 || starred.1;
+    if takes && next.trim_start_matches(blank).starts_with(['[', '*']) {
+        return "{}";
+    }
+    ""
+}
+
 /// Environments whose text is taken as it is, markup and all.
 const VERBATIM: &[&str] = &[
     "verbatim",

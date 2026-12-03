@@ -1799,7 +1799,13 @@ fn fuzz_review_styles_layout() {
                 } else {
                     want
                 };
-                if balanced(&t) && super::preamble::begin_document(&t).is_some() && got != want {
+                // (a field cleared shows the one before, when there were two)
+                let several = want.is_empty() && t.matches(&format!("\\{key}")).count() > 1;
+                if balanced(&t)
+                    && super::preamble::begin_document(&t).is_some()
+                    && got != want
+                    && !several
+                {
                     f.note(
                         format!("set_meta: {key} reads back {got:?}, not {want:?}"),
                         &format!("{t}\n=> {out}"),

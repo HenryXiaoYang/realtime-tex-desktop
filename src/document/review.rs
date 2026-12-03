@@ -1,7 +1,7 @@
 // Marked changes, as the `changes` package has them: `\added{text}`, `\deleted{text}` and
 // `\replaced{new}{old}` (each with an optional `[id=…]`). Accepting every change keeps what was
 // added and drops what was deleted; rejecting does the reverse. Comments and highlights are left.
-use super::caret::{group_close, opts_close, verbatim_regions};
+use super::caret::{apart, group_close, opts_close, verbatim_regions};
 
 const MARKS: [&str; 3] = ["added", "deleted", "replaced"];
 
@@ -28,16 +28,22 @@ fn walk(body: &str, accept: bool, any: &mut bool) -> String {
             // `\\` is a line break: the second backslash starts nothing
             _ if rest.starts_with("\\\\") => Err(2),
             Some(v) => Err(v.len()),
-            None => mark_at(body, i)
-                .and_then(|m| take(body, i, m, accept))
-                .ok_or_else(|| rest.chars().next().map_or(1, char::len_utf8)),
+            // (a macro's own text is not the document's)
+            None => match definition(body, i) {
+                Some(end) => Err(end - i),
+                None => mark_at(body, i)
+                    .and_then(|m| take(body, i, m, accept))
+                    .ok_or_else(|| rest.chars().next().map_or(1, char::len_utf8)),
+            },
         };
         let (kept, end) = match taken {
             Ok(t) => t,
             Err(len) => {
                 let same = &rest[..len];
-                if std::mem::take(&mut joined) {
-                    keep_apart(&mut out, same);
+                if joined {
+                    let glue = apart(&out, same);
+                    out.push_str(glue);
+                    joined = same.trim().is_empty();
                 }
                 out.push_str(same);
                 i += len;
@@ -62,30 +68,56 @@ fn walk(body: &str, accept: bool, any: &mut bool) -> String {
                 i = end + 1;
             }
         }
-        keep_apart(&mut out, &kept);
+        out.push_str(apart(&out, &kept));
         out.push_str(&kept);
         joined = true;
     }
     out
 }
 
-/// What keeps `next` from being read as part of the command `out` ends in, when it would be:
-/// `\item` and a letter are another command, `\item` or `\\` and a `[` take it as an option.
-fn keep_apart(out: &mut String, next: &str) {
-    let letters = out
-        .bytes()
-        .rev()
-        .take_while(u8::is_ascii_alphabetic)
-        .count();
-    let before = &out[..out.len() - letters];
-    let slashes = before.bytes().rev().take_while(|b| *b == b'\\').count();
-    let word = letters > 0 && slashes % 2 == 1;
-    let line_break = letters == 0 && slashes > 0 && slashes % 2 == 0;
-    if word && next.starts_with(|c: char| c.is_ascii_alphabetic()) {
-        out.push(' ');
-    } else if (word || line_break) && next.starts_with(['[', '*']) {
-        out.push_str("{}");
+/// Where the definition of a macro or an environment that starts at `i` of `body` ends.
+fn definition(body: &str, i: usize) -> Option<usize> {
+    // each with how many arguments it has (a name may be one without braces)
+    const DEFINE: [(&str, usize); 10] = [
+        ("newcommand", 2),
+        ("renewcommand", 2),
+        ("providecommand", 2),
+        ("DeclareRobustCommand", 2),
+        ("newenvironment", 3),
+        ("renewenvironment", 3),
+        ("NewDocumentCommand", 3),
+        ("RenewDocumentCommand", 3),
+        ("ProvideDocumentCommand", 3),
+        ("NewDocumentEnvironment", 4),
+    ];
+    let rest = &body[i..];
+    if !rest.starts_with('\\') || commented(&body[..i]) {
+        return None;
     }
+    // `\def\name#1{…}`
+    if ["def", "edef", "gdef", "xdef"]
+        .iter()
+        .any(|d| is_command(rest, d))
+    {
+        return group_close(body, i + rest.find('{')?).map(|c| c + 1);
+    }
+    let (name, args) = DEFINE.iter().find(|(d, _)| is_command(rest, d))?;
+    let mut at = i + 1 + name.len();
+    at += usize::from(body[at..].starts_with('*'));
+    for _ in 0..*args {
+        loop {
+            at += body[at..].len() - body[at..].trim_start().len();
+            if !body[at..].starts_with('[') {
+                break;
+            }
+            at = opts_close(body, at)? + 1;
+        }
+        at = match body[at..].strip_prefix('\\') {
+            Some(n) => at + 1 + n.len() - n.trim_start_matches(char::is_alphabetic).len(),
+            None => group_close(body, body[at..].starts_with('{').then_some(at)?)? + 1,
+        };
+    }
+    Some(at)
 }
 
 /// The mark whose command starts at `i` of `body` (not in a comment).
@@ -103,7 +135,7 @@ fn mark_at(body: &str, i: usize) -> Option<&'static str> {
 
 /// Whether `s` begins with `\name` and the name ends there.
 fn is_command(s: &str, name: &str) -> bool {
-    s[1..].starts_with(name) && !s[1 + name.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
+    s[1..].starts_with(name) && !s[1 + name.len()..].starts_with(char::is_alphabetic)
 }
 
 /// Whether the line `before` ends in has a `%` that starts a comment (one not escaped by an
@@ -171,6 +203,10 @@ fn count_in(body: &str, n: &mut usize) {
             i = v.end;
             continue;
         }
+        if let Some(end) = definition(body, i) {
+            i = end;
+            continue;
+        }
         if body[i..].starts_with("\\\\") {
             i += 2;
             continue;
@@ -219,6 +255,23 @@ mod tests {
     }
 
     #[test]
+    fn a_macros_own_text_is_left() {
+        for def in [
+            "\\newcommand{\\new}[1]{\\added{#1}}",
+            "\\newcommand\\new[1][x]{\\added{#1}}",
+            "\\renewcommand*{\\new}{\\added{y}}",
+            "\\def\\new#1{\\deleted{#1}}",
+            "\\NewDocumentCommand{\\new}{m}{\\added{#1}}",
+            "\\newenvironment{e}[1]{\\added{#1}}{\\deleted{z}}",
+        ] {
+            let src = format!("{def}\nOne \\added{{two}}.");
+            assert_eq!(resolve(&src, true).unwrap(), format!("{def}\nOne two."));
+            assert_eq!(count(&src), 1, "{def}");
+            assert_eq!(resolve(def, false), None);
+        }
+    }
+
+    #[test]
     fn a_chapter_is_all_text_and_a_title_is_counted_apart() {
         assert_eq!(resolve("One \\added{two}.", true).unwrap(), "One two.");
         assert_eq!(count("One \\added{two}."), 1);
@@ -236,6 +289,52 @@ mod tests {
         assert_eq!(settled("\\item\\added{New} x", true), "\\item New x");
         assert_eq!(settled("\\item\\added{[a] b}", true), "\\item{}[a] b");
         assert_eq!(settled("a\\\\\\added{[b]}", true), "a\\\\{}[b]");
+        for (mark, kept) in [("é", "é"), ("中文", "中文"), ("ß", "ß")] {
+            assert_eq!(
+                settled(&format!("\\item\\added{{{mark}}}"), true),
+                format!("\\item {kept}")
+            );
+        }
+        // an option is looked for past a space, a line end and a comment
+        for (before, kept) in [
+            ("\\item ", "\\item {}"),
+            ("\\item\n", "\\item\n{}"),
+            ("a\\\\ ", "a\\\\ {}"),
+            ("a\\\\\n  ", "a\\\\\n  {}"),
+            ("a\\\\*", "a\\\\*{}"),
+            ("a\\\\ % c\n", "a\\\\ % c\n{}"),
+        ] {
+            assert_eq!(
+                settled(&format!("{before}\\added{{[1] x}} y"), true),
+                format!("{kept}[1] x y")
+            );
+            assert_eq!(
+                settled(&format!("{before}\\deleted{{z}}[1] x"), true),
+                format!("{kept}[1] x")
+            );
+        }
+        assert_eq!(settled("a\\\\\\deleted{z} [b]", true), "a\\\\ {}[b]");
+        assert_eq!(settled("a\\\\\\added{ [b]}", true), "a\\\\{} [b]");
+        // and the space after a command is the document's
+        assert_eq!(settled("\\added{\\LaTeX} s", true), "\\LaTeX{} s");
+        assert_eq!(settled("\\added{\\LaTeX}\ns", true), "\\LaTeX{}\ns");
+        assert_eq!(settled("\\LaTeX\\deleted{x} y", true), "\\LaTeX{} y");
+        // in an argument as anywhere
+        assert_eq!(
+            settled("\\section{A \\added{\\LaTeX} é}", true),
+            "\\section{A \\LaTeX{} é}"
+        );
+        assert_eq!(
+            settled("\\textbf{\\LaTeX\\added{é}}", true),
+            "\\textbf{\\LaTeX é}"
+        );
+        assert_eq!(
+            settled("\\textbf{a\\deleted{b}}\nc", true),
+            "\\textbf{a}\nc"
+        );
+        // a blank line ends the looking, and ordinary text needs nothing
+        assert_eq!(settled("a\\\\\n\n\\added{[b]}", true), "a\\\\\n\n[b]");
+        assert_eq!(settled("a \\added{[b]} c", true), "a [b] c");
         // nor what follows it into what it leaves
         assert_eq!(settled("\\LaTeX\\deleted{x}y", true), "\\LaTeX y");
         assert_eq!(settled("\\added{\\LaTeX}s", true), "\\LaTeX s");

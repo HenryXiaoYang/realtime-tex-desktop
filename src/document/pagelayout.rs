@@ -125,13 +125,13 @@ fn drop_cmds(pre: &mut String, prefix: &str, which: impl Fn(&str) -> bool) {
 }
 
 /// The command that begins with `prefix` given the argument `v` where it last stands, else added
-/// at the end of the preamble; `v` empty takes it out.
+/// at the end of the preamble; `v` empty takes that one out.
 fn put(pre: &mut String, prefix: &str, v: &str) {
-    if v.is_empty() {
-        return drop_cmds(pre, prefix, |_| true);
-    }
     match find_cmds(pre, prefix).pop() {
+        // (the others, `authblk`'s or a conditional's, are not the one the field shows)
+        Some(c) if v.is_empty() => cut(pre, c.range),
         Some(c) => pre.replace_range(c.arg, v),
+        None if v.is_empty() => {}
         None => append(pre, &format!("{prefix}{{{v}}}")),
     }
 }
@@ -503,6 +503,19 @@ mod tests {
         assert_eq!(s, pre.replace("\\doublespacing", ""));
         let s = preamble_after(pre, |s| set_headings(s, ""));
         assert_eq!(s, pre.replace("\\allsectionsfont{\\sffamily}", ""));
+    }
+
+    #[test]
+    fn clearing_a_field_takes_out_the_one_it_shows() {
+        let pre = "\\documentclass{article}\n\\author{Ann}\n\\author{Bo}\n";
+        let s = preamble_after(pre, |s| set_meta(s, "author", ""));
+        assert_eq!(s, "\\documentclass{article}\n\\author{Ann}\n");
+        let pre =
+            "\\documentclass{article}\n\\ifdraft\n\\title{Draft}\n\\else\n\\title{Final}\n\\fi\n";
+        let s = preamble_after(pre, |s| set_meta(s, "title", ""));
+        assert_eq!(s, pre.replace("\\title{Final}\n", ""));
+        let s = preamble_after(pre, |s| set_meta(s, "title", "New"));
+        assert_eq!(s, pre.replace("{Final}", "{New}"));
     }
 
     #[test]

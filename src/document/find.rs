@@ -48,8 +48,21 @@ pub fn find(src: &str, blocks: &[Range<usize>], query: &str, case: bool) -> Vec<
 }
 
 /// Replacing match `m` of `src` with `with` (plain text, escaped): the range that changes and
-/// its new text. Markup the match runs through stays whole around the new text.
+/// its new text. Markup the match runs through stays whole around the new text, which a command
+/// before it does not take for its own.
 pub fn replace(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String) {
+    let (range, mut text) = replaced(src, m, with);
+    let rest = &src[range.end..];
+    let next = if text.is_empty() { rest } else { &text };
+    let glue = caret::apart(&src[..range.start], next);
+    // (what was there already is the document's own business)
+    if caret::apart(&src[..range.start], &src[range.start..]) != glue {
+        text.insert_str(0, glue);
+    }
+    (range, text)
+}
+
+fn replaced(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String) {
     // the end of a comment's line is a space to the finder, but TeX prints nothing for it: the
     // newline stays, or the next line would become part of the comment
     let m = if src[m.clone()].starts_with('\n') && super::preamble::commented(src, m.start) {
@@ -85,12 +98,16 @@ pub fn replace(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String)
     let mut text = e.text;
     text.insert_str(at.min(text.len()), &esc);
     if !notes.is_empty() && !text.contains(notes[0]) {
-        // (a comment takes the space at the start of the next line)
-        if src[e.range.end..].starts_with([' ', '\n']) {
+        // (a comment takes the line end after it, and the space at the start of the next line)
+        let rest = &src[e.range.end..];
+        if rest.starts_with(|c: char| c.is_ascii_whitespace()) {
             text.push(' ');
         }
         text.push_str(&notes.join("\n"));
-        text.push('\n');
+        // (a line that ends here ends the comment; a second end would be a blank line)
+        if !rest.trim_start_matches([' ', '\t']).starts_with('\n') {
+            text.push('\n');
+        }
     }
     (e.range, text)
 }
@@ -134,6 +151,91 @@ mod tests {
             "Z% a\n% b\n."
         );
         assert_eq!(replaced("5\\% of it.", "of it"), "5\\% Z.");
+    }
+
+    /// What LaTeX reads: comments gone with their line ends, a run of spaces one space.
+    fn read(src: &str) -> String {
+        let mut out = String::new();
+        let mut after_comment = false;
+        for line in src.split_inclusive('\n') {
+            let line = if after_comment {
+                line.trim_start_matches([' ', '\t'])
+            } else {
+                line
+            };
+            match caret::comment_start(line) {
+                Some(i) => out.push_str(&line[..i]),
+                None => out.push_str(line),
+            }
+            after_comment = caret::comment_start(line).is_some();
+        }
+        let blank_lines = out.matches("\n\n").count();
+        let words: Vec<&str> = out.split_whitespace().collect();
+        format!("{blank_lines} {}", words.join(" "))
+    }
+
+    #[test]
+    fn replacing_reads_as_the_document_with_the_other_words() {
+        for (pre, post) in [
+            ("", ""),
+            ("", "\nnext"),
+            ("", "  \nnext"),
+            ("", " more"),
+            ("", "."),
+            ("", "% own\nnext"),
+            ("\\textbf{", "}\nnext"),
+            ("\\section{", "}\nnext"),
+            ("\\section{A ", "\n}"),
+            ("\\textbf{é ", " ü}"),
+            ("\\item ", "\nnext"),
+            ("\\item\n", "\n\\item b"),
+            ("a\\\\ ", "\nnext"),
+            ("a\\\\", "\nnext"),
+            ("a\\\\\n", "\\\\\nb"),
+        ] {
+            for middle in [
+                "one two",
+                "one % né\ntwo",
+                "one% n\n  two",
+                "one % a\n% b\ntwo",
+            ] {
+                for with in ["Z", "éü"] {
+                    let src = format!("{pre}{middle}{post}");
+                    let m = find(&src, &whole(&src), "one two", false);
+                    let Some(m) = m.first() else {
+                        // (no space between them in this one)
+                        continue;
+                    };
+                    let (range, text) = replace(&src, m.clone(), with);
+                    let out = format!("{}{text}{}", &src[..range.start], &src[range.end..]);
+                    let want = format!("{pre}{with}{post}");
+                    assert_eq!(read(&out), read(&want), "{src:?} => {out:?}");
+                    for note in ["% né", "% n", "% a", "% b", "% own"] {
+                        assert_eq!(src.contains(note), out.contains(note), "{out:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_replacement_is_not_read_into_the_command_before_it() {
+        let replaced = |src: &str, with: &str| {
+            let m = find(src, &whole(src), "one", false)[0].clone();
+            let (range, text) = replace(src, m, with);
+            format!("{}{text}{}", &src[..range.start], &src[range.end..])
+        };
+        assert_eq!(replaced("\\item one x", "[1]"), "\\item {}[1] x");
+        assert_eq!(replaced("a\\\\ one", "[1]"), "a\\\\ {}[1]");
+        assert_eq!(replaced("a\\\\one", "[1]"), "a\\\\{}[1]");
+        assert_eq!(replaced("a\\\\\none", "*"), "a\\\\\n{}*");
+        assert_eq!(replaced("\\item one x", "é"), "\\item é x");
+        assert_eq!(replaced("\\textbf{one}", "[1]"), "\\textbf{[1]}");
+        assert_eq!(replaced("\\section{one é}", "ü"), "\\section{ü é}");
+        // what follows a word taken out
+        assert_eq!(replaced("a\\\\ one[b]", ""), "a\\\\ {}[b]");
+        // an option that was there is not this edit's
+        assert_eq!(replaced("\\item [one] x", "two"), "\\item [two] x");
     }
 
     #[test]
