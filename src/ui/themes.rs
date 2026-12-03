@@ -683,6 +683,7 @@ mod tests {
     #[test]
     fn the_built_in_themes_read_on_screen() {
         let white = palette::hex_color("#FFFFFF").unwrap();
+        let black = palette::hex_color("#000000").unwrap();
         let mut short = Vec::new();
         for json in BUILT_IN {
             let set: ThemeSet = serde_json::from_str(json).unwrap();
@@ -710,7 +711,7 @@ mod tests {
                     floor(format!("muted text on {what}"), t.muted_foreground, bg, 4.5);
                 }
                 let pairs = [
-                    ("sidebar text", t.sidebar_foreground, t.sidebar),
+                    ("sidebar text", t.sidebar_foreground, palette::sidebar(&t)),
                     ("popover text", t.popover_foreground, t.popover),
                     ("active tab text", t.tab_active_foreground, t.tab_active),
                     ("primary button text", t.primary_foreground, t.primary),
@@ -722,6 +723,18 @@ mod tests {
                 ];
                 for (what, fg, bg) in pairs {
                     floor(what.into(), fg, bg, 4.5);
+                }
+                // a glass project panel over the brightest and the darkest desktop behind it
+                if let Some(glass) = palette::glass_where(&t, true) {
+                    for (desktop, under) in [("white", white), ("black", black)] {
+                        let bg = under.blend(glass);
+                        floor(
+                            format!("sidebar text on glass over {desktop}"),
+                            t.sidebar_foreground,
+                            bg,
+                            4.5,
+                        );
+                    }
                 }
                 floor("focus ring".into(), t.ring, t.background, 3.0);
                 floor("caret".into(), t.caret, editor, 3.0);
@@ -830,6 +843,37 @@ mod tests {
     fn theme_json(name: &str) -> ThemeConfig {
         let set: ThemeSet = serde_json::from_str(BUILT_IN[0]).unwrap();
         set.themes.into_iter().find(|t| t.name == name).unwrap()
+    }
+
+    /// The app's two themes draw the project panel as glass, the panel's colour see-through,
+    /// over the desktop the window blurs (macOS and Windows; on Linux the panel is solid and
+    /// the window opaque); the sidebar on the right stays solid. A sidebar colour changed to a
+    /// solid one in Settings makes the panel solid and the window opaque.
+    #[test]
+    fn a_translucent_sidebar_is_glass_over_the_blurred_desktop() {
+        use gpui_kit::WindowBackgroundAppearance::{Blurred, Opaque};
+        assert_eq!(
+            palette::BLURS,
+            cfg!(any(target_os = "macos", target_os = "windows"))
+        );
+        for name in [DEFAULT_LIGHT, DEFAULT_DARK] {
+            let t = applied(&effective(&theme_json(name), None, None));
+            let glass = palette::glass_where(&t, true).expect("glass");
+            assert!((0.6..0.8).contains(&glass.a), "{name}: {}", glass.a);
+            assert_eq!(glass.alpha(1.0), palette::panel(&t), "{name}");
+            assert_eq!(palette::sidebar(&t).a, 1.0, "{name}");
+            // where the window can't blur, no glass: the panel solid over an opaque window
+            assert_eq!(palette::glass_where(&t, false), None, "{name}");
+            let here = palette::BLURS.then_some(glass);
+            assert_eq!(palette::glass(&t), here, "{name}");
+            let backdrop = if palette::BLURS { Blurred } else { Opaque };
+            assert_eq!(palette::backdrop(&t), backdrop, "{name}");
+
+            let solid = BTreeMap::from([("sidebar.background".into(), "#FAFAFA".into())]);
+            let t = applied(&effective(&theme_json(name), None, Some(&solid)));
+            assert_eq!(palette::glass_where(&t, true), None, "{name}");
+            assert_eq!(palette::backdrop(&t), Opaque);
+        }
     }
 
     /// What `config` colours, as the theme on screen would be with it.

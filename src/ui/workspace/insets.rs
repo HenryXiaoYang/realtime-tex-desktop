@@ -113,5 +113,15 @@ fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
     let divider = cx.debug_bounds("title-divider").unwrap();
     let tab = cx.debug_bounds("tab-0").unwrap();
     assert_eq!(tab.left(), divider.left(), "the first tab on the divider");
+    // the tabs' fill from the divider to the bar's end, where this frame's layout puts it
+    let tabs = cx.debug_bounds("title-tabs").unwrap();
+    let bar = cx.debug_bounds("title-drag").unwrap();
+    assert_eq!(
+        tabs.left(),
+        divider.right(),
+        "the tabs' fill after the divider"
+    );
+    assert_eq!(tabs.right(), bar.right(), "the tabs' fill to the bar's end");
+    assert_eq!((tabs.top(), tabs.bottom()), (bar.top(), bar.bottom()));
     let _ = std::fs::remove_dir_all(&dir);
 }

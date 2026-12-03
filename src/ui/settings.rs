@@ -1583,10 +1583,14 @@ impl Render for SettingsView {
                     .border_color(cx.theme().title_bar_border),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(Settings::new("settings").pages(pages(cx))),
+                div().flex_1().min_h_0().child(
+                    Settings::new("settings")
+                        // solid: a translucent theme sidebar is the workspace's glass alone
+                        .sidebar_style(
+                            &gpui_kit::StyleRefinement::default().bg(palette::sidebar(cx.theme())),
+                        )
+                        .pages(pages(cx)),
+                ),
             )
     }
 }
