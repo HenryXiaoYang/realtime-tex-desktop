@@ -19,6 +19,45 @@ pub fn stop_all() {
     for pgid in RUNNING.lock().unwrap().drain(..) {
         kill_group(pgid);
     }
+    for dir in SCRATCH.lock().unwrap().drain(..) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The scratch folders in use now.
+static SCRATCH: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+
+/// A temporary folder of its own, gone with this, or when the app quits.
+pub struct Scratch(PathBuf);
+
+impl Scratch {
+    pub fn new(name: &str) -> std::io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let temp = std::env::temp_dir().canonicalize()?;
+        loop {
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = temp.join(format!("{name}-{}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                made => {
+                    made?;
+                    SCRATCH.lock().unwrap().push(dir.clone());
+                    return Ok(Self(dir));
+                }
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        SCRATCH.lock().unwrap().retain(|d| *d != self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Process group `pgid` ended: rtex and any lualatex it left running.

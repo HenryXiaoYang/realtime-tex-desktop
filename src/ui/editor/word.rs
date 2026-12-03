@@ -1,8 +1,8 @@
 // Export for Word: the document converted to OpenDocument text (`.odt`, which Word, Pages and
 // LibreOffice open) by TeX4ht's `make4ht`, which comes with a TeX distribution. It runs on a copy
-// of the project in a folder of its own, so the project is not littered with its working files.
+// of the project in a folder of its own, so the project is not littered with its working files,
+// and through word.lua, which starts nothing a document asks for.
 use super::*;
-use crate::document::preamble;
 use std::ffi::OsStr;
 use std::process::Command;
 
@@ -65,47 +65,119 @@ impl Doc {
     }
 }
 
-/// A folder of its own, gone with this.
-struct Work(PathBuf);
+/// What runs make4ht.
+const GUARD: &str = include_str!("word.lua");
 
-impl Work {
-    fn new() -> std::io::Result<Self> {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        loop {
-            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!("rtd-odt-{}-{n}", std::process::id()));
-            match std::fs::create_dir(&dir) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                made => return made.map(|()| Self(dir)),
-            }
-        }
-    }
+/// What the commands after LaTeX are run by on macOS: no network, no files written but in `dir`,
+/// and no programs but the conversion's.
+fn sandbox(dir: &Path) -> String {
+    let dir = dir.display();
+    format!(
+        "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n\
+         (allow file-write* (subpath \"{dir}\") (literal \"/dev/null\"))\n(deny process-exec*)\n\
+         (allow process-exec* (regex #\"/(tex4ht|dvisvgm|ebb|x?dvipdfmx|zip|java|java_home)$\"))\n\
+         (deny process-exec* (subpath \"{dir}\"))\n"
+    )
 }
 
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// `main` of the project `root` converted to `out` (an .odt) by `make4ht`, in no more than
-/// `limit`. `texts` are files of the project and their text as it is open, saved or not: the copy
-/// has that text, the project's files are not touched.
+/// `main` of the project `root` converted to `out` (an .odt) by `texlua`, which runs make4ht, in
+/// no more than `limit`. `texts` are files of the project and their text as it is open, saved or
+/// not: the copy has that text, the project's files are not touched.
 pub(super) fn convert(
-    make4ht: &OsStr,
+    texlua: &OsStr,
     limit: Duration,
     root: &Path,
     main: &str,
     texts: &[(String, String)],
     out: &Path,
 ) -> Result<(), String> {
-    let work = Work::new().map_err(|e| e.to_string())?;
-    let project = work.0.join("project");
-    copy_dir(root, &project, &mut vec![], &mut (MOST_BYTES, MOST_FILES))?;
+    let work = engine::Scratch::new("rtd-odt").map_err(|e| e.to_string())?;
+    let project = work.path().join("project");
+    // the main file's folder, or all of the project when it reads what is outside that
+    let folder = Path::new(main).parent().unwrap_or(Path::new(""));
+    copy_project(root, folder, texts, &project)?;
+    if folder != Path::new("") && reads_above(&project.join(folder)) {
+        copy_project(root, Path::new(""), texts, &project)?;
+    }
+    let tex = project.join(main);
+    std::fs::read_to_string(&tex).map_err(|e| crate::ui::plain_error(&e))?;
+    let dir = tex.parent().ok_or("no folder")?;
+    let stem = plain_stem(&tex).map_err(|e| e.to_string())?;
+    let made = dir.join(&stem).with_extension("odt");
+    // one that came with the project is not this run's
+    let _ = std::fs::remove_file(&made);
+    let guard = work.path().join("word.lua");
+    std::fs::write(&guard, GUARD).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(texlua);
+    cmd.current_dir(dir)
+        .env("PATH", engine::tex_path())
+        // LaTeX starts no programs, and writes nothing above its folder
+        .env("shell_escape", "f")
+        .env("openout_any", "p")
+        // no scripts that make fonts
+        .env("MKTEXTFM", "0")
+        .env("MKTEXPK", "0")
+        .env("MKTEXMF", "0")
+        // Windows looks for programs in the working folder first
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
+        .arg(&guard)
+        .arg(format!("{stem}.tex"));
+    const SANDBOX: &str = "/usr/bin/sandbox-exec";
+    if cfg!(target_os = "macos") && Path::new(SANDBOX).exists() {
+        let profile = work.path().join("sandbox");
+        std::fs::write(&profile, sandbox(&project)).map_err(|e| e.to_string())?;
+        cmd.arg(format!("{SANDBOX} -f '{}'", profile.display()));
+    }
+    let log = work.path().join("log");
+    let ran = engine::run_bounded(&mut cmd, &log, limit)
+        .map_err(|e| format!("texlua (part of TeX Live) did not start: {e}"))?;
+    match ran {
+        Some(status) if status.success() && made.is_file() => {
+            put(&made, out).map_err(|e| crate::ui::plain_error(&e))
+        }
+        Some(_) => {
+            let log = std::fs::read(&log).unwrap_or_default();
+            Err(why(&String::from_utf8_lossy(&log)))
+        }
+        None => Err(format!(
+            "it was still going after {} seconds, and was stopped",
+            limit.as_secs()
+        )),
+    }
+}
+
+/// `from` copied to `out` at once: an earlier file there is whole until it is replaced.
+fn put(from: &Path, out: &Path) -> std::io::Result<()> {
+    let part = out.with_file_name(format!(
+        ".{}.part",
+        out.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let done = std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, out));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+/// Folder `folder` of the project `root` copied into `project`, with the texts open in it.
+fn copy_project(
+    root: &Path,
+    folder: &Path,
+    texts: &[(String, String)],
+    project: &Path,
+) -> Result<(), String> {
+    copy_dir(
+        &root.join(folder),
+        &project.join(folder),
+        &mut vec![],
+        &mut (MOST_BYTES, MOST_FILES),
+    )?;
     for (file, text) in texts {
-        // (a file of the project, and no other, has its copy here)
+        // (a file of the project, and no other, has its copy here, if it was to be copied)
+        let file = Path::new(file);
         let plain = |c| matches!(c, std::path::Component::Normal(_));
-        if !Path::new(file).components().all(plain) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if !file.components().all(plain) || !file.starts_with(folder) || left_out(&name) {
             continue;
         }
         let at = project.join(file);
@@ -116,37 +188,24 @@ pub(super) fn convert(
         }
         std::fs::write(at, text).map_err(|e| e.to_string())?;
     }
-    let tex = project.join(main);
-    let text = std::fs::read_to_string(&tex).map_err(|e| crate::ui::plain_error(&e))?;
-    let dir = tex.parent().ok_or("no folder")?;
-    let stem = plain_stem(&tex).map_err(|e| e.to_string())?;
-    let made = dir.join(&stem).with_extension("odt");
-    // one that came with the project is not this run's
-    let _ = std::fs::remove_file(&made);
-    let mut cmd = Command::new(make4ht);
-    cmd.current_dir(dir)
-        .env("PATH", engine::tex_path())
-        .args(["-f", "odt"]);
-    if needs_lualatex(&text) {
-        cmd.arg("-l");
-    }
-    cmd.arg(format!("{stem}.tex"));
-    let log = work.0.join("log");
-    let ran = engine::run_bounded(&mut cmd, &log, limit)
-        .map_err(|e| format!("make4ht (part of TeX Live) did not start: {e}"))?;
-    match ran {
-        Some(status) if status.success() && made.is_file() => std::fs::copy(&made, out)
-            .map(|_| ())
-            .map_err(|e| crate::ui::plain_error(&e)),
-        Some(_) => {
-            let log = std::fs::read(&log).unwrap_or_default();
-            Err(why(&String::from_utf8_lossy(&log)))
-        }
-        None => Err(format!(
-            "it was still going after {} seconds, and was stopped",
-            limit.as_secs()
-        )),
-    }
+    Ok(())
+}
+
+/// Whether a TeX file in `dir` names something above its folder (`../figures/a`).
+fn reads_above(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| {
+            let path = e.path();
+            if path.is_dir() {
+                return reads_above(&path);
+            }
+            let ext = path.extension().unwrap_or_default();
+            ["tex", "ltx", "sty", "cls"].iter().any(|t| ext == *t)
+                && std::fs::read(&path).is_ok_and(|t| t.windows(3).any(|w| w == b"../"))
+        })
 }
 
 /// `tex` given a name make4ht keeps (letters, digits, `-` and `_`) if it has another, with the
@@ -181,37 +240,6 @@ fn plain_stem(tex: &Path) -> std::io::Result<String> {
         }
     }
     Ok(plain)
-}
-
-/// Whether a document only typesets with LuaLaTeX (or XeLaTeX, which it stands in for): it says
-/// so, or loads a package or class that needs one.
-fn needs_lualatex(text: &str) -> bool {
-    const PACKAGES: [&str; 9] = [
-        "fontspec",
-        "unicode-math",
-        "mathspec",
-        "polyglossia",
-        "luacode",
-        "luatexja",
-        "xeCJK",
-        "xltxtra",
-        "ctex",
-    ];
-    let names_it = text.lines().take(20).any(|l| {
-        let l = l.to_ascii_lowercase().replace(' ', "");
-        l.trim_start_matches('\u{feff}').starts_with("%!tex")
-            && ["=lualatex", "=xelatex"].iter().any(|e| l.contains(e))
-    });
-    let class = preamble::find_live(text, "\\documentclass").is_some_and(|i| {
-        let line = text[i..].split('\n').next().unwrap_or("");
-        line.contains("{ctex") || line.contains("{ltj")
-    });
-    names_it
-        || class
-        || preamble::find_live(text, "\\directlua").is_some()
-        || preamble::packages(text)
-            .iter()
-            .any(|p| PACKAGES.contains(&p.as_str()))
 }
 
 /// What make4ht said went wrong, in its output: `[ERROR]   htlatex: ./main.tex  1  Undefined
@@ -254,12 +282,20 @@ fn without_colours(line: &str) -> String {
     out + rest
 }
 
-/// Whether `name` is something make4ht or its tools would run rather than read: a build file, a
-/// Lua module (looked for in the folder first), a table of commands.
+/// Whether `name` is left out of the copy: hidden or a build folder, or something make4ht, its
+/// tools or the system would run rather than read (a build file, a Lua module, a table of commands,
+/// a program, which Windows looks for in the working folder).
 /// shortcut: a document's own Lua modules are left out too; find them another way if one needs it
-fn runs(name: &str) -> bool {
+fn left_out(name: &str) -> bool {
+    const RUN: [&str; 15] = [
+        "mk4", "lua", "luc", "4xt", "class", "jar", "exe", "com", "bat", "cmd", "ps1", "vbs", "js",
+        "dll", "so",
+    ];
     let name = name.to_ascii_lowercase();
-    name.ends_with(".mk4") || name.ends_with(".lua") || name == "tex4ht.env"
+    let ext = Path::new(&name).extension().unwrap_or_default();
+    name.starts_with('.')
+        || ["target", "node_modules", "tex4ht.env"].contains(&name.as_str())
+        || RUN.iter().any(|r| ext == *r)
 }
 
 /// `from` copied into `to`, folders and all and what links in it lead to (hidden files, build
@@ -283,7 +319,7 @@ fn copy_dir(
     for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
         let name = e.file_name();
         let shown = name.to_string_lossy();
-        if shown.starts_with('.') || shown == "target" || shown == "node_modules" || runs(&shown) {
+        if left_out(&shown) {
             continue;
         }
         let (src, dst) = (e.path(), to.join(&name));
@@ -315,7 +351,7 @@ fn copy_dir(
 // unix: make4ht is a shell script here
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{convert, needs_lualatex, why};
+    use super::{convert, why};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
@@ -394,7 +430,7 @@ mod tests {
     #[test]
     fn a_name_make4ht_would_change_is_found() {
         // as make4ht does: the name's spaces are underscores
-        let tool = "for f in \"$@\"; do :; done; s=$(echo \"${f%.tex}\" | tr ' é' '_'); \
+        let tool = "f=$2; s=$(echo \"${f%.tex}\" | tr ' é' '_'); \
                     cat \"${f%.tex}.bbl\" > \"$s.odt\"";
         let case = Case::new("space", "my paper.tex", tool);
         case.put("my paper.bbl", "its references");
@@ -407,12 +443,15 @@ mod tests {
         let case = Case::new(
             "runs",
             "main.tex",
-            "ls main.mk4 mkutils.lua tex4ht.env > main.odt 2>/dev/null; exit 0",
+            "ls main.mk4 mkutils.lua tex4ht.env zip.BAT > main.odt 2>/dev/null; exit 0",
         );
-        for f in ["main.mk4", "mkutils.lua", "tex4ht.env"] {
+        for f in ["main.mk4", "mkutils.lua", "tex4ht.env", "zip.BAT"] {
             case.put(f, "x");
         }
         assert_eq!(case.run("main.tex", &[]).unwrap(), "");
+        // nor when its text is one open in another tab
+        let open = [("main.mk4".to_string(), "x".to_string())];
+        assert_eq!(case.run("main.tex", &open).unwrap(), "");
     }
 
     #[test]
@@ -435,6 +474,7 @@ mod tests {
             "cat ../shared.tex ch.tex linked/a.tex a/b/c/d/e/f/deep.tex > main.odt",
         );
         case.put("shared.tex", "shared,");
+        case.put("paper/up.tex", "\\input{../shared}");
         case.put("paper/ch.tex", "on disk,");
         case.put("paper/a/b/c/d/e/f/deep.tex", "deep");
         let outside = case.0.join("outside");
@@ -452,6 +492,32 @@ mod tests {
             case.run("paper/main.tex", &open).unwrap(),
             "shared,typed,linked,deep"
         );
+    }
+
+    #[test]
+    fn only_the_main_files_folder_is_copied_when_that_is_all_it_reads() {
+        let case = Case::new("folder", "paper/main.tex", "ls .. > main.odt");
+        case.put("other/big.bin", "x");
+        assert_eq!(case.run("paper/main.tex", &[]).unwrap(), "paper\n");
+        case.put("paper/sub/ch.tex", "\\input{../../other/x}");
+        assert_eq!(case.run("paper/main.tex", &[]).unwrap(), "other\npaper\n");
+    }
+
+    #[test]
+    fn the_copy_goes_when_the_app_quits_and_the_odt_is_put_there_whole() {
+        let scratch = crate::engine::Scratch::new("rtd-test").unwrap();
+        let dir = scratch.path().to_path_buf();
+        std::fs::write(dir.join("a"), "x").unwrap();
+        // (what quitting does, for this one)
+        drop(scratch);
+        assert!(!dir.exists());
+        // a file that cannot be replaced leaves nothing beside it
+        let case = Case::new("put", "main.tex", "echo new > main.odt");
+        std::fs::create_dir(case.0.join("out.odt")).unwrap();
+        assert!(case.run("main.tex", &[]).is_err());
+        assert!(!case.0.join(".out.odt.part").exists());
+        std::fs::remove_dir(case.0.join("out.odt")).unwrap();
+        assert_eq!(case.run("main.tex", &[]).unwrap(), "new\n");
     }
 
     #[test]
@@ -475,30 +541,6 @@ mod tests {
             assert_eq!(case.run("main.tex", &texts("one")).unwrap(), "one");
             assert_eq!(other.join().unwrap().unwrap(), "two");
         });
-    }
-
-    #[test]
-    fn lualatex_documents_are_told() {
-        let doc = |s: &str| format!("\\documentclass{{article}}\n{s}\n\\begin{{document}}\n");
-        assert!(needs_lualatex(&doc("\\usepackage{fontspec}")));
-        assert!(needs_lualatex(
-            "% !TEX program = lualatex\n\\documentclass{article}"
-        ));
-        assert!(needs_lualatex(
-            "%!TeX TS-program = xelatex\n\\documentclass{article}"
-        ));
-        assert!(needs_lualatex("\\documentclass[fontset=fandol]{ctexart}\n"));
-        assert!(!needs_lualatex(&doc(
-            "% \\usepackage{fontspec}\n\\usepackage[T1]{fontenc}"
-        )));
-        assert!(!needs_lualatex(
-            "% !TEX program = pdflatex\n\\documentclass{article}"
-        ));
-        // and make4ht is
-        let case = Case::new("lua", "main.tex", "echo \"$@\" > main.odt");
-        assert_eq!(case.run("main.tex", &[]).unwrap(), "-f odt main.tex\n");
-        case.put("main.tex", &doc("\\usepackage{fontspec}"));
-        assert_eq!(case.run("main.tex", &[]).unwrap(), "-f odt -l main.tex\n");
     }
 
     #[test]
