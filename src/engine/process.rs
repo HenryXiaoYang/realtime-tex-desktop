@@ -269,12 +269,21 @@ fn is_document(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|t| has_documentclass(&t))
 }
 
-/// Whether a line of `text` begins with `\documentclass`: not one in a comment (a chapter
-/// that has its standalone setup commented out) or in the middle of a line.
+/// Whether `text` has a `\documentclass` at the start of a line or after other commands on it
+/// (`\RequirePackage{nag} \documentclass{beamer}`): not one in a comment (a chapter that has its
+/// standalone setup commented out), in a sentence or in a command's argument.
 fn has_documentclass(text: &str) -> bool {
+    const NAME: &str = "\\documentclass";
     text.lines().any(|l| {
-        l.trim_start_matches(['\u{feff}', ' ', '\t'])
-            .starts_with("\\documentclass")
+        let l = l.trim_start_matches(['\u{feff}', ' ', '\t']);
+        l.match_indices(NAME).any(|(i, _)| {
+            let (before, after) = (&l[..i], &l[i + NAME.len()..]);
+            let commands = before.starts_with('\\')
+                && !before.contains("\\verb")
+                && !before.contains('%')
+                && before.matches('{').count() == before.matches('}').count();
+            (before.is_empty() || commands) && !after.starts_with(|c: char| c.is_ascii_alphabetic())
+        })
     })
 }
 
@@ -317,7 +326,7 @@ pub fn main_dir(root: &Path, file: &str) -> PathBuf {
 
 /// The document a fragment names in its `% !TEX root = ../main.tex` comment (TeXShop, TeXstudio and
 /// LaTeX Workshop write it): within the first lines, relative to the fragment's folder, and a
-/// file of the project.
+/// document of the project.
 fn tex_root(root: &Path, file: &str) -> Option<String> {
     let text = std::fs::read_to_string(root.join(file)).ok()?;
     let value = text.lines().take(20).find_map(|l| {
@@ -343,7 +352,10 @@ fn tex_root(root: &Path, file: &str) -> Option<String> {
         }
     }
     let main = parts.join("/");
-    (main != file && root.join(&main).is_file()).then_some(main)
+    // (the `.tex` may be left out; a file that is no document is not what it belongs to)
+    [format!("{main}.tex"), main]
+        .into_iter()
+        .find(|m| m != file && is_document(&root.join(m)))
 }
 
 /// rtex's build files for one main file, kept out of the user's folder:
@@ -767,6 +779,12 @@ mod tests {
         assert!(!has("%\\documentclass[../main]{subfiles}\nText"));
         assert!(!has("% \\documentclass{article}\nText"));
         assert!(!has("The \\documentclass command starts a file."));
+        // after another command on its line
+        assert!(has("\\RequirePackage{nag} \\documentclass{beamer}"));
+        assert!(has("\\PassOptionsToPackage{a}{b}\\documentclass{beamer}"));
+        assert!(!has("\\RequirePackage{nag} % \\documentclass{beamer}"));
+        assert!(!has("\\texttt{\\documentclass{x}}"));
+        assert!(!has("\\verb|\\documentclass{x}|"));
     }
 
     #[test]
@@ -936,6 +954,12 @@ mod tests {
         assert_eq!(run("% !TEX root = ..\\other.tex"), "other.tex");
         std::fs::write(r.join("chapters/book.tex"), doc).unwrap();
         assert_eq!(run("% !TEX root = book.tex"), "chapters/book.tex");
+        // the `.tex` left out; and a file that is no document is not one
+        assert_eq!(run("% !TEX root = ../other"), "other.tex");
+        std::fs::write(r.join("refs.bib"), "@book{a}").unwrap();
+        std::fs::write(r.join("chapters/two.tex"), "Words.").unwrap();
+        assert_eq!(run("% !TEX root = ../refs.bib"), "main.tex");
+        assert_eq!(run("% !TEX root = two"), "main.tex");
         // a root that is not there, one outside the project, or another magic comment: as before
         assert_eq!(run("% !TEX root = ../gone.tex"), "main.tex");
         assert_eq!(run("% !TEX root = ../../x.tex"), "main.tex");
