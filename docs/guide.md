@@ -203,6 +203,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
   open as source, PDFs and PNG/JPEG images open in a viewer (zoom and pinch work there too). Closing a tab or the window saves its edits. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
 - A `.tex` file with Windows line endings (`\r\n`) is rewritten with Unix ones (`\n`) when it opens, and the status bar says so: paragraphs are told apart by a blank line, and the editor and rtex have to count the same bytes. Other files keep their endings.
+- A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
 
 ## Keyboard shortcuts
 

@@ -244,6 +244,9 @@ fn main_for(root: &Path, file: &str) -> String {
     if is_document(&root.join(file)) {
         return file.to_string();
     }
+    if let Some(m) = tex_root(root, file) {
+        return m;
+    }
     let dir = file.rfind('/').map_or("", |i| &file[..=i]);
     let name = &file[dir.len()..];
     let stem = name.strip_suffix(".tex").unwrap_or(name);
@@ -262,6 +265,37 @@ fn main_for(root: &Path, file: &str) -> String {
         .filter(|m| top.is_none() || brings_in(m))
         .or(top)
         .unwrap_or_else(|| file.to_string())
+}
+
+/// The document a fragment names in its `% !TEX root = ../main.tex` comment (TeXShop, TeXstudio and
+/// LaTeX Workshop write it): within the first lines, relative to the fragment's folder, and a
+/// file of the project.
+fn tex_root(root: &Path, file: &str) -> Option<String> {
+    let text = std::fs::read_to_string(root.join(file)).ok()?;
+    let value = text.lines().take(20).find_map(|l| {
+        let l = l.trim_start_matches('\u{feff}').trim_start();
+        let rest = l.strip_prefix('%')?.trim_start().strip_prefix('!')?;
+        let (key, value) = rest.split_once('=')?;
+        let mut words = key.split_whitespace();
+        let (tex, name) = (words.next()?, words.next()?);
+        (tex.eq_ignore_ascii_case("tex")
+            && name.eq_ignore_ascii_case("root")
+            && words.next().is_none())
+        .then(|| value.trim().replace('\\', "/"))
+    })?;
+    let mut parts: Vec<&str> = file.split('/').collect();
+    parts.pop();
+    for p in value.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    let main = parts.join("/");
+    (main != file && root.join(&main).is_file()).then_some(main)
 }
 
 /// rtex's build files for one main file, kept out of the user's folder:
@@ -832,6 +866,33 @@ mod tests {
             "main.tex",
             "a standalone figure beside it does not bring it in"
         );
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn a_tex_root_comment_names_the_document_a_fragment_belongs_to() {
+        let r = scratch("tex-root");
+        let doc =
+            "\\documentclass{article}\n\\begin{document}\n\\input{chapters/one}\n\\end{document}\n";
+        std::fs::create_dir_all(r.join("chapters")).unwrap();
+        std::fs::write(r.join("main.tex"), doc).unwrap();
+        std::fs::write(r.join("other.tex"), doc).unwrap();
+        let frag = |first: &str| format!("{first}\nSome words.\n");
+        let run = |first: &str| {
+            std::fs::write(r.join("chapters/one.tex"), frag(first)).unwrap();
+            main_for(&r, "chapters/one.tex")
+        };
+        // the usual spellings, a Windows path and a root in the fragment's own folder
+        assert_eq!(run("%!TEX root = ../other.tex"), "other.tex");
+        assert_eq!(run("% !TeX root=../other.tex"), "other.tex");
+        assert_eq!(run("% !TEX root = ..\\other.tex"), "other.tex");
+        std::fs::write(r.join("chapters/book.tex"), doc).unwrap();
+        assert_eq!(run("% !TEX root = book.tex"), "chapters/book.tex");
+        // a root that is not there, one outside the project, or another magic comment: as before
+        assert_eq!(run("% !TEX root = ../gone.tex"), "main.tex");
+        assert_eq!(run("% !TEX root = ../../x.tex"), "main.tex");
+        assert_eq!(run("% !TEX program = lualatex"), "main.tex");
+        assert_eq!(run("% !TEX root = one.tex"), "main.tex", "not itself");
         let _ = std::fs::remove_dir_all(&r);
     }
 }
