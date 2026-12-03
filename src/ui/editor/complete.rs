@@ -489,6 +489,8 @@ fn ext(p: &str) -> String {
 fn candidates(
     ctx: &Ctx,
     root: &Path,
+    // the folder the document's paths are relative to
+    base: &Path,
     source: &str,
     before: &str,
     indent: &str,
@@ -597,7 +599,7 @@ fn candidates(
             }
         }
         Ctx::File { images } => {
-            for f in project_files(root) {
+            for f in project_files(base) {
                 let e = ext(&f);
                 if *images && IMAGE_EXTS.contains(&e.as_str()) {
                     out.push((f.clone(), f, String::new(), CompletionItemKind::FILE));
@@ -668,14 +670,18 @@ impl CompletionProvider for Latex {
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
         let before = text.slice(0..offset).to_string();
-        let source = self
+        let (source, path) = self
             .doc
             .upgrade()
-            .map(|d| d.read(cx).source.clone())
-            .unwrap_or_else(|| text.to_string());
+            .map(|d| {
+                let d = d.read(cx);
+                (d.source.clone(), d.path.clone())
+            })
+            .unwrap_or_else(|| (text.to_string(), String::new()));
         let root = self.root.clone();
         cx.background_spawn(async move {
-            let mut items = candidates(&ctx, &root, &source, &before, &indent);
+            let base = crate::engine::main_dir(&root, &path);
+            let mut items = candidates(&ctx, &root, &base, &source, &before, &indent);
             // environment items close their own brace; put back the one swallowed for the rest
             let close = end > offset && !matches!(ctx, Ctx::Env { .. });
             let ranked = rank(
@@ -744,6 +750,7 @@ mod tests {
     fn environment_items_wrap_the_caret() {
         let items = candidates(
             &Ctx::Env { end: false },
+            Path::new("/nonexistent"),
             Path::new("/nonexistent"),
             "",
             "",

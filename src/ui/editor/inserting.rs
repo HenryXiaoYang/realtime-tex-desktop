@@ -7,10 +7,10 @@ use document::caret::{self, Edit, MARK};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
 
 impl Doc {
-    /// The folder the document is in.
+    /// The folder paths in the document are relative to: the main document's (a chapter in
+    /// chapters/ names its pictures from where the main file is, not from chapters/).
     pub fn dir(&self) -> PathBuf {
-        let p = self.root.join(&self.path);
-        p.parent().map_or(self.root.clone(), Path::to_path_buf)
+        crate::engine::main_dir(&self.root, &self.path)
     }
 
     /// `tex` (its caret at MARK, else after it) as a block of its own at the caret, or after
@@ -205,7 +205,15 @@ impl Doc {
 
     /// The entries of the .bib files the document cites from.
     pub fn bib_entries(&self) -> Vec<BibEntry> {
-        insert::bib_files(&self.source, &self.dir())
+        // a chapter has its bibliography named in the document it is part of
+        let main = crate::engine::main_for(&self.root, &self.path);
+        let named = if main == self.path {
+            self.source.clone()
+        } else {
+            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
+            format!("{text}\n{}", self.source)
+        };
+        insert::bib_files(&named, &self.dir())
             .iter()
             .filter_map(|p| std::fs::read_to_string(p).ok())
             .flat_map(|t| insert::bib_entries(&t))

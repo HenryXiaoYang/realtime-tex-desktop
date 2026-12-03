@@ -92,7 +92,7 @@ This page lists what the app does and how to reach each feature. To build and ru
   a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
-  beside the document (GIF, TIFF, HEIC, WebP converted to PNG) and goes in as a figure with
+  beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, HEIC, WebP converted to PNG) and goes in as a figure with
   its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
   list offers its settings in the sidebar.
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings

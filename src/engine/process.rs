@@ -240,7 +240,7 @@ fn has_documentclass(text: &str) -> bool {
 /// The file LaTeX runs to typeset `file`: itself when it is a document, else the main file of
 /// its own folder when that brings it in (or the project has none at its top), else the project's.
 /// shortcut: matches only `\input{name}`/`\include{name}`; walk the \input tree if that misses
-fn main_for(root: &Path, file: &str) -> String {
+pub fn main_for(root: &Path, file: &str) -> String {
     if is_document(&root.join(file)) {
         return file.to_string();
     }
@@ -265,6 +265,13 @@ fn main_for(root: &Path, file: &str) -> String {
         .filter(|m| top.is_none() || brings_in(m))
         .or(top)
         .unwrap_or_else(|| file.to_string())
+}
+
+/// The folder LaTeX runs `file`'s document in: the main file's, which the document's paths
+/// (`\\includegraphics`, `\\bibliography`, `\\input`) are relative to, whichever file they are in.
+pub fn main_dir(root: &Path, file: &str) -> PathBuf {
+    let main = root.join(main_for(root, file));
+    main.parent().map_or(root.to_path_buf(), Path::to_path_buf)
 }
 
 /// The document a fragment names in its `% !TEX root = ../main.tex` comment (TeXShop, TeXstudio and
@@ -893,6 +900,22 @@ mod tests {
         assert_eq!(run("% !TEX root = ../../x.tex"), "main.tex");
         assert_eq!(run("% !TEX program = lualatex"), "main.tex");
         assert_eq!(run("% !TEX root = one.tex"), "main.tex", "not itself");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn paths_in_a_chapter_start_from_the_main_documents_folder() {
+        let r = scratch("main-dir");
+        let doc = "\\documentclass{article}\n\\begin{document}\n\\input{ch/one}\n\\end{document}\n";
+        std::fs::create_dir_all(r.join("ch")).unwrap();
+        std::fs::write(r.join("main.tex"), doc).unwrap();
+        std::fs::write(r.join("ch/one.tex"), "Words.\n").unwrap();
+        assert_eq!(super::main_dir(&r, "ch/one.tex"), r);
+        assert_eq!(super::main_dir(&r, "main.tex"), r);
+        // a document in a folder of its own is its own base
+        std::fs::create_dir_all(r.join("notes")).unwrap();
+        std::fs::write(r.join("notes/n.tex"), doc).unwrap();
+        assert_eq!(super::main_dir(&r, "notes/n.tex"), r.join("notes"));
         let _ = std::fs::remove_dir_all(&r);
     }
 }
