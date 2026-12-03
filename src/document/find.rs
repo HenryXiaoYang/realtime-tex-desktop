@@ -50,6 +50,16 @@ pub fn find(src: &str, blocks: &[Range<usize>], query: &str, case: bool) -> Vec<
 /// Replacing match `m` of `src` with `with` (plain text, escaped): the range that changes and
 /// its new text. Markup the match runs through stays whole around the new text.
 pub fn replace(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String) {
+    // the end of a comment's line is a space to the finder, but TeX prints nothing for it: the
+    // newline stays, or the next line would become part of the comment
+    let m = if src[m.clone()].starts_with('\n') && super::preamble::commented(src, m.start) {
+        m.start + 1..m.end
+    } else {
+        m
+    };
+    if m.is_empty() {
+        return (m, String::new());
+    }
     let esc = caret::escape(with);
     let printed: String = visible_chars(&src[m.clone()]).iter().map(|c| c.0).collect();
     let plain = src[m.clone()].chars().all(|c| {
@@ -88,6 +98,22 @@ mod tests {
         assert_eq!(&src[m[1].clone()], "Bold");
         assert_eq!(find(src, &all, "bold", true).len(), 1);
         assert!(find(src, &all, "", false).is_empty());
+    }
+
+    #[test]
+    fn replacing_the_end_of_a_comment_keeps_the_line_break() {
+        let src = "a, % note\nb";
+        // the finder takes the end of the comment's line for a space; replacing it must not
+        // glue the next line onto the comment
+        let m = src.find('\n').unwrap()..src.len();
+        let (range, text) = replace(src, m, "Z");
+        let out = format!("{}{}{}", &src[..range.start], text, &src[range.end..]);
+        assert_eq!(out, "a, % note\nZ");
+        let nl = src.find('\n').unwrap();
+        assert_eq!(
+            replace(src, nl..nl + 1, "Z"),
+            (nl + 1..nl + 1, String::new())
+        );
     }
 
     #[test]
