@@ -368,9 +368,16 @@ pub(super) fn is_picture(file: &Path) -> bool {
         || ["gif", "tif", "tiff", "heic", "webp", "bmp"].contains(&ext.as_str())
 }
 
-/// A picture LaTeX cannot read (GIF, TIFF, HEIC, WebP…) as PNG.
-// shortcut: converts with macOS's `sips`; other platforms need an image crate here.
+/// A picture LaTeX cannot read (GIF, TIFF, BMP, WebP, HEIC…) as PNG.
 fn to_png(file: &Path) -> Result<Vec<u8>, String> {
+    // what the image crate reads (a GIF's first frame) needs no helper program, on any system
+    if let Ok(img) = image::open(file) {
+        let mut png = std::io::Cursor::new(Vec::new());
+        if img.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+            return Ok(png.into_inner());
+        }
+    }
+    // the rest (HEIC, odd TIFFs) by macOS's `sips`; elsewhere that is a refusal
     let out = std::env::temp_dir().join(format!("realtime-tex-{}.png", std::process::id()));
     let ok = std::process::Command::new("sips")
         .args(["-s", "format", "png"])
@@ -383,4 +390,33 @@ fn to_png(file: &Path) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(&out).ok().filter(|_| ok);
     let _ = std::fs::remove_file(&out);
     bytes.ok_or_else(|| "LaTeX cannot use this kind of picture; use PNG, JPEG or PDF".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_png;
+    use image::{ImageFormat, RgbaImage};
+
+    #[test]
+    fn pictures_latex_cannot_read_become_png_without_a_helper_program() {
+        let dir = std::env::temp_dir().join(format!("rtd-topng-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = RgbaImage::from_pixel(3, 2, image::Rgba([200, 30, 30, 255]));
+        for (name, format) in [
+            ("a.gif", ImageFormat::Gif),
+            ("a.bmp", ImageFormat::Bmp),
+            ("a.tiff", ImageFormat::Tiff),
+        ] {
+            let path = dir.join(name);
+            img.save_with_format(&path, format).unwrap();
+            let png = to_png(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{name}");
+            let back = image::load_from_memory(&png).unwrap();
+            assert_eq!((back.width(), back.height()), (3, 2), "{name}");
+        }
+        std::fs::write(dir.join("x.heic"), b"not a picture").unwrap();
+        assert!(to_png(&dir.join("x.heic")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
