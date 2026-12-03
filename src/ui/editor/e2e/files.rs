@@ -206,3 +206,33 @@ fn a_chapters_outline_is_numbered_as_the_whole_document_is(cx: &mut TestAppConte
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+/// Backspace pressed right after Enter, before the new paragraph is drawn, joins the two
+/// again: the words either side of the break stay apart.
+#[gpui_kit::test]
+#[ignore]
+fn backspace_before_the_new_paragraph_is_drawn_keeps_the_words_apart(cx: &mut TestAppContext) {
+    let dir = scratch(
+        "undrawn-join",
+        "\\documentclass{article}\n\\begin{document}\nSome opening words of a paragraph.\n\\end{document}\n",
+    );
+    let (doc, cx) = open(cx, dir, "main.tex", 0);
+    calm(cx, &doc);
+    let before = cx.read(|cx| doc.read(cx).source.clone());
+    let off = before.find("opening").unwrap();
+    doc.update(cx, |d, cx| {
+        d.set_caret(off, cx);
+        d.enter(false, cx);
+    });
+    calm(cx, &doc);
+    // as it is while TeX has not drawn them: the blocks known, nothing on the page for either
+    doc.update(cx, |d, cx| {
+        for b in &mut d.blocks {
+            b.rows.clear();
+        }
+        d.maps.borrow_mut().clear();
+        d.delete(true, cx);
+    });
+    let joined = cx.read(|cx| doc.read(cx).source.clone());
+    assert_eq!(joined.replace("  ", " "), before);
+}
