@@ -1,5 +1,5 @@
-// A document with Windows line endings: paragraphs are still found and edited as such:
-// `cargo test --release a_crlf_document_is_edited_like_any_other -- --ignored --nocapture`.
+// Files as they come: a document with Windows line endings, a chapter naming its document:
+// `cargo test --release a_crlf_document -- --ignored --nocapture` (or `a_chapter_is_typeset`).
 use super::{calm, open, scratch};
 use gpui_kit::TestAppContext;
 
@@ -33,4 +33,32 @@ fn a_crlf_document_is_edited_like_any_other(cx: &mut TestAppContext) {
     // what an Enter there does in any document: the paragraph ends and an empty one starts
     assert!(src.contains("Second one.\n\n\n\nThird one."), "{src:?}");
     assert_eq!(cx.read(|cx| doc.read(cx).blocks.len()), 3, "{src:?}");
+}
+
+/// A chapter of the second of two documents names it in a `% !TEX root` comment: it is typeset
+/// through that one (the first would not bring it in).
+#[gpui_kit::test]
+#[ignore]
+fn a_chapter_is_typeset_through_the_document_its_root_comment_names(cx: &mut TestAppContext) {
+    let dir = scratch(
+        "tex-root",
+        "\\documentclass{article}\n\\begin{document}\nPaper only.\n\\end{document}\n",
+    );
+    std::fs::rename(dir.join("main.tex"), dir.join("paper.tex")).unwrap();
+    std::fs::write(
+        dir.join("slides.tex"),
+        "\\documentclass{article}\n\\begin{document}\n\\input{chapters/one}\n\\end{document}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("chapters")).unwrap();
+    std::fs::write(
+        dir.join("chapters/one.tex"),
+        "% !TEX root = ../slides.tex\nChapter words here.\n",
+    )
+    .unwrap();
+    let (doc, cx) = open(cx, dir, "chapters/one.tex", 0);
+    calm(cx, &doc);
+    let page = cx.read(|cx| doc.read(cx).text_of_page(1).to_string());
+    assert!(page.contains("Chapter words here."), "{page}");
+    assert!(!page.contains("Paper only."), "{page}");
 }
