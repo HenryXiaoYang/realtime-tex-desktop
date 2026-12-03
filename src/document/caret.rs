@@ -1436,6 +1436,87 @@ pub fn group_close(src: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// Where the `[options]` opening at `open` close: at the first `]` outside braces, as LaTeX
+/// reads it (`[comment={see [3]}]`).
+pub fn opts_close(src: &str, open: usize) -> Option<usize> {
+    let s = src.as_bytes();
+    let mut depth = 0;
+    let mut i = open + 1;
+    while i < s.len() {
+        match s[i] {
+            b'\\' => i += 1,
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return None,
+            b'}' => depth -= 1,
+            b']' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Environments whose text is taken as it is, markup and all.
+const VERBATIM: &[&str] = &[
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "lstlisting",
+    "minted",
+    "comment",
+    "filecontents",
+    "filecontents*",
+];
+
+/// Where `src` is taken as it is: verbatim environments (from `\begin` to `\end`) and
+/// `\verb|…|`, outside comments.
+pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
+    let s = src.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < s.len() {
+        match s[i] {
+            b'%' => i += src[i..].find('\n').unwrap_or(src.len() - i),
+            b'\\' => {
+                let rest = &src[i..];
+                let env = rest
+                    .strip_prefix("\\begin{")
+                    .and_then(|r| r.split('}').next())
+                    .filter(|n| VERBATIM.contains(n));
+                let inline = ["\\verb", "\\lstinline"].iter().find_map(|c| {
+                    let r = rest.strip_prefix(c)?;
+                    let r = r.strip_prefix('*').unwrap_or(r);
+                    let open = r
+                        .chars()
+                        .next()
+                        .filter(|d| !d.is_ascii_alphabetic() && !d.is_whitespace())?;
+                    let close = if open == '{' { '}' } else { open };
+                    // (an \lstinline's [options] are no delimiter)
+                    let from = rest.len() - r.len() + open.len_utf8();
+                    let line = rest[from..].split('\n').next()?;
+                    (open != '[').then_some(())?;
+                    Some(from + line.find(close)? + close.len_utf8())
+                });
+                let len = match (env, inline) {
+                    (Some(n), _) => {
+                        let end = format!("\\end{{{n}}}");
+                        rest.find(&end).map_or(rest.len(), |e| e + end.len())
+                    }
+                    (None, Some(len)) => len,
+                    (None, None) => {
+                        i += 2;
+                        continue;
+                    }
+                };
+                out.push(i..i + len);
+                i += len;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
 /// Enter at `off` in a paragraph, `block` its range: before its text, a new paragraph above
 /// it (the caret in it); after its text, one below; between, a paragraph break that closes the
 /// formatting or heading open there and reopens it after. None where a break cannot go.
