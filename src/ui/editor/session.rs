@@ -61,7 +61,7 @@ impl Doc {
                 self.compiling = stale_since.is_some();
                 // a full run that caught up with the source
                 if stale_since.is_none() {
-                    self.read_toc();
+                    self.read_toc(cx);
                     self.quit_run_done();
                     self.image_pending = None;
                 }
@@ -228,33 +228,56 @@ impl Doc {
     }
 
     /// The headings with the numbers LaTeX printed: those worked out from the source, corrected
-    /// by the contents file of the last full run (see `document::reconcile`) where it lists them.
+    /// by the last full run's where nothing above them changed since.
     pub(super) fn refresh_outline(&mut self) {
         let mut outline = document::outline(&self.source);
-        if let Some(toc) = &self.toc {
-            document::reconcile(&mut outline, toc);
-        }
+        document::keep_printed(&mut outline, &self.printed);
         self.outline = outline;
     }
 
     /// The `.toc` of the newest pass, if the document has a contents page: only the main file
     /// has one, named after it (a chapter is typeset through its main file: that one's).
-    fn read_toc(&mut self) {
-        let main = engine::main_for(&self.root, &self.path);
-        let name = std::path::Path::new(&main).with_extension("toc");
-        let Some(name) = name.file_name() else {
-            return;
-        };
-        let passes = engine::build_dir(&self.root, &self.path).join("bg");
-        let newest = std::fs::read_dir(passes)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path().join(name))
-            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
-            .max_by_key(|(t, _)| *t);
-        self.toc = newest.and_then(|(_, p)| std::fs::read_to_string(p).ok());
-        self.refresh_outline();
+    fn read_toc(&mut self, cx: &mut Context<Self>) {
+        let (root, path) = (self.root.clone(), self.path.clone());
+        let edits = self.edits_sent;
+        let read = cx.background_executor().spawn(async move {
+            let main = engine::main_for(&root, &path);
+            let whole = main == path;
+            let name = Path::new(&main).with_extension("toc");
+            let name = name.file_name()?;
+            let newest = std::fs::read_dir(engine::build_dir(&root, &path).join("bg"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path().join(name))
+                .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+                .max_by_key(|(t, _)| *t);
+            Some((std::fs::read_to_string(newest?.1).ok()?, whole))
+        });
+        self.toc_task = Some(cx.spawn(async move |this, cx| {
+            let toc = read.await;
+            let _ = this.update(cx, |this, cx| {
+                // edited meanwhile: the headings are not the ones the run had
+                if this.edits_sent != edits {
+                    return;
+                }
+                let mut outline = document::outline(&this.source);
+                let was: Vec<_> = outline
+                    .iter()
+                    .map(|h| (h.level, h.number.clone()))
+                    .collect();
+                if let Some((toc, whole)) = toc {
+                    document::reconcile(&mut outline, &toc, whole);
+                }
+                this.printed = was
+                    .into_iter()
+                    .zip(&outline)
+                    .map(|((level, number), h)| (level, number, h.number.clone()))
+                    .collect();
+                this.refresh_outline();
+                cx.notify();
+            });
+        }));
     }
 
     /// rtex copies each installed layout to bg/layout-<version>.pdf; one still being written
