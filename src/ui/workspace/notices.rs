@@ -5,7 +5,7 @@
 // in the window, so it asks, as a Mac document app does.
 use super::*;
 use crate::ui::clip;
-use crate::ui::editor::Notice;
+use crate::ui::editor::{Kept, Notice};
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::notification::Notification;
 
@@ -37,6 +37,24 @@ impl Workspace {
             }
             self.show_notice(doc.downgrade(), &path, n, window, cx);
         }
+    }
+
+    /// Edits that were kept aside when their file could not be saved, and where.
+    pub(super) fn show_kept(&self, kept: Kept, window: &mut Window, cx: &mut App) {
+        let note = Notification::warning(kept.message.clone())
+            .title("Unsaved edits kept")
+            .id1::<NoticeId>(SharedString::from(kept.message));
+        let label = if kept.path.is_some() {
+            "Show"
+        } else {
+            "Dismiss"
+        };
+        let note = with_action(note, label, move |_, cx| {
+            if let Some(path) = &kept.path {
+                cx.reveal_path(path);
+            }
+        });
+        push(note, window, cx);
     }
 
     fn show_notice(

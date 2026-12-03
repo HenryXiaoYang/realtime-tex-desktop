@@ -35,6 +35,7 @@ use crate::engine;
 use crate::render::{self, viewer};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
 use futures::StreamExt;
 use gpui_kit::component::input::{

@@ -48,6 +48,74 @@ pub(super) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
     Ok((text.replace("\r\n", "\n"), crlf))
 }
 
+/// Edits put aside when their file could not be saved: what to say of them, and where they are.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    pub message: String,
+    pub path: Option<PathBuf>,
+}
+
+/// The app's folder (a test's own in a test).
+fn kept_dir() -> PathBuf {
+    if cfg!(test) {
+        // (and each test's thread its own)
+        let of = (std::process::id(), std::thread::current().id());
+        return std::env::temp_dir().join(format!("rtd-kept-{of:?}"));
+    }
+    engine::app_dir()
+}
+
+/// `text` in a new file of `dir` named after `name`: never over one kept before.
+fn keep_copy(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    for n in 1.. {
+        let path = dir.join(match n {
+            1 => format!("{name}.mine"),
+            n => format!("{name}.mine-{n}"),
+        });
+        match std::fs::File::create_new(&path) {
+            Ok(mut f) => {
+                f.write_all(text.as_bytes()).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&path);
+                })?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("a name is free")
+}
+
+fn told_file() -> PathBuf {
+    kept_dir().join("kept.json")
+}
+
+/// `kept` to be told in the next project window: the one it was in is closing.
+pub fn tell_later(kept: Vec<Kept>) {
+    if kept.is_empty() {
+        return;
+    }
+    let all: Vec<Kept> = waiting().into_iter().chain(kept).collect();
+    let _ = std::fs::create_dir_all(kept_dir());
+    let _ = std::fs::write(told_file(), serde_json::to_string(&all).unwrap_or_default());
+}
+
+fn waiting() -> Vec<Kept> {
+    std::fs::read_to_string(told_file())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// What is waiting to be told, told now.
+pub fn take_told() -> Vec<Kept> {
+    let all = waiting();
+    let _ = std::fs::remove_file(told_file());
+    all
+}
+
 fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok(), m.len()))
@@ -209,27 +277,45 @@ impl Doc {
     }
 
     /// The tab, window or app closing: saved, or with a conflict not decided or a save that failed,
-    /// the edits put in `<file>.mine` beside it (the file keeps what was written there): nothing is lost unasked.
-    pub fn save_closing(&mut self, cx: &mut Context<Self>) {
+    /// the edits put in `<file>.mine` beside it (the file keeps what was written there) or, where
+    /// nothing can be written, in the app's own folder: nothing is lost unasked. Where they went.
+    pub fn save_closing(&mut self, cx: &mut Context<Self>) -> Option<Kept> {
         if !self.dirty {
-            return;
+            return None;
         }
         if self.conflict.is_none() {
             self.save(cx);
             if !self.dirty {
-                return;
+                return None;
             }
         }
-        // (a folder that cannot be written to leaves the app's own)
-        let side = self.root.join(format!("{}.mine", self.path));
-        let spare = engine::app_dir().join("Unsaved");
-        let kept = std::fs::write(&side, &self.source).or_else(|_| {
-            std::fs::create_dir_all(&spare)?;
-            std::fs::write(spare.join(format!("{}.mine", self.name())), &self.source)
-        });
-        if let Err(e) = kept {
-            self.status = format!("Couldn’t keep your edits of {}: {e}", self.path);
-        }
+        let file = self.root.join(&self.path);
+        let project = self.root.file_name().unwrap_or_default().to_string_lossy();
+        // (two projects may have a file of the same name)
+        let apart = format!("{project}-{}", self.path.replace(['/', '\\'], "-"));
+        let kept = file
+            .parent()
+            .ok_or(std::io::ErrorKind::NotFound.into())
+            .and_then(|dir| keep_copy(dir, self.name(), &self.source))
+            .or_else(|_| keep_copy(&kept_dir().join("Unsaved"), &apart, &self.source));
+        Some(match kept {
+            Ok(path) => Kept {
+                message: format!(
+                    "{} couldn’t be saved when it closed: your edits are in {}",
+                    self.path,
+                    path.display()
+                ),
+                path: Some(path),
+            },
+            Err(e) => Kept {
+                message: format!(
+                    "Couldn’t keep your edits of {}: {}",
+                    self.path,
+                    crate::ui::plain_error(&e)
+                ),
+                path: None,
+            },
+        })
     }
 
     /// The text as it is saved: with the line endings the file has.
@@ -348,13 +434,46 @@ mod tests {
             Doc::new(root, "notes.txt".into(), Default::default(), window, cx)
         });
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
-        doc.update(cx, |d, cx| {
-            d.replace(0..0, "more ", cx);
-            d.save_closing(cx);
-        });
-        let mine = std::fs::read_to_string(d.join("notes.txt.mine")).unwrap();
-        assert_eq!(mine, "more notes\n");
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "notes\n");
+        let close = |cx: &mut gpui_kit::VisualTestContext| {
+            let kept = doc.update(cx, |d, cx| d.save_closing(cx)).expect("told");
+            let path = kept.path.expect("kept");
+            assert!(kept.message.contains(&path.display().to_string()));
+            path
+        };
+        doc.update(cx, |d, cx| d.replace(0..0, "more ", cx));
+        // beside the file, and not over the edits kept the time before
+        std::fs::write(d.join("notes.txt.mine"), "earlier").unwrap();
+        let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let path = close(cx);
+        assert_eq!(path, d.join("notes.txt.mine-2"));
+        assert_eq!(text(&path), "more notes\n");
+        assert_eq!(text(&d.join("notes.txt.mine")), "earlier");
+        assert_eq!(text(&f), "notes\n");
+        // where nothing can be written: the app's folder, and each project's apart
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let spare = close(cx);
+        let again = close(cx);
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let project = d.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            spare
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&project)
+        );
+        assert!(spare != again && text(&spare) == text(&again));
+        // told in the next window, once
+        let kept = super::Kept {
+            message: "kept".into(),
+            path: Some(spare),
+        };
+        super::take_told();
+        super::tell_later(vec![kept.clone()]);
+        super::tell_later(vec![kept.clone()]);
+        assert_eq!(super::take_told(), [kept.clone(), kept]);
+        assert_eq!(super::take_told(), []);
+        let _ = std::fs::remove_dir_all(super::kept_dir());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

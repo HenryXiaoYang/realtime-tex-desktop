@@ -108,15 +108,19 @@ impl Workspace {
             return;
         }
         let doc = self.tabs.remove(ix);
-        doc.update(cx, |d, cx| {
-            d.save_closing(cx);
+        let kept = doc.update(cx, |d, cx| {
             d.release_images(window);
+            d.save_closing(cx)
         });
         if self.active > ix || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
         let active = self.active;
         self.activate(active, cx);
+        if let Some(kept) = kept {
+            self.status = kept.message.clone();
+            self.show_kept(kept, window, cx);
+        }
     }
 
     pub fn save_all(&mut self, cx: &mut Context<Self>) {
@@ -125,11 +129,14 @@ impl Workspace {
         }
     }
 
-    /// The window or app closing: every tab saved, or its edits kept beside an undecided conflict.
+    /// The window or app closing: every tab saved, or its edits kept aside, which the next window
+    /// tells.
     pub fn save_closing(&mut self, cx: &mut Context<Self>) {
-        for d in &self.tabs {
-            d.update(cx, |d, cx| d.save_closing(cx));
-        }
+        let kept = self
+            .tabs
+            .iter()
+            .filter_map(|d| d.update(cx, |d, cx| d.save_closing(cx)));
+        crate::ui::editor::tell_later(kept.collect());
     }
 
     /// A new file or folder in `dir` (relative; "" is the project root), then its name is
