@@ -1638,7 +1638,16 @@ pub fn defines(word: &str) -> Option<usize> {
         ("newrobustcmd", 2),
         ("renewrobustcmd", 2),
         ("providerobustcmd", 2),
+        ("newcommandx", 2),
+        ("renewcommandx", 2),
+        ("providecommandx", 2),
+        ("DeclareRobustCommandx", 2),
+        ("newcommandtwoopt", 2),
+        ("renewcommandtwoopt", 2),
+        ("providecommandtwoopt", 2),
         ("newenvironment", 3),
+        ("newenvironmentx", 3),
+        ("renewenvironmentx", 3),
         ("renewenvironment", 3),
         ("provideenvironment", 3),
         ("NewDocumentCommand", 3),
@@ -1663,6 +1672,8 @@ pub fn defines(word: &str) -> Option<usize> {
         ("renewtcolorbox", 2),
         ("newtcbox", 2),
         ("renewtcbox", 2),
+        ("newtotaltcbox", 3),
+        ("renewtotaltcbox", 3),
         ("newtcblisting", 2),
         ("renewtcblisting", 2),
         ("newtcbtheorem", 4),
@@ -1673,7 +1684,15 @@ pub fn defines(word: &str) -> Option<usize> {
         ("DeclareTColorBox", 3),
         ("NewTotalTColorBox", 4),
         ("DeclareTotalTColorBox", 4),
+        ("RenewTotalTColorBox", 4),
+        ("ProvideTotalTColorBox", 4),
+        ("NewTotalTCBox", 4),
+        ("RenewTotalTCBox", 4),
+        ("ProvideTotalTCBox", 4),
+        ("DeclareTotalTCBox", 4),
         ("NewTCBox", 3),
+        ("RenewTCBox", 3),
+        ("ProvideTCBox", 3),
         ("DeclareTCBox", 3),
         ("NewTCBListing", 3),
         ("DeclareTCBListing", 3),
@@ -1696,6 +1715,10 @@ pub fn defines(word: &str) -> Option<usize> {
         ("DeclarePairedDelimiterX", 4),
         ("DeclarePairedDelimiterXPP", 6),
         ("DeclareTextFontCommand", 2),
+        ("newfontfamily", 2),
+        ("renewfontfamily", 2),
+        ("newfontface", 2),
+        ("renewfontface", 2),
         ("DeclareMathAlphabet", 5),
         ("DeclareCaptionFormat", 2),
         ("DeclareCaptionLabelFormat", 2),
@@ -1740,7 +1763,10 @@ impl Groups {
         let mut i = 0;
         while i < s.len() {
             match s[i] {
-                b'\\' => i += 1,
+                b'\\' => {
+                    i += 2;
+                    continue;
+                }
                 b'{' => open.push(i),
                 b'}' => {
                     if let Some(o) = open.pop() {
@@ -2122,6 +2148,35 @@ mod tests {
     }
 
     use super::*;
+
+    /// The groups worked out at once are those found one by one, whatever the text is.
+    #[test]
+    fn groups_close_where_each_one_does() {
+        let pieces = [
+            "\\\\", "\\{", "\\}", "\\[", "\\]", "\\", "{", "}", "[", "]", "a", "é", "%", "\n",
+        ];
+        let mut seed = 7u64;
+        for _ in 0..20_000 {
+            let mut src = String::new();
+            for _ in 0..10 {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                src.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
+            }
+            let groups = Groups::new(&src);
+            let mut escaped = false;
+            for (i, c) in src.char_indices() {
+                match c {
+                    _ if escaped => {}
+                    '{' => assert_eq!(groups.brace(i), group_close(&src, i), "{src:?} {i}"),
+                    '[' => assert_eq!(groups.bracket(i), opts_close(&src, i), "{src:?} {i}"),
+                    _ => {}
+                }
+                escaped = c == '\\' && !escaped;
+            }
+        }
+    }
 
     #[test]
     fn a_kept_item_is_not_joined_to_the_text_after_it() {

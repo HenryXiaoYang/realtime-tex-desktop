@@ -387,18 +387,35 @@ const FITTED: &str = "fit";
 /// What keeps a picture whose size is not a share of the line inside the wrap.
 const FIT: &str = "\\adjustbox{max width=\\linewidth}{";
 
-/// The note at the start of `s`: the `[placement]` the figure had (or none, "") and the width of
-/// its picture, when it was too wide to keep, or FITTED. None when no note is there (a comment of
-/// the user's is not one).
-fn wrapped(s: &str) -> Option<(&str, Option<&str>)> {
+/// What a wrapped figure's note says it was.
+#[derive(Clone, Copy)]
+struct Note<'a> {
+    /// `[tbp]`, or "" for none.
+    placement: &'a str,
+    /// The width of its picture, when it was too wide to keep, or FITTED.
+    width: Option<&'a str>,
+    /// Its head's line went on: the line end after the note is the note's (`% figure[!ht]%`).
+    went_on: bool,
+}
+
+/// The note at the start of `s`; None when none is there (a comment of the user's is not one).
+fn wrapped(s: &str) -> Option<Note<'_>> {
     let was = s.split('\n').next()?.strip_prefix(WRAPPED)?;
+    let (was, went_on) = match was.strip_suffix('%') {
+        Some(w) => (w, true),
+        None => (was, false),
+    };
     let (placement, width) = match was.split_once(' ') {
         Some((p, w)) => (p, Some(w)),
         None => (was, None),
     };
     let fine = (placement.is_empty() || placement.starts_with('[') && placement.ends_with(']'))
         && width.is_none_or(|w| w == FITTED || share(w).is_some());
-    fine.then_some((placement, width))
+    fine.then_some(Note {
+        placement,
+        width,
+        went_on,
+    })
 }
 
 /// The most of the line a wrapped picture takes: more leaves the text no room beside it.
@@ -518,7 +535,7 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
         let close = group_close(src, open)?;
         let note = wrapped(&src[close + 1..head_end]);
         let mut edits = vec![];
-        if note.and_then(|n| n.1) == Some(FITTED)
+        if note.and_then(|n| n.width) == Some(FITTED)
             && let Some(g) =
                 g.filter(|g| src[..g.start].ends_with(FIT) && src[g.end..].starts_with('}'))
         {
@@ -529,15 +546,19 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
             && let Some((n, _)) = share(&src[at.clone()])
         {
             // a share of the wrap's width is that share of the width the wrap has
-            let was = match note.and_then(|n| n.1).filter(|w| n == 1.0 && *w != FITTED) {
+            let was = match note
+                .and_then(|n| n.width)
+                .filter(|w| n == 1.0 && *w != FITTED)
+            {
                 Some(full) => Some(full.to_string()),
                 None => times(&src[open + 1..close], n),
             };
             edits.extend(was.map(|w| (at, w)));
         }
         edits.sort_by_key(|e| e.0.start);
-        let body = body(head_end, "\\end{wrapfigure}", edits)?;
-        let placement = note.map_or("[h]", |n| n.0);
+        let from = head_end + usize::from(note.is_some_and(|n| n.went_on));
+        let body = body(from, "\\end{wrapfigure}", edits)?;
+        let placement = note.map_or("[h]", |n| n.placement);
         return change(
             r.clone(),
             format!("\\begin{{figure}}{placement}{body}\\end{{figure}}"),
@@ -575,8 +596,8 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
     };
     let body = body(head_end, "\\end{figure}", edits)?;
     let was = opts.map_or(String::new(), |o| format!("[{}]", &src[o]));
-    // (the comment ends its line)
-    let nl = if body.starts_with('\n') { "" } else { "\n" };
+    // (the note is a comment, which ends its line: where the head's went on, it says so)
+    let nl = if body.starts_with('\n') { "" } else { "%\n" };
     Some(Change {
         range: r.clone(),
         text: format!(
@@ -1634,20 +1655,26 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
         (Some(c), false) => change(c.arg?, v),
         (None, false) => {
             let r = el.range.clone();
-            // what it shows: the picture or the tabular
-            // (past the groups the picture is in: the box of a wrap, one of the user's)
-            let picture = graphics_in(src, r.clone()).map(|c| groups_end(src, r.start, &c));
-            let content = picture.or_else(|| {
-                [
+            // what it shows: the picture or the tabular (past the groups it is in: the box of a
+            // wrap, one of the user's)
+            let tabular = || {
+                let ends = [
                     "\\end{tabular}",
                     "\\end{tabularx}",
                     "\\end{tabular*}",
                     "\\end{longtable}",
-                ]
-                .iter()
-                .filter_map(|e| src[r.clone()].find(e).map(|i| r.start + i + e.len()))
-                .min()
-            });
+                ];
+                let found = ends.iter().flat_map(|e| {
+                    let live = src[r.clone()].match_indices(e).map(|(i, _)| r.start + i);
+                    live.filter(|i| !super::preamble::commented(src, *i))
+                        .map(|i| i..i + e.len())
+                });
+                found.min_by_key(|e| e.start)
+            };
+            let content = graphics_in(src, r.clone())
+                .map(|c| c.start..c.end)
+                .or_else(tabular)
+                .map(|shown| groups_end(src, r.clone(), shown));
             let head = || env_head(src, el).map(|(_, _, e)| e);
             // a label follows the caption (\ref numbers what came before it); a caption goes in
             // before a label already there
@@ -1670,23 +1697,32 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
     }
 }
 
-/// Where the outermost group from `from` on that picture command `c` is in ends, or the command.
-fn groups_end(src: &str, from: usize, c: &Cmd) -> usize {
+/// Where the outermost group of `within` that `shown` is in ends, or `shown` does; what is in
+/// comments is no group.
+fn groups_end(src: &str, within: Range<usize>, shown: Range<usize>) -> usize {
     let s = src.as_bytes();
-    let (mut open, mut i) = (vec![], from);
-    while i < c.start {
+    let (mut depth, mut i) = (0usize, within.start);
+    while i < within.end {
+        // (in no group: there is none to end)
+        if depth == 0 && i >= shown.start {
+            break;
+        }
         match s[i] {
             b'\\' => i += 1,
-            b'{' => open.push(i),
+            b'%' => i += src[i..].find('\n').unwrap_or(src.len() - i),
+            b'{' => depth += 1,
             b'}' => {
-                open.pop();
+                depth = depth.saturating_sub(1);
+                if depth == 0 && i >= shown.end {
+                    // (what a \resizebox{…}{!}{…} and the like are ended by)
+                    return i + 1;
+                }
             }
             _ => {}
         }
         i += 1;
     }
-    let outer = open.first().and_then(|o| group_close(src, *o));
-    outer.map_or(c.end, |close| close + 1)
+    shown.end
 }
 
 fn set_graphics_opt(src: &str, el: &Element, key: &str, value: Option<String>) -> Option<Change> {
@@ -2188,6 +2224,68 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_caption_goes_by_what_is_not_in_comments() {
+        let captioned = |body: &str| {
+            let s = format!("\\begin{{figure}}\n{body}\n\\end{{figure}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            apply(&s, set(&s, &el, "caption", "C").unwrap())
+        };
+        for (body, want) in [
+            (
+                "% \\resizebox{3cm}{!}{\n\\includegraphics{a}",
+                "\\includegraphics{a}\n  \\caption{C}\n\\end",
+            ),
+            (
+                "% \\resizebox{3cm}{!}{%\n\\includegraphics{a}\n% }",
+                "\\includegraphics{a}\n  \\caption{C}\n% }\n\\end",
+            ),
+            (
+                "\\fbox{% {\n\\includegraphics{a}% }\n}",
+                "% }\n}\n  \\caption{C}\n\\end",
+            ),
+            (
+                "\\fbox{100\\% \\{\\includegraphics{a}}",
+                "{a}}\n  \\caption{C}\n\\end",
+            ),
+            // a group that is never closed holds the rest
+            ("{\\includegraphics{a}", "{a}\n  \\caption{C}\n\\end"),
+        ] {
+            let s = captioned(body);
+            assert!(s.contains(want), "{s}");
+        }
+    }
+
+    const TABLES: [(&str, &str); 3] = [
+        (
+            "\\resizebox{\\textwidth}{!}{%\n\\begin{tabular}{l}a\\end{tabular}%\n}",
+            "%\n}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{tabular}{l}a\\end{tabular}",
+            "\\end{tabular}\n  \\caption{C}\n",
+        ),
+        (
+            "% \\begin{tabular}{l}\\end{tabular}\n\\scalebox{2}{\\begin{tabular}{l}\\textbf{a}\\end{tabular}}",
+            "}}\n  \\caption{C}\n",
+        ),
+    ];
+
+    #[test]
+    fn a_tables_caption_goes_after_the_box_it_is_in() {
+        for (body, want) in TABLES {
+            let s = format!("\\begin{{table}}\n{body}\n\\end{{table}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let s = apply(&s, set(&s, &el, "caption", "C").unwrap());
+            // (the last one's groups are the bold's and the box's)
+            let want = want.replace("}}\n", "\\end{tabular}}\n");
+            assert!(s.contains(&want), "{s}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let s = apply(&s, set(&s, &el, "label", "l").unwrap());
+            assert!(s.contains("\\caption{C}\n  \\label{l}"), "{s}");
+        }
+    }
+
     /// Every step of every order compiles: `cargo test every_order_compiles -- --ignored`.
     #[test]
     #[ignore]
@@ -2205,6 +2303,12 @@ mod tests {
                     body += "\n\nSome words of text beside it.\\clearpage\n\n";
                 }
             }
+        }
+        for (table, _) in TABLES {
+            let s = format!("\\begin{{table}}\n{table}\n\\end{{table}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            body += &apply(&s, set(&s, &el, "caption", "C").unwrap());
+            body += "\n\n";
         }
         std::fs::write(
             dir.join("m.tex"),
@@ -2238,12 +2342,27 @@ mod tests {
         let (w, back, _) = wrap("[width=0.5\\textwidth]", "");
         assert_eq!(
             w,
-            "\\begin{wrapfigure}{l}{0.5\\textwidth}% figure\n\\includegraphics[width=\\linewidth]{a}\n\\end{wrapfigure}"
+            "\\begin{wrapfigure}{l}{0.5\\textwidth}% figure%\n\\includegraphics[width=\\linewidth]{a}\n\\end{wrapfigure}"
         );
         assert_eq!(
             back,
-            "\\begin{figure}\n\\includegraphics[width=0.5\\textwidth]{a}\n\\end{figure}"
+            "\\begin{figure}\\includegraphics[width=0.5\\textwidth]{a}\n\\end{figure}"
         );
+        for head in [
+            "[!ht]%\n",
+            "[!ht] % note\n  ",
+            "% figure\n",
+            "[t]\\centering\n",
+        ] {
+            for opts in [
+                "[width=0.3\\linewidth]",
+                "[scale=2]",
+                "[width=0.8\\linewidth]",
+            ] {
+                let (w, back, fig) = wrap(opts, head);
+                assert_eq!(back, fig, "{w}");
+            }
+        }
         // a length is the wrap's too
         let (w, back, fig) = wrap("[width=6cm]", "[b]\n");
         assert!(w.contains("{6cm}% figure[b]\n\\includegraphics[width=6cm]"));

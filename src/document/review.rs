@@ -148,7 +148,10 @@ impl<'a> Text<'a> {
             return self.group(open).map(|c| c + 1);
         }
         let args = defines(name)?;
-        at += usize::from(self.body[at..].starts_with('*'));
+        let star = self.blank(at);
+        if self.body[star..].starts_with('*') {
+            at = star + 1;
+        }
         let mut n = 0;
         while n < args {
             let mut to = self.blank(at);
@@ -376,6 +379,13 @@ mod tests {
             "\\def\\new\n  #1\n{\\added{z}}",
             "\\def\n  \\new#1{\\added{z}}",
             "\\def% {\n\\new{\\added{z}}",
+            "\\newcommand *{\\new}[1]{\\added{#1}}",
+            "\\newcommandx{\\new}[2][1=x]{\\added{#1}}",
+            "\\newcommandtwoopt{\\new}[2][a][b]{\\added{#1}}",
+            "\\newenvironmentx{new}[1][1=x]{\\added{#1}}{\\deleted{z}}",
+            "\\newtotaltcbox[x]{\\new}[1][]{a}{\\added{z}}",
+            "\\NewTotalTCBox{\\new}{m}{a}{\\added{#1}}",
+            "\\newfontfamily\\new[A=\\added{z}]{\\added{z}}",
             "\\newcommand % {\n  \\new [1]{\\added{z}}",
             "\\apptocmd{\\maketitle}{\\added{z}}{}{}",
             "\\xpatchcmd\\new{a}{\\added{z}}{}{}",
@@ -464,6 +474,20 @@ mod tests {
             settled("\\added[comment={see [3] here}]{new} x", true),
             "new x"
         );
+    }
+
+    #[test]
+    fn escaped_braces_in_an_option_are_text() {
+        assert_eq!(
+            settled("a \\added[comment={set $\\{1,2\\}$}]{new} b", true),
+            "a new b"
+        );
+        assert_eq!(
+            settled("a \\deleted[id=x,comment={\\}]\\{}]{old} b", true),
+            "a b"
+        );
+        assert_eq!(settled("a \\added{\\{x\\}} b", true), "a \\{x\\} b");
+        assert_eq!(count("\\added[comment={set $\\{1,2\\}$}]{new}"), 1);
     }
 
     #[test]
