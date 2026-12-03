@@ -79,10 +79,29 @@ local function check_special(text)
   make_folders(rest)
 end
 
--- before tex4ht reads the document's .dvi: each of its specials
-local function check_dvi()
-  local dvi = contents(stem .. ".dvi") or refuse("no .dvi")
-  local at = 1
+-- whether `tfm` is a font's measures: its parts are as long as it says, and each character's
+-- measures are in them
+local function is_tfm(tfm)
+  local function half(i)
+    local a, b = tfm:byte(2 * i + 1, 2 * i + 2)
+    return a * 256 + b
+  end
+  if #tfm < 24 then return false end
+  local lh, bc, ec, nw, nh, nd, ni = half(1), half(2), half(3), half(4), half(5), half(6), half(7)
+  if bc > ec + 1 or ec > 255 or lh < 2 or nw == 0 or nh == 0 or nd == 0 or ni == 0 then return false end
+  local all = 6 + lh + ec - bc + 1
+  for i = 4, 11 do all = all + half(i) end
+  if all ~= half(0) or #tfm ~= 4 * all then return false end
+  for c = 0, ec - bc do
+    local width, high, italic = tfm:byte(24 + 4 * (lh + c) + 1, 24 + 4 * (lh + c) + 3)
+    if width >= nw or high // 16 >= nh or high % 16 >= nd or italic // 4 >= ni then return false end
+  end
+  return true
+end
+
+-- before tex4ht reads the document's `dvi`: each of its specials. The fonts it names.
+local function check_dvi(dvi)
+  local at, fonts = 1, {}
   local function number(bytes)
     local n = 0
     for _ = 1, bytes do
@@ -99,13 +118,14 @@ local function check_dvi()
       at = at + len
     elseif op >= 243 and op <= 246 then
       at = at + op - 242 + 12
-      local len = number(1)
-      at = at + len + number(1)
+      local area, len = number(1), number(1)
+      fonts[dvi:sub(at + area, at + area + len - 1)] = true
+      at = at + area + len
     elseif op == 247 then
       at = at + 13
       at = at + number(1)
     elseif op == 248 then
-      return
+      return fonts
     else
       at = at + (operands[op] or refuse("its .dvi"))
     end
@@ -119,8 +139,13 @@ local function set_stage()
   for _, folder in ipairs { first, first .. "/a", stage } do
     if not lfs.mkdir(folder) then refuse("a folder") end
   end
-  check_dvi()
-  write(stage .. "/" .. stem .. ".dvi", contents(stem .. ".dvi"))
+  local dvi = contents(stem .. ".dvi") or refuse("no .dvi")
+  -- (its fonts' measures, where the document has them)
+  for font in pairs(check_dvi(dvi)) do
+    local all = font:match("^%w[%w_-]*$") and contents(font .. ".tfm")
+    if all and is_tfm(all) then write(stage .. "/" .. font .. ".tfm", all) end
+  end
+  write(stage .. "/" .. stem .. ".dvi", dvi)
   write(stage .. "/" .. stem .. ".log", contents(stem .. ".log") or "")
   chdir(stage)
   staged = true
@@ -131,20 +156,28 @@ function lfs.chdir(folder)
   return chdir(staged and folder == home and stage or folder)
 end
 
--- a picture of the document's, put into the stage under its own name; whether it is one
+-- a picture of the document's put into the stage, and the name it has there: pictures of two
+-- folders may have one name
+local taken, names = {}, {}
 local function take_picture(name)
+  if taken[name] then return taken[name] end
   local base = name:match("[^/]*$")
   local kind = base:lower():match("%.(%w+)$")
   local kinds = { png = 1, jpg = 1, jpeg = 1, gif = 1, svg = 1, pdf = 1, eps = 1, emf = 1, wmf = 1 }
   if not kinds[kind] or not picture(name) then return nil end
-  local all = contents(home .. "/" .. name)
-  if all then write(base, all) end
-  return base
+  local all, own_name, n = contents(home .. "/" .. name), base, 1
+  while names[own_name:lower()] do
+    n = n + 1
+    own_name = base:gsub("%.(%w+)$", "-" .. n .. ".%1")
+  end
+  names[own_name:lower()], taken[name] = true, own_name
+  if all then write(own_name, all) end
+  return own_name
 end
 
 -- tex4ht's list of what it made and what is to be done: the files and drawings of the document
 local function check_lg()
-  local out = {}
+  local out, shown, texts = {}, {}, {}
   for line in (contents(stem .. ".lg") or ""):gmatch("[^\r\n]+") do
     local file = line:match("^File: (.*)$")
     local og = file and file:match("^(.*)%.4og$")
@@ -153,8 +186,12 @@ local function check_lg()
     local base = og and take_picture(og)
     if base then
       line, fine = "File: " .. base .. ".4og", true
+      local as = og:match("[^/]*$")
+      shown[as] = shown[as] or {}
+      table.insert(shown[as], base)
     elseif file then
       fine = own(file) and not og
+      if fine and (file:match("%.4oo$") or file:match("%.4of$")) then texts[file] = true end
     elseif line:find("needs", 1, true) then
       fine = source == stem .. ".idv" and own(to)
     else
@@ -163,6 +200,21 @@ local function check_lg()
     if fine then out[#out + 1] = line end
   end
   write(stem .. ".lg", table.concat(out, "\n") .. "\n")
+  -- the pictures that have another name here, named so where they are shown, in their order
+  for file in pairs(texts) do
+    local text = contents(file)
+    if text then
+      local uses, at = {}, {}
+      for as in text:gmatch('"Pictures/([^"]*)"') do uses[as] = (uses[as] or 0) + 1 end
+      text = text:gsub('"Pictures/([^"]*)"', function(as)
+        local bases = shown[as]
+        if not bases or uses[as] ~= #bases then return nil end
+        at[as] = (at[as] or 0) + 1
+        return '"Pictures/' .. bases[at[as]] .. '"'
+      end)
+      write(file, text)
+    end
+  end
 end
 
 -- the drawings (t4ht's work, which is not run): no PostScript, which is a program
@@ -178,24 +230,39 @@ local function draw()
   end
 end
 
--- the XML given to xtpipes: the steps TeX4ht's own files ask for, and no others
-local function check_xml(name)
-  local xml = contents(name) or refuse("no text")
-  -- (read as it is read here: in UTF-8)
-  if not xml:match("^<%?xml[^>]* encoding=['\"][Uu][Tt][Ff]%-8['\"][^>]*>") or xml:find("%z") then
-    refuse("an encoding")
-  end
-  xml = xml:gsub("<%?xtpipes(.-)%?>", function(attributes)
-    local file = attributes:match("^%s+file%s*=%s*['\"](oo%-%w+%.4xt)['\"]%s*$")
-    if file ~= "oo-text.4xt" and file ~= "oo-math.4xt" then return "" end
-  end)
-  xml = xml:gsub("<!DOCTYPE[^>]*>", function(doctype)
-    if not doctype:match("^<!DOCTYPE math PUBLIC \"%-//W3C//DTD MathML [%d.]+//EN\" \"http://www%.w3%.org/Math/DTD/[%w/.]+\">$") then
-      return ""
+-- what is wrong with the XML for xtpipes, if anything: it is UTF-8, says so first, and has no
+-- instruction and no declaration but those TeX4ht writes for a document of this name, exactly
+local function xml_fault(xml, name)
+  local first = {
+    "<?xml version='1.0' encoding='UTF-8' ?>",
+    '<?xml version="1.0" encoding="UTF-8" ?>',
+    '<?xml version="1.0" encoding="UTF-8"?>',
+  }
+  local allowed = {
+    "<?xtpipes  file='oo-text.4xt'?>",
+    '<?xtpipes file="oo-text.4xt" ?>',
+    '<?xtpipes file="oo-math.4xt" ?>',
+    "<?tex4ht-lg  file='" .. name .. ".lg'?>",
+    '<?tex4ht-lg file="' .. name .. '.lg" ?>',
+    '<!DOCTYPE math PUBLIC "-//W3C//DTD MathML 2.0//EN" "http://www.w3.org/Math/DTD/mathml2/mathml2.dtd">',
+    "<!--",
+  }
+  local function at(position, list)
+    for _, text in ipairs(list) do
+      if xml:sub(position, position + #text - 1) == text then return text end
     end
-  end)
-  if xml:find("<!ENTITY", 1, true) then refuse("an entity") end
-  return xml
+  end
+  if not utf8.len(xml) or xml:find("\0", 1, true) then return "an encoding" end
+  local start = at(1, first)
+  if not start then return "an encoding" end
+  local from = #start + 1
+  while true do
+    local position = xml:find("<[?!]", from)
+    if not position then return nil end
+    local text = at(position, allowed)
+    if not text then return xml:sub(position, position + 1) == "<?" and "an instruction" or "a declaration" end
+    from = position + #text
+  end
 end
 
 local function remove_dir(dir)
@@ -221,7 +288,9 @@ end
 local pipes = 0
 local function run_pipes(command, from, to, execute)
   if not (own(to) and own(from)) then refuse("a file") end
-  local xml, list = check_xml(from), contents(stem .. ".lg") or ""
+  local xml, list = contents(from) or refuse("no text"), contents(stem .. ".lg") or ""
+  local fault = xml_fault(xml, stem)
+  if fault then refuse(fault) end
   pipes = pipes + 1
   local folder = stage .. "/../pipes" .. pipes
   if not lfs.mkdir(folder) then refuse("a folder") end
@@ -288,11 +357,6 @@ local function run(command, execute)
   end
   if command:match("^zip %-r \"[%w_-]+%.odt\" %*$") then
     return execute(sandbox .. command:gsub("%*$", "."))
-  end
-  local image = command:match("^ebb %-x %-O (odt%d+/Pictures/[%w_][%w_.-]*)$")
-  local head = image and contents(image) or ""
-  if head:sub(1, 4) == "\137PNG" or head:sub(1, 3) == "\255\216\255" then
-    return execute(sandbox .. command)
   end
   if command:match("^ebb ") or command:match("^tidy ") or command == "miktex-zip -v" then
     return 1

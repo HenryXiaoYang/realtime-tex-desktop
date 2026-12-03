@@ -98,7 +98,7 @@ fn sandbox(dir: &Path) -> String {
     format!(
         "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n\
          (allow file-write* (subpath \"{dir}\") (literal \"/dev/null\"))\n(deny process-exec*)\n\
-         (allow process-exec* (regex #\"/(tex4ht|dvisvgm|ebb|x?dvipdfmx|zip|java|java_home)$\"))\n\
+         (allow process-exec* (regex #\"/(tex4ht|dvisvgm|zip|java|java_home)$\"))\n\
          (deny process-exec* (subpath \"{dir}\"))\n"
     )
 }
@@ -138,6 +138,7 @@ pub(super) fn convert(
     let tex = project.join(main);
     std::fs::read_to_string(&tex).map_err(|e| crate::ui::plain_error(&e))?;
     let dir = tex.parent().ok_or("no folder")?;
+    measure_pictures(&project, Instant::now() + limit / 4);
     let stem = plain_stem(&tex).map_err(|e| e.to_string())?;
     // (the guard makes it, when LaTeX is done)
     let stage = work.path().join("stage");
@@ -228,6 +229,126 @@ fn copy_project(
         std::fs::write(at, text).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// The pictures in `project` given the sizes LaTeX asks a program for elsewhere (an .xbb beside
+/// each), and the PDF ones that are used as the PNGs TeX4ht has another program make of them, as
+/// far as there is time.
+fn measure_pictures(project: &Path, until: Instant) {
+    let files = files_in(project);
+    let is = |f: &Path, kinds: &[&str]| {
+        let ext = f.extension().unwrap_or_default().to_ascii_lowercase();
+        kinds.iter().any(|k| ext == *k)
+    };
+    let tex: String = files
+        .iter()
+        .filter(|f| is(f, &["tex", "ltx", "sty", "cls"]))
+        .filter_map(|f| std::fs::read(f).ok())
+        .map(|t| String::from_utf8_lossy(&t).into_owned())
+        .collect();
+    // the pages of PDFs that are named (`page=2`), and the first
+    let mut pages: Vec<usize> = tex
+        .match_indices("page")
+        .filter_map(|(i, p)| {
+            let n = tex[i + p.len()..]
+                .trim_start()
+                .strip_prefix('=')?
+                .trim_start();
+            n[..n.len() - n.trim_start_matches(|c: char| c.is_ascii_digit()).len()]
+                .parse()
+                .ok()
+        })
+        .filter(|n| (1..=1000).contains(n))
+        .collect();
+    pages.sort_unstable();
+    pages.dedup();
+    for f in files {
+        if Instant::now() > until {
+            return;
+        }
+        let stem = f
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let size = if is(&f, &["png", "jpg", "jpeg"]) {
+            picture_size(&f)
+        } else if is(&f, &["pdf"]) && tex.contains(&stem) {
+            for page in std::iter::once(None).chain(pages.iter().copied().map(Some)) {
+                let shown = page.map_or(String::new(), |n| n.to_string());
+                let png = f.with_file_name(format!("{stem}-{shown}.png"));
+                if !png.exists() && Instant::now() < until {
+                    let _ = pdf_to_png(&f, page.unwrap_or(1) - 1, &png);
+                }
+            }
+            crate::render::pdf_size(&f, 0).map(|(w, h)| (f64::from(w), f64::from(h)))
+        } else {
+            continue;
+        };
+        let xbb = f.with_extension("xbb");
+        if let Some((w, h)) = size
+            && !xbb.exists()
+        {
+            let text = format!(
+                "%%BoundingBox: 0 0 {w:.0} {h:.0}\n%%HiResBoundingBox: 0.000000 0.000000 {w:.6} {h:.6}\n"
+            );
+            let _ = std::fs::write(xbb, text);
+        }
+    }
+}
+
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        if path.is_dir() {
+            out.extend(files_in(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// How large LaTeX takes a picture to be, in PostScript points: by the resolution the file says
+/// it has, else a point to a pixel.
+fn picture_size(file: &Path) -> Option<(f64, f64)> {
+    let (w, h) = image::image_dimensions(file).ok()?;
+    let data = std::fs::read(file).ok()?;
+    let per = |pixels: u32, dots: f64, inch: f64| f64::from(pixels) * 72.0 * inch / dots;
+    let at = |i: usize, n: usize| data.get(i..i + n);
+    let number = |b: &[u8]| f64::from(b.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)));
+    // PNG's pHYs: dots to the metre
+    if let Some(i) = data.windows(4).take(4096).position(|w| w == b"pHYs")
+        && let (Some(x), Some(y), Some([1])) = (at(i + 4, 4), at(i + 8, 4), at(i + 12, 1))
+        && let (x, y) = (number(x), number(y))
+        && x > 0.0
+        && y > 0.0
+    {
+        return Some((per(w, x, 1.0 / 0.0254), per(h, y, 1.0 / 0.0254)));
+    }
+    // JPEG's JFIF: dots to the inch or the centimetre
+    if let Some(b"JFIF\0") = at(6, 5)
+        && let (Some([unit @ 1..=2]), Some(x), Some(y)) = (at(13, 1), at(14, 2), at(16, 2))
+        && let (x, y) = (number(x), number(y))
+        && x > 0.0
+        && y > 0.0
+    {
+        let inch = if *unit == 1 { 1.0 } else { 1.0 / 2.54 };
+        return Some((per(w, x, inch), per(h, y, inch)));
+    }
+    Some((f64::from(w), f64::from(h)))
+}
+
+/// Page `page` of `pdf` as a picture, at 200 dots to the inch or as many as 4000 pixels take.
+fn pdf_to_png(pdf: &Path, page: usize, png: &Path) -> Option<()> {
+    let (w, h) = crate::render::pdf_size(pdf, page)?;
+    let scale = (200.0 / 72.0f32).min(4000.0 / w.max(h));
+    let px = |v: f32| ((v * scale).round() as u32).max(1);
+    let pix = std::panic::catch_unwind(|| crate::render::pdf_page(pdf, page, px(w), px(h), true));
+    let pix = pix.ok().flatten()?;
+    let (w, h) = (pix.width(), pix.height());
+    image::RgbaImage::from_raw(w, h, pix.take())?.save(png).ok()
 }
 
 /// Whether a TeX file in `dir` names something above its folder (`../figures/a`).
@@ -395,7 +516,7 @@ fn copy_dir(
 // unix: make4ht is a shell script here
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{convert, why};
+    use super::{convert, picture_size, why};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
@@ -633,6 +754,132 @@ mod tests {
             assert!(super::left_out(name), "{name}");
         }
         assert!(!super::left_out("Straße.tex"));
+    }
+
+    /// Cases for the check of what the Java step reads, which is Lua: `cargo test
+    /// only_what_tex4ht_writes -- --ignored`.
+    #[test]
+    #[ignore]
+    fn only_what_tex4ht_writes_is_given_to_java() {
+        let from = super::GUARD.find("local function xml_fault").unwrap();
+        let end = super::GUARD[from..].find("\nend\n").unwrap();
+        let check = &super::GUARD[from..from + end + 5];
+        let head = "<?xml version='1.0' encoding='UTF-8' ?> \n";
+        let text = "<?xtpipes  file='oo-text.4xt'?> \n";
+        let math = "<?xml version=\"1.0\" encoding=\"UTF-8\"?> \n<!DOCTYPE math PUBLIC \"-//W3C//DTD MathML 2.0//EN\" \"http://www.w3.org/Math/DTD/mathml2/mathml2.dtd\"> \n<?xtpipes file=\"oo-math.4xt\" ?> \n<!-- by TeX4ht --> <math/>";
+        let good = [
+            format!("{head}{text}<a>é 你 &lt;?x?&gt;</a><?tex4ht-lg  file='main.lg'?>"),
+            format!("{head}<!--l. 3--><a/>"),
+            math.to_string(),
+        ];
+        let bad = [
+            // not first, not UTF-8, not whole
+            format!(" {head}{text}<a/>"),
+            format!("{text}<a/>"),
+            "<?xml version='1.0' encoding='UTF-16' ?><a/>".into(),
+            "<?xml version='1.0' encoding='utf-7'?><a/>".into(),
+            format!("{head}<a>\0</a>"),
+            // another instruction, another file, another form of an allowed one
+            format!("{head}<?xtpipes  file='other.4xt'?><a/>"),
+            format!("{head}<?xtpipes  file='oo-text.4xt' x='y'?><a/>"),
+            format!("{head}<?xtpipes file='oo-text.4xt'?><a/>"),
+            format!("{head}<?XTPIPES  file='oo-text.4xt'?><a/>"),
+            format!("{head}{text}<a><?other?></a>"),
+            format!("{head}<?tex4ht-lg  file='other.lg'?><a/>"),
+            format!("{head}<?tex4ht-lg  file='main.lg' ?><a/>"),
+            format!("{head}{head}<a/>"),
+            format!("{head}<a/><?x"),
+            // one inside another, or inside a comment
+            format!("{head}<?x<?xtpipes  file='oo-text.4xt'?>tpipes  file='other.4xt'?><a/>"),
+            format!("{head}<!--<?x?>--><a/>"),
+            format!("{head}<!DOC<!DOCTYPE x>TYPE y><a/>"),
+            // another declaration
+            format!("{head}<!DOCTYPE x><a/>"),
+            format!("{head}<!DOCTYPE x [<!ENTITY y 'z'>]><a/>"),
+            format!("{head}<!doctype x><a/>"),
+            format!("{head}<![CDATA[x]]><a/>"),
+            math.replace("MathML 2.0", "MathML 3.0"),
+            math.replace("mathml2.dtd\">", "mathml2.dtd\" [<!ENTITY a 'b'>]>"),
+            math.replace("http://www.w3.org", "file://www.w3.org"),
+        ];
+        // (bytes as Lua escapes: the strings may have anything in them)
+        let lua = |s: &str| s.bytes().map(|b| format!("\\x{b:02x}")).collect::<String>();
+        let mut script = format!("{check}\n");
+        for (want, cases) in [("nil", &good[..]), ("fault", &bad[..])] {
+            for case in cases {
+                script += &format!(
+                    "do local f = xml_fault(\"{}\", \"main\") if (f == nil) ~= ({} == nil) then print(\"{want}\", \"{}\") end end\n",
+                    lua(case),
+                    if want == "nil" { "nil" } else { "1" },
+                    lua(case)
+                );
+            }
+        }
+        // not UTF-8 at all
+        script += "if xml_fault(\"<?xml version='1.0' encoding='UTF-8' ?><a>\\xc0\\xbc?x?></a>\", \"main\") == nil then print(\"overlong\") end\n";
+        // a font's measures, whole and not
+        let from = super::GUARD.find("local function is_tfm").unwrap();
+        let end = super::GUARD[from..].find("\nend\n").unwrap();
+        script += &super::GUARD[from..from + end + 5];
+        let font = crate::engine::kpsewhich("cmr10.tfm").unwrap();
+        script += &format!("local f = io.open([[{}]], 'rb')", font.display());
+        script += "
+            local tfm = f:read('a')
+            assert(is_tfm(tfm))
+            assert(not is_tfm('') and not is_tfm(tfm:sub(1, -5)) and not is_tfm(tfm .. 'more'))
+            assert(not is_tfm(tfm:sub(1, 24 + 72) .. '\\xff' .. tfm:sub(24 + 74)))\n";
+        script += "print(\"done\")\n";
+        let case = Case::new("xml", "main.tex", "");
+        let file = case.0.join("check.lua");
+        std::fs::write(&file, script).unwrap();
+        let out = std::process::Command::new("texlua")
+            .arg(&file)
+            .env("PATH", crate::engine::tex_path())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n", "{out:?}");
+        // what is checked is what is kept: the .dvi is read once
+        assert_eq!(
+            super::GUARD.matches("contents(stem .. \".dvi\")").count(),
+            1
+        );
+        // and it is what stands before the Java step
+        assert!(
+            super::GUARD
+                .contains("local fault = xml_fault(xml, stem)\n  if fault then refuse(fault) end")
+        );
+        assert!(super::GUARD.contains("write(folder .. \"/document.tmp\", xml)"));
+    }
+
+    #[test]
+    fn pictures_are_as_large_as_their_files_say() {
+        let dir = std::env::temp_dir().join(format!("rtd-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("a.png");
+        image::RgbaImage::new(300, 150).save(&png).unwrap();
+        assert_eq!(picture_size(&png), Some((300.0, 150.0)));
+        // 300 dots to the inch: after the header, whose length is known
+        let mut data = std::fs::read(&png).unwrap();
+        let mut phys = vec![0, 0, 0, 9];
+        phys.extend(b"pHYs");
+        phys.extend(11811u32.to_be_bytes());
+        phys.extend(11811u32.to_be_bytes());
+        phys.extend([1, 0, 0, 0, 0]);
+        data.splice(33..33, phys);
+        let dense = dir.join("b.png");
+        std::fs::write(&dense, data).unwrap();
+        let (w, h) = picture_size(&dense).unwrap();
+        assert!((w - 72.0).abs() < 0.1 && (h - 36.0).abs() < 0.1, "{w} {h}");
+        std::fs::write(dir.join("x.png"), "no picture").unwrap();
+        assert_eq!(picture_size(&dir.join("x.png")), None);
+        // what LaTeX reads them from, and nothing over one that is there
+        std::fs::write(dir.join("b.xbb"), "own").unwrap();
+        super::measure_pictures(&dir, Instant::now() + Duration::from_secs(9));
+        let xbb = std::fs::read_to_string(dir.join("a.xbb")).unwrap();
+        assert!(xbb.contains("%%BoundingBox: 0 0 300 150\n"), "{xbb}");
+        assert_eq!(std::fs::read_to_string(dir.join("b.xbb")).unwrap(), "own");
+        assert!(!dir.join("x.xbb").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

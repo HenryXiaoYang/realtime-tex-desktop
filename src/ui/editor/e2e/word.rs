@@ -264,6 +264,63 @@ fn pictures_in_folders_are_exported() {
     }
 }
 
+/// Pictures have the size the document gives them or their own; two of one name are two; a PDF's
+/// page is a picture; and a font's measures kept in the project are found.
+#[test]
+#[ignore]
+fn pictures_are_shown_as_the_document_has_them() {
+    let tex = "\\documentclass{article}\n\\usepackage{graphicx}\n\\font\\own=ownfont at 10pt\n\\begin{document}\n{\\own A}\\includegraphics{one/a.png} \\includegraphics[width=2cm]{two/a.png} \\includegraphics{one/a.png} \\includegraphics[width=3cm]{page.pdf} \\includegraphics{a-2.png} \\includegraphics[page = 2,width=1cm]{page.pdf}\n\\end{document}\n";
+    let dir = scratch("word-sizes", tex);
+    for (folder, colour) in [("one", 10u8), ("two", 200)] {
+        std::fs::create_dir(dir.join(folder)).unwrap();
+        image::RgbaImage::from_pixel(60, 30, image::Rgba([colour, 0, 0, 255]))
+            .save(dir.join(folder).join("a.png"))
+            .unwrap();
+    }
+    std::fs::copy(dir.join("two/a.png"), dir.join("a-2.png")).unwrap();
+    let kpse = |name: &str| crate::engine::kpsewhich(name).unwrap_or_else(|| panic!("{name}"));
+    std::fs::copy(kpse("cmr10.tfm"), dir.join("ownfont.tfm")).unwrap();
+    std::fs::copy(kpse("example-image-a4-numbered.pdf"), dir.join("page.pdf")).unwrap();
+    let out = dir.join("out.odt");
+    to_odt(&dir, "main.tex", &[], &out).unwrap();
+    let xml = content(&out);
+    let frames: Vec<&str> = xml.split("<draw:frame").skip(1).collect();
+    let shows = |i: usize, picture: &str, width: &str| {
+        let frame = &frames[i][..frames[i].find("</draw:frame>").unwrap()];
+        assert!(
+            frame.contains(&format!("'Pictures/{picture}'"))
+                && frame.contains(&format!("svg:width='{width}")),
+            "{i}: {frame}"
+        );
+    };
+    shows(0, "a.png", "60.2");
+    shows(1, "a-2.png", "56.9");
+    shows(2, "a.png", "60.2");
+    shows(3, "page-.png", "85.3");
+    shows(4, "a-2-2.png", "60.2");
+    shows(5, "page-2.png", "28.4");
+    let picture = |name: &str| {
+        std::process::Command::new("unzip")
+            .arg("-p")
+            .arg(&out)
+            .arg(name)
+            .output()
+            .unwrap()
+            .stdout
+    };
+    assert_eq!(
+        picture("Pictures/a.png"),
+        std::fs::read(dir.join("one/a.png")).unwrap()
+    );
+    assert_eq!(
+        picture("Pictures/a-2.png"),
+        std::fs::read(dir.join("two/a.png")).unwrap()
+    );
+    assert!(picture("Pictures/page-.png").len() > 500);
+    let manifest = String::from_utf8(picture("META-INF/manifest.xml")).unwrap();
+    assert!(manifest.contains("Pictures/a-2.png"), "{manifest}");
+}
+
 /// What an ordinary document has is in the .odt: letters LuaLaTeX reads, bold text, a drawing, a
 /// picture with its size, a formula.
 #[test]

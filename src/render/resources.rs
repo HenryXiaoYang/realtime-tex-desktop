@@ -202,6 +202,17 @@ impl Resources {
     }
 }
 
+/// How large page `page` (from 0) of a PDF is, in points.
+pub fn pdf_size(file: &Path, page: usize) -> Option<(f32, f32)> {
+    let data = std::fs::read(file).ok()?;
+    std::panic::catch_unwind(|| {
+        let pdf = hayro::hayro_syntax::Pdf::new(data).ok()?;
+        Some(pdf.pages().get(page)?.render_dimensions())
+    })
+    .ok()
+    .flatten()
+}
+
 /// Page `page` (from 0) of a PDF at `w`×`h` device pixels, on white or transparent.
 pub fn pdf_page(file: &Path, page: usize, w: u32, h: u32, white: bool) -> Option<Pixmap> {
     use hayro::vello_cpu::color::palette::css::{TRANSPARENT, WHITE};
