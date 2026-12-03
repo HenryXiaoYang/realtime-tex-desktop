@@ -1018,27 +1018,18 @@ fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
 /// `\usepackage`, else before `\begin{document}`. None when it is loaded already.
 pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
     let begin = super::preamble::begin_document(src)?;
-    let pre = &src[..begin];
-    let mut last = None;
-    let mut from = 0;
-    while let Some(i) = pre[from..].find("\\usepackage").map(|i| i + from) {
-        let line_end = pre[i..].find('\n').map_or(begin, |j| i + j + 1);
-        // one toggled off with a % loads nothing
-        if super::preamble::commented(pre, i) {
-            from = line_end;
-            continue;
-        }
-        // \usepackage[opts]{a,b,name}
-        let args = &pre[i..line_end];
-        let list = args
-            .rsplit_once('{')
-            .map_or("", |(_, l)| l.split('}').next().unwrap_or(""));
-        if list.split(',').any(|p| p.trim() == name) {
-            return None;
-        }
-        last = Some(line_end);
-        from = line_end;
+    let uses = super::preamble::uses(src);
+    if uses
+        .iter()
+        .any(|(_, names)| names.iter().any(|n| n == name))
+    {
+        return None;
     }
+    let last = uses.last().map(|(c, _)| {
+        src[c.end..begin]
+            .find('\n')
+            .map_or(begin, |j| c.end + j + 1)
+    });
     let at = last.unwrap_or(begin);
     Some((at, format!("\\usepackage{{{name}}}\n")))
 }

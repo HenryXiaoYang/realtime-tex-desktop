@@ -1,61 +1,88 @@
 // Line spacing, the space between paragraphs, and the page header and footer, as the Document
 // panel sets them: each is a few lines of the preamble (`\onehalfspacing`, `\setlength{\parskip}{…}`,
 // `fancyhdr`'s `\fancyhead`), found by the line they begin with and rewritten as a whole.
+use super::caret::{group_close, opts_close, verbatim_regions};
 use super::element::{Change, change};
-use super::preamble;
+use super::format::add_package;
+use std::ops::Range;
 
 /// The preamble: what comes before `\begin{document}`.
 fn preamble_end(src: &str) -> Option<usize> {
     super::preamble::begin_document(src)
 }
 
-/// Where the first command of the preamble that begins with `prefix` is: the offset of its line,
-/// the offset after its last line (a `{…}` can run over several), and its `{…}` argument ("" when
-/// it has none, as `\doublespacing`). A longer name (`\authorrunning` for `\author`) is another
-/// command.
-fn find_cmd(pre: &str, prefix: &str) -> Option<(usize, usize, String)> {
+/// A command of the preamble: all of it, and the inside of its `{…}` argument.
+struct Cmd {
+    range: Range<usize>,
+    arg: Range<usize>,
+}
+
+/// Declarations with no argument.
+const BARE: [&str; 3] = ["\\singlespacing", "\\onehalfspacing", "\\doublespacing"];
+
+/// The commands of the preamble that begin with `prefix`, with the `[options]` and the argument
+/// each has (over several lines, too), outside comments and other commands' arguments. A longer
+/// name (`\authorrunning` for `\author`) is another command.
+fn find_cmds(pre: &str, prefix: &str) -> Vec<Cmd> {
+    let b = pre.as_bytes();
     let word = prefix.ends_with(|c: char| c.is_ascii_alphabetic());
-    let mut start = 0;
-    for line in pre.split_inclusive('\n') {
-        let t = line.trim_start();
-        let rest = t
-            .strip_prefix(prefix)
-            .filter(|r| !word || !r.starts_with(|c: char| c.is_ascii_alphabetic()));
-        if let Some(rest) = rest {
-            let rest = rest.trim();
-            let mut end = start + line.len();
-            let arg = match rest.strip_prefix('{') {
-                Some(inner) => {
-                    // the group may close on a later line
-                    let open = start + line.len() - line.trim_start().len() + prefix.len();
-                    let open = open + pre[open..].find('{').unwrap_or(0);
-                    match super::caret::group_close(pre, open) {
-                        Some(close) => {
-                            end = pre[close..].find('\n').map_or(pre.len(), |n| close + n + 1);
-                            pre[open + 1..close].trim().to_string()
-                        }
-                        None => inner
-                            .rfind('}')
-                            .map_or(inner, |i| &inner[..i])
-                            .trim()
-                            .to_string(),
-                    }
-                }
-                None => String::new(),
-            };
-            return Some((start, end.max(start + line.len()), arg));
+    let verbatim = verbatim_regions(pre);
+    let blank = |i: usize| i + pre[i..].len() - pre[i..].trim_start_matches([' ', '\t']).len();
+    let (mut out, mut i, mut depth) = (vec![], 0, 0usize);
+    while i < b.len() {
+        if let Some(v) = verbatim.iter().find(|v| v.start == i) {
+            i = v.end;
+            continue;
         }
-        start += line.len();
+        match b[i] {
+            b'%' => i += pre[i..].find('\n').unwrap_or(pre.len() - i),
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'\\' => {
+                let after = i + prefix.len();
+                let is = depth == 0
+                    && pre[i..].starts_with(prefix)
+                    && !(word && pre[after..].starts_with(|c: char| c.is_ascii_alphabetic()));
+                let found = is.then(|| {
+                    if BARE.contains(&prefix) {
+                        return Some((after..after, after));
+                    }
+                    let mut j = blank(after);
+                    if pre[j..].starts_with('[') {
+                        j = blank(opts_close(pre, j)? + 1);
+                    }
+                    let close = group_close(pre, pre[j..].starts_with('{').then_some(j)?)?;
+                    Some((j + 1..close, close + 1))
+                });
+                match found.flatten() {
+                    Some((arg, end)) => {
+                        out.push(Cmd { range: i..end, arg });
+                        i = end;
+                    }
+                    None => i += 2,
+                }
+            }
+            _ => i += 1,
+        }
     }
-    None
+    out
 }
 
-/// The `{…}` after the first preamble command that begins with `prefix`.
+/// The `{…}` of the preamble's last command that begins with `prefix` (the one that counts).
 fn line_arg(src: &str, prefix: &str) -> Option<String> {
-    find_cmd(&src[..preamble_end(src)?], prefix).map(|c| c.2)
+    let pre = &src[..preamble_end(src)?];
+    let c = find_cmds(pre, prefix).pop()?;
+    Some(pre[c.arg].trim().to_string())
 }
 
-/// The preamble rewritten by `edit`, as one change; None when it comes out the same.
+/// The preamble rewritten by `edit`, with `packages` loaded before what it adds, as one change;
+/// None when `edit` leaves it as it is.
 pub(super) fn rewrite(
     src: &str,
     packages: Vec<&'static str>,
@@ -63,8 +90,14 @@ pub(super) fn rewrite(
 ) -> Option<Change> {
     let end = preamble_end(src)?;
     let mut pre = src[..end].to_string();
+    for p in &packages {
+        if let Some((at, text)) = add_package(&format!("{pre}\\begin{{document}}"), p) {
+            pre.insert_str(at, &text);
+        }
+    }
+    let before = pre.clone();
     edit(&mut pre);
-    if pre == src[..end] {
+    if pre == before {
         return None;
     }
     let mut c = change(0..end, pre)?;
@@ -72,13 +105,35 @@ pub(super) fn rewrite(
     Some(c)
 }
 
-/// `pre` without the lines that begin with any of `prefixes`.
-pub(super) fn drop_lines(pre: &mut String, prefixes: &[&str]) {
-    let kept: Vec<&str> = pre
-        .split_inclusive('\n')
-        .filter(|l| !prefixes.iter().any(|p| l.trim_start().starts_with(p)))
-        .collect();
-    *pre = kept.concat();
+/// `range` of `pre` taken out, with its line when nothing else is on it.
+fn cut(pre: &mut String, range: Range<usize>) {
+    let line = pre[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = pre[range.end..]
+        .find('\n')
+        .map_or(pre.len(), |i| range.end + i + 1);
+    let alone = pre[line..range.start].trim().is_empty() && pre[range.end..end].trim().is_empty();
+    pre.replace_range(if alone { line..end } else { range }, "");
+}
+
+/// `pre` without the commands that begin with `prefix` whose argument `which` takes.
+fn drop_cmds(pre: &mut String, prefix: &str, which: impl Fn(&str) -> bool) {
+    for c in find_cmds(pre, prefix).into_iter().rev() {
+        if which(pre[c.arg].trim()) {
+            cut(pre, c.range);
+        }
+    }
+}
+
+/// The command that begins with `prefix` given the argument `v` where it last stands, else added
+/// at the end of the preamble; `v` empty takes it out.
+fn put(pre: &mut String, prefix: &str, v: &str) {
+    if v.is_empty() {
+        return drop_cmds(pre, prefix, |_| true);
+    }
+    match find_cmds(pre, prefix).pop() {
+        Some(c) => pre.replace_range(c.arg, v),
+        None => append(pre, &format!("{prefix}{{{v}}}")),
+    }
 }
 
 pub(super) fn append(pre: &mut String, line: &str) {
@@ -88,13 +143,6 @@ pub(super) fn append(pre: &mut String, line: &str) {
     pre.push_str(line);
     pre.push('\n');
 }
-
-const SPACING: &[&str] = &[
-    "\\singlespacing",
-    "\\onehalfspacing",
-    "\\doublespacing",
-    "\\setstretch",
-];
 
 /// `""` (single), `"onehalf"` or `"double"`.
 pub fn spacing(src: &str) -> String {
@@ -120,7 +168,9 @@ pub fn set_spacing(src: &str, v: &str) -> Option<Change> {
         vec!["setspace"]
     };
     rewrite(src, packages, |pre| {
-        drop_lines(pre, SPACING);
+        for c in BARE.into_iter().chain(["\\setstretch"]) {
+            drop_cmds(pre, c, |_| true);
+        }
         if !cmd.is_empty() {
             append(pre, cmd);
         }
@@ -146,21 +196,14 @@ pub fn set_meta(src: &str, key: &str, v: &str) -> Option<Change> {
     if v.contains('\n') || super::caret::group_close(&format!("{{{v}}}"), 0) != Some(v.len() + 1) {
         return None;
     }
-    let line = match (key, v) {
-        (_, "") => String::new(),
-        ("date", "none") => "\\date{}".to_string(),
-        _ => format!("\\{key}{{{v}}}"),
-    };
     let prefix = format!("\\{key}");
-    rewrite(src, vec![], |pre| {
-        // replaced where it stands (all its lines), else added at the end of the preamble
-        let at = find_cmd(pre, &prefix).map(|(start, end, _)| (start, end));
-        match (at, line.is_empty()) {
-            (Some((start, end)), true) => pre.replace_range(start..end, ""),
-            (Some((start, end)), false) => pre.replace_range(start..end, &format!("{line}\n")),
-            (None, false) => append(pre, &line),
-            (None, true) => {}
-        }
+    rewrite(src, vec![], |pre| match (key, v) {
+        // (no date at all is an argument like any other)
+        ("date", "none") => match find_cmds(pre, &prefix).pop() {
+            Some(c) => pre.replace_range(c.arg, ""),
+            None => append(pre, "\\date{}"),
+        },
+        _ => put(pre, &prefix, v),
     })
 }
 
@@ -195,7 +238,7 @@ pub fn set_headings(src: &str, v: &str) -> Option<Change> {
         vec![]
     };
     rewrite(src, packages, |pre| {
-        drop_lines(pre, &["\\allsectionsfont"]);
+        drop_cmds(pre, "\\allsectionsfont", |_| true);
         if let Some(d) = decl {
             append(pre, &format!("\\allsectionsfont{{{d}}}"));
         }
@@ -209,10 +252,7 @@ pub fn parskip(src: &str) -> String {
 
 pub fn set_parskip(src: &str, v: &str) -> Option<Change> {
     rewrite(src, vec![], |pre| {
-        drop_lines(pre, &["\\setlength{\\parskip}"]);
-        if !v.is_empty() {
-            append(pre, &format!("\\setlength{{\\parskip}}{{{v}}}"));
-        }
+        put(pre, "\\setlength{\\parskip}", v);
     })
 }
 
@@ -225,23 +265,63 @@ pub struct HeadFoot {
 }
 
 const PAGE: &str = "\\thepage";
+/// Where the page number goes, and what puts it there.
+const NUMBERS: [(&str, &str); 3] = [
+    ("center", "\\fancyfoot[C]"),
+    ("right", "\\fancyfoot[R]"),
+    ("headright", "\\fancyhead[R]"),
+];
+const RULE: &str = "\\renewcommand{\\headrulewidth}";
+
+/// Whether the preamble empties fancyhdr's own header and footer.
+fn cleared(pre: &str) -> bool {
+    ["\\fancyhf", "\\fancyfoot"].iter().any(|p| {
+        find_cmds(pre, p)
+            .iter()
+            .any(|c| c.arg.is_empty() && !pre[c.range.clone()].contains('['))
+    })
+}
+
+/// Whether the preamble has any header or footer of fancyhdr's.
+fn has_fancy(pre: &str) -> bool {
+    [
+        "\\fancyhf",
+        "\\fancyhead",
+        "\\fancyfoot",
+        "\\lhead",
+        "\\chead",
+        "\\rhead",
+        "\\lfoot",
+        "\\cfoot",
+        "\\rfoot",
+    ]
+    .iter()
+    .any(|p| !find_cmds(pre, p).is_empty())
+}
 
 pub fn head_foot(src: &str) -> HeadFoot {
     let arg = |p: &str| line_arg(src, p);
     let header = arg("\\fancyhead[C]").unwrap_or_default();
     let footer = arg("\\fancyfoot[L]").unwrap_or_default();
-    let number = if arg("\\pagestyle{empty}").is_some() {
-        "none"
-    } else if arg("\\pagestyle{fancy}").is_none() {
-        "center"
-    } else if arg("\\fancyfoot[R]").as_deref() == Some(PAGE) {
-        "right"
-    } else if arg("\\fancyhead[R]").as_deref() == Some(PAGE) {
-        "headright"
-    } else if arg("\\fancyfoot[C]").as_deref() == Some(PAGE) {
-        "center"
-    } else {
-        "none"
+    let pre = &src[..preamble_end(src).unwrap_or(0)];
+    let number = match arg("\\pagestyle").as_deref() {
+        Some("empty") => "none",
+        Some("fancy") => ["right", "headright", "center"]
+            .into_iter()
+            .find(|n| {
+                NUMBERS
+                    .iter()
+                    .any(|(k, p)| k == n && arg(p).as_deref() == Some(PAGE))
+            })
+            .unwrap_or_else(|| {
+                // fancyhdr's own has it at the bottom centre
+                if cleared(pre) || arg("\\fancyfoot[C]").is_some() {
+                    "none"
+                } else {
+                    "center"
+                }
+            }),
+        _ => "center",
     };
     HeadFoot {
         header,
@@ -250,16 +330,18 @@ pub fn head_foot(src: &str) -> HeadFoot {
     }
 }
 
-/// One of the header's text, the footer's, or the page number's place made `v`.
+/// One of the header's text, the footer's, or the page number's place made `v`. Only what the
+/// panel writes is touched: a header or footer of the user's own stays.
 pub fn set_head_foot(src: &str, key: &str, v: &str) -> Option<Change> {
+    let was = head_foot(src);
     let mut now = head_foot(src);
     match key {
         "header" => now.header = v.to_string(),
         "footer" => now.footer = v.to_string(),
-        "pagenumber" if ["center", "right", "headright", "none"].contains(&v) => {
+        "pagenumber" => {
             now.number = ["center", "right", "headright", "none"]
                 .into_iter()
-                .find(|n| *n == v)?
+                .find(|n| *n == v)?;
         }
         _ => return None,
     }
@@ -271,45 +353,68 @@ pub fn set_head_foot(src: &str, key: &str, v: &str) -> Option<Change> {
         vec!["fancyhdr"]
     };
     rewrite(src, packages, |pre| {
-        drop_lines(
-            pre,
-            &[
-                "\\pagestyle{",
-                "\\fancyhf{}",
-                "\\fancyhead",
-                "\\fancyfoot",
-                "\\renewcommand{\\headrulewidth}",
-            ],
-        );
-        if plain && now.number == "center" {
+        put(pre, "\\fancyhead[C]", &now.header);
+        put(pre, "\\fancyfoot[L]", &now.footer);
+        if was.number != now.number {
+            for (_, p) in NUMBERS {
+                drop_cmds(pre, p, |a| {
+                    a == PAGE || (a.is_empty() && p == "\\fancyfoot[C]")
+                });
+            }
+        }
+        // is there anything left but the panel's own setting up?
+        let mut rest = pre.clone();
+        for (p, arg) in NUMBERS
+            .map(|(_, p)| (p, PAGE))
+            .into_iter()
+            .chain([("\\fancyhf", "")])
+        {
+            drop_cmds(&mut rest, p, |a| a == arg);
+        }
+        if plain && ["center", "none"].contains(&now.number) && !has_fancy(&rest) {
+            *pre = rest;
+            drop_cmds(pre, RULE, |a| a == "0pt");
+            drop_cmds(pre, "\\pagestyle", |a| {
+                a == "fancy" || a == "empty" || now.number == "none"
+            });
+            if now.number == "none" {
+                append(pre, "\\pagestyle{empty}");
+            }
             return;
         }
-        if plain && now.number == "none" {
-            append(pre, "\\pagestyle{empty}");
-            return;
+        let fancy = find_cmds(pre, "\\pagestyle")
+            .pop()
+            .is_some_and(|c| &pre[c.arg] == "fancy");
+        if !fancy {
+            // (the header's text just put is taken out again: it goes after what empties them)
+            drop_cmds(pre, "\\pagestyle", |_| true);
+            append(pre, "\\pagestyle{fancy}");
+            let mut own = pre.clone();
+            put(&mut own, "\\fancyhead[C]", "");
+            put(&mut own, "\\fancyfoot[L]", "");
+            if !has_fancy(&own) {
+                *pre = own;
+                append(pre, "\\fancyhf{}");
+                put(pre, "\\fancyhead[C]", &now.header);
+                put(pre, "\\fancyfoot[L]", &now.footer);
+                if find_cmds(pre, RULE).is_empty() {
+                    append(pre, &format!("{RULE}{{0pt}}"));
+                }
+            }
         }
-        append(pre, "\\pagestyle{fancy}");
-        append(pre, "\\fancyhf{}");
-        if !now.header.is_empty() {
-            append(pre, &format!("\\fancyhead[C]{{{}}}", now.header));
+        let there = |pre: &str| head_foot(&format!("{pre}\\begin{{document}}")).number;
+        if there(pre) != now.number {
+            match NUMBERS.iter().find(|(k, _)| *k == now.number) {
+                Some((_, p)) => {
+                    if now.number != "center" && !cleared(pre) {
+                        append(pre, "\\fancyfoot[C]{}");
+                    }
+                    append(pre, &format!("{p}{{{PAGE}}}"));
+                }
+                None => append(pre, "\\fancyfoot[C]{}"),
+            }
         }
-        if !now.footer.is_empty() {
-            append(pre, &format!("\\fancyfoot[L]{{{}}}", now.footer));
-        }
-        match now.number {
-            "center" => append(pre, &format!("\\fancyfoot[C]{{{PAGE}}}")),
-            "right" => append(pre, &format!("\\fancyfoot[R]{{{PAGE}}}")),
-            "headright" => append(pre, &format!("\\fancyhead[R]{{{PAGE}}}")),
-            _ => {}
-        }
-        append(pre, "\\renewcommand{\\headrulewidth}{0pt}");
     })
-}
-
-/// Whether the packages of `src` already load `name`.
-#[allow(dead_code)]
-pub fn loads(src: &str, name: &str) -> bool {
-    preamble::packages(src).iter().any(|p| p == name)
 }
 
 #[cfg(test)]
@@ -324,6 +429,118 @@ mod tests {
         s
     }
 
+    fn loading(package: &str) -> String {
+        DOC.replace(
+            "{amsmath}\n",
+            &format!("{{amsmath}}\n\\usepackage{{{package}}}\n"),
+        )
+    }
+
+    /// `set` applied to a document with the preamble `pre`: the preamble after it.
+    fn preamble_after(pre: &str, set: impl Fn(&str) -> Option<Change>) -> String {
+        let src = format!("{pre}\\begin{{document}}\nx\n\\end{{document}}\n");
+        let s = apply(&src, set(&src).unwrap());
+        s[..s.find("\\begin{document}").unwrap()].to_string()
+    }
+
+    #[test]
+    fn the_package_is_loaded_before_what_needs_it() {
+        for (package, cmd, set) in [
+            (
+                "setspace",
+                "\\doublespacing",
+                set_spacing as fn(&str, &str) -> Option<Change>,
+            ),
+            ("sectsty", "\\allsectionsfont", set_headings),
+            ("fancyhdr", "\\pagestyle", |s, v| {
+                set_head_foot(s, "header", v)
+            }),
+        ] {
+            let v = match package {
+                "setspace" => "double",
+                "sectsty" => "sans",
+                _ => "Hi",
+            };
+            // with no package at all, with one over several lines, and after the body's own
+            for pre in [
+                "\\documentclass{article}\n",
+                "\\documentclass{article}\n\\usepackage{amsmath,\n  amssymb}\n",
+                "\\documentclass{article}\n\\newcommand{\\x}{y}\n",
+            ] {
+                let s = preamble_after(pre, |s| set(s, v));
+                let load = s.find(&format!("\\usepackage{{{package}}}")).unwrap();
+                assert!(load < s.find(cmd).unwrap(), "{s}");
+                assert!(!pre.contains("amssymb") || s.contains("{amsmath,\n  amssymb}\n"));
+            }
+        }
+    }
+
+    #[test]
+    fn what_stands_beside_a_field_stays() {
+        let pre = "\\documentclass{article}\n\\setlength{\\parindent}{0pt}\\setlength{\\parskip}{6pt} % gap\n\\title{T}\\author{A}\\date{D}\n";
+        assert_eq!(
+            preamble_after(pre, |s| set_parskip(s, "1em")),
+            pre.replace("6pt", "1em")
+        );
+        assert_eq!(
+            preamble_after(pre, |s| set_parskip(s, "")),
+            pre.replace("\\setlength{\\parskip}{6pt}", "")
+        );
+        assert_eq!(
+            preamble_after(pre, |s| set_meta(s, "title", "")),
+            pre.replace("\\title{T}", "")
+        );
+        assert_eq!(
+            preamble_after(pre, |s| set_meta(s, "author", "Bo")),
+            pre.replace("{A}", "{Bo}")
+        );
+        assert_eq!(
+            preamble_after(pre, |s| set_meta(s, "date", "none")),
+            pre.replace("{D}", "{}")
+        );
+        let pre = "\\documentclass{article}\n\\usepackage{setspace,sectsty}\n\\doublespacing\\sloppy\n\\allsectionsfont{\\sffamily}\\raggedbottom\n";
+        let s = preamble_after(pre, |s| set_spacing(s, ""));
+        assert_eq!(s, pre.replace("\\doublespacing", ""));
+        let s = preamble_after(pre, |s| set_headings(s, ""));
+        assert_eq!(s, pre.replace("\\allsectionsfont{\\sffamily}", ""));
+    }
+
+    #[test]
+    fn a_title_with_a_short_one_or_over_lines_is_whole() {
+        let pre = "\\documentclass{article}\n\\title[Short {]} one]{Long\n title}\n";
+        assert_eq!(
+            preamble_after(pre, |s| set_meta(s, "title", "New")),
+            pre.replace("Long\n title", "New")
+        );
+        assert_eq!(
+            preamble_after(pre, |s| set_meta(s, "title", "")),
+            "\\documentclass{article}\n"
+        );
+        // one that only a macro, a comment or a file written out holds is not the title
+        let pre = "\\documentclass{article}\n\\newcommand{\\mk}{%\n\\title{In}}\n%\\title{Off}\n\\begin{filecontents}{a}\n\\title{File}\n\\end{filecontents}\n";
+        assert_eq!(
+            preamble_after(pre, |s| set_meta(s, "title", "New")),
+            format!("{pre}\\title{{New}}\n")
+        );
+    }
+
+    #[test]
+    fn the_users_own_header_stays_when_the_footer_is_set() {
+        let own = "\\documentclass{article}\n\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n\\fancyhead[L]{%\n  \\leftmark}\n\\fancyheadoffset{1cm}\n\\renewcommand{\\headrulewidth}{1pt}\n";
+        let s = preamble_after(own, |s| set_head_foot(s, "footer", "Foot"));
+        assert_eq!(s, format!("{own}\\fancyfoot[L]{{Foot}}\n"));
+        let s = preamble_after(&s, |s| set_head_foot(s, "footer", ""));
+        assert_eq!(s, own);
+        // fancyhdr's own number, at the bottom centre, moves
+        let s = preamble_after(own, |s| set_head_foot(s, "pagenumber", "right"));
+        assert_eq!(
+            s,
+            format!("{own}\\fancyfoot[C]{{}}\n\\fancyfoot[R]{{\\thepage}}\n")
+        );
+        let s = preamble_after(&s, |s| set_head_foot(s, "pagenumber", "center"));
+        assert_eq!(s, own);
+    }
+
     #[test]
     fn spacing_is_written_read_and_taken_out() {
         assert_eq!(spacing(DOC), "");
@@ -336,7 +553,7 @@ mod tests {
         let s2 = apply(&s, set_spacing(&s, "onehalf").unwrap());
         assert!(s2.contains("\\onehalfspacing") && !s2.contains("\\doublespacing"));
         let s3 = apply(&s2, set_spacing(&s2, "").unwrap());
-        assert_eq!(s3, DOC);
+        assert_eq!(s3, loading("setspace"));
         assert!(set_spacing(DOC, "").is_none());
         assert!(set_spacing(DOC, "triple").is_none());
     }
@@ -384,7 +601,10 @@ mod tests {
         let s2 = apply(&s, set_headings(&s, "smallcaps").unwrap());
         assert_eq!(headings(&s2), "smallcaps");
         assert_eq!(s2.matches("allsectionsfont").count(), 1);
-        assert_eq!(apply(&s2, set_headings(&s2, "").unwrap()), DOC);
+        assert_eq!(
+            apply(&s2, set_headings(&s2, "").unwrap()),
+            loading("sectsty")
+        );
         assert!(set_headings(DOC, "huge").is_none());
     }
 
@@ -428,7 +648,7 @@ mod tests {
         // everything back to LaTeX's own leaves the preamble as it was
         let s = apply(&s, set_head_foot(&s, "header", "").unwrap());
         let s = apply(&s, set_head_foot(&s, "pagenumber", "center").unwrap());
-        assert_eq!(s, DOC);
+        assert_eq!(s, loading("fancyhdr"));
     }
 
     #[test]

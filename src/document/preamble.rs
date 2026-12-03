@@ -8,7 +8,7 @@ use super::element::{Change, Field, change, find_cmd};
 const DEFAULT_MARGIN_MM: f32 = 25.4;
 
 /// Each `\usepackage` of the preamble that is not commented out, with the packages it names.
-fn uses(src: &str) -> Vec<(super::element::Cmd, Vec<String>)> {
+pub(super) fn uses(src: &str) -> Vec<(super::element::Cmd, Vec<String>)> {
     let Some(begin) = begin_document(src) else {
         return vec![];
     };
