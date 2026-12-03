@@ -153,9 +153,64 @@ pub fn labels(src: &str) -> Vec<Label> {
 
 /// Whether `at` is on a line after a `%`.
 fn in_comment(src: &str, at: usize) -> bool {
-    let line = &src[src[..at].rfind('\n').map_or(0, |i| i + 1)..at];
-    line.match_indices('%')
-        .any(|(j, _)| !line[..j].ends_with('\\'))
+    super::preamble::commented(src, at)
+}
+
+/// The files `text` brings in with `\input`, `\include` and `\subfile`, by the names it gives.
+fn includes(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    for cmd in ["\\input", "\\include", "\\subfile"] {
+        for (i, _) in text.match_indices(cmd) {
+            let open = i + cmd.len();
+            // `\inputminted` is another command; a name in a comment is no file
+            if text[open..].starts_with(|c: char| c.is_ascii_alphabetic()) || in_comment(text, i) {
+                continue;
+            }
+            let open = open + text[open..].len() - text[open..].trim_start_matches(' ').len();
+            if text[open..].starts_with('{')
+                && let Some(close) = group_close(text, open)
+            {
+                let name = text[open + 1..close].trim();
+                if !name.is_empty() && !name.contains(['\\', '#', '$']) {
+                    out.push((i, name.to_string()));
+                }
+            }
+        }
+    }
+    out.sort();
+    out.into_iter().map(|(_, n)| n).collect()
+}
+
+/// `text` (the file `path`) and every .tex file it brings in, and those bring in, in the order
+/// LaTeX reads them and each once: the path and the text. Names are relative to `dir`, the
+/// folder of the main document, as LaTeX takes them; a file that is not there is left out.
+pub fn tex_tree(path: &Path, text: &str, dir: &Path) -> Vec<(std::path::PathBuf, String)> {
+    fn walk(path: &Path, text: &str, dir: &Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+        // by the file itself, not the way it was named (`./a`, `b/../a`); a cap against a very
+        // large project, or names that go round in a loop
+        let path = path.canonicalize().unwrap_or(path.to_path_buf());
+        if out.len() >= 200 || out.iter().any(|(p, _)| *p == path) {
+            return;
+        }
+        out.push((path, text.to_string()));
+        for name in includes(text) {
+            // an absolute name is not one of the project's
+            let named = dir.join(&name);
+            let found = [format!("{name}.tex"), name.clone()]
+                .into_iter()
+                .map(|n| dir.join(n))
+                .find(|p| p.is_file());
+            let Some(p) = found.filter(|_| named.starts_with(dir)) else {
+                continue;
+            };
+            if let Ok(t) = std::fs::read_to_string(&p) {
+                walk(&p, &t, dir, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(path, text, dir, &mut out);
+    out
 }
 
 /// The kind of thing the `\label` at `at` names, and its title.
@@ -493,6 +548,35 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn includes_are_the_files_a_text_brings_in_in_order() {
+        let t = "\\input{a} text \\include{b/c}\n% \\input{no}\n\\inputminted{x}{y}\n\\subfile{d.e} \\input {f}\n\\input{\\jobname}";
+        assert_eq!(includes(t), ["a", "b/c", "d.e", "f"]);
+    }
+
+    #[test]
+    fn the_tree_is_each_file_once_in_reading_order_and_survives_a_loop() {
+        let d = std::env::temp_dir().join(format!("rtd-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("ch")).unwrap();
+        let w = |f: &str, t: &str| std::fs::write(d.join(f), t).unwrap();
+        w(
+            "main.tex",
+            "\\input{ch/one}\\input{ch/two.tex}\\input{ch/one}\\input{gone}",
+        );
+        w("ch/one.tex", "one \\input{ch/three}");
+        w("ch/two.tex", "two \\input{main}");
+        w("ch/three.tex", "three");
+        let main = std::fs::read_to_string(d.join("main.tex")).unwrap();
+        let tree = tex_tree(&d.join("main.tex"), &main, &d);
+        let names: Vec<_> = tree
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, ["main.tex", "one.tex", "three.tex", "two.tex"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn labels_know_what_they_name() {

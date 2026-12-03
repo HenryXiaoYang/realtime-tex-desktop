@@ -70,7 +70,7 @@ fn a_chapter_is_typeset_through_the_document_its_root_comment_names(cx: &mut Tes
 fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAppContext) {
     let dir = scratch(
         "chapter-pic",
-        "\\documentclass{article}\n\\begin{document}\n\\input{chapters/c}\n\\bibliography{refs}\n\\end{document}\n",
+        "\\documentclass{article}\n\\begin{document}\n\\section{Top}\\label{sec:top}\n\\label{fig:rtd-chapter-pic}\n\\input{chapters/c}\n\\bibliography{refs}\n\\end{document}\n",
     );
     std::fs::write(
         dir.join("refs.bib"),
@@ -97,6 +97,15 @@ fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAp
     assert_eq!(keys, ["knuth84"]);
     let src = cx.read(|cx| doc.read(cx).source.clone());
     assert!(src.contains("{figures/rtd-chapter-pic.png}"), "{src}");
+    // the main file has that label already: the figure's is another, and the cross-reference
+    // list is of both files
+    assert!(src.contains("\\label{fig:rtd-chapter-pic-2}"), "{src}");
+    let keys: Vec<String> =
+        cx.read(|cx| doc.read(cx).labels().into_iter().map(|l| l.key).collect());
+    assert_eq!(
+        keys,
+        ["sec:top", "fig:rtd-chapter-pic", "fig:rtd-chapter-pic-2"]
+    );
     assert!(dir.join("figures/rtd-chapter-pic.png").exists());
     assert!(!dir.join("chapters/figures").exists());
     calm(cx, &doc);

@@ -143,7 +143,11 @@ impl Doc {
 
     /// A `rows` × `cols` table at the caret.
     pub fn insert_table(&mut self, rows: usize, cols: usize, cx: &mut Context<Self>) {
-        let label = insert::new_label(&self.source, "tab", &(self.labels().len() + 1).to_string());
+        let label = insert::new_label(
+            &self.document_texts().join("\n"),
+            "tab",
+            &(self.labels().len() + 1).to_string(),
+        );
         self.insert_block(&insert::table(rows, cols, &label), &[], cx);
     }
 
@@ -196,11 +200,36 @@ impl Doc {
             .unwrap_or_default()
     }
 
-    /// The labels in the document, for a cross-reference.
-    // shortcut: this file's labels only, not those of files it \input's; read those too when
-    // projects split into files need it.
+    /// The text of each file of the document, in the order LaTeX reads them: the main file and
+    /// the files it brings in, this one's as it is open here (unsaved edits too). A file the main
+    /// one does not bring in is the document of its own.
+    fn document_texts(&self) -> Vec<String> {
+        let main = crate::engine::main_for(&self.root, &self.path);
+        let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
+        let own = own.canonicalize().unwrap_or(own);
+        let main_text = if main == self.path {
+            self.source.clone()
+        } else {
+            std::fs::read_to_string(&main_path).unwrap_or_default()
+        };
+        let mut files = insert::tex_tree(&main_path, &main_text, &self.dir());
+        if !files.iter().any(|(p, _)| *p == own) {
+            files.push((own.clone(), self.source.clone()));
+        }
+        files
+            .into_iter()
+            .map(|(p, t)| if p == own { self.source.clone() } else { t })
+            .collect()
+    }
+
+    /// The labels in the document (all its files), for a cross-reference.
     pub fn labels(&self) -> Vec<Label> {
-        insert::labels(&self.source)
+        let mut seen = std::collections::HashSet::new();
+        self.document_texts()
+            .iter()
+            .flat_map(|t| insert::labels(t))
+            .filter(|l| seen.insert(l.key.clone()))
+            .collect()
     }
 
     /// The entries of the .bib files the document cites from.
@@ -320,7 +349,7 @@ impl Doc {
         let stem = Path::new(rel)
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let label = insert::new_label(&self.source, "fig", &stem);
+        let label = insert::new_label(&self.document_texts().join("\n"), "fig", &stem);
         let caption = caret::escape(&stem.replace(['-', '_'], " "));
         // `rel` has no TeX specials (picture_path saw to it)
         let tex = insert::figure(rel, &label, &caption);
