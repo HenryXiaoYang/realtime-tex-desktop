@@ -6,6 +6,40 @@ use super::caret::atom_regions;
 use super::glyphmap::visible_chars;
 use std::ops::Range;
 
+/// Whether `c` is written one character to a word: Chinese characters and Japanese kana, which
+/// no space separates (Korean has spaces, like the Latin alphabet).
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30FF   // hiragana, katakana
+        | 0x31F0..=0x31FF // katakana extensions
+        | 0x3100..=0x312F // bopomofo
+        | 0x3400..=0x4DBF // Han, extension A
+        | 0x4E00..=0x9FFF // Han
+        | 0xF900..=0xFAFF // Han compatibility
+        | 0x20000..=0x2FA1F // Han, the other planes
+    )
+}
+
+/// How many words `text` has, as a word processor counts them: each Chinese character or kana is
+/// one, and so is each run of other letters or digits between spaces and those characters (a
+/// hyphen or an apostrophe inside it does not end it). Punctuation alone is none.
+pub fn count(text: &str) -> usize {
+    let mut n = 0;
+    for token in text.split_whitespace() {
+        let mut in_word = false;
+        for c in token.chars() {
+            if is_cjk(c) {
+                n += 1;
+                in_word = false;
+            } else if c.is_alphanumeric() && !in_word {
+                n += 1;
+                in_word = true;
+            }
+        }
+    }
+    n
+}
+
 /// The words printed in `blocks` of `src` and where each is in the source, in order.
 pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> {
     let mut out = vec![];
@@ -53,6 +87,19 @@ pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chinese_counts_by_character_and_the_rest_by_word() {
+        assert_eq!(count(""), 0);
+        assert_eq!(count("One two  three.\nFour"), 4);
+        assert_eq!(count("state-of-the-art don't 3.5 --"), 3);
+        assert_eq!(count("你好世界，今天天气很好。"), 10);
+        assert_eq!(count("Hello你好world 世界!"), 6);
+        assert_eq!(count("こんにちは、カタカナ"), 9);
+        assert_eq!(count("한국어 텍스트"), 2);
+        assert_eq!(count("，。！"), 0);
+        assert_eq!(count("𠀀𠀁"), 2);
+    }
 
     fn found(src: &str) -> Vec<String> {
         words(src, std::slice::from_ref(&(0..src.len())))

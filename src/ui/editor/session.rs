@@ -218,17 +218,12 @@ impl Doc {
         }));
     }
 
-    /// The words printed on the pages: runs of characters between spaces that hold a letter or
-    /// a digit.
+    /// The words printed on the pages, counted as a word processor does (a Chinese character is
+    /// one, see `document::spell::count`).
     fn count_words(&self) -> usize {
         let (_, total) = self.page_position();
         (1..=total)
-            .map(|n| {
-                self.text_of_page(n)
-                    .split_whitespace()
-                    .filter(|w| w.chars().any(char::is_alphanumeric))
-                    .count()
-            })
+            .map(|n| document::spell::count(&self.text_of_page(n)))
             .sum()
     }
 
