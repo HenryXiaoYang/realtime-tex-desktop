@@ -1228,12 +1228,12 @@ impl Doc {
                 self.zoom,
             )
         };
-        // the end strip below the last page
-        if !pages.is_empty() && !self.source_mode {
+        let tail = below_pages(!pages.is_empty(), self.source_mode, self.tex);
+        if tail == Below::Trailer {
             // the preamble is edited in the Document panel; only the end strip is on the desk
             let w1 = width(self.preview.pages.values().last());
             pages.push(self.render_frame("Trailer", w1, cx));
-        } else if self.tex {
+        } else if tail == Below::Placeholder {
             // no pages yet: what is happening, rather than an empty desk
             let name = Path::new(&self.path)
                 .file_name()
@@ -1461,6 +1461,24 @@ impl Doc {
     }
 }
 
+/// What goes below the pages column.
+#[derive(Debug, PartialEq)]
+enum Below {
+    /// The end strip under the last page (not in Source mode: the code editor has it).
+    Trailer,
+    /// No pages yet: what is happening, rather than an empty desk.
+    Placeholder,
+    Nothing,
+}
+
+fn below_pages(has_pages: bool, source_mode: bool, tex: bool) -> Below {
+    match (has_pages, source_mode, tex) {
+        (true, false, _) => Below::Trailer,
+        (false, _, true) => Below::Placeholder,
+        _ => Below::Nothing,
+    }
+}
+
 fn page_px(sp: f64, zoom: f32) -> f32 {
     (sp / SP_PER_BP) as f32 * zoom
 }
@@ -1479,4 +1497,19 @@ fn union(boxes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
 fn to_image(w: u32, h: u32, bgra: Vec<u8>) -> Arc<RenderImage> {
     let buf = image::RgbaImage::from_raw(w, h, bgra).expect("buffer size matches");
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Below, below_pages};
+
+    #[test]
+    fn below_the_pages() {
+        // typeset pages in Source mode: no "Typesetting…" spinner under them
+        assert_eq!(below_pages(true, true, true), Below::Nothing);
+        assert_eq!(below_pages(true, false, true), Below::Trailer);
+        assert_eq!(below_pages(false, false, true), Below::Placeholder);
+        assert_eq!(below_pages(false, true, true), Below::Placeholder);
+        assert_eq!(below_pages(false, false, false), Below::Nothing);
+    }
 }
