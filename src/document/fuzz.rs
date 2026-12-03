@@ -154,6 +154,7 @@ const CELLS: &[&str] = &[
     " ",
     "AB",
     "é日",
+    "😀",
     "{A & B}",
     "A \\& B",
     "\\multicolumn{2}{c}{M}",
@@ -614,7 +615,7 @@ fn fuzz_tables() {
 
 // ---------------------------------------------------------------- formatting
 
-const WORDS: &[&str] = &["AB", "CD", "E", "é日", "ÉCOLE", "X Y"];
+const WORDS: &[&str] = &["AB", "CD", "E", "é日", "😀x", "ÉCOLE", "X Y"];
 
 /// The source built so far, and the places in it a caret or selection edge can be: the page shows
 /// only text, so they are the starts and ends of its words, never inside a command.
@@ -1122,7 +1123,7 @@ fn gen_pic(r: &mut Rng) -> String {
 }
 
 const LABELS: &[&str] = &[
-    "", "Q", "a b", "é日", "x_{1}", "f(0,1)", "{", "}", "a}b", "\\", "50%", "a\\%b",
+    "", "Q", "a b", "é日", "😀", "x_{1}", "f(0,1)", "{", "}", "a}b", "\\", "50%", "a\\%b",
 ];
 
 #[test]
@@ -1290,6 +1291,7 @@ const PIECES: &[&str] = &[
     "\\section{Intro}\n",
     "\\section*{No number}\n\\label{sec:a}\n",
     "Some text with \\textbf{bold}, 50\\% and é日.\n\n",
+    "Emoji 😀 and \\textit{😀😀} in text 𝒳.\n\n",
     "\\begin{figure}[ht]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{pic.png}\n\\caption{A caption}\n\\label{fig:a}\n\\end{figure}\n\n",
     "\\includegraphics[width=3cm,angle=90]{pic.png}\n\n",
     "\\begin{wrapfigure}{r}{0.4\\textwidth}\n\\centering\n\\includegraphics[width=\\linewidth]{pic.png}\n\\caption{Wrapped}\n\\end{wrapfigure}\n\n",
