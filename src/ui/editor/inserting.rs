@@ -201,14 +201,17 @@ impl Doc {
         } else {
             ""
         };
-        let depth = self.undo.len();
+        let with_package = self.source.clone();
         self.edit_tex_at_caret(
             &format!("{p}\\todo[inline]{{{}}}", complete::MARK),
             window,
             cx,
         );
         // (the box's own step would be one with the package alone)
-        self.undo.truncate(depth);
+        let step = self.undo.len();
+        if step > 1 && self.undo[step - 1] == with_package && self.undo[step - 2] != with_package {
+            self.undo.pop();
+        }
         let text = self.input.read(cx).value().replace(complete::MARK, "");
         self.new_comment = self.active.is_some().then_some(text);
     }

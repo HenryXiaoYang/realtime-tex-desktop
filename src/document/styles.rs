@@ -61,7 +61,8 @@ fn macro_name(s: &str) -> Option<(&str, &str)> {
 }
 
 /// Whether the preamble names `\name` (a macro with any number of arguments, a length, …) or
-/// makes an environment `name`, whose beginning is that command.
+/// `{name}`: what makes an environment or a box is given its name so (`\newtcolorbox[…]{name}`),
+/// and its beginning is that command.
 fn in_preamble(src: &str, name: &str) -> bool {
     let pre = &src[..super::preamble::begin_document(src).unwrap_or(0)];
     let live = |pat: &str, ends: &dyn Fn(&str) -> bool| {
@@ -70,14 +71,7 @@ fn in_preamble(src: &str, name: &str) -> bool {
     };
     live(&format!("\\{name}"), &|rest| {
         !rest.starts_with(|c: char| c.is_ascii_alphabetic())
-    }) || [
-        "newenvironment",
-        "NewDocumentEnvironment",
-        "newtheorem",
-        "newtheorem*",
-    ]
-    .iter()
-    .any(|c| live(&format!("\\{c}{{{name}}}"), &|_| true))
+    }) || live(&format!("{{{name}}}"), &|_| true)
 }
 
 /// Why `name` cannot be a new style's name, for the dialog to say; None when it can.
@@ -161,6 +155,15 @@ mod tests {
             "\\newenvironment{boxed}{}{}\n% \\newcommand{\\oldone}{}\n\\begin",
         );
         assert!(name_problem(&own, "boxed", taken).is_some());
+        for def in [
+            "\\newtcolorbox[auto counter]{boxed}[2][]{}",
+            "\\newenvironment*{boxed}{}{}",
+            "\\declaretheorem[name=Box]{boxed}",
+            "\\DefineVerbatimEnvironment{boxed}{Verbatim}{}",
+        ] {
+            let own = DOC.replace("\\begin", &format!("{def}\n\\begin"));
+            assert!(name_problem(&own, "boxed", taken).is_some(), "{def}");
+        }
         assert!(name_problem(&own, "oldone", taken).is_none());
     }
 

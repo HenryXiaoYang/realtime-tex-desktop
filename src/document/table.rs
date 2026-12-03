@@ -311,9 +311,18 @@ impl Table {
             .find(|(_, s)| s.contains(&col))
     }
 
-    /// The `\multicolumn` cell `cell` of row `row` made `n` columns wide.
+    /// The `\multicolumn` cell `cell` of row `row` made `n` columns wide (one: a plain cell).
     fn set_span(&self, src: &str, row: usize, cell: usize, n: usize) -> Option<Change> {
         let c = self.rows[row].cells[cell].clone();
+        let (text, note) = split_comment(&src[c.clone()]);
+        if n == 1
+            && let Some((_, text)) = multicolumn(text.trim())
+        {
+            return Some(Change {
+                range: c,
+                text: with_comment(text, note),
+            });
+        }
         let (_, at) = span(&src[c.clone()])?;
         Some(Change {
             range: c.start + at.start..c.start + at.end,
@@ -325,14 +334,15 @@ impl Table {
     /// None for a cell that is not one (or is one with something around it).
     pub fn split(&self, src: &str, row: usize, col: usize) -> Option<Change> {
         let r = self.rows.get(row)?.cells.get(col)?.clone();
-        let (n, text) = multicolumn(src[r.clone()].trim())?;
+        let (cell, note) = split_comment(&src[r.clone()]);
+        let (n, text) = multicolumn(cell.trim())?;
         let mut out = text;
         for _ in 1..n {
             out.push_str(" &");
         }
         Some(Change {
             range: r,
-            text: out,
+            text: with_comment(out, note),
         })
     }
 
@@ -413,6 +423,45 @@ impl Table {
         })
     }
 
+    /// The `\cline{2-3}` and `\cmidrule(lr){2-3}` between the rows made over the columns `to`
+    /// says of theirs (None: taken out).
+    fn clines(
+        &self,
+        src: &str,
+        to: impl Fn(usize, usize) -> Option<(usize, usize)>,
+    ) -> Vec<Change> {
+        let mut out = vec![];
+        for slot in self.rule_slots(src) {
+            let text = &src[slot.clone()];
+            for rule in ["\\cline", "\\cmidrule"] {
+                for (i, _) in text.match_indices(rule) {
+                    let args = &text[i + rule.len()..];
+                    let Some((open, close)) = args.find('{').zip(args.find('}')) else {
+                        continue;
+                    };
+                    let ends = args.get(open + 1..close).and_then(|r| r.split_once('-'));
+                    let number = |s: &str| s.trim().parse::<usize>().ok();
+                    let Some((a, b)) = ends.and_then(|(a, b)| number(a).zip(number(b))) else {
+                        continue;
+                    };
+                    let at = slot.start + i;
+                    let args = at + rule.len();
+                    out.push(match to(a, b) {
+                        Some((a, b)) => Change {
+                            range: args + open + 1..args + close,
+                            text: format!("{a}-{b}"),
+                        },
+                        None => Change {
+                            range: at..args + close + 1,
+                            text: String::new(),
+                        },
+                    });
+                }
+            }
+        }
+        out
+    }
+
     /// A column after column `col`, in the spec and every row.
     pub fn add_col(&self, src: &str, col: usize) -> Option<Vec<Change>> {
         if col >= self.width(src) {
@@ -434,6 +483,11 @@ impl Table {
                 text: " &".into(),
             });
         }
+        // (counted from 1, the new one is col + 2)
+        out.extend(self.clines(src, |a, b| {
+            let moved = |n: usize| if n > col + 1 { n + 1 } else { n };
+            Some((moved(a), moved(b)))
+        }));
         let tokens = spec_tokens(&src[self.spec.clone()]);
         let at = tokens
             .get(col)
@@ -484,6 +538,11 @@ impl Table {
                 text: String::new(),
             });
         }
+        out.extend(self.clines(src, |a, b| {
+            let a = if a > col + 1 { a - 1 } else { a };
+            let b = if b > col { b - 1 } else { b };
+            (a <= b).then_some((a, b))
+        }));
         let tokens = spec_tokens(&src[self.spec.clone()]);
         let t = tokens.get(col)?.clone();
         let s = &src[self.spec.clone()];
@@ -520,6 +579,37 @@ impl Table {
         }
         let prefix = prefix?;
         prefix_align(&src[self.spec.start + prefix.start..self.spec.start + prefix.end])
+    }
+
+    /// Where a `\multicolumn` cell has its own `l`, `c` or `r`.
+    fn own_align(&self, src: &str, row: usize, cell: usize) -> Option<Range<usize>> {
+        let c = self.rows.get(row)?.cells.get(cell)?.clone();
+        let text = &src[c.clone()];
+        let (_, n) = span(text)?;
+        let open = n.end + 1 + text[n.end + 1..].find('{')?;
+        let spec = open + 1..group_end(text, open)?;
+        let (_, t) = spec_cols(&text[spec.clone()]).into_iter().next()?;
+        let at = c.start + spec.start + t.start..c.start + spec.start + t.end;
+        ["l", "c", "r"].contains(&&src[at.clone()]).then_some(at)
+    }
+
+    /// Cell `cell` of row `row`'s alignment: its own, when it is a `\multicolumn`, else its column's.
+    pub fn cell_align(&self, src: &str, row: usize, cell: usize) -> Option<char> {
+        match self.own_align(src, row, cell) {
+            Some(at) => src[at].chars().next(),
+            None => self.align(src, self.col_of(src, row, cell)),
+        }
+    }
+
+    /// That alignment made `to`.
+    pub fn set_cell_align(&self, src: &str, row: usize, cell: usize, to: char) -> Option<Change> {
+        match self.own_align(src, row, cell) {
+            Some(range) => Some(Change {
+                range,
+                text: to.to_string(),
+            }),
+            None => self.set_align(src, self.col_of(src, row, cell), to),
+        }
     }
 
     /// Column `col` made `l`, `c` or `r`; none for a column that is not one of those.
@@ -1394,6 +1484,46 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_with_a_comment_splits_again() {
+        let src = "\\begin{tabular}{lr}\na % one\n& b \\\\\nc & d\n\\end{tabular}";
+        let m = apply(src, vec![table(src).merge_right(src, 0, 0).unwrap()]);
+        let out = apply(&m, vec![table(&m).split(&m, 0, 0).unwrap()]);
+        assert!(out.contains("a b & % one\n \\\\\nc & d"), "{out}");
+        assert_eq!(table(&out).rows[0].cells.len(), 2, "{out}");
+    }
+
+    #[test]
+    fn rules_under_some_columns_follow_them() {
+        let src = "\\begin{tabular}{lcr}\na & b & c \\\\\n\\cline{1-2} \\cmidrule(lr){2-3}\\cline{3-3}\nd & e & f \\\\\n\\end{tabular}";
+        let rules = |out: &str| {
+            out.lines()
+                .find(|l| l.contains("cline"))
+                .unwrap()
+                .to_string()
+        };
+        let del = |c| rules(&apply(src, table(src).del_col(src, c).unwrap()));
+        assert_eq!(del(0), "\\cline{1-1} \\cmidrule(lr){1-2}\\cline{2-2}");
+        assert_eq!(del(1), "\\cline{1-1} \\cmidrule(lr){2-2}\\cline{2-2}");
+        assert_eq!(del(2), "\\cline{1-2} \\cmidrule(lr){2-2}");
+        let add = |c| rules(&apply(src, table(src).add_col(src, c).unwrap()));
+        assert_eq!(add(0), "\\cline{1-3} \\cmidrule(lr){3-4}\\cline{4-4}");
+        assert_eq!(add(2), "\\cline{1-2} \\cmidrule(lr){2-3}\\cline{3-3}");
+    }
+
+    #[test]
+    fn alignment_is_the_cells_column_or_its_own() {
+        let src = "\\begin{tabular}{lcr}\n\\multicolumn{2}{|c|}{ab} & c \\\\\nd & e & f \\\\\n\\end{tabular}";
+        let t = table(src);
+        assert_eq!(t.cell_align(src, 0, 0), Some('c'));
+        assert_eq!(t.cell_align(src, 0, 1), Some('r'));
+        assert_eq!(t.cell_align(src, 1, 1), Some('c'));
+        let out = apply(src, vec![t.set_cell_align(src, 0, 0, 'l').unwrap()]);
+        assert_eq!(out, src.replace("{|c|}", "{|l|}"));
+        let out = apply(src, vec![t.set_cell_align(src, 0, 1, 'l').unwrap()]);
+        assert_eq!(out, src.replace("{lcr}", "{lcl}"));
+    }
+
+    #[test]
     fn a_merge_keeps_the_bars() {
         let merged = |spec: &str, col: usize| {
             let src = format!("\\begin{{tabular}}{{{spec}}}\na & b & c \\\\\n\\end{{tabular}}");
@@ -1417,7 +1547,7 @@ mod tests {
         );
         let out = apply(src, tb.del_col(src, 1).unwrap());
         assert!(
-            out.contains("{lr}\n\\multicolumn{1}{l}{ab} & c \\\\\nd & f \\\\\ng \\\\"),
+            out.contains("{lr}\nab & c \\\\\nd & f \\\\\ng \\\\"),
             "{out}"
         );
         let out = apply(src, tb.add_col(src, 0).unwrap());
@@ -1428,7 +1558,7 @@ mod tests {
         // every row merged: the columns are still counted
         let src = "\\begin{tabular}{lc}\n\\multicolumn{2}{l}{ab} \\\\\n\\end{tabular}";
         let out = apply(src, table(src).del_col(src, 0).unwrap());
-        assert!(out.contains("{c}\n\\multicolumn{1}{l}{ab} \\\\"), "{out}");
+        assert!(out.contains("{c}\nab \\\\"), "{out}");
     }
 
     #[test]

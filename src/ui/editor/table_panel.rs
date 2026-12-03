@@ -260,12 +260,12 @@ impl Doc {
 
     /// The focused cell's column made `l`, `c` or `r`.
     pub(super) fn table_align(&mut self, to: char, window: &Window, cx: &mut Context<Self>) {
-        let Some((_, c)) = self.focused_cell(window, cx) else {
+        let Some((r, c)) = self.focused_cell(window, cx) else {
             return;
         };
         let Some(ch) = self
             .live_table()
-            .and_then(|t| t.set_align(&self.source, c, to))
+            .and_then(|t| t.set_cell_align(&self.source, r, c, to))
         else {
             return;
         };
@@ -382,10 +382,13 @@ impl Doc {
 
     /// The focused column back to the width its text asks for.
     fn table_auto_width(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some((_, c)) = self.focused_cell(window, cx) else {
+        let Some((r, c)) = self.focused_cell(window, cx) else {
             return;
         };
-        if let Some(ch) = self.live_table().and_then(|t| t.auto_col(&self.source, c)) {
+        if let Some(ch) = self.live_table().and_then(|t| {
+            let col = t.col_of(&self.source, r, c);
+            t.auto_col(&self.source, col)
+        }) {
             self.checkpoint();
             self.replace(ch.range, &ch.text, cx);
         }
@@ -607,7 +610,9 @@ impl Doc {
                 }),
             )
         };
-        let align = live.as_ref().and_then(|t| t.align(&self.source, edit.at.1));
+        let align = live
+            .as_ref()
+            .and_then(|t| t.cell_align(&self.source, edit.at.0, edit.at.1));
         let borders = live.as_ref().map(|t| t.borders(&self.source));
         let header = live.as_ref().is_some_and(|t| t.header(&self.source));
         let align_tool =

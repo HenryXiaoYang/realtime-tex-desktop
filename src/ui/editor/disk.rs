@@ -35,15 +35,16 @@ impl Disk {
     }
 }
 
-/// A TeX file's text with Unix line endings, and whether the file has Windows ones throughout:
-/// the editor looks for blank lines as `\n\n`, and a `\r\n` file would have no paragraphs to
+/// A TeX file's text with Unix line endings, and whether most of the file's are Windows ones: the
+/// editor looks for blank lines as `\n\n`, and a `\r\n` file would have no paragraphs to
 /// it. The file itself is left as it is. Other files are read as they are.
 pub(super) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
     let text = std::fs::read_to_string(path)?;
     if !tex || !text.contains("\r\n") {
         return Ok((text, false));
     }
-    let crlf = text.matches('\n').count() == text.matches("\r\n").count();
+    let windows = text.matches("\r\n").count();
+    let crlf = windows > text.matches('\n').count() - windows;
     Ok((text.replace("\r\n", "\n"), crlf))
 }
 
@@ -207,20 +208,26 @@ impl Doc {
         true
     }
 
-    /// The tab, window or app closing: saved, or with a conflict not decided, the edits put in
-    /// `<file>.mine` beside it (the file keeps what was written there): nothing is lost unasked.
+    /// The tab, window or app closing: saved, or with a conflict not decided or a save that failed,
+    /// the edits put in `<file>.mine` beside it (the file keeps what was written there): nothing is lost unasked.
     pub fn save_closing(&mut self, cx: &mut Context<Self>) {
         if !self.dirty {
             return;
         }
         if self.conflict.is_none() {
             self.save(cx);
-            if self.conflict.is_none() {
+            if !self.dirty {
                 return;
             }
         }
+        // (a folder that cannot be written to leaves the app's own)
         let side = self.root.join(format!("{}.mine", self.path));
-        if let Err(e) = std::fs::write(&side, &self.source) {
+        let spare = engine::app_dir().join("Unsaved");
+        let kept = std::fs::write(&side, &self.source).or_else(|_| {
+            std::fs::create_dir_all(&spare)?;
+            std::fs::write(spare.join(format!("{}.mine", self.name())), &self.source)
+        });
+        if let Err(e) = kept {
             self.status = format!("Couldn’t keep your edits of {}: {e}", self.path);
         }
     }
@@ -273,7 +280,10 @@ mod tests {
         };
         assert_eq!(reads("a\r\n\r\nb\r\n", true), ("a\n\nb\n".into(), true));
         assert_eq!(reads("a\n\nb\n", true), ("a\n\nb\n".into(), false));
-        // some of each is neither; a lone carriage return is not a line ending here
+        // one stray ending does not make it another kind of file
+        assert_eq!(reads("a\r\nb\r\nc\n", true), ("a\nb\nc\n".into(), true));
+        assert_eq!(reads("a\nb\nc\r\n", true), ("a\nb\nc\n".into(), false));
+        // a lone carriage return is not a line ending here
         assert_eq!(reads("a\rb\r\nc\n", true), ("a\rb\nc\n".into(), false));
         // other files are read as they are
         assert_eq!(reads("a\r\nb\r\n", false), ("a\r\nb\r\n".into(), false));
@@ -318,6 +328,33 @@ mod tests {
             assert!(d.source.contains("Their line\nOne") && !d.source.contains('\r'));
             assert!(!d.dirty);
         });
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // unix: the test takes write permission away with a Unix mode
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn closing_after_a_save_that_failed_keeps_the_edits(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("close");
+        let f = d.join("notes.txt");
+        std::fs::write(&f, "notes\n").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let root = d.clone();
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(root, "notes.txt".into(), Default::default(), window, cx)
+        });
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
+        doc.update(cx, |d, cx| {
+            d.replace(0..0, "more ", cx);
+            d.save_closing(cx);
+        });
+        let mine = std::fs::read_to_string(d.join("notes.txt.mine")).unwrap();
+        assert_eq!(mine, "more notes\n");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "notes\n");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

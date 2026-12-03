@@ -80,6 +80,13 @@ pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> 
         atoms.extend(display_math_regions(text));
         atoms.extend(verbatim_regions(text));
         atoms.extend(names(text));
+        // (its commands are carried out, but its words are code)
+        atoms.extend(text.match_indices("\\begin{alltt}").map(|(i, _)| {
+            let end = "\\end{alltt}";
+            i..text[i..]
+                .find(end)
+                .map_or(text.len(), |e| i + e + end.len())
+        }));
         let chars: Vec<(char, Range<usize>)> = visible_chars(text)
             .into_iter()
             .filter(|(_, r)| !atoms.iter().any(|a| a.start <= r.start && r.end <= a.end))
@@ -161,6 +168,10 @@ mod tests {
             "\\begin{verbatim}\nlett wrold\n\\end{verbatim}",
             "\\begin{lstlisting}\nlett wrold\n\\end{lstlisting}",
             "\\verb|wrold|",
+            "\\begin{alltt}\nlett wrold\n\\end{alltt}",
+            "\\begin{Verbatim*}\nlett wrold\n\\end{Verbatim*}",
+            "\\lstinline[language=C]|wrold|",
+            "\\mintinline{c}{wrold}",
             "\\url{exampel.com/wrold}",
             "\\bibliography{my-referenses}",
         ] {

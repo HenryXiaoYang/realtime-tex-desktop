@@ -1557,16 +1557,20 @@ pub fn apart(before: &str, next: &str) -> &'static str {
     ""
 }
 
-/// Environments whose text is taken as it is, markup and all.
+/// Environments whose text is taken as it is, markup and all (with and without a star).
 const VERBATIM: &[&str] = &[
     "verbatim",
-    "verbatim*",
     "Verbatim",
+    "BVerbatim",
+    "LVerbatim",
+    "SaveVerbatim",
+    "VerbatimOut",
+    "spverbatim",
     "lstlisting",
     "minted",
+    "tcblisting",
     "comment",
     "filecontents",
-    "filecontents*",
 ];
 
 /// Where `src` is taken as it is: verbatim environments (from `\begin` to `\end`) and
@@ -1583,31 +1587,17 @@ pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
                 let env = rest
                     .strip_prefix("\\begin{")
                     .and_then(|r| r.split('}').next())
-                    .filter(|n| VERBATIM.contains(n));
-                let inline = ["\\verb", "\\lstinline"].iter().find_map(|c| {
-                    let r = rest.strip_prefix(c)?;
-                    let r = r.strip_prefix('*').unwrap_or(r);
-                    let open = r
-                        .chars()
-                        .next()
-                        .filter(|d| !d.is_ascii_alphabetic() && !d.is_whitespace())?;
-                    let close = if open == '{' { '}' } else { open };
-                    // (an \lstinline's [options] are no delimiter)
-                    let from = rest.len() - r.len() + open.len_utf8();
-                    let line = rest[from..].split('\n').next()?;
-                    (open != '[').then_some(())?;
-                    Some(from + line.find(close)? + close.len_utf8())
-                });
-                let len = match (env, inline) {
-                    (Some(n), _) => {
+                    .filter(|n| VERBATIM.contains(&n.strip_suffix('*').unwrap_or(n)));
+                let len = match env {
+                    Some(n) => {
                         let end = format!("\\end{{{n}}}");
-                        rest.find(&end).map_or(rest.len(), |e| e + end.len())
+                        Some(rest.find(&end).map_or(rest.len(), |e| e + end.len()))
                     }
-                    (None, Some(len)) => len,
-                    (None, None) => {
-                        i += 2;
-                        continue;
-                    }
+                    None => verb_len(rest),
+                };
+                let Some(len) = len else {
+                    i += 2;
+                    continue;
                 };
                 out.push(i..i + len);
                 i += len;
@@ -1616,6 +1606,31 @@ pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
         }
     }
     out
+}
+
+/// How long the `\verb|…|`, `\lstinline[…]|…|` or `\mintinline[…]{…}|…|` at the start of `s` is.
+fn verb_len(s: &str) -> Option<usize> {
+    let name = ["\\verb", "\\lstinline", "\\mintinline"]
+        .into_iter()
+        .find(|c| s.starts_with(c))?;
+    let mut at = name.len();
+    at += usize::from(s[at..].starts_with('*'));
+    if name != "\\verb" && s[at..].starts_with('[') {
+        at = opts_close(s, at)? + 1;
+    }
+    if name == "\\mintinline" {
+        at = group_close(s, s[at..].starts_with('{').then_some(at)?)? + 1;
+    }
+    let open = s[at..]
+        .chars()
+        .next()
+        .filter(|d| !d.is_ascii_alphabetic() && !d.is_whitespace())?;
+    if open == '{' && name != "\\verb" {
+        return Some(group_close(s, at)? + 1);
+    }
+    let from = at + open.len_utf8();
+    let line = s[from..].split('\n').next()?;
+    Some(from + line.find(open)? + open.len_utf8())
 }
 
 /// Enter at `off` in a paragraph, `block` its range: before its text, a new paragraph above

@@ -318,7 +318,9 @@ fn has_documentclass(text: &str) -> bool {
         l.match_indices(NAME).any(|(i, _)| {
             let (before, after) = (&l[..i], &l[i + NAME.len()..]);
             let commands = before.starts_with('\\')
-                && !before.contains("\\verb")
+                && !["\\verb", "\\lstinline", "\\mintinline"]
+                    .iter()
+                    .any(|v| before.contains(v))
                 && !before.contains('%')
                 && before.matches('{').count() == before.matches('}').count();
             (before.is_empty() || commands) && !after.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -391,10 +393,16 @@ fn tex_root(root: &Path, file: &str) -> Option<String> {
         }
     }
     let main = parts.join("/");
-    // (the `.tex` may be left out; a file that is no document is not what it belongs to)
+    // (the `.tex` may be left out; a file that is no document is not what it belongs to, though
+    // its class may be named in a file it \inputs)
+    let whole = |m: &String| {
+        std::fs::read_to_string(root.join(m)).is_ok_and(|t| {
+            has_documentclass(&t) || m.ends_with(".tex") && t.contains("\\begin{document}")
+        })
+    };
     [format!("{main}.tex"), main]
         .into_iter()
-        .find(|m| m != file && is_document(&root.join(m)))
+        .find(|m| m != file && whole(m))
 }
 
 /// rtex's build files for one main file, kept out of the user's folder:
@@ -824,6 +832,8 @@ mod tests {
         assert!(!has("\\RequirePackage{nag} % \\documentclass{beamer}"));
         assert!(!has("\\texttt{\\documentclass{x}}"));
         assert!(!has("\\verb|\\documentclass{x}|"));
+        assert!(!has("\\lstinline|\\documentclass{x}|"));
+        assert!(!has("\\mintinline{tex}|\\documentclass{x}|"));
     }
 
     #[test]
@@ -995,6 +1005,12 @@ mod tests {
         assert_eq!(run("% !TEX root = book.tex"), "chapters/book.tex");
         // the `.tex` left out; and a file that is no document is not one
         assert_eq!(run("% !TEX root = ../other"), "other.tex");
+        std::fs::write(
+            r.join("thin.tex"),
+            "\\input{preamble}\n\\begin{document}\n\\input{chapters/one}\n\\end{document}\n",
+        )
+        .unwrap();
+        assert_eq!(run("% !TEX root = ../thin"), "thin.tex");
         std::fs::write(r.join("refs.bib"), "@book{a}").unwrap();
         std::fs::write(r.join("chapters/two.tex"), "Words.").unwrap();
         assert_eq!(run("% !TEX root = ../refs.bib"), "main.tex");

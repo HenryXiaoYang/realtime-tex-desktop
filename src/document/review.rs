@@ -369,6 +369,12 @@ mod tests {
             "\\verb|\\added{x}|",
             "\\begin{lstlisting}[a=b]\n% \\deleted{x}\n\\end{lstlisting}",
             "\\begin{comment}\n\\added{x}\n\\end{comment}",
+            "\\begin{Verbatim*}\n\\added{x}\n\\end{Verbatim*}",
+            "\\begin{tcblisting}{}\n\\added{x}\n\\end{tcblisting}",
+            "\\lstinline[a={]}]|\\added{x}|",
+            "\\lstinline{\\added{x}}",
+            "\\mintinline{tex}|\\added{x}|",
+            "\\mintinline[a]{tex}{\\added{x}}",
         ] {
             let body = format!("{v}\n\\added{{y}}");
             assert_eq!(settled(&body, true), format!("{v}\ny"));

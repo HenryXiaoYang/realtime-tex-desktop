@@ -49,7 +49,7 @@ fn find_cmds(pre: &str, prefix: &str) -> Vec<Cmd> {
                 let is = depth == 0
                     && pre[i..].starts_with(prefix)
                     && !(word && pre[after..].starts_with(|c: char| c.is_ascii_alphabetic()));
-                let found = is.then(|| {
+                let found = (is && !taken(&pre[..i])).then(|| {
                     if BARE.contains(&prefix) {
                         return Some((after..after, after));
                     }
@@ -72,6 +72,48 @@ fn find_cmds(pre: &str, prefix: &str) -> Vec<Cmd> {
         }
     }
     out
+}
+
+/// Whether the command that comes after `before` is an argument of the one there (`\\let\\old\\title`,
+/// `\\renewcommand\\title[1]{…}`, `\\ifx\\title\\undefined`), not one carried out.
+fn taken(before: &str) -> bool {
+    // the control word `s` ends in, and what comes before it
+    fn last(s: &str) -> Option<(&str, &str)> {
+        let s = s.trim_end_matches([' ', '\t', '*', '=']);
+        let stem = s.trim_end_matches(|c: char| c.is_alphabetic() || c == '@');
+        Some((s[stem.len()..].trim(), stem.strip_suffix('\\')?)).filter(|w| !w.0.is_empty())
+    }
+    const ONE: [&str; 24] = [
+        "let",
+        "futurelet",
+        "def",
+        "edef",
+        "gdef",
+        "xdef",
+        "newcommand",
+        "renewcommand",
+        "providecommand",
+        "DeclareRobustCommand",
+        "NewDocumentCommand",
+        "RenewDocumentCommand",
+        "ProvideDocumentCommand",
+        "expandafter",
+        "noexpand",
+        "string",
+        "meaning",
+        "show",
+        "ifx",
+        "ifdefined",
+        "patchcmd",
+        "apptocmd",
+        "pretocmd",
+        "AtBeginDocument",
+    ];
+    const TWO: [&str; 3] = ["let", "futurelet", "ifx"];
+    let Some((word, rest)) = last(before) else {
+        return false;
+    };
+    ONE.contains(&word) || last(rest).is_some_and(|(w, _)| TWO.contains(&w))
 }
 
 /// The `{…}` of the preamble's last command that begins with `prefix` (the one that counts).
@@ -371,23 +413,31 @@ pub fn set_head_foot(src: &str, key: &str, v: &str) -> Option<Change> {
         {
             drop_cmds(&mut rest, p, |a| a == arg);
         }
-        if plain && ["center", "none"].contains(&now.number) && !has_fancy(&rest) {
+        let style = |pre: &str| {
+            let c = find_cmds(pre, "\\pagestyle").pop()?;
+            Some((pre[c.arg].trim().to_string(), c.range))
+        };
+        // (the panel empties fancyhdr's own when it turns it on: a \pagestyle{fancy} without that
+        // is the user's)
+        let ours = cleared(pre) || style(pre).is_none_or(|s| s.0 != "fancy");
+        if plain && ["center", "none"].contains(&now.number) && !has_fancy(&rest) && ours {
+            if cleared(pre) {
+                drop_cmds(&mut rest, RULE, |a| a == "0pt");
+            }
             *pre = rest;
-            drop_cmds(pre, RULE, |a| a == "0pt");
-            drop_cmds(pre, "\\pagestyle", |a| {
-                a == "fancy" || a == "empty" || now.number == "none"
-            });
-            if now.number == "none" {
+            // the style the panel set goes, and the user's own under it is the page's again
+            while let Some((s, at)) = style(pre)
+                && (s == "fancy" || s == "empty" && now.number == "center")
+            {
+                cut(pre, at);
+            }
+            if now.number == "none" && style(pre).is_none_or(|s| s.0 != "empty") {
                 append(pre, "\\pagestyle{empty}");
             }
             return;
         }
-        let fancy = find_cmds(pre, "\\pagestyle")
-            .pop()
-            .is_some_and(|c| &pre[c.arg] == "fancy");
-        if !fancy {
+        if style(pre).is_none_or(|s| s.0 != "fancy") {
             // (the header's text just put is taken out again: it goes after what empties them)
-            drop_cmds(pre, "\\pagestyle", |_| true);
             append(pre, "\\pagestyle{fancy}");
             let mut own = pre.clone();
             put(&mut own, "\\fancyhead[C]", "");
@@ -552,6 +602,50 @@ mod tests {
         );
         let s = preamble_after(&s, |s| set_head_foot(s, "pagenumber", "center"));
         assert_eq!(s, own);
+    }
+
+    #[test]
+    fn the_users_own_page_style_comes_back() {
+        for own in [
+            "\\documentclass{article}\n\\usepackage{fancyhdr}\n\\pagestyle{headings}\n",
+            "\\documentclass{article}\n\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n",
+            "\\documentclass{article}\n\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n\\fancyheadoffset{1cm}\n\\renewcommand{\\headrulewidth}{0pt}\n",
+        ] {
+            for key in ["header", "footer"] {
+                let s = preamble_after(own, |s| set_head_foot(s, key, "Hi"));
+                assert!(s.contains("{Hi}") && s.starts_with(own), "{s}");
+                assert_eq!(preamble_after(&s, |s| set_head_foot(s, key, "")), own);
+            }
+        }
+        let own = "\\documentclass{article}\n\\pagestyle{headings}\n";
+        let s = preamble_after(own, |s| set_head_foot(s, "pagenumber", "none"));
+        assert_eq!(s, format!("{own}\\pagestyle{{empty}}\n"));
+        assert_eq!(
+            preamble_after(&s, |s| set_head_foot(s, "pagenumber", "center")),
+            own
+        );
+    }
+
+    #[test]
+    fn a_command_given_to_another_is_not_the_field() {
+        for used in [
+            "\\let\\oldtitle\\title\n",
+            "\\renewcommand\\title[2][]{x#2}\n",
+            "\\renewcommand*\\title[1]{x}\n",
+            "\\def\\title{x}\n",
+            "\\let\\title=\\relax\n",
+            "\\ifx\\title\\undefined\\fi\n",
+            "\\apptocmd\\title{x}{}{}\n",
+            "\\expandafter\\def\\expandafter\\title\\expandafter{x}\n",
+        ] {
+            let pre = format!("\\documentclass{{article}}\n{used}");
+            let s = preamble_after(&pre, |s| set_meta(s, "title", "New"));
+            assert_eq!(s, format!("{pre}\\title{{New}}\n"));
+            assert_eq!(preamble_after(&s, |s| set_meta(s, "title", "")), pre);
+        }
+        let pre = "\\documentclass{article}\n\\usepackage{setspace}\n\\let\\doublespacing\\onehalfspacing\n\\sloppy\\onehalfspacing\n";
+        let s = preamble_after(pre, |s| set_spacing(s, ""));
+        assert_eq!(s, pre.replace("\\sloppy\\onehalfspacing", "\\sloppy"));
     }
 
     #[test]

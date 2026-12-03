@@ -322,8 +322,8 @@ fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, us
             }
         }
         // (and past the note of what the figure was)
-        if let Some(was) = wrapped(&src[end..el.range.end]) {
-            end += WRAPPED.len() + was.len();
+        if wrapped(&src[end..el.range.end]).is_some() {
+            end += src[end..].find('\n').unwrap_or(el.range.end - end);
         }
         return Some((name, None, end));
     }
@@ -364,19 +364,30 @@ fn wrap_head(src: &str, el: &Element) -> Option<(usize, usize)> {
     (src[at..].starts_with('{') && side < end).then_some((side, end))
 }
 
-/// What a figure's head was before it was wrapped, kept in a comment at the end of the
-/// `wrapfigure`'s: `% figure[tbp]`.
+/// What a figure was before it was wrapped, kept in a comment at the end of the `wrapfigure`'s
+/// head: `% figure[tbp] 0.8\linewidth`.
 const WRAPPED: &str = "% figure";
 
-/// The `[placement]` (or none, "") the note at the start of `s` says the figure had; None when no
-/// note is there (a comment of the user's is not one).
-fn wrapped(s: &str) -> Option<&str> {
+/// The note at the start of `s`: the `[placement]` the figure had (or none, "") and the width of
+/// its picture, when it was too wide to keep. None when no note is there (a comment of the user's
+/// is not one).
+fn wrapped(s: &str) -> Option<(&str, Option<&str>)> {
     let was = s.split('\n').next()?.strip_prefix(WRAPPED)?;
-    (was.is_empty() || was.starts_with('[') && was.ends_with(']')).then_some(was)
+    let (placement, width) = match was.split_once(' ') {
+        Some((p, w)) => (p, Some(w)),
+        None => (was, None),
+    };
+    let fine = (placement.is_empty() || placement.starts_with('[') && placement.ends_with(']'))
+        && width.is_none_or(|w| share(w).is_some());
+    fine.then_some((placement, width))
 }
 
 /// The most of the line a wrapped picture takes: more leaves the text no room beside it.
 const WRAP_MOST: f64 = 0.6;
+/// The same for a picture as wide as a length, which is about that much of a line.
+const WRAP_MOST_MM: f32 = 70.0;
+/// What keeps a picture whose size is not a share of the line inside the wrap.
+const FIT: &str = "max width";
 
 /// A width that is a share of a line as the share and its unit: `0.8\linewidth`.
 fn share(v: &str) -> Option<(f64, &str)> {
@@ -406,23 +417,65 @@ fn trim_zeros(f: f64) -> String {
     f.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// The body of figure `el` (`from` to its `\end{env}`) with its picture's width made `width`.
-fn body_with_width(
+/// Whether text can go around figure `el`: it has no more than one picture, and not in parts.
+fn wrappable(src: &str, el: &Element) -> bool {
+    let body = &src[el.range.clone()];
+    let pictures = body.matches("includegraphics").count();
+    let parts = [
+        "{subfigure}",
+        "{minipage}",
+        "\\subfloat",
+        "\\subcaptionbox",
+        "{tabular",
+    ];
+    pictures <= 1 && !parts.iter().any(|p| body.contains(p))
+}
+
+/// The body of figure `el` (`from` to its `\end{env}`), its picture's options made `f` of them
+/// and its command `\adjincludegraphics` when they need it.
+fn body_with(
     src: &str,
     el: &Element,
     from: usize,
     end: &str,
-    width: Option<String>,
+    f: impl FnOnce(&mut Opts),
 ) -> Option<String> {
     let mut body = src[from..el.range.end].strip_suffix(end)?.to_string();
-    if let Some(c) = width.and_then(|w| set_graphics_opt(src, el, "width", Some(w))) {
-        body.replace_range(c.range.start - from..c.range.end - from, &c.text);
+    let Some(g) = graphics(src, el) else {
+        return Some(body);
+    };
+    let mut opts = g
+        .opts
+        .clone()
+        .map(|o| parse_opts(&src[o]))
+        .unwrap_or_default();
+    let was = opts.clone();
+    f(&mut opts);
+    if opts == was {
+        return Some(body);
     }
+    let adj = opts.iter().any(|(k, _)| k == FIT || k == "trim") && {
+        let cropped = src[g.start..].starts_with("\\adjincludegraphics");
+        cropped || opts.iter().any(|(k, _)| k == FIT)
+    };
+    let name = if adj {
+        "adjincludegraphics"
+    } else {
+        "includegraphics"
+    };
+    let list = if opts.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", render_opts(&opts))
+    };
+    let stop = g.opts.map_or(g.after_name, |o| o.end + 1);
+    body.replace_range(g.start - from..stop - from, &format!("\\{name}{list}"));
     Some(body)
 }
 
 /// A figure as a `wrapfigure` on a side, or back as a plain figure. The picture stays the size
-/// it is: the width it has becomes the wrap's, which it then fills.
+/// it is where that leaves the text room: a share of the line becomes the wrap's width, which it
+/// then fills; what is wider, or not known, is kept inside the wrap. It is given back its size.
 fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
     let letter = match v {
         "right" => "r",
@@ -433,45 +486,79 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
         return None;
     }
     let r = el.range.clone();
-    let width = graphics(src, el).and_then(|g| opt_of(src, &g, "width")?);
+    let g = graphics(src, el);
+    let width = g.as_ref().and_then(|g| opt_of(src, g, "width")?);
     if let Some((side, head_end)) = wrap_head(src, el) {
         if !letter.is_empty() {
             return change(side..side + 1, letter);
         }
         // a share of the wrap's width is that share of the width the wrap has
         let open = src[side..].find('{').map(|i| side + i)?;
-        let of = &src[open + 1..group_close(src, open)?];
-        let width = width.and_then(|w| times(of, share(&w)?.0));
-        let args = group_close(src, open)? + 1;
-        let placement = wrapped(&src[args..head_end]).unwrap_or("[h]");
-        let body = body_with_width(src, el, head_end, "\\end{wrapfigure}", width)?;
+        let close = group_close(src, open)?;
+        let note = wrapped(&src[close + 1..head_end]);
+        let full = note.and_then(|n| n.1);
+        let width = width.and_then(|w| match (share(&w)?.0, full) {
+            (1.0, Some(full)) => Some(full.to_string()),
+            (n, _) => times(&src[open + 1..close], n),
+        });
+        let body = body_with(src, el, head_end, "\\end{wrapfigure}", |opts| {
+            if let (Some(w), Some(o)) = (width, opts.iter_mut().find(|o| o.0 == "width")) {
+                o.1 = Some(w);
+            }
+            if note.is_some() {
+                opts.retain(|(k, _)| k != FIT);
+            }
+        })?;
+        let placement = note.map_or("[h]", |n| n.0);
         return change(
             r,
             format!("\\begin{{figure}}{placement}{body}\\end{{figure}}"),
         );
     }
-    if letter.is_empty() || !src[r.clone()].starts_with("\\begin{figure}") {
+    if letter.is_empty() || !src[r.clone()].starts_with("\\begin{figure}") || !wrappable(src, el) {
         return None;
     }
     let (_, opts, head_end) = env_head(src, el)?;
-    let (width, inner) = match width.as_deref().map(|w| (w, share(w))) {
-        Some((_, Some((n, unit)))) if n > 0.0 => (
-            format!("{}{unit}", trim_zeros(n.min(WRAP_MOST))),
-            Some("\\linewidth".to_string()),
-        ),
-        Some((w, None)) if is_length(w) => (w.to_string(), None),
-        _ => ("0.4\\textwidth".to_string(), None),
+    let set = |o: &mut Opts, key: &str| match o.iter_mut().find(|o| o.0 == key) {
+        Some(o) => o.1 = Some("\\linewidth".into()),
+        None => o.push((key.into(), Some("\\linewidth".into()))),
     };
-    let body = body_with_width(src, el, head_end, "\\end{figure}", inner)?;
+    // the wrap's width, what the note keeps of the picture's, and what the picture is told
+    let (wide, kept, key) = match width.as_deref().map(|w| (w, share(w))) {
+        Some((w, Some((n, unit)))) if n > 0.0 => {
+            let kept = (n > WRAP_MOST).then(|| format!(" {w}"));
+            let wide = format!("{}{unit}", trim_zeros(n.min(WRAP_MOST)));
+            (wide, kept, Some("width"))
+        }
+        Some((w, None)) if super::preamble::length_mm(w).is_some_and(|l| l <= WRAP_MOST_MM) => {
+            (w.to_string(), None, None)
+        }
+        Some((_, None)) => (format!("{WRAP_MOST}\\linewidth"), None, Some(FIT)),
+        _ => (
+            "0.4\\textwidth".to_string(),
+            None,
+            g.is_some().then_some(FIT),
+        ),
+    };
+    let body = body_with(src, el, head_end, "\\end{figure}", |o| {
+        if let Some(key) = key {
+            set(o, key);
+        }
+    })?;
     let was = opts.map_or(String::new(), |o| format!("[{}]", &src[o]));
+    let kept = kept.unwrap_or_default();
     // (the comment ends its line)
     let nl = if body.starts_with('\n') { "" } else { "\n" };
+    let mut packages = vec!["wrapfig"];
+    if key == Some(FIT) {
+        packages.push("adjustbox");
+    }
     Some(Change {
         range: r,
         text: format!(
-            "\\begin{{wrapfigure}}{{{letter}}}{{{width}}}{WRAPPED}{was}{nl}{body}\\end{{wrapfigure}}"
+            "\\begin{{wrapfigure}}{{{letter}}}{{{wide}}}{WRAPPED}{was}{kept}{nl}{body}\\end{{wrapfigure}}"
         ),
-        packages: vec!["wrapfig"],
+        packages,
     })
 }
 
@@ -600,7 +687,7 @@ fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
         ));
         opts.push(("clip".into(), None));
     }
-    let name = if cropped {
+    let name = if cropped || opts.iter().any(|(k, _)| k == FIT) {
         "adjincludegraphics"
     } else {
         "includegraphics"
@@ -732,11 +819,15 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 out.push(f(
                     "wrap",
                     "Text around it",
-                    Input::Choice(vec![
-                        ("none", "Above and below"),
-                        ("right", "Wraps, picture on the right"),
-                        ("left", "Wraps, picture on the left"),
-                    ]),
+                    Input::Choice(if wrappable(src, el) || wrap_side(src, el) != "none" {
+                        vec![
+                            ("none", "Above and below"),
+                            ("right", "Wraps, picture on the right"),
+                            ("left", "Wraps, picture on the left"),
+                        ]
+                    } else {
+                        vec![("none", "Above and below")]
+                    }),
                     false,
                     wrap_side(src, el).into(),
                 ));
@@ -1947,12 +2038,61 @@ mod tests {
         let (w, back, fig) = wrap("[width=6cm]", "[b]\n");
         assert!(w.contains("{6cm}% figure[b]\n\\includegraphics[width=6cm]"));
         assert_eq!(back, fig);
-        // too wide to leave the text room: as wide as leaves it some, and no narrower
-        let (w, _, _) = wrap("[width=0.8\\linewidth]", "\n");
+        // too wide to leave the text room: as wide as leaves it some, and given back
+        let (w, back, fig) = wrap("[width=0.8\\linewidth]", "\n");
         assert!(
-            w.contains("{0.6\\linewidth}") && w.contains("[width=\\linewidth]"),
+            w.contains("{0.6\\linewidth}% figure 0.8\\linewidth\n")
+                && w.contains("[width=\\linewidth]"),
             "{w}"
         );
+        assert_eq!(back, fig);
+        let (w, back, fig) = wrap("[width=0.8\\textwidth]", "[tbp]\n");
+        assert!(
+            w.contains("{0.6\\textwidth}% figure[tbp] 0.8\\textwidth\n"),
+            "{w}"
+        );
+        assert_eq!(back, fig);
+        // a size that is not a share of the line is kept inside the wrap, and given back
+        for (opts, want) in [
+            (
+                "[width=15cm]",
+                "{0.6\\linewidth}% figure\n\\adjincludegraphics[width=15cm, max width=\\linewidth]",
+            ),
+            (
+                "[scale=0.5]",
+                "{0.4\\textwidth}% figure\n\\adjincludegraphics[scale=0.5, max width=\\linewidth]",
+            ),
+            (
+                "",
+                "{0.4\\textwidth}% figure\n\\adjincludegraphics[max width=\\linewidth]",
+            ),
+            (
+                "[height=3cm]",
+                "\\adjincludegraphics[height=3cm, max width=\\linewidth]",
+            ),
+        ] {
+            let (w, back, fig) = wrap(opts, "\n");
+            assert!(w.contains(want), "{w}");
+            assert_eq!(back, fig);
+        }
+        let fig = "\\begin{figure}\n\\includegraphics[scale=2]{a}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        let c = set(fig, &el, "wrap", "right").unwrap();
+        assert_eq!(c.packages, ["wrapfig", "adjustbox"]);
+        // a figure of several pictures, or of parts, is not wrapped: they would all change size
+        for body in [
+            "\\includegraphics[width=0.4\\linewidth]{a}\\includegraphics[width=0.4\\linewidth]{b}",
+            "\\begin{subfigure}{0.4\\linewidth}\\includegraphics{a}\\end{subfigure}",
+        ] {
+            let fig = format!("\\begin{{figure}}\n{body}\n\\end{{figure}}");
+            let el = element_at(&fig, Some(0..fig.len()), 0);
+            assert_eq!(set(&fig, &el, "wrap", "left"), None);
+            let f = fields(&fig, &el)
+                .into_iter()
+                .find(|f| f.key == "wrap")
+                .unwrap();
+            assert_eq!(f.input, Input::Choice(vec![("none", "Above and below")]));
+        }
         // a comment of the user's there stays, and is no note
         let own = "\\begin{wrapfigure}{r}{3cm}% figure of a cat\n\\includegraphics[width=2cm]{a}\n\\end{wrapfigure}";
         let el = element_at(own, Some(0..own.len()), 0);
