@@ -1,7 +1,7 @@
 // Moving a figure by dragging its picture: `cargo test --release a_figure_is_dragged -- --ignored
 // --nocapture`.
 use super::{calm, open, scratch};
-use gpui_kit::{TestAppContext, point, px};
+use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
 
 const DOC: &str = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nBefore.\n\n\\begin{figure}[h]\n\\centering\n\\includegraphics[width=0.3\\linewidth]{pic.png}\n\\caption{A cap}\n\\end{figure}\n\nAfter.\n\\end{document}\n";
 
@@ -37,7 +37,8 @@ fn a_figure_is_dragged(cx: &mut TestAppContext) {
     let pos = |x: f64, y: f64| point(origin.x + at(x), origin.y + at(y));
     let drag = |cx: &mut gpui_kit::VisualTestContext, x: f64, y: f64| {
         doc.update(cx, |d, cx| {
-            d.move_start(img.clone(), point(px(0.0), px(0.0)));
+            let [l, t, r, b] = img.rect;
+            d.move_start(img.clone(), pos((l + r) / 2.0, (t + b) / 2.0));
             d.move_to(page, pos(x, y), cx);
             d.move_end(cx);
         });
@@ -109,6 +110,87 @@ fn a_figure_is_dragged(cx: &mut TestAppContext) {
         "{moved}"
     );
     assert!(moved.contains("\\centering"), "{moved}");
+}
+
+/// A drag let go off the pages is over: nothing moves then, nor when the pointer comes back; and
+/// the figure dragged straight down keeps its alignment. A press that moves a pixel near the
+/// view's edge scrolls nothing.
+#[gpui_kit::test]
+#[ignore]
+fn a_drag_let_go_off_the_pages_is_over(cx: &mut TestAppContext) {
+    let wide = DOC.replace("\\centering\n", "").replace("0.3", "0.9");
+    let (doc, cx) = open(cx, scratch("drag-off", &wide), "main.tex", 2);
+    let off = cx.read(|cx| {
+        let d = doc.read(cx);
+        d.blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("figure"))
+            .unwrap()
+    });
+    doc.update(cx, |d, cx| d.set_selection(off, off, cx));
+    cx.run_until_parked();
+    let img = cx.read(|cx| doc.read(cx).image_box()).unwrap();
+    let (origin, zoom, after, view) = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        let o = bounds[0].1.origin;
+        d.page_bounds.set(bounds);
+        let after = d.blocks.last().unwrap().rows.last().unwrap().bbox;
+        (o, d.zoom, after, d.scroll.bounds())
+    });
+    let at = |v: f64| px(crate::ui::editor::page_px(v, zoom));
+    let [l, t, r, b] = img.rect;
+    let on = point(origin.x + at((l + r) / 2.0), origin.y + at((t + b) / 2.0));
+    let below = point(on.x, origin.y + at(after[3]));
+    let beside = point(view.left() + px(3.0), on.y);
+    let (left, plain) = (Some(MouseButton::Left), Modifiers::default());
+    // taken hold of, dragged below the last paragraph, and let go beside the pages
+    cx.simulate_mouse_down(on, MouseButton::Left, plain);
+    cx.simulate_mouse_move(below, left, plain);
+    cx.read(|cx| {
+        let m = doc.read(cx).moving.as_ref().expect("held");
+        assert!(m.began() && m.drop.is_some());
+    });
+    cx.simulate_mouse_move(beside, left, plain);
+    cx.simulate_mouse_up(beside, MouseButton::Left, plain);
+    cx.simulate_mouse_move(below, None, plain);
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        assert!(d.moving.is_none() && d.scroll_task.is_none() && !d.dragging);
+        assert_eq!(d.source, wide);
+    });
+    // let go out of the pages altogether
+    cx.simulate_mouse_down(on, MouseButton::Left, plain);
+    cx.simulate_mouse_move(below, left, plain);
+    cx.simulate_mouse_up(point(px(-20.0), px(-20.0)), MouseButton::Left, plain);
+    cx.simulate_mouse_move(below, None, plain);
+    cx.read(|cx| {
+        assert!(doc.read(cx).moving.is_none());
+        assert_eq!(doc.read(cx).source, wide);
+    });
+    // straight down: moved, and aligned as it was
+    cx.simulate_mouse_down(on, MouseButton::Left, plain);
+    cx.simulate_mouse_move(below, left, plain);
+    cx.simulate_mouse_up(below, MouseButton::Left, plain);
+    let moved = cx.read(|cx| doc.read(cx).source.clone());
+    assert!(
+        moved.find("figure").unwrap() > moved.find("After.").unwrap(),
+        "{moved}"
+    );
+    assert!(!moved.contains("\\ragged") && !moved.contains("\\centering"));
+    calm(cx, &doc);
+    // a click that jitters at the very edge of the view is no drag
+    let edge = point(on.x, view.top() + px(2.0));
+    doc.update(cx, |d, cx| {
+        d.dragging = true;
+        d.drag_from = Some(edge);
+        d.drag_pointer(point(edge.x + px(1.0), edge.y), cx);
+        assert!(d.scroll_task.is_none());
+        d.drag_pointer(point(edge.x + px(9.0), edge.y), cx);
+        assert!(d.scroll_task.is_some());
+        d.drag_over(cx);
+        assert!(d.scroll_task.is_none());
+    });
 }
 
 /// A picture cropped by its sidebar fields typesets with real TeX (adjustbox is added), and

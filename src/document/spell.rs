@@ -2,7 +2,7 @@
 // (markup, formulas and pictures left out), each with the source range it comes from. Words a
 // checker would only flag wrongly are left out: capitals only (NASA), a capital inside (LaTeX),
 // digits against them (3rd), a single letter.
-use super::caret::atom_regions;
+use super::caret::{atom_regions, display_math_regions, group_close, verbatim_regions};
 use super::glyphmap::visible_chars;
 use std::ops::Range;
 
@@ -40,6 +40,35 @@ pub fn count(text: &str) -> usize {
     n
 }
 
+/// Commands whose argument is an address or a name, not words.
+const NAMES: &[&str] = &[
+    "\\url",
+    "\\nolinkurl",
+    "\\path",
+    "\\bibliography",
+    "\\bibliographystyle",
+    "\\addbibresource",
+    "\\lstinputlisting",
+];
+
+/// The `{…}` of each command of NAMES in `text`.
+fn names(text: &str) -> Vec<Range<usize>> {
+    let of = |name: &'static str| {
+        text.match_indices(name).filter_map(move |(i, _)| {
+            let open = i + name.len();
+            let rest = &text[open..];
+            let open = open + rest.len() - rest.trim_start_matches(' ').len();
+            let open = match text[open..].starts_with('[') {
+                true => open + text[open..].find(']')? + 1,
+                false => open,
+            };
+            let open = text[open..].starts_with('{').then_some(open)?;
+            Some(open..group_close(text, open)? + 1)
+        })
+    };
+    NAMES.iter().flat_map(|n| of(n)).collect()
+}
+
 /// The words printed in `blocks` of `src` and where each is in the source, in order.
 pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> {
     let mut out = vec![];
@@ -47,7 +76,10 @@ pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> 
         let Some(text) = src.get(b.clone()) else {
             continue;
         };
-        let atoms = atom_regions(text);
+        let mut atoms = atom_regions(text);
+        atoms.extend(display_math_regions(text));
+        atoms.extend(verbatim_regions(text));
+        atoms.extend(names(text));
         let chars: Vec<(char, Range<usize>)> = visible_chars(text)
             .into_iter()
             .filter(|(_, r)| !atoms.iter().any(|a| a.start <= r.start && r.end <= a.end))
@@ -122,6 +154,24 @@ mod tests {
             found("A $x + yz$ \\ref{sec:intro} \\label{abc} b"),
             Vec::<String>::new()
         );
+        for code in [
+            "\\[ xyz \\text{wher} \\]",
+            "$$ xyz $$",
+            "\\begin{align*}\n  xyz &= qwe \\\\\n\\end{align*}",
+            "\\begin{verbatim}\nlett wrold\n\\end{verbatim}",
+            "\\begin{lstlisting}\nlett wrold\n\\end{lstlisting}",
+            "\\verb|wrold|",
+            "\\url{exampel.com/wrold}",
+            "\\bibliography{my-referenses}",
+        ] {
+            assert_eq!(
+                found(&format!("Some {code} text")),
+                ["Some", "text"],
+                "{code}"
+            );
+        }
+        // a line break with room after it is no formula
+        assert_eq!(found("One \\\\[2pt] two"), ["One", "two"]);
         assert_eq!(found("NASA LaTeX iPhone 3rd x2 ok"), ["ok"]);
         assert_eq!(found("The e-mail"), ["The", "mail"]);
     }

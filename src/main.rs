@@ -90,9 +90,14 @@ fn main() {
                             MenuItem::action("Find and Replace…", OpenReplace),
                             MenuItem::action("Find Next", FindNext),
                             MenuItem::action("Find Previous", FindPrev),
-                            MenuItem::action("Next Misspelled Word", NextMisspelling),
                             MenuItem::action("Hide Find Bar", CloseFind),
-                        ],
+                        ]
+                        .into_iter()
+                        .chain(
+                            ui::editor::SPELL_AVAILABLE
+                                .then(|| MenuItem::action("Next Misspelled Word", NextMisspelling)),
+                        )
+                        .collect(),
                     )),
                 ],
             ),

@@ -141,6 +141,7 @@ impl Doc {
                     // a double-click edits on its release, so the new box gets no half a click
                     // (which it would take as selecting a word)
                     if ev.click_count < 2 {
+                        this.drag_from = Some(ev.position);
                         this.on_page_click(n, ev.position, 1, ev.modifiers.shift, window, cx);
                         // a press on a figure's picture selects it and can carry on as a drag
                         if !ev.modifiers.shift {
@@ -179,7 +180,8 @@ impl Doc {
                             this.move_to(n, ev.position, cx);
                             this.drag_pointer(ev.position, cx);
                         }
-                        _ => this.move_end(cx),
+                        // a release that was not seen is no drop
+                        _ => this.drag_over(cx),
                     }
                     return;
                 }
@@ -234,7 +236,8 @@ impl Doc {
                     let off = hit
                         .and_then(|(_, _, bi)| bi)
                         .map(|i| this.blocks[i].range.start);
-                    this.menu_target.set(hit.map(|(_, y, _)| (n, y, off)));
+                    let word = hit.and_then(|(x, y, _)| this.misspelled_under(n, x, y));
+                    this.menu_target.set(hit.map(|(_, y, _)| (n, y, off, word)));
                     if this.active.is_none() {
                         this.caret = None;
                         let ix = off.and_then(|o| this.block_at(o));

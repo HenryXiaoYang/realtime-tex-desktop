@@ -204,7 +204,7 @@ impl Doc {
 
     /// Boxes in `color` over the glyphs on page `n` that show the source `sel`.
     pub(super) fn highlights(&self, n: u32, sel: Range<usize>, color: Hsla) -> Vec<AnyElement> {
-        self.boxes_over(n, sel)
+        self.boxes_over(n, sel, false)
             .into_iter()
             .map(|r| {
                 div()
@@ -219,9 +219,10 @@ impl Doc {
             .collect()
     }
 
-    /// A line in `color` under each run of the glyphs on page `n` that show the source `sel`.
+    /// A line in `color` under each run of the glyphs on page `n` that show the source `sel`
+    /// themselves (not the formulas between them).
     pub(super) fn underlines(&self, n: u32, sel: Range<usize>, color: Hsla) -> Vec<AnyElement> {
-        self.boxes_over(n, sel)
+        self.boxes_over(n, sel, true)
             .into_iter()
             .map(|r| {
                 div()
@@ -237,8 +238,8 @@ impl Doc {
     }
 
     /// `[left, top, right, bottom]`, in page units, of a box over each run of the glyphs on page
-    /// `n` that show the source `sel`.
-    fn boxes_over(&self, n: u32, sel: Range<usize>) -> Vec<[f64; 4]> {
+    /// `n` that show the source `sel`; `own`: only of those whose source it is.
+    pub(super) fn boxes_over(&self, n: u32, sel: Range<usize>, own: bool) -> Vec<[f64; 4]> {
         let mut boxes: Vec<[f64; 4]> = vec![];
         for bi in 0..self.blocks.len() {
             let b = &self.blocks[bi];
@@ -266,7 +267,7 @@ impl Doc {
                 picked[k] = match &c.src {
                     Some(r) => r.start >= sel.start && r.end <= sel.end,
                     None => {
-                        prev_end[k].is_some_and(|e| e >= sel.start)
+                        !own && prev_end[k].is_some_and(|e| e >= sel.start)
                             && next_start.is_some_and(|s| s <= sel.end)
                     }
                 };

@@ -46,6 +46,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use source_box::*;
+pub use spell::AVAILABLE as SPELL_AVAILABLE;
 use spell::Spelling;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -328,7 +329,8 @@ type BoxSpot = (u32, [f64; 4], Option<engine::FontDesc>);
 /// A page and where it was last drawn (window coordinates).
 type PageBounds = (u32, Bounds<Pixels>);
 /// A right-click: page, y (sp) and the start of the block there.
-type MenuTarget = (u32, f64, Option<usize>);
+/// (page, y in sp, the start of the block clicked, that of the misspelled word clicked)
+type MenuTarget = (u32, f64, Option<usize>, Option<usize>);
 
 /// What a panel under the page edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -554,6 +556,10 @@ pub struct Doc {
     dragging: bool,
     /// Where the pointer is during a drag, and the scrolling it is making at an edge.
     drag_pos: Option<Point<Pixels>>,
+    /// The source box's text as Insert Comment left it: Escape with nothing typed takes it back.
+    new_comment: Option<String>,
+    /// Where the button went down on the pages (window px).
+    drag_from: Option<Point<Pixels>>,
     scroll_task: Option<Task<()>>,
     /// A drag of the selected figure's picture handle under way.
     resizing: Option<image_resize::Resizing>,
@@ -741,6 +747,8 @@ impl Doc {
             caret_bounds: Default::default(),
             dragging: false,
             drag_pos: None,
+            drag_from: None,
+            new_comment: None,
             scroll_task: None,
             resizing: None,
             moving: None,
@@ -1319,6 +1327,15 @@ impl Doc {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.leave(window, cx)),
+            )
+            // let go beside the pages or out of them (a page's own release has ended the drag)
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.drag_over(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.drag_over(cx)),
             )
             .when(st.pinch_zoom, |v| {
                 v.on_pinch(cx.listener(|this, ev: &PinchEvent, window, cx| {

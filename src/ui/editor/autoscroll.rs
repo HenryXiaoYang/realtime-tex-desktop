@@ -44,10 +44,28 @@ impl Doc {
         found
     }
 
-    /// The pointer moved with the button down: remember where, and scroll if it is at an edge.
+    /// The button was let go off the pages (or where it was not seen): whatever is dragged is
+    /// over. A figure or block goes back where it was; a size shown is taken.
+    pub(super) fn drag_over(&mut self, cx: &mut Context<Self>) {
+        self.dragging = false;
+        self.drag_pos = None;
+        self.scroll_task = None;
+        if self.moving.take().is_some() {
+            cx.notify();
+        }
+        self.resize_end(cx);
+        self.turn_end(cx);
+        self.line_drag_end(cx);
+    }
+
+    /// The pointer moved with the button down: remember where, and scroll if it is at an edge
+    /// (once it has gone far enough to be a drag and no click).
     pub(super) fn drag_pointer(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         self.drag_pos = Some(pos);
-        if self.scroll_task.is_some() || !self.drag_goes_on() {
+        let click = self
+            .drag_from
+            .is_some_and(|from| !image_move::far(from, pos));
+        if click || self.scroll_task.is_some() || !self.drag_goes_on() {
             return;
         }
         let view = self.scroll.bounds();

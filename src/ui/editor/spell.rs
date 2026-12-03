@@ -4,6 +4,9 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+/// Whether this system has a checker the app can ask.
+pub const AVAILABLE: bool = cfg!(target_os = "macos");
+
 /// Whether the system's checker knows `word`, remembered (it is asked about each word once).
 #[cfg(target_os = "macos")]
 fn known(word: &str, cache: &mut HashMap<String, bool>) -> bool {
@@ -129,6 +132,12 @@ impl Spelling {
     }
 }
 
+/// Whether a page drawn at `page` is in `view` or less than a view away from it.
+fn near_view(page: Bounds<Pixels>, view: Bounds<Pixels>) -> bool {
+    let h = view.size.height;
+    page.bottom() >= view.top() - h && page.top() <= view.bottom() + h
+}
+
 const SPELL_AFTER: std::time::Duration = std::time::Duration::from_millis(900);
 /// How many new words are asked about before the window gets a moment, and that moment.
 const SLICE: usize = 40;
@@ -138,9 +147,12 @@ impl Doc {
     /// The words checked once the pages have stopped changing for a moment, a slice at a time.
     pub(super) fn check_spelling_later(&mut self, cx: &mut Context<Self>) {
         if !AppSettings::get(cx).spell_check {
-            if !self.spelling.found.is_empty() {
-                self.spelling = Spelling::default();
-            }
+            // (the words left alone stay so when it is turned on again)
+            self.spelling = Spelling {
+                ignored: std::mem::take(&mut self.spelling.ignored),
+                cache: std::mem::take(&mut self.spelling.cache),
+                ..Default::default()
+            };
             return;
         }
         self.spell_task = Some(cx.spawn(async move |this, cx| {
@@ -185,6 +197,32 @@ impl Doc {
             .cloned()
     }
 
+    /// Where the misspelled word drawn at (`x`, `y`) sp on page `n` starts in the source.
+    pub(super) fn misspelled_under(&self, n: u32, x: f64, y: f64) -> Option<usize> {
+        self.misspelled_on(n)
+            .find(|r| {
+                let mut boxes = self.boxes_over(n, (*r).clone(), true).into_iter();
+                boxes.any(|[l, t, r, b]| (l..=r).contains(&x) && (t..=b).contains(&y))
+            })
+            .map(|r| r.start)
+    }
+
+    /// The misspelled words in the blocks with lines on page `n` (`found` is in source order).
+    fn misspelled_on(&self, n: u32) -> impl Iterator<Item = &Range<usize>> {
+        let s = &self.spelling;
+        let current = !s.found.is_empty() && s.of == self.source;
+        self.blocks
+            .iter()
+            .filter(move |b| current && b.rows.iter().any(|r| r.page == n))
+            .flat_map(|b| {
+                let from = s.found.partition_point(|(r, _)| r.start < b.range.start);
+                s.found[from..]
+                    .iter()
+                    .map(|(r, _)| r)
+                    .take_while(|r| r.start < b.range.end)
+            })
+    }
+
     /// Select the next misspelled word after the caret (the first one past the end of the
     /// document), and bring it into view; a note says when there is none.
     pub(super) fn next_misspelling(&mut self, cx: &mut Context<Self>) {
@@ -212,25 +250,24 @@ impl Doc {
         self.scroll_to(r.start, true, cx);
     }
 
-    /// Red underlines under the misspelled words on page `n`.
+    /// Red underlines under the misspelled words on page `n`, when it is in view.
     pub(super) fn render_spelling(&self, n: u32, cx: &App) -> Vec<AnyElement> {
-        let s = &self.spelling;
-        if s.of != self.source || s.found.is_empty() {
+        if self.spelling.found.is_empty() || !self.in_view(n) {
             return vec![];
         }
         let color = cx.theme().danger;
-        // only the words in blocks that have lines on this page (`found` is in source order)
-        self.blocks
-            .iter()
-            .filter(|b| b.rows.iter().any(|r| r.page == n))
-            .flat_map(|b| {
-                let from = s.found.partition_point(|(r, _)| r.start < b.range.start);
-                s.found[from..]
-                    .iter()
-                    .take_while(|(r, _)| r.start < b.range.end)
-            })
-            .flat_map(|(r, _)| self.underlines(n, r.clone(), color))
+        self.misspelled_on(n)
+            .flat_map(|r| self.underlines(n, r.clone(), color))
             .collect()
+    }
+
+    /// Whether page `n` was in the view, or near it, when last drawn (one not drawn yet may be).
+    fn in_view(&self, n: u32) -> bool {
+        let view = self.scroll.bounds();
+        let bounds = self.page_bounds.take();
+        let page = bounds.iter().find(|(p, _)| *p == n).map(|(_, b)| *b);
+        self.page_bounds.set(bounds);
+        page.is_none_or(|b| near_view(b, view))
     }
 
     /// `word` left alone until the app closes.
@@ -252,7 +289,17 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::Spelling;
+    use super::{Spelling, near_view};
+    use gpui_kit::{bounds, point, px, size};
+
+    #[test]
+    fn pages_far_from_the_view_are_not_marked() {
+        let at = |y: f32, h: f32| bounds(point(px(0.0), px(y)), size(px(100.0), px(h)));
+        let view = at(50.0, 400.0);
+        for (y, near) in [(0.0, true), (800.0, true), (900.0, false), (-1200.0, false)] {
+            assert_eq!(near_view(at(y, 800.0), view), near, "{y}");
+        }
+    }
 
     /// A long document (about 100,000 printed words, 6,000 of them different) is checked in
     /// well under a second the second time round and a few seconds the first: `cargo test

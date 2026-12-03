@@ -1,5 +1,5 @@
 // Moving a figure by dragging its picture: where the pointer is up and down says between which
-// two blocks the figure goes (a line shows the place), and where it is left and right says which
+// two blocks the figure goes (a line shows the place), and how far it went left or right says which
 // way it is aligned (left, centre or right thirds of the line; for a figure the text wraps around,
 // the side it is on). Nothing is typeset while dragging; the release writes the new order and
 // alignment as one undo step. LaTeX places a float in the flow of the text, so there is no
@@ -18,6 +18,8 @@ pub(super) struct Moving {
     start: usize,
     /// It is a figure, which the thirds of the line align (any other block only changes place).
     figure: bool,
+    /// How the figure is aligned now, or the side the text leaves it.
+    align: &'static str,
     /// The figure's block.
     ix: usize,
     /// Where the button went down (window px): the drag begins once the pointer is a few px away.
@@ -39,8 +41,13 @@ pub(super) struct Drop {
     pub(super) line: Option<(u32, f64)>,
 }
 
-/// How far the pointer must go before a press on a picture is a drag, in px.
+/// How far the pointer must go before a press is a drag, in px.
 const SLACK: f32 = 5.0;
+
+/// Whether the pointer at `pos` is far enough from where the button went down to be dragging.
+pub(super) fn far(from: Point<Pixels>, pos: Point<Pixels>) -> bool {
+    f32::from((pos.x - from.x).abs().max((pos.y - from.y).abs())) >= SLACK
+}
 
 /// The block a figure at `ix` goes before when dropped at `y` (sp) on `page`: the first other
 /// block whose middle is below `y`; `blocks.len()` when there is none. `rows` has each block's
@@ -83,10 +90,15 @@ pub(super) fn slot_line(
     }
 }
 
-/// "left", "center" or "right" for a pointer at `x` on a line from `left` that is `width` wide
-/// (all sp): its left third, middle third and right third.
-pub(super) fn align_at(left: f64, width: f64, x: f64) -> &'static str {
-    let t = (x - left) / width;
+/// "left", "center" or "right" for a figure aligned `now` that was dragged `dx` across a line
+/// `width` wide (both sp): the third of the line it is moved to. Straight down, it stays as it is.
+pub(super) fn align_after(now: &str, width: f64, dx: f64) -> &'static str {
+    let middle = match now {
+        "left" => 1.0 / 6.0,
+        "right" => 5.0 / 6.0,
+        _ => 0.5,
+    };
+    let t = middle + dx / width;
     if t < 1.0 / 3.0 {
         "left"
     } else if t > 2.0 / 3.0 {
@@ -208,6 +220,7 @@ impl Doc {
             line: (lo, hi - lo),
             start: self.blocks[ix].range.start,
             figure: false,
+            align: "center",
             ix,
             from,
             began: false,
@@ -220,12 +233,24 @@ impl Doc {
         let Some((ix, _)) = self.selection() else {
             return;
         };
+        let el = self.element();
+        let fields = element::fields(&self.source, &el);
+        let get = |k: &str| fields.iter().find(|f| f.key == k).map(|f| f.value.as_str());
+        let align = match get("wrap")
+            .filter(|w| *w != "none")
+            .or_else(|| get("align"))
+        {
+            Some("left") => "left",
+            Some("right") => "right",
+            _ => "center",
+        };
         self.moving = Some(Moving {
             page: img.page,
             rect: img.rect,
             line: img.line(),
             start: img.start,
             figure: true,
+            align,
             ix,
             from,
             began: false,
@@ -261,19 +286,20 @@ impl Doc {
         let Some(m) = self.moving.as_ref() else {
             return;
         };
-        let far = (pos.x - m.from.x).abs().max((pos.y - m.from.y).abs());
-        if !m.began && f32::from(far) < SLACK {
+        if !m.began && !far(m.from, pos) {
             return;
         }
         let (ix, line) = (m.ix, m.line);
-        let Some((x, y, _)) = self.hit(page, pos) else {
+        let dx = f32::from(pos.x - m.from.x) as f64 / self.zoom as f64 * SP_PER_BP;
+        let align = align_after(m.align, line.1, dx);
+        let Some((_, y, _)) = self.hit(page, pos) else {
             return;
         };
         let rows = self.block_rows();
         let slot = drop_slot(&rows, ix, page, y);
         let drop = Drop {
             slot,
-            align: align_at(line.0, line.1, x),
+            align,
             line: slot_line(&rows, ix, slot),
         };
         if let Some(m) = self.moving.as_mut() {
@@ -301,7 +327,7 @@ impl Doc {
         let mut text = self.source[range.clone()].to_string();
         // the alignment first, on the figure's own text
         let el = element::element_at(&text, Some(0..text.len()), 0);
-        if m.figure && el.kind == Kind::Figure {
+        if m.figure && el.kind == Kind::Figure && drop.align != m.align {
             let wrapped = element::fields(&text, &el)
                 .iter()
                 .any(|f| f.key == "wrap" && f.value != "none");
@@ -458,7 +484,7 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::{align_at, drop_slot, moved, slot_line};
+    use super::{align_after, drop_slot, moved, slot_line};
     use std::ops::Range;
 
     // three blocks: a paragraph, a figure and a paragraph, on one page
@@ -502,9 +528,17 @@ mod tests {
 
     #[test]
     fn the_thirds_of_the_line_give_the_alignment() {
-        assert_eq!(align_at(1000.0, 900.0, 1100.0), "left");
-        assert_eq!(align_at(1000.0, 900.0, 1450.0), "center");
-        assert_eq!(align_at(1000.0, 900.0, 1800.0), "right");
+        // straight down, whatever it is, and about: it stays
+        for now in ["left", "center", "right"] {
+            for dx in [0.0, 100.0, -100.0] {
+                assert_eq!(align_after(now, 900.0, dx), now);
+            }
+        }
+        assert_eq!(align_after("center", 900.0, -200.0), "left");
+        assert_eq!(align_after("center", 900.0, 200.0), "right");
+        assert_eq!(align_after("left", 900.0, 300.0), "center");
+        assert_eq!(align_after("left", 900.0, 600.0), "right");
+        assert_eq!(align_after("right", 900.0, -600.0), "left");
     }
 
     const SRC: &str = "A para.\n\n\\begin{figure}\nF\n\\end{figure}\n\nLast para.";

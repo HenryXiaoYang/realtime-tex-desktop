@@ -568,6 +568,59 @@ pub fn math_regions(src: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// Environments that are display formulas.
+const DISPLAYS: &[&str] = &[
+    "equation",
+    "align",
+    "gather",
+    "multline",
+    "eqnarray",
+    "displaymath",
+    "flalign",
+    "alignat",
+    "math",
+];
+
+/// Display formulas in `src` (`\[…\]`, `$$…$$`, `\begin{align}…`), delimiters included.
+pub fn display_math_regions(src: &str) -> Vec<Range<usize>> {
+    let toks = tokens(src);
+    let mut out = vec![];
+    for (k, (a, _, t)) in toks.iter().enumerate() {
+        if let Tok::Begin(n) = t
+            && DISPLAYS.contains(&n.trim_end_matches('*'))
+            && let Some((_, b, _)) = toks[k..].iter().find(|(_, _, e)| *e == Tok::End(n.clone()))
+        {
+            out.push(*a..*b);
+        }
+    }
+    let s = src.as_bytes();
+    let mut i = 0;
+    while i < s.len() {
+        let close = match (s[i], s.get(i + 1)) {
+            (b'%', _) => {
+                i += src[i..].find('\n').unwrap_or(src.len() - i);
+                continue;
+            }
+            (b'\\', Some(b'[')) => "\\]",
+            (b'$', Some(b'$')) => "$$",
+            (b'\\', _) => {
+                i += 2;
+                continue;
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let end = src[i + 2..]
+            .find(close)
+            .map_or(src.len(), |e| i + 2 + e + 2);
+        out.push(i..end);
+        i = end;
+    }
+    out
+}
+
 /// Text as TeX source that prints it: the special characters escaped.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());

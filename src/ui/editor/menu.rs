@@ -36,7 +36,7 @@ impl Doc {
         type Act = Rc<dyn Fn(&mut Doc, usize, &mut Window, &mut Context<Doc>)>;
         let (weak, target) = (cx.entity().downgrade(), self.menu_target.clone());
         move |menu, window, cx| {
-            let Some((page, y, off)) = target.get() else {
+            let Some((page, y, off, word)) = target.get() else {
                 return menu;
             };
             // `f` gets the block's index; in empty space, usize::MAX
@@ -106,7 +106,7 @@ impl Doc {
                     .item(paste);
             }
             // a misspelled word: the checker's guesses, and leaving it be
-            let menu = match weak.upgrade().and_then(|d| d.read(cx).misspelled_at(off?)) {
+            let menu = match weak.upgrade().and_then(|d| d.read(cx).misspelled_at(word?)) {
                 Some((range, word)) => {
                     let was = weak
                         .upgrade()
