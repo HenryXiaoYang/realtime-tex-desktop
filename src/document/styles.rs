@@ -60,12 +60,32 @@ fn macro_name(s: &str) -> Option<(&str, &str)> {
     (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphabetic())).then_some((name, rest))
 }
 
+/// Whether the preamble names `\name` (a macro with any number of arguments, a length, …) or
+/// makes an environment `name`, whose beginning is that command.
+fn in_preamble(src: &str, name: &str) -> bool {
+    let pre = &src[..super::preamble::begin_document(src).unwrap_or(0)];
+    let live = |pat: &str, ends: &dyn Fn(&str) -> bool| {
+        pre.match_indices(pat)
+            .any(|(i, _)| ends(&pre[i + pat.len()..]) && !super::preamble::commented(pre, i))
+    };
+    live(&format!("\\{name}"), &|rest| {
+        !rest.starts_with(|c: char| c.is_ascii_alphabetic())
+    }) || [
+        "newenvironment",
+        "NewDocumentEnvironment",
+        "newtheorem",
+        "newtheorem*",
+    ]
+    .iter()
+    .any(|c| live(&format!("\\{c}{{{name}}}"), &|_| true))
+}
+
 /// Why `name` cannot be a new style's name, for the dialog to say; None when it can.
 pub fn name_problem(src: &str, name: &str, taken: impl Fn(&str) -> bool) -> Option<&'static str> {
     if name.len() < 3 || !name.chars().all(|c| c.is_ascii_alphabetic()) {
         return Some("Three or more letters, nothing else");
     }
-    if taken(name) || styles(src).iter().any(|(n, _)| n == name) {
+    if taken(name) || in_preamble(src, name) {
         return Some("That name is already a LaTeX command or a style");
     }
     None
@@ -133,6 +153,15 @@ mod tests {
         assert!(name_problem(DOC, "keyterm", taken).is_none());
         let s = apply(DOC, define(DOC, "keyterm", &["bold"]).unwrap());
         assert!(name_problem(&s, "keyterm", taken).is_some());
+        // a macro of two arguments is no style, and its name is taken all the same
+        assert!(name_problem(DOC, "todoitem", taken).is_some());
+        assert!(name_problem(DOC, "todo", taken).is_none());
+        let own = DOC.replace(
+            "\\begin",
+            "\\newenvironment{boxed}{}{}\n% \\newcommand{\\oldone}{}\n\\begin",
+        );
+        assert!(name_problem(&own, "boxed", taken).is_some());
+        assert!(name_problem(&own, "oldone", taken).is_none());
     }
 
     #[test]
