@@ -273,57 +273,61 @@ pub(super) fn find_cmd(src: &str, r: Range<usize>, name: &str) -> Option<Cmd> {
             from = after;
             continue;
         }
-        let mut j = after;
-        if src[j..].starts_with('*') {
-            j += 1;
-        }
-        let after_name = j;
-        let mut opts = None;
-        // (past spaces, a comment and a line end, as LaTeX looks)
-        let ws = |k: usize| {
-            let spaces =
-                |k: usize| k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
-            let mut k = spaces(k);
-            while src[k..].starts_with('%') {
-                let Some(n) = src[k..].find('\n') else { break };
-                k = spaces(k + n + 1);
-            }
-            let next = src[k..].strip_prefix('\n').map_or(k, |_| spaces(k + 1));
-            if src[next..].starts_with(['[', '{']) {
-                next
-            } else {
-                k
-            }
-        };
-        let k = ws(j);
-        if src[k..].starts_with('[') {
-            let close = super::caret::opts_close(src, k)?;
-            opts = Some(k + 1..close);
-            j = close + 1;
-        }
-        let k = ws(j);
-        let mut arg = None;
-        let mut end = j;
-        if src[k..].starts_with('{') {
-            let close = group_close(src, k)?;
-            arg = Some(k + 1..close);
-            end = close + 1;
-        }
-        return Some(Cmd {
-            start: i,
-            opts,
-            after_name,
-            arg,
-            end,
-        });
+        return cmd_at(src, i, after);
     }
+}
+
+/// The command at `start`, whose name ends at `after`, with its options and its argument.
+fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
+    let mut j = after;
+    if src[j..].starts_with('*') {
+        j += 1;
+    }
+    let after_name = j;
+    let mut opts = None;
+    // (past spaces, a comment and a line end, as LaTeX looks)
+    let ws = |k: usize| {
+        let spaces = |k: usize| k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
+        let mut k = spaces(k);
+        while src[k..].starts_with('%') {
+            let Some(n) = src[k..].find('\n') else { break };
+            k = spaces(k + n + 1);
+        }
+        let next = src[k..].strip_prefix('\n').map_or(k, |_| spaces(k + 1));
+        if src[next..].starts_with(['[', '{']) {
+            next
+        } else {
+            k
+        }
+    };
+    let k = ws(j);
+    if src[k..].starts_with('[') {
+        let close = super::caret::opts_close(src, k)?;
+        opts = Some(k + 1..close);
+        j = close + 1;
+    }
+    let k = ws(j);
+    let mut arg = None;
+    let mut end = j;
+    if src[k..].starts_with('{') {
+        let close = group_close(src, k)?;
+        arg = Some(k + 1..close);
+        end = close + 1;
+    }
+    Some(Cmd {
+        start,
+        opts,
+        after_name,
+        arg,
+        end,
+    })
 }
 
 /// A figure's or table's `\begin{env}` line: its end, and its [placement].
 fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, usize)> {
     let t = &src[el.range.clone()];
     let rest = t.strip_prefix("\\begin{")?;
-    let name = rest.split('}').next()?.to_string();
+    let name = rest.split_once('}')?.0.to_string();
     let after = el.range.start + "\\begin{".len() + name.len() + 1;
     // \begin{wrapfigure}[lines]{r}{width}: no placement, the head runs past its arguments
     if name.starts_with("wrap") {
@@ -337,8 +341,10 @@ fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, us
             }
         }
         // (and past the note of what the figure was)
-        if wrapped(&src[end..el.range.end]).is_some() {
-            end += src[end..].find('\n').unwrap_or(el.range.end - end);
+        // (a head that ends after the figure does is not finished)
+        if wrapped(src.get(end..el.range.end)?).is_some() {
+            let rest = &src[end..el.range.end];
+            end += rest.find('\n').unwrap_or(rest.len());
         }
         return Some((name, None, end));
     }
@@ -348,7 +354,7 @@ fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, us
     } else {
         (None, after)
     };
-    Some((name, opts, end))
+    (end <= el.range.end).then_some((name, opts, end))
 }
 
 /// Which side of the text a figure sits on: "none" for a plain `figure`, else the side its
@@ -521,7 +527,7 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
         .and_then(|g| opt_value(src, g.opts.clone()?, "width"));
     // the figure's body from `from` on, with the edits made (in order)
     let body = |from: usize, end: &str, edits: Vec<(Range<usize>, String)>| {
-        let mut body = src[from..r.end].strip_suffix(end)?.to_string();
+        let mut body = src.get(from..r.end)?.strip_suffix(end)?.to_string();
         for (at, text) in edits.into_iter().rev() {
             body.replace_range(at.start - from..at.end - from, &text);
         }
@@ -533,7 +539,8 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
         }
         let open = src[side..].find('{').map(|i| side + i)?;
         let close = group_close(src, open)?;
-        let note = wrapped(&src[close + 1..head_end]);
+        // (a head that is not finished has no width)
+        let note = wrapped(src.get(close + 1..head_end)?);
         let mut edits = vec![];
         if note.and_then(|n| n.width) == Some(FITTED)
             && let Some(g) =
@@ -556,6 +563,7 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
             edits.extend(was.map(|w| (at, w)));
         }
         edits.sort_by_key(|e| e.0.start);
+        // (past the text when that ends there)
         let from = head_end + usize::from(note.is_some_and(|n| n.went_on));
         let body = body(from, "\\end{wrapfigure}", edits)?;
         let placement = note.map_or("[h]", |n| n.placement);
@@ -1645,37 +1653,18 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
         (Some(c), true) => {
             // the whole line it is on, when it is alone there
             let line = src[..c.start].rfind('\n').map_or(0, |i| i + 1);
-            let start = if src[line..c.start].trim().is_empty() {
-                line.saturating_sub(1)
-            } else {
-                c.start
-            };
-            change(start..c.end, "")
+            let rest = src[c.end..].split('\n').next().unwrap_or("");
+            if line > 0 && src[line..c.start].trim().is_empty() && rest.trim().is_empty() {
+                return change(line - 1..c.end, "");
+            }
+            let apart = super::caret::apart(&src[..c.start], &src[c.end..]);
+            change(c.start..c.end, apart)
         }
         (Some(c), false) => change(c.arg?, v),
         (None, false) => {
             let r = el.range.clone();
-            // what it shows: the picture or the tabular (past the groups it is in: the box of a
-            // wrap, one of the user's)
-            let tabular = || {
-                let ends = [
-                    "\\end{tabular}",
-                    "\\end{tabularx}",
-                    "\\end{tabular*}",
-                    "\\end{longtable}",
-                ];
-                let found = ends.iter().flat_map(|e| {
-                    let live = src[r.clone()].match_indices(e).map(|(i, _)| r.start + i);
-                    live.filter(|i| !super::preamble::commented(src, *i))
-                        .map(|i| i..i + e.len())
-                });
-                found.min_by_key(|e| e.start)
-            };
-            let content = graphics_in(src, r.clone())
-                .map(|c| c.start..c.end)
-                .or_else(tabular)
-                .map(|shown| groups_end(src, r.clone(), shown));
             let head = || env_head(src, el).map(|(_, _, e)| e);
+            let content = shown_end(src, head().unwrap_or(r.start)..r.end);
             // a label follows the caption (\ref numbers what came before it); a caption goes in
             // before a label already there
             let label = find_cmd(src, r.clone(), "label");
@@ -1685,7 +1674,9 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
                     .or(content)
                     .or_else(head),
                 (_, Some(l)) => {
+                    // (in the float, whose head the label may be on the line of)
                     let line = src[..l.start].rfind('\n').unwrap_or(l.start);
+                    let line = line.max(head().unwrap_or(r.start));
                     return change(line..line, format!("\n  \\{name}{{{v}}}"));
                 }
                 _ => content.or_else(head),
@@ -1697,32 +1688,157 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
     }
 }
 
-/// Where the outermost group of `within` that `shown` is in ends, or `shown` does; what is in
-/// comments is no group.
-fn groups_end(src: &str, within: Range<usize>, shown: Range<usize>) -> usize {
+/// Environments a caption may be in as it may be outside them.
+const OPEN_ENVS: [&str; 6] = [
+    "center",
+    "flushleft",
+    "flushright",
+    "threeparttable",
+    "ThreePartTable",
+    "measuredfigure",
+];
+/// Environments of text as it stands.
+const VERBATIM: [&str; 6] = [
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "lstlisting",
+    "minted",
+    "comment",
+];
+
+/// Where what the float's text `within` shows ends: its pictures and tables, the groups and
+/// environments they are in, and the boxes after them in their row. None when it shows none.
+/// Read once, however long it is.
+fn shown_end(src: &str, within: Range<usize>) -> Option<usize> {
     let s = src.as_bytes();
-    let (mut depth, mut i) = (0usize, within.start);
-    while i < within.end {
-        // (in no group: there is none to end)
-        if depth == 0 && i >= shown.start {
-            break;
+    let blank = |at: usize| -> usize {
+        // (what a command's next argument is looked for past)
+        let mut at = at;
+        let mut line_ends = 0;
+        while at < within.end {
+            match s[at] {
+                b' ' | b'\t' => at += 1,
+                b'\n' if line_ends == 0 => (at, line_ends) = (at + 1, 1),
+                b'%' => match src[at..within.end].find('\n') {
+                    Some(n) => (at, line_ends) = (at + n + 1, 1),
+                    None => break,
+                },
+                _ => break,
+            }
         }
-        match s[i] {
-            b'\\' => i += 1,
-            b'%' => i += src[i..].find('\n').unwrap_or(src.len() - i),
-            b'{' => depth += 1,
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 && i >= shown.end {
-                    // (what a \resizebox{…}{!}{…} and the like are ended by)
-                    return i + 1;
+        at
+    };
+    // the groups (true) and environments that are open
+    let mut open: Vec<bool> = vec![];
+    // where it ends, and where the last picture does, which may be in what is never closed
+    let (mut end, mut last) = (None, None);
+    // what is open shows something; what comes is in the row of what was shown
+    let (mut shows, mut row) = (false, false);
+    let (mut i, mut line_is_blank, mut literal_from) = (within.start, false, 0);
+    let mut unfinished = false;
+    while i < within.end {
+        let c = s[i];
+        let at = i;
+        i += 1;
+        match c {
+            b'\n' => {
+                row &= !line_is_blank;
+                line_is_blank = true;
+                continue;
+            }
+            b' ' | b'\t' => continue,
+            b'%' => {
+                i = src[at..].find('\n').map_or(within.end, |n| at + n + 1);
+                line_is_blank = true;
+                continue;
+            }
+            b'{' => open.push(true),
+            b'}' if open.last() == Some(&true) => {
+                open.pop();
+            }
+            b'\\' => {
+                let rest = &src[i..within.end];
+                let name = rest.len()
+                    - rest
+                        .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                        .len();
+                let name = &rest[..name];
+                i += name.len().max(usize::from(!rest.is_empty()));
+                if at >= literal_from {
+                    match super::preamble::literal_end(src, at) {
+                        Some(Some(to)) => i = to,
+                        Some(None) => {
+                            literal_from = src[at..].find('\n').map_or(src.len(), |n| at + n)
+                        }
+                        None => {}
+                    }
+                }
+                let env = || {
+                    let env = rest[name.len()..].strip_prefix('{')?;
+                    let n = env.find(|c: char| !c.is_alphanumeric() && c != '*')?;
+                    env[n..].starts_with('}').then_some(&env[..n])
+                };
+                match name {
+                    "includegraphics" | "adjincludegraphics" => {
+                        // (one that is not finished is read for its end but once)
+                        let whole = if unfinished { None } else { cmd_at(src, at, i) };
+                        unfinished |= whole.is_none();
+                        shows = true;
+                        i = whole.as_ref().map_or(i, |c| c.end).min(within.end);
+                        last = Some(i);
+                        if open.is_empty() && whole.is_some() {
+                            (end, shows, row) = (last, false, true);
+                        }
+                    }
+                    "parbox" if row && open.is_empty() => shows = true,
+                    "par" | "newline" | "caption" | "label" if open.is_empty() => row = false,
+                    "" if open.is_empty() => row &= s.get(at + 1) != Some(&b'\\'),
+                    "begin" | "end" => {
+                        let Some(env) = env() else { continue };
+                        i += env.len() + 2;
+                        if OPEN_ENVS.contains(&env) {
+                            row = false;
+                        } else if name == "end" {
+                            // (the float's own)
+                            if open.is_empty() {
+                                break;
+                            }
+                            if open.last() == Some(&false) {
+                                open.pop();
+                            }
+                        } else if VERBATIM.contains(&env) {
+                            let close = format!("\\end{{{env}}}");
+                            i = src[i..within.end]
+                                .find(&close)
+                                .map_or(within.end, |n| i + n + close.len());
+                        } else {
+                            let box_ = row && open.is_empty() && env == "minipage";
+                            shows |=
+                                box_ || env.starts_with("tabular") || env.starts_with("longtable");
+                            open.push(false);
+                        }
+                    }
+                    _ => {}
+                }
+                line_is_blank = false;
+                if name != "end" {
+                    continue;
                 }
             }
             _ => {}
         }
-        i += 1;
+        line_is_blank = false;
+        if matches!(c, b'}' | b'\\') && shows && open.is_empty() {
+            // (`\parbox{3cm}{…}`, `\stackunder{…}{…}`: another group is the same command's)
+            let next = blank(i);
+            if s.get(next) == Some(&b'{') && next < within.end {
+                continue;
+            }
+            (end, shows, row) = (Some(i.min(within.end)), false, true);
+        }
     }
-    shown.end
+    end.or(last)
 }
 
 fn set_graphics_opt(src: &str, el: &Element, key: &str, value: Option<String>) -> Option<Change> {
@@ -2256,7 +2372,47 @@ mod tests {
         }
     }
 
-    const TABLES: [(&str, &str); 3] = [
+    const TABLES: [(&str, &str); 13] = [
+        (
+            "\\begin{adjustbox}{max width=3cm}\n\\begin{tabular}{l}a\\end{tabular}\n\\end{adjustbox}",
+            "\\end{adjustbox}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{tabular}{l}\\begin{tabular}{l}a\\end{tabular}\\\\b\\end{tabular}",
+            "b\\end{tabular}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{tabular}{l}\\includegraphics{a}\\\\b\\end{tabular}",
+            "b\\end{tabular}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{center}\n\\begin{tabular}{l}a\\end{tabular}\n\\end{center}",
+            "\\end{tabular}\n  \\caption{C}\n\\end{center}",
+        ),
+        (
+            "\\parbox{2cm}{\\includegraphics{a}}\n\\parbox{2cm}{words}",
+            "{words}\n  \\caption{C}\n",
+        ),
+        (
+            "\\parbox{2cm}{words}%\n\\parbox{2cm}%\n{\\includegraphics{a}}",
+            "{a}}\n  \\caption{C}\n",
+        ),
+        (
+            "\\parbox{2cm}{\\includegraphics{a}}\n\n\\parbox{2cm}{a note}",
+            "{a}}\n  \\caption{C}\n\n\\parbox",
+        ),
+        (
+            "\\stackunder{\\includegraphics{a}}{words}",
+            "{a}}{words}\n  \\caption{C}\n",
+        ),
+        (
+            "\\url{x%y}\\fbox{%\n\\includegraphics{a}}",
+            "{a}}\n  \\caption{C}\n",
+        ),
+        (
+            "\\url{x%y} \\verb|%{| \\begin{tabular}{l}a\\end{tabular}",
+            "\\end{tabular}\n  \\caption{C}\n",
+        ),
         (
             "\\resizebox{\\textwidth}{!}{%\n\\begin{tabular}{l}a\\end{tabular}%\n}",
             "%\n}\n  \\caption{C}\n",
@@ -2267,7 +2423,7 @@ mod tests {
         ),
         (
             "% \\begin{tabular}{l}\\end{tabular}\n\\scalebox{2}{\\begin{tabular}{l}\\textbf{a}\\end{tabular}}",
-            "}}\n  \\caption{C}\n",
+            "\\end{tabular}}\n  \\caption{C}\n",
         ),
     ];
 
@@ -2277,12 +2433,178 @@ mod tests {
             let s = format!("\\begin{{table}}\n{body}\n\\end{{table}}");
             let el = element_at(&s, Some(0..s.len()), 0);
             let s = apply(&s, set(&s, &el, "caption", "C").unwrap());
-            // (the last one's groups are the bold's and the box's)
-            let want = want.replace("}}\n", "\\end{tabular}}\n");
-            assert!(s.contains(&want), "{s}");
+            assert!(s.contains(want), "{s}");
             let el = element_at(&s, Some(0..s.len()), 0);
             let s = apply(&s, set(&s, &el, "label", "l").unwrap());
             assert!(s.contains("\\caption{C}\n  \\label{l}"), "{s}");
+        }
+    }
+
+    #[test]
+    fn clearing_a_caption_leaves_what_is_on_its_line() {
+        let cleared = |s: &str, key: &str| {
+            let el = element_at(s, Some(0..s.len()), 0);
+            apply(s, set(s, &el, key, "").unwrap())
+        };
+        let fig = |body: &str| format!("\\begin{{figure}}\n{body}\\end{{figure}}");
+        for (body, want) in [
+            (
+                "\\includegraphics{a}%\n\\caption{X}\\label{f}\n",
+                "\\includegraphics{a}%\n\\label{f}\n",
+            ),
+            (
+                "\\includegraphics{a}%\n  \\caption{X}",
+                "\\includegraphics{a}%\n  ",
+            ),
+            (
+                "\\includegraphics{a}%\n\\caption{X} % note\n",
+                "\\includegraphics{a}%\n % note\n",
+            ),
+            // alone on its line: the line goes
+            (
+                "\\includegraphics{a}%\n\\caption{X}  \n",
+                "\\includegraphics{a}%  \n",
+            ),
+            ("\\centering\\caption{X}words\n", "\\centering words\n"),
+        ] {
+            assert_eq!(cleared(&fig(body), "caption"), fig(want));
+        }
+        // above a wrapped picture
+        for (head, want) in [
+            (
+                "\n\\caption{X}\\label{f}\n\\includegraphics{a}\n",
+                "\n\\label{f}\n",
+            ),
+            (
+                "\\caption{X}\\includegraphics{a}\n",
+                "%\n\\adjustbox{max width=\\linewidth}{\\includegraphics{a}}\n",
+            ),
+        ] {
+            let s = format!("\\begin{{figure}}{head}\\end{{figure}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let w = apply(&s, set(&s, &el, "wrap", "left").unwrap());
+            let w = cleared(&w, "caption");
+            assert!(w.contains(want), "{w}");
+            let el = element_at(&w, Some(0..w.len()), 0);
+            let back = apply(&w, set(&w, &el, "wrap", "none").unwrap());
+            assert!(
+                back.contains("\\includegraphics{a}") && !back.contains('%'),
+                "{back}"
+            );
+        }
+        let eq = "\\begin{equation}% one\n\\label{e}x=1\n\\end{equation}";
+        assert_eq!(
+            cleared(eq, "label"),
+            "\\begin{equation}% one\nx=1\n\\end{equation}"
+        );
+    }
+
+    #[test]
+    fn a_caption_after_an_address_is_found() {
+        for before in ["\\url{a%20b}", "\\href{a%b}{x}", "\\verb|%|", "\\url{{%}a}"] {
+            let s = format!("\\begin{{figure}}\n{before} \\caption{{X}}\n\\end{{figure}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let set = apply(&s, set(&s, &el, "caption", "C").unwrap());
+            assert_eq!(set, s.replace("{X}", "{C}"));
+        }
+        // a comment is one, and a command that is not finished takes nothing
+        for before in [
+            "% \\url{a}",
+            "\\url{a% b",
+            "\\\\url{a%b}",
+            "\\urlx{a%b}",
+            "\\path (a%b)",
+        ] {
+            let s = format!("{before} \\caption{{X}}");
+            assert!(super::super::preamble::commented(&s, s.len() - 11), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_caption_for_a_label_on_the_heads_line_stays_in_the_float() {
+        for s in [
+            "\\begin{figure}[h]\\label{f}\n\\includegraphics{a}\n\\end{figure}",
+            "Text.\n\\begin{figure}\\includegraphics{a}\\label{f}\\end{figure}",
+        ] {
+            let at = s.find("\\begin").unwrap();
+            let el = element_at(s, Some(at..s.len()), at);
+            let s = apply(s, set(s, &el, "caption", "C").unwrap());
+            let i = s.find("\\caption").unwrap();
+            assert!(
+                s.find("\\begin").unwrap() < i && i < s.find("\\label").unwrap(),
+                "{s}"
+            );
+        }
+    }
+
+    /// Every field of a float cut off anywhere, and in a text that goes on, is set or not, and
+    /// the app goes on.
+    #[test]
+    fn a_float_that_is_not_finished_is_no_fault() {
+        let whole = [
+            "\\begin{wrapfigure}[3]{l}{3cm}% figure[h] fit%\n\\adjustbox{max width=\\linewidth}{\\includegraphics[width=0.5\\linewidth]{é}}\\caption{\\url{a%b}}\n\\label{f}\n\\end{wrapfigure}",
+            "\\begin{wrapfigure}{l}{3cm}% figure%\n\\includegraphics{a}\n\\end{wrapfigure}",
+            "\\begin{figure}[!ht]%\n\\parbox{é}{\\includegraphics{é}}\\parbox{é}{\\verb|é%|}\n\\end{figure}",
+            "\\begin{table}\\href[é]{a%}{é}\\begin{tabular}{l}é\\end{tabular}\n\\end{table}",
+        ];
+        let mut sets = 0;
+        for s in whole {
+            for (cut, _) in s.char_indices().chain([(s.len(), ' ')]) {
+                for tail in ["", "\\end{wrapfigure}", "\n\n{x} [y] é% z\n\\end{figure}"] {
+                    let text = format!("{}{tail}", &s[..cut]);
+                    for range in [0..cut, 0..text.len()] {
+                        let el = element_at(&text, Some(range), 0);
+                        for f in fields(&text, &el) {
+                            for v in ["", "none", "left", "right", "C", "10", "center"] {
+                                sets += usize::from(set(&text, &el, f.key, v).is_some());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(sets > 1000, "{sets}");
+        // an unfinished head's options are not taken from the text after it
+        let s = "\\begin{figure}[h\n\nSee [1].";
+        let el = element_at(s, Some(0..s.find("\n\n").unwrap()), 0);
+        assert_eq!(env_head(s, &el), None);
+    }
+
+    #[test]
+    fn a_long_floats_caption_is_set_in_time() {
+        for unit in [
+            "\\end{tabular}",
+            "\\begin{tabular}",
+            "\\begin{",
+            "{",
+            "\\url{",
+            "\\url{%}",
+            "\\verb",
+            "\\includegraphics[",
+            "\\includegraphics{",
+            "\\includegraphics{a}",
+            "{\\includegraphics{a}}\n",
+            "\\parbox{",
+            "%",
+            "\\begin{verbatim}",
+            "\\href[",
+        ] {
+            let s = format!(
+                "\\begin{{table}}\n{}\n\\end{{table}}",
+                unit.repeat(500_000 / unit.len())
+            );
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let start = std::time::Instant::now();
+            let _ = set(&s, &el, "caption", "C");
+            // and with one at the end of a line as long
+            let s = format!(
+                "\\begin{{table}}\n{}\\caption{{X}}\n\\end{{table}}",
+                unit.repeat(500_000 / unit.len())
+            );
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let _ = set(&s, &el, "caption", "C");
+            let took = start.elapsed();
+            assert!(took < std::time::Duration::from_secs(1), "{unit}: {took:?}");
         }
     }
 
@@ -2312,7 +2634,7 @@ mod tests {
         }
         std::fs::write(
             dir.join("m.tex"),
-            format!("\\documentclass{{article}}\n\\usepackage{{graphicx,wrapfig,adjustbox}}\n\\begin{{document}}\n{body}\\end{{document}}\n"),
+            format!("\\documentclass{{article}}\n\\usepackage{{graphicx,wrapfig,adjustbox,url,stackengine}}\n\\begin{{document}}\n{body}\\end{{document}}\n"),
         )
         .unwrap();
         let out = std::process::Command::new("lualatex")

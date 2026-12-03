@@ -28,12 +28,70 @@ pub(super) fn uses(src: &str) -> Vec<(super::element::Cmd, Vec<String>)> {
     out
 }
 
-/// Whether `at` is after a `%` on its line (one not escaped by an odd run of backslashes).
+/// Whether `at` is after a `%` on its line (one not escaped by an odd run of backslashes, nor in
+/// an address or `\verb`).
 pub(super) fn commented(src: &str, at: usize) -> bool {
-    let line = src[..at].rsplit('\n').next().unwrap_or("").as_bytes();
-    line.iter().enumerate().any(|(i, c)| {
-        *c == b'%' && line[..i].iter().rev().take_while(|x| **x == b'\\').count() % 2 == 0
-    })
+    let s = src.as_bytes();
+    let (mut i, mut literal) = (src[..at].rfind('\n').map_or(0, |n| n + 1), true);
+    while i < at {
+        match s[i] {
+            b'%' => return true,
+            b'\\' => match literal.then(|| literal_end(src, i)).flatten() {
+                Some(Some(end)) => i = end,
+                // (the rest of the line has been read for its end)
+                Some(None) => (i, literal) = (i + 2, false),
+                None => i += 2,
+            },
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// Where what the command at `at` takes as it stands ends, `%` and all: `\url{a%20b}`,
+/// `\verb|50%|`. None for any other command, `Some(None)` when it does not end on its line.
+pub(super) fn literal_end(src: &str, at: usize) -> Option<Option<usize>> {
+    let rest = &src[at + 1..];
+    let name = &rest[..rest.len()
+        - rest
+            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+            .len()];
+    let braced = ["url", "nolinkurl", "path", "href"].contains(&name);
+    if !braced && !["verb", "lstinline"].contains(&name) {
+        return None;
+    }
+    let line = &rest[name.len()..];
+    let on_line = |from: usize| line[from..].char_indices().take_while(|(_, c)| *c != '\n');
+    let base = at + 1 + name.len();
+    let mut from = usize::from(line.starts_with('*'));
+    if braced {
+        from = line.len() - line.trim_start_matches([' ', '\t']).len();
+    }
+    if braced && !line[from..].starts_with(['{', '[', '|']) {
+        // (TikZ's \path, and what is not finished)
+        return None;
+    }
+    if ["href", "lstinline"].contains(&name) && line[from..].starts_with('[') {
+        match on_line(from).find(|(_, c)| *c == ']') {
+            Some((close, _)) => from += close + 1,
+            None => return Some(None),
+        }
+    }
+    let mut depth = 0usize;
+    let mark = on_line(from).next().map(|(_, c)| c);
+    let end = on_line(from).find(|(i, c)| match (c, mark) {
+        ('{', Some('{')) => {
+            depth += 1;
+            false
+        }
+        ('}', Some('{')) => {
+            depth -= 1;
+            depth == 0
+        }
+        (c, Some(m)) => *i > 0 && m != '{' && *c == m,
+        _ => false,
+    });
+    Some(end.map(|(i, c)| base + from + i + c.len_utf8()))
 }
 
 /// Where `pat` first stands in `src` outside a comment.
