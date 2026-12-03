@@ -70,11 +70,15 @@ pub(super) fn export(
     texts: &[(String, String)],
     out: &Path,
 ) -> Result<(), String> {
-    convert("texlua".as_ref(), LIMIT, root, main, texts, out)
+    let sandboxed = cfg!(target_os = "macos");
+    convert("texlua".as_ref(), LIMIT, root, main, texts, out, sandboxed)
 }
 
 /// What runs make4ht.
 const GUARD: &str = include_str!("word.lua");
+
+/// macOS's own sandbox.
+const SANDBOX: &str = "/usr/bin/sandbox-exec";
 
 /// What the commands after LaTeX are run by on macOS: no network, no files written but in `dir`,
 /// and no programs but the conversion's.
@@ -88,9 +92,21 @@ fn sandbox(dir: &Path) -> String {
     )
 }
 
+/// The command that runs another in macOS's sandbox `tool`, with files written in `dir` only; its
+/// profile is put in `work`.
+fn sandbox_command(tool: &Path, dir: &Path, work: &Path) -> Result<String, String> {
+    if !tool.exists() {
+        return Err("macOS’s sandbox, which keeps the conversion to itself, is not there".into());
+    }
+    let profile = work.join("sandbox");
+    std::fs::write(&profile, sandbox(dir)).map_err(|e| e.to_string())?;
+    Ok(format!("{} -f '{}'", tool.display(), profile.display()))
+}
+
 /// `main` of the project `root` converted to `out` (an .odt) by `texlua`, which runs make4ht, in
 /// no more than `limit`. `texts` are files of the project and their text as it is open, saved or
-/// not: the copy has that text, the project's files are not touched.
+/// not: the copy has that text, the project's files are not touched. `sandboxed`: what comes after
+/// LaTeX in macOS's sandbox, and not at all without it.
 pub(super) fn convert(
     texlua: &OsStr,
     limit: Duration,
@@ -98,6 +114,7 @@ pub(super) fn convert(
     main: &str,
     texts: &[(String, String)],
     out: &Path,
+    sandboxed: bool,
 ) -> Result<(), String> {
     let work = engine::Scratch::new("rtd-odt").map_err(|e| e.to_string())?;
     let project = work.path().join("project");
@@ -111,9 +128,10 @@ pub(super) fn convert(
     std::fs::read_to_string(&tex).map_err(|e| crate::ui::plain_error(&e))?;
     let dir = tex.parent().ok_or("no folder")?;
     let stem = plain_stem(&tex).map_err(|e| e.to_string())?;
-    let made = dir.join(&stem).with_extension("odt");
-    // one that came with the project is not this run's
-    let _ = std::fs::remove_file(&made);
+    // (the guard makes it, when LaTeX is done)
+    let stage = work.path().join("stage");
+    let at = stage.join("a").join("b");
+    let made = at.join(&stem).with_extension("odt");
     let guard = work.path().join("word.lua");
     std::fs::write(&guard, GUARD).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(texlua);
@@ -129,12 +147,10 @@ pub(super) fn convert(
         // Windows looks for programs in the working folder first
         .env("NoDefaultCurrentDirectoryInExePath", "1")
         .arg(&guard)
-        .arg(format!("{stem}.tex"));
-    const SANDBOX: &str = "/usr/bin/sandbox-exec";
-    if cfg!(target_os = "macos") && Path::new(SANDBOX).exists() {
-        let profile = work.path().join("sandbox");
-        std::fs::write(&profile, sandbox(&project)).map_err(|e| e.to_string())?;
-        cmd.arg(format!("{SANDBOX} -f '{}'", profile.display()));
+        .arg(format!("{stem}.tex"))
+        .arg(at.to_string_lossy().replace('\\', "/"));
+    if sandboxed {
+        cmd.arg(sandbox_command(Path::new(SANDBOX), &stage, work.path())?);
     }
     let log = work.path().join("log");
     let ran = engine::run_bounded(&mut cmd, &log, limit)
@@ -174,7 +190,11 @@ fn copy_project(
     texts: &[(String, String)],
     project: &Path,
 ) -> Result<(), String> {
+    let real = root
+        .canonicalize()
+        .map_err(|e| crate::ui::plain_error(&e))?;
     copy_dir(
+        &real,
         &root.join(folder),
         &project.join(folder),
         &mut vec![],
@@ -307,10 +327,11 @@ fn left_out(name: &str) -> bool {
         || RUN.iter().any(|r| ext == *r)
 }
 
-/// `from` copied into `to`, folders and all and what links in it lead to (hidden files, build
-/// folders and what make4ht would run are left out). `inside` are the folders it is in, for links
-/// that lead back; `room` is how many bytes and files may still be copied.
+/// `from` copied into `to`, folders and all and what links in it lead to inside `root`, the project
+/// (hidden files, build folders and what make4ht would run are left out). `inside` are the folders
+/// it is in, for links that lead back; `room` is how many bytes and files may still be copied.
 fn copy_dir(
+    root: &Path,
     from: &Path,
     to: &Path,
     inside: &mut Vec<PathBuf>,
@@ -332,12 +353,15 @@ fn copy_dir(
             continue;
         }
         let (src, dst) = (e.path(), to.join(&name));
-        // a link to nothing is left out
+        // a link to nothing, or out of the project, is left out
         let Ok(m) = std::fs::metadata(&src) else {
             continue;
         };
+        if !src.canonicalize().is_ok_and(|real| real.starts_with(root)) {
+            continue;
+        }
         if m.is_dir() {
-            copy_dir(&src, &dst, inside, room)?;
+            copy_dir(root, &src, &dst, inside, room)?;
         } else if m.is_file() {
             let (bytes, files) = *room;
             let (Some(bytes), Some(files)) = (bytes.checked_sub(m.len()), files.checked_sub(1))
@@ -379,7 +403,9 @@ mod tests {
                 "\\documentclass{article}\n\\begin{document}x\\end{document}\n",
             );
             let tool = case.0.join("make4ht");
-            std::fs::write(&tool, format!("#!/bin/sh\n{script}\n")).unwrap();
+            // (where the .odt is to be, which word.lua makes)
+            let odt = "mkdir -p \"$3\"; odt=\"$3/${2%.tex}.odt\"";
+            std::fs::write(&tool, format!("#!/bin/sh\n{odt}\n{script}\n")).unwrap();
             std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
             case
         }
@@ -403,8 +429,16 @@ mod tests {
             let out = self.0.join("out.odt");
             let tool = self.0.join("make4ht");
             let limit = Duration::from_secs(secs);
-            convert(tool.as_os_str(), limit, &self.root(), main, texts, &out)
-                .map(|()| std::fs::read_to_string(&out).unwrap())
+            convert(
+                tool.as_os_str(),
+                limit,
+                &self.root(),
+                main,
+                texts,
+                &out,
+                false,
+            )
+            .map(|()| std::fs::read_to_string(&out).unwrap())
         }
     }
 
@@ -427,7 +461,7 @@ mod tests {
         let case = Case::new(
             "failed",
             "main.tex",
-            &format!("echo new > main.odt; {ERRORS}"),
+            &format!("echo new > \"$odt\"; {ERRORS}"),
         );
         assert_eq!(
             case.run("main.tex", &[]).unwrap_err(),
@@ -439,8 +473,7 @@ mod tests {
     #[test]
     fn a_name_make4ht_would_change_is_found() {
         // as make4ht does: the name's spaces are underscores
-        let tool = "f=$2; s=$(echo \"${f%.tex}\" | tr ' é' '_'); \
-                    cat \"${f%.tex}.bbl\" > \"$s.odt\"";
+        let tool = "cat \"${2%.tex}.bbl\" > \"$odt\"";
         let case = Case::new("space", "my paper.tex", tool);
         case.put("my paper.bbl", "its references");
         case.put("my_paper.tex", "another one");
@@ -452,7 +485,7 @@ mod tests {
         let case = Case::new(
             "runs",
             "main.tex",
-            "ls main.mk4 mkutils.lua tex4ht.env zip.BAT > main.odt 2>/dev/null; exit 0",
+            "ls main.mk4 mkutils.lua tex4ht.env zip.BAT > \"$odt\" 2>/dev/null; exit 0",
         );
         for f in ["main.mk4", "mkutils.lua", "tex4ht.env", "zip.BAT"] {
             case.put(f, "x");
@@ -471,7 +504,7 @@ mod tests {
         assert!(e.contains("still going"), "{e}");
         assert!(since.elapsed() < Duration::from_secs(10));
         // nor does one that asks for input wait for it
-        let case = Case::new("asks", "main.tex", "read x; echo done > main.odt");
+        let case = Case::new("asks", "main.tex", "read x; echo done > \"$odt\"");
         assert_eq!(case.run("main.tex", &[]).unwrap(), "done\n");
     }
 
@@ -480,16 +513,14 @@ mod tests {
         let case = Case::new(
             "copy",
             "paper/main.tex",
-            "cat ../shared.tex ch.tex linked/a.tex a/b/c/d/e/f/deep.tex > main.odt",
+            "cat ../shared.tex ch.tex linked/a.tex a/b/c/d/e/f/deep.tex > \"$odt\"",
         );
         case.put("shared.tex", "shared,");
         case.put("paper/up.tex", "\\input{../shared}");
         case.put("paper/ch.tex", "on disk,");
         case.put("paper/a/b/c/d/e/f/deep.tex", "deep");
-        let outside = case.0.join("outside");
-        std::fs::create_dir(&outside).unwrap();
-        std::fs::write(outside.join("a.tex"), "linked,").unwrap();
-        symlink(&outside, case.root().join("paper/linked")).unwrap();
+        case.put("common/a.tex", "linked,");
+        symlink(case.root().join("common"), case.root().join("paper/linked")).unwrap();
         // links that lead nowhere, and back to where they are
         symlink(Path::new("/nonexistent/x"), case.root().join("broken")).unwrap();
         symlink(case.root(), case.root().join("paper/loop")).unwrap();
@@ -504,8 +535,49 @@ mod tests {
     }
 
     #[test]
+    fn what_a_link_leads_to_outside_the_project_is_not_copied() {
+        let case = Case::new("outside", "main.tex", "ls > \"$odt\"");
+        let outside = case.0.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "x").unwrap();
+        symlink(&outside, case.root().join("folder")).unwrap();
+        symlink(outside.join("secret.txt"), case.root().join("file.txt")).unwrap();
+        case.put("own.txt", "x");
+        symlink(case.root().join("own.txt"), case.root().join("also.txt")).unwrap();
+        assert_eq!(
+            case.run("main.tex", &[]).unwrap(),
+            "also.txt\nmain.tex\nown.txt\n"
+        );
+    }
+
+    #[test]
+    fn without_the_sandbox_nothing_is_exported() {
+        let work = std::env::temp_dir();
+        let e = super::sandbox_command(Path::new("/nonexistent"), &work, &work).unwrap_err();
+        assert!(e.contains("sandbox"), "{e}");
+        // and the app asks for it, where there is one
+        let case = Case::new("sandbox", "main.tex", "echo \"$4\" > \"$odt\"");
+        let (tool, out) = (case.0.join("make4ht"), case.0.join("out.odt"));
+        let limit = Duration::from_secs(20);
+        if cfg!(target_os = "macos") {
+            convert(
+                tool.as_os_str(),
+                limit,
+                &case.root(),
+                "main.tex",
+                &[],
+                &out,
+                true,
+            )
+            .unwrap();
+            let given = std::fs::read_to_string(&out).unwrap();
+            assert!(given.starts_with("/usr/bin/sandbox-exec -f "), "{given}");
+        }
+    }
+
+    #[test]
     fn only_the_main_files_folder_is_copied_when_that_is_all_it_reads() {
-        let case = Case::new("folder", "paper/main.tex", "ls .. > main.odt");
+        let case = Case::new("folder", "paper/main.tex", "ls .. > \"$odt\"");
         case.put("other/big.bin", "x");
         assert_eq!(case.run("paper/main.tex", &[]).unwrap(), "paper\n");
         case.put("paper/sub/ch.tex", "\\input{../../other/x}");
@@ -521,7 +593,7 @@ mod tests {
         drop(scratch);
         assert!(!dir.exists());
         // a file that cannot be replaced leaves nothing beside it
-        let case = Case::new("put", "main.tex", "echo new > main.odt");
+        let case = Case::new("put", "main.tex", "echo new > \"$odt\"");
         std::fs::create_dir(case.0.join("out.odt")).unwrap();
         assert!(case.run("main.tex", &[]).is_err());
         assert!(!case.0.join(".out.odt.part").exists());
@@ -531,7 +603,7 @@ mod tests {
 
     #[test]
     fn two_at_once_do_not_share_a_folder() {
-        let case = Case::new("two", "main.tex", "sleep 0.3; cat main.tex > main.odt");
+        let case = Case::new("two", "main.tex", "sleep 0.3; cat main.tex > \"$odt\"");
         let texts = |t: &str| [("main.tex".to_string(), t.to_string())];
         std::thread::scope(|s| {
             let other = s.spawn(|| {
@@ -544,6 +616,7 @@ mod tests {
                     "main.tex",
                     &texts("two"),
                     &out,
+                    false,
                 )
                 .map(|()| std::fs::read_to_string(&out).unwrap())
             });

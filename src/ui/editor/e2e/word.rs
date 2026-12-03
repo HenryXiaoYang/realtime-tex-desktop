@@ -2,7 +2,7 @@
 // project left as it was: `cargo test --release a_document_is_exported_for_word -- --ignored
 // --nocapture`.
 // The tests export as the app does, with the real TeX tools.
-use super::super::word::export as to_odt;
+use super::super::word::{convert, export as to_odt};
 use super::scratch;
 use std::path::Path;
 
@@ -180,6 +180,87 @@ fn an_export_runs_nothing_a_document_asks_for() {
         let done = to_odt(&dir, "main.tex", &[], &dir.join("out.odt"));
         assert!(!mark.exists(), "{i}: {done:?}");
         eprintln!("{i}: {done:?}");
+    }
+}
+
+/// What the document writes while LaTeX runs is not what the tools after it read: the text is the
+/// one a document that writes nothing has, with macOS's sandbox and without.
+#[test]
+#[ignore]
+fn what_the_document_writes_is_not_read_by_the_tools() {
+    let doc = |pre: &str| {
+        format!(
+            "\\documentclass{{article}}\n{pre}\\begin{{document}}\nPlain \\textbf{{bold}} \\emph{{words}} and $x^2$.\n\\begin{{verbatim}}\na\n\\end{{verbatim}}\n\\end{{document}}\n"
+        )
+    };
+    let odt = |main: &str, tex: &str, sandboxed: bool| {
+        let dir = scratch("word-writes", tex);
+        std::fs::rename(dir.join("main.tex"), dir.join(main)).unwrap();
+        let out = dir.join("out.odt");
+        let limit = std::time::Duration::from_secs(120);
+        convert("texlua".as_ref(), limit, &dir, main, &[], &out, sandboxed)
+            .unwrap_or_else(|e| panic!("{tex}: {e}"));
+        content(&out).replace(main.trim_end_matches(".tex"), "")
+    };
+    let tries: &[bool] = if cfg!(target_os = "macos") {
+        &[true, false]
+    } else {
+        &[false]
+    };
+    for &sandboxed in tries {
+        for main in ["main.tex", "oo.tex"] {
+            let plain = odt(main, &doc(""), sandboxed);
+            assert!(plain.contains("font-weight"), "the fonts' styles: {plain}");
+            for name in [
+                "oo-text.4xt",
+                "OO-TEXT.4XT",
+                "Oo-Math.4xt",
+                "xtpipes.dtd",
+                "XTPIPES-MAP.DTD",
+                "tex4ht.env",
+                "TEX4HT.ENV",
+                "Xtpipes.class",
+            ] {
+                let pre = format!(
+                    "\\directlua{{local f=io.open('{name}','w') f:write('<xtpipes></xtpipes>') f:close()}}\n"
+                );
+                let got = odt(main, &doc(&pre), sandboxed);
+                // (the lines it comes from are named in comments)
+                let words = |s: &str| {
+                    let mut rest = s;
+                    let mut out = String::new();
+                    while let Some((before, after)) = rest.split_once("<!--") {
+                        out.push_str(before);
+                        rest = after.split_once("-->").map_or("", |a| a.1);
+                    }
+                    out + rest
+                };
+                assert_eq!(words(&got), words(&plain), "{name} {main} {sandboxed}");
+            }
+        }
+    }
+}
+
+/// A picture in a folder of the project, or above the document's, is in the .odt.
+#[test]
+#[ignore]
+fn pictures_in_folders_are_exported() {
+    let tex = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics{figs/one.png} \\includegraphics{../two.png}\n\\end{document}\n";
+    let dir = scratch("word-figs", tex);
+    std::fs::create_dir_all(dir.join("paper/figs")).unwrap();
+    std::fs::rename(dir.join("main.tex"), dir.join("paper/main.tex")).unwrap();
+    std::fs::copy(dir.join("pic.png"), dir.join("paper/figs/one.png")).unwrap();
+    std::fs::copy(dir.join("pic.png"), dir.join("two.png")).unwrap();
+    let out = dir.join("out.odt");
+    to_odt(&dir, "paper/main.tex", &[], &out).unwrap();
+    let list = std::process::Command::new("unzip")
+        .arg("-l")
+        .arg(&out)
+        .output()
+        .unwrap();
+    let list = String::from_utf8_lossy(&list.stdout);
+    for name in ["Pictures/one.png", "Pictures/two.png"] {
+        assert!(list.contains(name), "{list}");
     }
 }
 

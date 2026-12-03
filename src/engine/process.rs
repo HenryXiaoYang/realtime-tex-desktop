@@ -35,7 +35,11 @@ pub struct Scratch(PathBuf);
 impl Scratch {
     pub fn new(name: &str) -> std::io::Result<Self> {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let temp = std::env::temp_dir().canonicalize()?;
+        // (its real name, which a sandbox goes by; cmd.exe has no use for Windows' long form)
+        let mut temp = std::env::temp_dir();
+        if cfg!(unix) {
+            temp = temp.canonicalize()?;
+        }
         loop {
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let dir = temp.join(format!("{name}-{}-{n}", std::process::id()));
