@@ -1,7 +1,7 @@
 // Marked changes, as the `changes` package has them: `\added{text}`, `\deleted{text}` and
 // `\replaced{new}{old}` (each with an optional `[id=…]`). Accepting every change keeps what was
 // added and drops what was deleted; rejecting does the reverse. Comments and highlights are left.
-use super::caret::group_close;
+use super::caret::{group_close, opts_close, verbatim_regions};
 
 const MARKS: [&str; 3] = ["added", "deleted", "replaced"];
 
@@ -17,34 +17,75 @@ pub fn resolve(src: &str, accept: bool) -> Option<String> {
 
 /// `body` with its marks settled (those inside a kept text too), noting in `any` when it did.
 fn walk(body: &str, accept: bool, any: &mut bool) -> String {
+    let verbatim = verbatim_regions(body);
     let mut out = String::with_capacity(body.len());
     let mut i = 0;
+    // a mark was just settled: what follows it is now against what is before it
+    let mut joined = false;
     while i < body.len() {
         let rest = &body[i..];
-        // `\\` is a line break: the second backslash starts nothing
-        if rest.starts_with("\\\\") {
-            out.push_str("\\\\");
-            i += 2;
-            continue;
-        }
-        let taken = mark_at(body, i).and_then(|m| take(body, i, m, accept));
-        let Some((kept, end)) = taken else {
-            let Some(c) = rest.chars().next() else { break };
-            out.push(c);
-            i += c.len_utf8();
-            continue;
+        let taken = match verbatim.iter().find(|v| v.start == i) {
+            // `\\` is a line break: the second backslash starts nothing
+            _ if rest.starts_with("\\\\") => Err(2),
+            Some(v) => Err(v.len()),
+            None => mark_at(body, i)
+                .and_then(|m| take(body, i, m, accept))
+                .ok_or_else(|| rest.chars().next().map_or(1, char::len_utf8)),
+        };
+        let (kept, end) = match taken {
+            Ok(t) => t,
+            Err(len) => {
+                let same = &rest[..len];
+                if std::mem::take(&mut joined) {
+                    keep_apart(&mut out, same);
+                }
+                out.push_str(same);
+                i += len;
+                continue;
+            }
         };
         *any = true;
         let kept = walk(&kept, accept, any);
-        // dropping a word between two spaces leaves one
-        if kept.is_empty() && out.ends_with(' ') && body[end..].starts_with(' ') {
-            i = end + 1;
-        } else {
-            i = end;
+        i = end;
+        if kept.is_empty() {
+            let line = out.rfind('\n').map(|n| n + 1);
+            let after = body[end..].find('\n').map(|n| end + n);
+            // all its line had: the line goes too, as a blank one would end the paragraph
+            if let (Some(line), Some(after)) = (line, after)
+                && out[line..].trim().is_empty()
+                && body[end..after].trim().is_empty()
+            {
+                out.truncate(line);
+                i = after + 1;
+            } else if out.ends_with(' ') && body[end..].starts_with(' ') {
+                // dropping a word between two spaces leaves one
+                i = end + 1;
+            }
         }
+        keep_apart(&mut out, &kept);
         out.push_str(&kept);
+        joined = true;
     }
     out
+}
+
+/// What keeps `next` from being read as part of the command `out` ends in, when it would be:
+/// `\item` and a letter are another command, `\item` or `\\` and a `[` take it as an option.
+fn keep_apart(out: &mut String, next: &str) {
+    let letters = out
+        .bytes()
+        .rev()
+        .take_while(u8::is_ascii_alphabetic)
+        .count();
+    let before = &out[..out.len() - letters];
+    let slashes = before.bytes().rev().take_while(|b| *b == b'\\').count();
+    let word = letters > 0 && slashes % 2 == 1;
+    let line_break = letters == 0 && slashes > 0 && slashes % 2 == 0;
+    if word && next.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        out.push(' ');
+    } else if (word || line_break) && next.starts_with(['[', '*']) {
+        out.push_str("{}");
+    }
 }
 
 /// The mark whose command starts at `i` of `body` (not in a comment).
@@ -79,7 +120,7 @@ fn commented(before: &str) -> bool {
 fn take(body: &str, at: usize, mark: &str, accept: bool) -> Option<(String, usize)> {
     let mut j = at + 1 + mark.len();
     if body[j..].starts_with('[') {
-        j += body[j..].find(']')? + 1;
+        j = opts_close(body, j)? + 1;
     }
     let args = if mark == "replaced" { 2 } else { 1 };
     let mut groups = vec![];
@@ -112,8 +153,13 @@ pub fn count(src: &str) -> usize {
 }
 
 fn count_in(body: &str, n: &mut usize) {
+    let verbatim = verbatim_regions(body);
     let mut i = 0;
     while i < body.len() {
+        if let Some(v) = verbatim.iter().find(|v| v.start == i) {
+            i = v.end;
+            continue;
+        }
         if body[i..].starts_with("\\\\") {
             i += 2;
             continue;
@@ -149,6 +195,62 @@ mod tests {
     fn rejecting_keeps_what_was_deleted() {
         let s = resolve(DOC, false).unwrap();
         assert!(s.contains("A word, old text and stale ones."), "{s}");
+    }
+
+    /// `body` settled in a document, without the document.
+    fn settled(body: &str, accept: bool) -> String {
+        let s = resolve(
+            &format!("\\begin{{document}}\n{body}\n\\end{{document}}"),
+            accept,
+        );
+        let s = s.unwrap_or_else(|| panic!("no marks in {body}"));
+        s["\\begin{document}\n".len()..s.len() - "\n\\end{document}".len()].to_string()
+    }
+
+    #[test]
+    fn a_kept_text_is_not_read_into_the_command_before_it() {
+        assert_eq!(settled("\\item\\added{New} x", true), "\\item New x");
+        assert_eq!(settled("\\item\\added{[a] b}", true), "\\item{}[a] b");
+        assert_eq!(settled("a\\\\\\added{[b]}", true), "a\\\\{}[b]");
+        // nor what follows it into what it leaves
+        assert_eq!(settled("\\LaTeX\\deleted{x}y", true), "\\LaTeX y");
+        assert_eq!(settled("\\added{\\LaTeX}s", true), "\\LaTeX s");
+        assert_eq!(settled("a\\added{b}c", true), "abc");
+    }
+
+    #[test]
+    fn an_option_is_read_whole() {
+        assert_eq!(
+            settled("\\added[comment={see [3] here}]{new} x", true),
+            "new x"
+        );
+    }
+
+    #[test]
+    fn a_mark_alone_on_its_line_leaves_no_blank_line() {
+        assert_eq!(settled("One\n  \\added{X}\ntwo", false), "One\ntwo");
+        assert_eq!(
+            settled("One\n\\added{X} \\added{Y}\ntwo", false),
+            "One\ntwo"
+        );
+        // its own paragraph goes; a line it shares stays
+        assert_eq!(settled("One\n\n\\added{X}\n\ntwo", false), "One\n\n\ntwo");
+        assert_eq!(settled("One\n\\added{X}and\ntwo", false), "One\nand\ntwo");
+        assert_eq!(settled("a\\deleted{\\added{y}\nz}", false), "a\nz");
+    }
+
+    #[test]
+    fn marks_in_verbatim_are_left() {
+        for v in [
+            "\\begin{verbatim}\n\\added{x}\n\\end{verbatim}",
+            "\\verb|\\added{x}|",
+            "\\begin{lstlisting}[a=b]\n% \\deleted{x}\n\\end{lstlisting}",
+            "\\begin{comment}\n\\added{x}\n\\end{comment}",
+        ] {
+            let body = format!("{v}\n\\added{{y}}");
+            assert_eq!(settled(&body, true), format!("{v}\ny"));
+            assert_eq!(count(&format!("\\begin{{document}}{body}")), 1);
+        }
     }
 
     #[test]
