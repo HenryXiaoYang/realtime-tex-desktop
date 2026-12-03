@@ -436,10 +436,7 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
         let of = &src[open + 1..group_close(src, open)?];
         let width = width.and_then(|w| times(of, share(&w)?.0));
         let args = group_close(src, open)? + 1;
-        let placement = match src[args..head_end].strip_prefix(WRAPPED) {
-            Some(opts) => opts,
-            None => "[h]",
-        };
+        let placement = src[args..head_end].strip_prefix(WRAPPED).unwrap_or("[h]");
         let body = body_with_width(src, el, head_end, "\\end{wrapfigure}", width)?;
         return change(
             r,
