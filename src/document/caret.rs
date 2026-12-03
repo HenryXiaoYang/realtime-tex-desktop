@@ -1663,7 +1663,7 @@ pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
                 let rest = &src[i..];
                 let env = rest
                     .strip_prefix("\\begin{")
-                    .and_then(|r| r.split('}').next())
+                    .and_then(|r| r[..r.floor_char_boundary(40)].split('}').next())
                     .filter(|n| VERBATIM.contains(&n.strip_suffix('*').unwrap_or(n)));
                 let len = match env {
                     Some(n) => {
@@ -1691,6 +1691,8 @@ fn verb_len(s: &str) -> Option<usize> {
     let name = ["\\verb", "\\Verb", "\\lstinline", "\\mintinline", "\\path"]
         .into_iter()
         .find(|c| s.starts_with(c))?;
+    // (more than it is ever given, and little to look through)
+    let s = &s[..s.floor_char_boundary(2000)];
     let mut at = name.len();
     at += usize::from(s[at..].starts_with('*'));
     if name != "\\verb" && s[at..].starts_with('[') {
@@ -1711,8 +1713,10 @@ fn verb_len(s: &str) -> Option<usize> {
         return Some(group_close(s, at)? + 1);
     }
     let from = at + open.len_utf8();
-    let line = s[from..].split('\n').next()?;
-    Some(from + line.find(open)? + open.len_utf8())
+    let end = s[from..].find([open, '\n'])?;
+    s[from + end..]
+        .starts_with(open)
+        .then_some(from + end + open.len_utf8())
 }
 
 /// Enter at `off` in a paragraph, `block` its range: before its text, a new paragraph above

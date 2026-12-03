@@ -8,7 +8,7 @@ use std::ops::Range;
 const MARKS: [(&str, usize); 3] = [("added", 1), ("deleted", 1), ("replaced", 2)];
 
 /// The longest `[options]` a mark or a definition may have: what makes looking for them quick.
-const OPTS_MAX: usize = 4096;
+const OPTS_MAX: usize = 1000;
 
 /// The source with every marked change accepted (`accept`) or rejected, or None when it has
 /// none. A mark that is cut short (an unclosed brace) is left as it is.
@@ -130,8 +130,8 @@ impl<'a> Text<'a> {
             let rest = &self.body[at..];
             let spaces = rest.len() - rest.trim_start_matches([' ', '\t']).len();
             let named = rest[spaces..].strip_prefix('\\')?;
-            let line = named.split('\n').next().unwrap_or("");
-            let line = &line[..line.floor_char_boundary(200)];
+            let line = &named[..named.floor_char_boundary(200)];
+            let line = line.split('\n').next().unwrap_or("");
             let open = line.find('{')?;
             let takes = &line[word(line).len().min(open)..open];
             if takes.contains('\\') {
@@ -560,6 +560,15 @@ mod tests {
             "\\newcommand{\\x}{y}\\added{z}",
             "\\def\\x ",
             "\\newtcolorbox[",
+            "\\verb|",
+            "\\verb|a| ",
+            "\\lstinline[",
+            "\\mintinline{",
+            "\\Verb{",
+            "\\begin{",
+            "\\begin{verbatim} \\added{x}",
+            "\\added{x} % ",
+            "\\deleted{x}\\\\ ",
             "\\added{x}            ",
             "\\LaTeX\\deleted{x} ",
         ] {
@@ -569,7 +578,7 @@ mod tests {
             resolve(&src, true);
             count(&src);
             assert!(
-                since.elapsed().as_secs() < 10,
+                since.elapsed().as_secs() < 5,
                 "{unit}: {:?}",
                 since.elapsed()
             );
