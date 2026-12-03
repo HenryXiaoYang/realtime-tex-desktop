@@ -1,7 +1,7 @@
 // Files as they come: a document with Windows line endings, a chapter naming its document:
 // `cargo test --release a_crlf_document -- --ignored --nocapture` (or `a_chapter_is_typeset`).
 use super::{PNG, calm, open, scratch};
-use gpui_kit::TestAppContext;
+use gpui_kit::{EntityInputHandler, TestAppContext};
 
 const DOC: &str = "\\documentclass{article}\r\n\\begin{document}\r\nFirst one.\r\n\r\nSecond one.\r\n\r\nThird one.\r\n\\end{document}\r\n";
 
@@ -112,4 +112,65 @@ fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAp
     let problems = cx.read(|cx| format!("{:?}", doc.read(cx).problems));
     assert!(!problems.contains("not found"), "{problems}");
     let _ = std::fs::remove_file(pic);
+}
+
+/// Typing Chinese, an accent and an emoji, then moving over and deleting them: the caret always
+/// on a character boundary of the source, whatever the width of the characters.
+#[gpui_kit::test]
+#[ignore]
+fn wide_characters_are_typed_moved_over_and_deleted(cx: &mut TestAppContext) {
+    // ctex brings a Chinese font (the ones TeX Live ships); none has the emoji, which LaTeX leaves out
+    let tex = "\\documentclass[fontset=fandol]{ctexart}\n\\begin{document}\nHello world.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("wide", tex), "main.tex", 0);
+    let at = cx.read(|cx| doc.read(cx).source.find("Hello").unwrap()) + "Hello".len();
+    doc.update(cx, |d, cx| d.set_caret(at, cx));
+    // an input method's word, a character at a time, an accent and an emoji
+    for piece in ["你", "好", "世", "界", "é", "😀", "𝒳"] {
+        doc.update_in(cx, |d, window, cx| {
+            d.replace_text_in_range(None, piece, window, cx)
+        });
+        let (src, caret) = cx.read(|cx| {
+            let d = doc.read(cx);
+            (d.source.clone(), d.caret.as_ref().map(|c| c.off))
+        });
+        assert!(src.is_char_boundary(caret.unwrap()), "{piece}: {caret:?}");
+    }
+    assert!(cx.read(|cx| doc.read(cx).source.contains("Hello你好世界é😀𝒳 world.")));
+    // Backspace takes the last two off whole: no half a character is left
+    for gone in ["𝒳", "😀"] {
+        doc.update(cx, |d, cx| d.delete(true, cx));
+        let src = cx.read(|cx| doc.read(cx).source.clone());
+        assert!(!src.contains(gone), "{gone} still there: {src:?}");
+        assert!(src.contains("Hello你好世界é"), "{src:?}");
+    }
+    // the pages catch up; the caret goes left over each character, one a step
+    calm(cx, &doc);
+    for back in ["é", "界", "世", "好", "你"] {
+        doc.update(cx, |d, cx| d.move_h(-1, cx));
+        let (src, off) = cx.read(|cx| {
+            let d = doc.read(cx);
+            (d.source.clone(), d.caret.as_ref().unwrap().off)
+        });
+        assert!(src.is_char_boundary(off), "left over {back}: {off}");
+        assert!(
+            src[off..].starts_with(back),
+            "left over {back}: {:?}",
+            &src[off..]
+        );
+    }
+    // right again over two
+    for over in ["你", "好"] {
+        let before = cx.read(|cx| doc.read(cx).caret.as_ref().unwrap().off);
+        doc.update(cx, |d, cx| d.move_h(1, cx));
+        let after = cx.read(|cx| doc.read(cx).caret.as_ref().unwrap().off);
+        assert_eq!(after - before, over.len(), "right over {over}");
+    }
+    // Delete takes the character after the caret, Backspace the one before it
+    doc.update(cx, |d, cx| d.delete(false, cx));
+    assert!(cx.read(|cx| doc.read(cx).source.contains("Hello你好界é world.")));
+    doc.update(cx, |d, cx| d.delete(true, cx));
+    assert!(cx.read(|cx| doc.read(cx).source.contains("Hello你界é world.")));
+    calm(cx, &doc);
+    let src = cx.read(|cx| doc.read(cx).source.clone());
+    assert!(src.is_char_boundary(cx.read(|cx| doc.read(cx).caret.as_ref().unwrap().off)));
 }
