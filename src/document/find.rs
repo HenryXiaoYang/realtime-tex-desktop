@@ -61,6 +61,15 @@ pub fn replace(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String)
         return (m, String::new());
     }
     let esc = caret::escape(with);
+    // the comments the match runs over stay, after what replaces it
+    let notes: Vec<&str> = {
+        let mut lines: Vec<&str> = src[m.clone()].split('\n').collect();
+        lines.pop();
+        lines
+            .iter()
+            .filter_map(|l| Some(&l[caret::comment_start(l)?..]))
+            .collect()
+    };
     let printed: String = visible_chars(&src[m.clone()]).iter().map(|c| c.0).collect();
     let plain = src[m.clone()].chars().all(|c| {
         !matches!(
@@ -75,6 +84,14 @@ pub fn replace(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String)
     let at = e.caret - e.range.start;
     let mut text = e.text;
     text.insert_str(at.min(text.len()), &esc);
+    if !notes.is_empty() && !text.contains(notes[0]) {
+        // (a comment takes the space at the start of the next line)
+        if src[e.range.end..].starts_with([' ', '\n']) {
+            text.push(' ');
+        }
+        text.push_str(&notes.join("\n"));
+        text.push('\n');
+    }
     (e.range, text)
 }
 
@@ -98,6 +115,25 @@ mod tests {
         assert_eq!(&src[m[1].clone()], "Bold");
         assert_eq!(find(src, &all, "bold", true).len(), 1);
         assert!(find(src, &all, "", false).is_empty());
+    }
+
+    #[test]
+    fn replacing_across_a_comment_keeps_it() {
+        let replaced = |src: &str, what: &str| {
+            let m = find(src, &whole(src), what, false)[0].clone();
+            let (range, text) = replace(src, m, "Z");
+            format!("{}{}{}", &src[..range.start], text, &src[range.end..])
+        };
+        assert_eq!(
+            replaced("One % note\ntwo three", "one two"),
+            "Z % note\n three"
+        );
+        assert_eq!(replaced("One % note\ntwo.", "one two"), "Z% note\n.");
+        assert_eq!(
+            replaced("One % a\ntwo % b\nthree.", "one two three"),
+            "Z% a\n% b\n."
+        );
+        assert_eq!(replaced("5\\% of it.", "of it"), "5\\% Z.");
     }
 
     #[test]

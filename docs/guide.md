@@ -85,7 +85,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), a table (sized on a grid, as in
   Word), a picture, a formula
-  (⌘M) or a numbered equation, a symbol (a grid of signs a keyboard lacks, put in as TeX), a link (⌘K: over the selection it becomes the link's text), a
+  (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
   symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable, from every file it `\\input`s, `\\include`s or `\\subfile`s too; it goes in as "Figure~\\ref{…}"),
   a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
   tracked changes (Changes: Mark as Added / Mark as Deleted wraps the selected text in `\added{}` / `\deleted{}` of the `changes` package, which shows them in colour and struck through; Accept All or Reject All settles every mark in the body at once, as one undo step, leaving marks in comments alone),

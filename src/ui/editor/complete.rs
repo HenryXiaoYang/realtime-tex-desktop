@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 pub const MARK: char = '\u{E000}';
 const MAX_ITEMS: usize = 80;
 
-/// Name and argument shape; the caret goes into the first `{}`.
 /// Whether `\name` is a command LaTeX or a common package has (a style may not take its name).
 pub fn known_command(name: &str) -> bool {
     const CORE: &[&str] = &[
@@ -61,6 +60,7 @@ pub fn known_command(name: &str) -> bool {
     CORE.contains(&name) || COMMANDS.iter().any(|c| c.0 == name)
 }
 
+/// Name and argument shape; the caret goes into the first `{}`.
 const COMMANDS: &[(&str, &str)] = &[
     ("begin", "{}"),
     ("end", "{}"),

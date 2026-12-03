@@ -567,7 +567,12 @@ fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     } else {
         "includegraphics"
     };
-    let star = &src[g.start + 1 + old.len()..g.after_name];
+    // (\adjincludegraphics has no starred form: the star is the clip it is given)
+    let star = if cropped {
+        ""
+    } else {
+        &src[g.start + 1 + old.len()..g.after_name]
+    };
     let mut opts = g
         .opts
         .clone()
@@ -1852,6 +1857,17 @@ mod tests {
         for bad in ["-5", "nan", "inf", "95"] {
             assert_eq!(set(&s, &el, "crop_b", bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_starred_picture_is_cropped_without_its_star() {
+        let fig = "\\begin{figure}\n  \\includegraphics*[width=5cm]{a.png}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        let s = apply(fig, set(fig, &el, "crop_l", "10").unwrap());
+        assert!(
+            s.contains("\\adjincludegraphics[width=5cm, trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{a.png}"),
+            "{s}"
+        );
     }
 
     #[test]
