@@ -171,7 +171,7 @@ mod tests {
         }
         let blank = |l: &&str| l.trim().is_empty();
         let lines: Vec<&str> = src.trim_end().split('\n').collect();
-        let blank_lines = lines.iter().filter(|l| blank(*l)).count();
+        let blank_lines = lines.iter().filter(|l| blank(l)).count();
         let words: Vec<&str> = out.split_whitespace().collect();
         format!("{blank_lines} {}", words.join(" "))
     }
