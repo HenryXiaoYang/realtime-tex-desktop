@@ -5,7 +5,7 @@ use super::{calm, open, scratch};
 use crate::ui::editor::FormatOp;
 use gpui_kit::TestAppContext;
 
-const DOC: &str = "\\documentclass{article}\n\\begin{document}\nOne two three.\n\\end{document}\n";
+const DOC: &str = "\\documentclass{article}\n\\usepackage{comment}\n\\begin{document}\nOne two three.\n\\end{document}\n";
 
 #[gpui_kit::test]
 #[ignore]
@@ -24,7 +24,7 @@ fn changes_are_marked_and_resolved(cx: &mut TestAppContext) {
     let src = cx.read(|cx| doc.read(cx).source.clone());
     assert!(src.contains("\\added{two}"), "{src}");
     assert!(src.contains("\\deleted{three}"), "{src}");
-    assert!(src.contains("\\usepackage{changes}"), "{src}");
+    assert!(src.contains("{changes}"), "{src}");
     assert_eq!(cx.read(|cx| doc.read(cx).marked_changes()), 2);
     calm(cx, &doc);
     let status = cx.read(|cx| doc.read(cx).status.clone());

@@ -8,7 +8,7 @@ const MARKS: [&str; 3] = ["added", "deleted", "replaced"];
 /// The source with every marked change accepted (`accept`) or rejected, or None when it has
 /// none. A mark that is cut short (an unclosed brace) is left as it is.
 pub fn resolve(src: &str, accept: bool) -> Option<String> {
-    let start = super::preamble::begin_document(src)?;
+    let start = body_start(src);
     let (head, body) = src.split_at(start);
     let mut any = false;
     let out = walk(body, accept, &mut any);
@@ -144,12 +144,23 @@ fn take(body: &str, at: usize, mark: &str, accept: bool) -> Option<(String, usiz
 
 /// How many marked changes the document has (a cut-short mark is not one).
 pub fn count(src: &str) -> usize {
-    let Some(start) = super::preamble::begin_document(src) else {
-        return 0;
-    };
-    let mut any = 0;
-    count_in(&src[start..], &mut any);
-    any
+    let mut n = 0;
+    count_in(&src[body_start(src)..], &mut n);
+    n
+}
+
+/// Where the text of `src` begins: after the preamble, if it has one (a chapter has none).
+fn body_start(src: &str) -> usize {
+    super::preamble::begin_document(src).unwrap_or(0)
+}
+
+/// How many marked changes the title, author and date in the preamble have.
+pub fn count_in_title(src: &str) -> usize {
+    let mut n = 0;
+    for key in ["title", "author", "date"] {
+        count_in(&super::pagelayout::meta(src, key), &mut n);
+    }
+    n
 }
 
 fn count_in(body: &str, n: &mut usize) {
@@ -205,6 +216,19 @@ mod tests {
         );
         let s = s.unwrap_or_else(|| panic!("no marks in {body}"));
         s["\\begin{document}\n".len()..s.len() - "\n\\end{document}".len()].to_string()
+    }
+
+    #[test]
+    fn a_chapter_is_all_text_and_a_title_is_counted_apart() {
+        assert_eq!(resolve("One \\added{two}.", true).unwrap(), "One two.");
+        assert_eq!(count("One \\added{two}."), 1);
+        let src = "\\documentclass{article}\n\\title{A \\added{b}}\n\\newcommand{\\x}{\\added{y}}\n\\begin{document}\n\\deleted{c}\n\\end{document}";
+        assert_eq!((count(src), count_in_title(src)), (1, 1));
+        assert!(
+            resolve(src, true)
+                .unwrap()
+                .contains("\\title{A \\added{b}}")
+        );
     }
 
     #[test]

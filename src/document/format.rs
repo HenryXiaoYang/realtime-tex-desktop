@@ -1031,7 +1031,12 @@ pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
             .map_or(begin, |j| c.end + j + 1)
     });
     let at = last.unwrap_or(begin);
-    Some((at, format!("\\usepackage{{{name}}}\n")))
+    // (`changes` has a \comment of its own, which the comment and verbatim packages have too)
+    let opts = match name {
+        "changes" => "[commandnameprefix=ifneeded]",
+        _ => "",
+    };
+    Some((at, format!("\\usepackage{opts}{{{name}}}\n")))
 }
 
 /// LuaLaTeX named for the document (`% !TEX program = lualatex` on its first line), as fontspec
@@ -1330,6 +1335,16 @@ mod tests {
         assert!(add_lualatex(src).is_some());
         assert!(add_lualatex("% !TEX program = xelatex\nx").is_none());
     }
+    #[test]
+    fn changes_is_loaded_so_that_comment_and_verbatim_can_be_too() {
+        let src = "\\documentclass{article}\n\\usepackage{comment}\n\\begin{document}\nx\n\\end{document}";
+        let (at, text) = add_package(src, "changes").unwrap();
+        assert_eq!(text, "\\usepackage[commandnameprefix=ifneeded]{changes}\n");
+        let mut s = src.to_string();
+        s.insert_str(at, &text);
+        assert_eq!(add_package(&s, "changes"), None);
+    }
+
     #[test]
     fn a_package_or_title_in_a_comment_is_not_there() {
         // % \usepackage{xcolor} loads nothing: xcolor is added, after the live line

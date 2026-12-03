@@ -18,6 +18,17 @@ impl Files {
     /// The text of each file of the document, in the order LaTeX reads them: the main file and
     /// the files it brings in. A file the main one does not bring in is the document of its own.
     fn texts(&self) -> Vec<String> {
+        self.each().into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// The texts of the files that are not the one open here.
+    pub fn others(&self) -> Vec<String> {
+        let others = self.each().into_iter().filter(|(own, _)| !own);
+        others.map(|(_, t)| t).collect()
+    }
+
+    /// Each file's text, and whether it is the one open here.
+    fn each(&self) -> Vec<(bool, String)> {
         let main = crate::engine::main_for(&self.root, &self.path);
         let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
         let own = own.canonicalize().unwrap_or(own);
@@ -33,7 +44,13 @@ impl Files {
         }
         files
             .into_iter()
-            .map(|(p, t)| if p == own { self.source.clone() } else { t })
+            .map(|(p, t)| {
+                if p == own {
+                    (true, self.source.clone())
+                } else {
+                    (false, t)
+                }
+            })
             .collect()
     }
 
@@ -175,6 +192,8 @@ impl Doc {
         if self.caret.is_none() {
             return;
         }
+        // one undo step, the package with it
+        self.checkpoint();
         // the package first: the box opened below keeps offsets into the source as it is then
         self.add_packages(&["todonotes"], cx);
         let p = if self.caret_for_box(true) {
@@ -182,11 +201,16 @@ impl Doc {
         } else {
             ""
         };
+        let depth = self.undo.len();
         self.edit_tex_at_caret(
             &format!("{p}\\todo[inline]{{{}}}", complete::MARK),
             window,
             cx,
         );
+        // (the box's own step would be one with the package alone)
+        self.undo.truncate(depth);
+        let text = self.input.read(cx).value().replace(complete::MARK, "");
+        self.new_comment = self.active.is_some().then_some(text);
     }
 
     /// A numbered display formula at the caret, written in the source box.

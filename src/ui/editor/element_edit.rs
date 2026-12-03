@@ -99,10 +99,25 @@ impl Doc {
         document::review::count(&self.source)
     }
 
+    /// How many marked changes the document has in its title and in its other files.
+    fn changes_elsewhere(&self) -> usize {
+        let others = self.files().others();
+        document::review::count_in_title(&self.source)
+            + others
+                .iter()
+                .map(|t| document::review::count(t) + document::review::count_in_title(t))
+                .sum::<usize>()
+    }
+
     /// Every marked change accepted (or rejected), as one undo step; false when there are none.
     pub fn resolve_changes(&mut self, accept: bool, cx: &mut Context<Self>) -> bool {
+        // the title's and the other files' are left, which is said
+        let left = match self.changes_elsewhere() {
+            0 => String::new(),
+            n => format!("; {n} in the title or the document’s other files left as they are"),
+        };
         let Some(new) = document::review::resolve(&self.source, accept) else {
-            self.status = "No marked changes".to_string();
+            self.status = format!("No marked changes in this text{left}");
             cx.notify();
             return false;
         };
@@ -131,7 +146,7 @@ impl Doc {
         }
         self.replace(lo..old.len() - tail, &new[lo..new.len() - tail], cx);
         self.status = format!(
-            "{} {n} change{}. Undo (⌘Z) puts {} back",
+            "{} {n} change{}{left}. Undo (⌘Z) puts {} back",
             if accept { "Accepted" } else { "Rejected" },
             if n == 1 { "" } else { "s" },
             if n == 1 { "it" } else { "them" }
