@@ -37,12 +37,14 @@ const PICKER_ROWS: usize = 200;
 /// takes a row.
 struct Picker {
     input: Entity<InputState>,
-    items: Vec<PickItem>,
+    /// None while they are read.
+    items: Option<Vec<PickItem>>,
     empty: &'static str,
     on_pick: OnPick,
     /// The row ↑/↓ have moved to (among the matches).
     selected: usize,
     scroll: ScrollHandle,
+    _read: Task<()>,
     _sub: Subscription,
 }
 
@@ -51,6 +53,7 @@ impl Picker {
         let q = self.input.read(cx).value().to_lowercase();
         self.items
             .iter()
+            .flatten()
             .filter(|it| {
                 let hay = format!("{} {} {}", it.title, it.detail, it.value).to_lowercase();
                 q.split_whitespace().all(|w| hay.contains(w))
@@ -85,10 +88,10 @@ impl Render for Picker {
                     .p_2()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(if self.items.is_empty() {
-                        self.empty
-                    } else {
-                        "Nothing matches. Try fewer letters"
+                    .child(match &self.items {
+                        None => "Reading the document’s files…",
+                        Some(items) if items.is_empty() => self.empty,
+                        Some(_) => "Nothing matches. Try fewer letters",
                     }),
             );
         }
@@ -944,35 +947,38 @@ impl Workspace {
         let Some(doc) = self.doc().cloned() else {
             return;
         };
-        let mut labels = doc.read(cx).labels();
+        let files = doc.read(cx).files();
         let order = [
             "Chapter", "Section", "Figure", "Table", "Equation", "Item", "Label",
         ];
-        labels.sort_by_key(|l| order.iter().position(|k| *k == l.kind));
-        let items = labels
-            .iter()
-            .map(|l| PickItem {
-                group: match l.kind {
-                    "Chapter" | "Section" => "Headings".into(),
-                    "Figure" => "Figures".into(),
-                    "Table" => "Tables".into(),
-                    "Equation" => "Equations".into(),
-                    "Item" => "Numbered items".into(),
-                    _ => "Other labels".into(),
-                },
-                title: if l.title.is_empty() {
-                    l.key.clone().into()
-                } else {
-                    l.title.clone().into()
-                },
-                detail: if l.title.is_empty() {
-                    SharedString::default()
-                } else {
-                    l.key.clone().into()
-                },
-                value: l.reference(),
-            })
-            .collect();
+        let items = move || {
+            let mut labels = files.labels();
+            labels.sort_by_key(|l| order.iter().position(|k| *k == l.kind));
+            labels
+                .iter()
+                .map(|l| PickItem {
+                    group: match l.kind {
+                        "Chapter" | "Section" => "Headings".into(),
+                        "Figure" => "Figures".into(),
+                        "Table" => "Tables".into(),
+                        "Equation" => "Equations".into(),
+                        "Item" => "Numbered items".into(),
+                        _ => "Other labels".into(),
+                    },
+                    title: if l.title.is_empty() {
+                        l.key.clone().into()
+                    } else {
+                        l.title.clone().into()
+                    },
+                    detail: if l.title.is_empty() {
+                        SharedString::default()
+                    } else {
+                        l.key.clone().into()
+                    },
+                    value: l.reference(),
+                })
+                .collect()
+        };
         let d = doc.clone();
         self.open_picker(
             "Insert Cross-reference",
@@ -989,17 +995,19 @@ impl Workspace {
         let Some(doc) = self.doc().cloned() else {
             return;
         };
-        let items = doc
-            .read(cx)
-            .bib_entries()
-            .iter()
-            .map(|e| PickItem {
-                group: "Sources".into(),
-                title: e.key.clone().into(),
-                detail: bib_line(e).into(),
-                value: e.key.clone(),
-            })
-            .collect();
+        let files = doc.read(cx).files();
+        let items = move || {
+            files
+                .bib_entries()
+                .iter()
+                .map(|e| PickItem {
+                    group: "Sources".into(),
+                    title: e.key.clone().into(),
+                    detail: bib_line(e).into(),
+                    value: e.key.clone(),
+                })
+                .collect()
+        };
         let d = doc.clone();
         self.open_picker(
             "Insert Citation",
@@ -1011,11 +1019,12 @@ impl Workspace {
         );
     }
 
+    /// The dialog at once, its `items` when they are read (off the UI thread: they are in files).
     fn open_picker(
         &mut self,
         title: &'static str,
         empty: &'static str,
-        items: Vec<PickItem>,
+        items: impl FnOnce() -> Vec<PickItem> + Send + 'static,
         on_pick: OnPick,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1024,7 +1033,15 @@ impl Workspace {
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let read = cx.background_executor().spawn(async move { items() });
         let picker = cx.new(|cx| {
+            let read = cx.spawn(async move |p, cx| {
+                let items = read.await;
+                let _ = p.update(cx, |p: &mut Picker, cx| {
+                    p.items = Some(items);
+                    cx.notify();
+                });
+            });
             let sub = cx.subscribe_in(
                 &input,
                 window,
@@ -1039,11 +1056,12 @@ impl Workspace {
             );
             Picker {
                 input: input.clone(),
-                items,
+                items: None,
                 empty,
                 on_pick,
                 selected: 0,
                 scroll: ScrollHandle::new(),
+                _read: read,
                 _sub: sub,
             }
         });

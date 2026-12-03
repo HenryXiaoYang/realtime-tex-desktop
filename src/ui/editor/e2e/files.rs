@@ -101,6 +101,7 @@ fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAp
     // the bibliography is the main document's, not found in the chapter or its folder
     let keys: Vec<String> = cx.read(|cx| {
         doc.read(cx)
+            .files()
             .bib_entries()
             .into_iter()
             .map(|e| e.key)

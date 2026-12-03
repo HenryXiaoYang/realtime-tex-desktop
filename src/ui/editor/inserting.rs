@@ -6,6 +6,65 @@ use super::*;
 use document::caret::{self, Edit, MARK};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
 
+/// A document's files: the one open here (its text as it is, unsaved edits too) and the others
+/// as they are on disk.
+pub struct Files {
+    root: PathBuf,
+    path: String,
+    source: String,
+}
+
+impl Files {
+    /// The text of each file of the document, in the order LaTeX reads them: the main file and
+    /// the files it brings in. A file the main one does not bring in is the document of its own.
+    fn texts(&self) -> Vec<String> {
+        let main = crate::engine::main_for(&self.root, &self.path);
+        let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
+        let own = own.canonicalize().unwrap_or(own);
+        let main_text = if main == self.path {
+            self.source.clone()
+        } else {
+            std::fs::read_to_string(&main_path).unwrap_or_default()
+        };
+        let dir = crate::engine::main_dir(&self.root, &self.path);
+        let mut files = insert::tex_tree(&main_path, &main_text, &dir);
+        if !files.iter().any(|(p, _)| *p == own) {
+            files.push((own.clone(), self.source.clone()));
+        }
+        files
+            .into_iter()
+            .map(|(p, t)| if p == own { self.source.clone() } else { t })
+            .collect()
+    }
+
+    /// The labels in the document (all its files), for a cross-reference.
+    pub fn labels(&self) -> Vec<Label> {
+        let mut seen = std::collections::HashSet::new();
+        self.texts()
+            .iter()
+            .flat_map(|t| insert::labels(t))
+            .filter(|l| seen.insert(l.key.clone()))
+            .collect()
+    }
+
+    /// The entries of the .bib files the document cites from.
+    pub fn bib_entries(&self) -> Vec<BibEntry> {
+        // a chapter has its bibliography named in the document it is part of
+        let main = crate::engine::main_for(&self.root, &self.path);
+        let named = if main == self.path {
+            self.source.clone()
+        } else {
+            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
+            format!("{text}\n{}", self.source)
+        };
+        insert::bib_files(&named, &crate::engine::main_dir(&self.root, &self.path))
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .flat_map(|t| insert::bib_entries(&t))
+            .collect()
+    }
+}
+
 impl Doc {
     /// The folder paths in the document are relative to: the main document's (a chapter in
     /// chapters/ names its pictures from where the main file is, not from chapters/).
@@ -200,53 +259,22 @@ impl Doc {
             .unwrap_or_default()
     }
 
-    /// The text of each file of the document, in the order LaTeX reads them: the main file and
-    /// the files it brings in, this one's as it is open here (unsaved edits too). A file the main
-    /// one does not bring in is the document of its own.
-    fn document_texts(&self) -> Vec<String> {
-        let main = crate::engine::main_for(&self.root, &self.path);
-        let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
-        let own = own.canonicalize().unwrap_or(own);
-        let main_text = if main == self.path {
-            self.source.clone()
-        } else {
-            std::fs::read_to_string(&main_path).unwrap_or_default()
-        };
-        let mut files = insert::tex_tree(&main_path, &main_text, &self.dir());
-        if !files.iter().any(|(p, _)| *p == own) {
-            files.push((own.clone(), self.source.clone()));
+    /// What the document's files are read with, off the UI thread too.
+    pub fn files(&self) -> Files {
+        Files {
+            root: self.root.clone(),
+            path: self.path.clone(),
+            source: self.source.clone(),
         }
-        files
-            .into_iter()
-            .map(|(p, t)| if p == own { self.source.clone() } else { t })
-            .collect()
     }
 
-    /// The labels in the document (all its files), for a cross-reference.
+    fn document_texts(&self) -> Vec<String> {
+        self.files().texts()
+    }
+
+    /// The labels in the document (all its files).
     pub fn labels(&self) -> Vec<Label> {
-        let mut seen = std::collections::HashSet::new();
-        self.document_texts()
-            .iter()
-            .flat_map(|t| insert::labels(t))
-            .filter(|l| seen.insert(l.key.clone()))
-            .collect()
-    }
-
-    /// The entries of the .bib files the document cites from.
-    pub fn bib_entries(&self) -> Vec<BibEntry> {
-        // a chapter has its bibliography named in the document it is part of
-        let main = crate::engine::main_for(&self.root, &self.path);
-        let named = if main == self.path {
-            self.source.clone()
-        } else {
-            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
-            format!("{text}\n{}", self.source)
-        };
-        insert::bib_files(&named, &self.dir())
-            .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .flat_map(|t| insert::bib_entries(&t))
-            .collect()
+        self.files().labels()
     }
 
     /// A citation of `key` at the caret, after a citation just before it.
