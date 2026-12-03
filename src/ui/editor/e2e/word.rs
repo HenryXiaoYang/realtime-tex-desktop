@@ -1,16 +1,10 @@
 // Export for Word: a document converted to .odt by TeX4ht, with its picture and its text, and the
 // project left as it was: `cargo test --release a_document_is_exported_for_word -- --ignored
 // --nocapture`.
-use super::super::word::convert;
+// The tests export as the app does, with the real TeX tools.
+use super::super::word::export as to_odt;
 use super::scratch;
 use std::path::Path;
-use std::time::Duration;
-
-/// The real make4ht.
-fn to_odt(dir: &Path, main: &str, texts: &[(String, String)], out: &Path) -> Result<(), String> {
-    let limit = Duration::from_secs(120);
-    convert("texlua".as_ref(), limit, dir, main, texts, out)
-}
 
 /// The text of an .odt.
 fn content(out: &Path) -> String {
@@ -148,6 +142,13 @@ fn an_export_runs_nothing_a_document_asks_for() {
         (
             body(&format!(
                 "\\special{{t4ht+@File: x\\string\";touch {m};\\string\".4og}}"
+            )),
+            false,
+        ),
+        // a drawing's name, which goes into the command that draws it
+        (
+            body(&format!(
+                "\\special{{t4ht+@--- needs --- main.idv[1] ==> x\\string\";touch {m};\\string\".svg ---}}"
             )),
             false,
         ),

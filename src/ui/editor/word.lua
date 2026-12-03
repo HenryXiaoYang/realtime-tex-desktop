@@ -127,7 +127,8 @@ end
 local function draw()
   for line in (contents(stem .. ".lg") or ""):gmatch("[^\n]+") do
     local page, to = line:match("%.idv%[(%d+)%] ==> (.*) %-%-%-$")
-    if page and to:match("%.svg$") then
+    -- (its name goes into a command: the document's own, letters and digits)
+    if page and to:match("%.svg$") and own(to) then
       real_execute(sandbox .. string.format(
         'dvisvgm -n -v1 -p %s --exact -c 1.4,1.4 --embed-bitmaps --no-specials=em,html,papersize,pdf,ps,tpic -o "%s" "%s.idv"',
         page, to, stem))
@@ -170,6 +171,15 @@ local function remove_dir(dir)
   lfs.rmdir(dir)
 end
 
+-- what io.popen gives for a command that has ended: what it said, and how it went
+local function ended(said, ok, how, status)
+  return {
+    read = function() return said end,
+    lines = function() return said:gmatch("[^\n]+") end,
+    close = function() return ok, how, status end,
+  }
+end
+
 -- one command of make4ht's: done here, run as it is, or refused
 local function run(command, execute)
   local verb, from, to = command:match('^(%a+) +"([^"]*)" "([^"]*)"$')
@@ -200,6 +210,11 @@ local function run(command, execute)
     remove("tex4ht.env")
     remove(".tex4ht")
     local result = execute(sandbox .. command)
+    -- io.popen gives it back while tex4ht is still writing: its list is checked once it ends
+    if io.type(result) == "file" then
+      local said = result:read("*a")
+      result = ended(said, result:close())
+    end
     check_lg()
     return result
   end
@@ -230,15 +245,6 @@ local function run(command, execute)
   refuse("a program")
 end
 
--- what io.popen gives for a command that was not run
-local function nothing(status)
-  return {
-    read = function() return "" end,
-    lines = function() return function() end end,
-    close = function() return status == 0, "exit", status end,
-  }
-end
-
 function os.execute(command)
   if not command then return true end
   return run(command, real_execute)
@@ -246,7 +252,8 @@ end
 
 function io.popen(command, mode)
   local result = run(command, function(c) return real_popen(c, mode) end)
-  return type(result) == "number" and nothing(result) or result
+  -- (a number: a command that was not run, or done here)
+  return type(result) == "number" and ended("", result == 0, "exit", result) or result
 end
 
 os.spawn, os.exec = nil, nil

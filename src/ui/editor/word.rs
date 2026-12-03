@@ -49,9 +49,7 @@ impl Doc {
             });
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { convert("make4ht".as_ref(), LIMIT, &root, &main, &texts, &out) },
-                )
+                .spawn(async move { export(&root, &main, &texts, &out) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.status = match result {
@@ -63,6 +61,16 @@ impl Doc {
         })
         .detach();
     }
+}
+
+/// `convert` as the app runs it.
+pub(super) fn export(
+    root: &Path,
+    main: &str,
+    texts: &[(String, String)],
+    out: &Path,
+) -> Result<(), String> {
+    convert("texlua".as_ref(), LIMIT, root, main, texts, out)
 }
 
 /// What runs make4ht.
@@ -291,7 +299,8 @@ fn left_out(name: &str) -> bool {
         "mk4", "lua", "luc", "4xt", "class", "jar", "exe", "com", "bat", "cmd", "ps1", "vbs", "js",
         "dll", "so",
     ];
-    let name = name.to_ascii_lowercase();
+    // (folded as macOS and Windows match names: a long s is an s, a Kelvin sign a k)
+    let name = name.to_uppercase().to_lowercase();
     let ext = Path::new(&name).extension().unwrap_or_default();
     name.starts_with('.')
         || ["target", "node_modules", "tex4ht.env"].contains(&name.as_str())
@@ -541,6 +550,15 @@ mod tests {
             assert_eq!(case.run("main.tex", &texts("one")).unwrap(), "one");
             assert_eq!(other.join().unwrap().unwrap(), "two");
         });
+    }
+
+    #[test]
+    fn a_name_that_only_looks_different_is_left_out() {
+        // macOS opens `main.mk4` for one written with a Kelvin sign, `.class` for long s's
+        for name in ["main.m\u{212a}4", "x.cla\u{17f}\u{17f}", "a.J\u{17f}"] {
+            assert!(super::left_out(name), "{name}");
+        }
+        assert!(!super::left_out("Straße.tex"));
     }
 
     #[test]
