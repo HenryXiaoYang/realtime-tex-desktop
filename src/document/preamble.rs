@@ -37,7 +37,7 @@ pub(super) fn commented(src: &str, at: usize) -> bool {
 }
 
 /// Where `pat` first stands in `src` outside a comment.
-pub(super) fn find_live(src: &str, pat: &str) -> Option<usize> {
+pub fn find_live(src: &str, pat: &str) -> Option<usize> {
     src.match_indices(pat)
         .map(|(i, _)| i)
         .find(|i| !commented(src, *i))

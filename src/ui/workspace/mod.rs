@@ -418,7 +418,14 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|this, _: &Export, _, cx| this.export(cx)))
             .on_action(cx.listener(|this, _: &ExportWord, _, cx| {
-                this.with_doc(cx, |d, cx| d.export_word(cx))
+                // the other tabs' edits not saved yet are part of the document too
+                let open = this
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != this.active);
+                let open = open.filter_map(|(_, d)| d.read(cx).unsaved()).collect();
+                this.with_doc(cx, |d, cx| d.export_word(open, cx))
             }))
             .on_action(cx.listener(|this, _: &Recompile, window, cx| this.recompile(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {

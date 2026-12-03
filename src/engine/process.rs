@@ -40,6 +40,41 @@ pub(super) fn kill_group(pid: u32) {
         .status();
 }
 
+/// `cmd` run with nothing to read and what it prints in `log`, for no longer than `limit`: how it
+/// ended, or None when it (and all it started) was stopped.
+pub fn run_bounded(
+    cmd: &mut Command,
+    log: &Path,
+    limit: Duration,
+) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let log = std::fs::File::create(log)?;
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    let pgid = child.id();
+    RUNNING.lock().unwrap().push(pgid);
+    let until = Instant::now() + limit;
+    let ended = loop {
+        match child.try_wait() {
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                kill_group(pgid);
+                let _ = child.kill();
+                let _ = child.wait();
+                break Ok(None);
+            }
+            Ok(status) => break Ok(status),
+            Err(e) => break Err(e),
+        }
+    };
+    RUNNING.lock().unwrap().retain(|p| *p != pgid);
+    ended
+}
+
 pub struct Rtex {
     child: Child,
     stdin: ChildStdin,
