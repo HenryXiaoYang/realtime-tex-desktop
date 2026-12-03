@@ -322,8 +322,8 @@ fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, us
             }
         }
         // (and past the note of what the figure was)
-        if src[end..].starts_with(WRAPPED) {
-            end = src[end..].find('\n').map_or(el.range.end, |i| end + i);
+        if let Some(was) = wrapped(&src[end..el.range.end]) {
+            end += WRAPPED.len() + was.len();
         }
         return Some((name, None, end));
     }
@@ -367,6 +367,13 @@ fn wrap_head(src: &str, el: &Element) -> Option<(usize, usize)> {
 /// What a figure's head was before it was wrapped, kept in a comment at the end of the
 /// `wrapfigure`'s: `% figure[tbp]`.
 const WRAPPED: &str = "% figure";
+
+/// The `[placement]` (or none, "") the note at the start of `s` says the figure had; None when no
+/// note is there (a comment of the user's is not one).
+fn wrapped(s: &str) -> Option<&str> {
+    let was = s.split('\n').next()?.strip_prefix(WRAPPED)?;
+    (was.is_empty() || was.starts_with('[') && was.ends_with(']')).then_some(was)
+}
 
 /// The most of the line a wrapped picture takes: more leaves the text no room beside it.
 const WRAP_MOST: f64 = 0.6;
@@ -436,7 +443,7 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
         let of = &src[open + 1..group_close(src, open)?];
         let width = width.and_then(|w| times(of, share(&w)?.0));
         let args = group_close(src, open)? + 1;
-        let placement = src[args..head_end].strip_prefix(WRAPPED).unwrap_or("[h]");
+        let placement = wrapped(&src[args..head_end]).unwrap_or("[h]");
         let body = body_with_width(src, el, head_end, "\\end{wrapfigure}", width)?;
         return change(
             r,
@@ -1945,6 +1952,13 @@ mod tests {
         assert!(
             w.contains("{0.6\\linewidth}") && w.contains("[width=\\linewidth]"),
             "{w}"
+        );
+        // a comment of the user's there stays, and is no note
+        let own = "\\begin{wrapfigure}{r}{3cm}% figure of a cat\n\\includegraphics[width=2cm]{a}\n\\end{wrapfigure}";
+        let el = element_at(own, Some(0..own.len()), 0);
+        assert_eq!(
+            apply(own, set(own, &el, "wrap", "none").unwrap()),
+            "\\begin{figure}[h]% figure of a cat\n\\includegraphics[width=2cm]{a}\n\\end{figure}"
         );
         // a share of a wrap of the user's own is that share of its width
         let own = "\\begin{wrapfigure}[8]{R}{0.4\\textwidth}\n\\includegraphics[width=0.5\\linewidth]{a}\n\\end{wrapfigure}";
