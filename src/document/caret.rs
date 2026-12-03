@@ -520,7 +520,11 @@ pub fn nearest_stop(stops: &[Stop], x: f64, y: f64) -> Option<usize> {
     stops
         .iter()
         .enumerate()
-        .min_by(|a, b| dist(a.1).partial_cmp(&dist(b.1)).unwrap())
+        .min_by(|a, b| {
+            dist(a.1)
+                .partial_cmp(&dist(b.1))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .map(|(i, _)| i)
 }
 
@@ -1616,6 +1620,21 @@ pub fn is_prose(block: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stop_at_nan_does_not_stop_the_search() {
+        let at = |k, x, y| Stop {
+            k,
+            off: k,
+            x,
+            y,
+            size: 10.0,
+        };
+        let stops = [at(0, f64::NAN, f64::NAN), at(1, 5.0, 0.0), at(2, 50.0, 0.0)];
+        assert!(nearest_stop(&stops, 4.0, 0.0).is_some());
+        assert!(nearest_stop(&stops, f64::NAN, 0.0).is_some());
+        assert_eq!(nearest_stop(&[], 1.0, 1.0), None);
+    }
+
     use super::*;
 
     #[test]
