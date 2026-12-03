@@ -2132,14 +2132,17 @@ mod tests {
             assert_eq!(back, fig);
         }
         // a share of the line given it while it is wrapped is one of the wrap's
-        let (w, ..) = wrap("[scale=2]", "\n");
-        let w = w.replace("[scale=2]", "[scale=2, width=0.5\\linewidth]");
-        let el = element_at(&w, Some(0..w.len()), 0);
-        let back = apply(&w, set(&w, &el, "wrap", "none").unwrap());
-        assert!(
-            back.contains("\n\\includegraphics[scale=2, width=0.2\\textwidth]{a}\n"),
-            "{back}"
-        );
+        for (now, then) in [
+            ("0.5\\linewidth", "0.2\\textwidth"),
+            ("\\linewidth", "0.4\\textwidth"),
+        ] {
+            let (w, ..) = wrap("[scale=2]", "\n");
+            let w = w.replace("[scale=2]", &format!("[scale=2, width={now}]"));
+            let el = element_at(&w, Some(0..w.len()), 0);
+            let back = apply(&w, set(&w, &el, "wrap", "none").unwrap());
+            let want = format!("\n\\includegraphics[scale=2, width={then}]{{a}}\n");
+            assert!(back.contains(&want), "{back}");
+        }
         // an adjustbox of the user's, and adjustbox's own command, stay theirs
         for body in [
             "\\adjustbox{max width=\\linewidth}{\\includegraphics[width=0.3\\linewidth]{a}}",
