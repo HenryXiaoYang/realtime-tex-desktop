@@ -279,7 +279,22 @@ pub(super) fn find_cmd(src: &str, r: Range<usize>, name: &str) -> Option<Cmd> {
         }
         let after_name = j;
         let mut opts = None;
-        let ws = |k: usize| k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
+        // (past spaces, a comment and a line end, as LaTeX looks)
+        let ws = |k: usize| {
+            let spaces =
+                |k: usize| k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
+            let mut k = spaces(k);
+            while src[k..].starts_with('%') {
+                let Some(n) = src[k..].find('\n') else { break };
+                k = spaces(k + n + 1);
+            }
+            let next = src[k..].strip_prefix('\n').map_or(k, |_| spaces(k + 1));
+            if src[next..].starts_with(['[', '{']) {
+                next
+            } else {
+                k
+            }
+        };
         let k = ws(j);
         if src[k..].starts_with('[') {
             let close = super::caret::opts_close(src, k)?;
@@ -1620,7 +1635,9 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
         (None, false) => {
             let r = el.range.clone();
             // what it shows: the picture or the tabular
-            let content = graphics_in(src, r.clone()).map(|c| c.end).or_else(|| {
+            // (past the groups the picture is in: the box of a wrap, one of the user's)
+            let picture = graphics_in(src, r.clone()).map(|c| groups_end(src, r.start, &c));
+            let content = picture.or_else(|| {
                 [
                     "\\end{tabular}",
                     "\\end{tabularx}",
@@ -1651,6 +1668,25 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
         }
         (None, true) => None,
     }
+}
+
+/// Where the outermost group from `from` on that picture command `c` is in ends, or the command.
+fn groups_end(src: &str, from: usize, c: &Cmd) -> usize {
+    let s = src.as_bytes();
+    let (mut open, mut i) = (vec![], from);
+    while i < c.start {
+        match s[i] {
+            b'\\' => i += 1,
+            b'{' => open.push(i),
+            b'}' => {
+                open.pop();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let outer = open.first().and_then(|o| group_close(src, *o));
+    outer.map_or(c.end, |close| close + 1)
 }
 
 fn set_graphics_opt(src: &str, el: &Element, key: &str, value: Option<String>) -> Option<Change> {
@@ -2057,6 +2093,134 @@ mod tests {
             b.starts_with("\\begin{figure}[tbp]\n  \\centering\n"),
             "{b}"
         );
+    }
+
+    /// A figure with the picture `pic`, and what each of `steps` (a field and its value) makes of it.
+    fn after(pic: &str, steps: &[(&str, &str)]) -> Vec<String> {
+        let mut s = format!("\\begin{{figure}}\n  {pic}\n\\end{{figure}}");
+        steps
+            .iter()
+            .map(|(key, v)| {
+                let el = element_at(&s, Some(0..s.len()), 0);
+                s = apply(
+                    &s,
+                    set(&s, &el, key, v).unwrap_or_else(|| panic!("{key}: {s}")),
+                );
+                s.clone()
+            })
+            .collect()
+    }
+
+    const PICTURES: [&str; 6] = [
+        "\\includegraphics[scale=2]{a}",
+        "\\includegraphics{a}",
+        "\\includegraphics[width=15cm]{a}",
+        "\\includegraphics[width=0.8\\linewidth]{a}",
+        "\\centerline{\\includegraphics{a}}",
+        "\\includegraphics[scale=2]% half\n  {a}",
+    ];
+    const ORDERS: [&[(&str, &str)]; 7] = [
+        &[
+            ("wrap", "right"),
+            ("caption", "C"),
+            ("label", "l"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("wrap", "right"),
+            ("label", "l"),
+            ("caption", "C"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("caption", "C"),
+            ("wrap", "left"),
+            ("label", "l"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("label", "l"),
+            ("wrap", "left"),
+            ("caption", "C"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("caption", "C"),
+            ("label", "l"),
+            ("wrap", "left"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("wrap", "left"),
+            ("wrap", "none"),
+            ("caption", "C"),
+            ("label", "l"),
+        ],
+        &[
+            ("wrap", "right"),
+            ("caption", "C"),
+            ("wrap", "none"),
+            ("label", "l"),
+        ],
+    ];
+
+    #[test]
+    fn a_caption_and_a_label_go_after_the_pictures_box_in_every_order() {
+        for pic in PICTURES {
+            for steps in ORDERS {
+                for s in after(pic, steps) {
+                    // outside every group: the picture's box, a comment's line
+                    for cmd in ["\\caption", "\\label"] {
+                        let Some(at) = s.find(cmd) else { continue };
+                        let head = s.find('\n').unwrap();
+                        let open = s[head..at].matches('{').count();
+                        assert_eq!(open, s[head..at].matches('}').count(), "{s}");
+                    }
+                }
+                let last = after(pic, steps).pop().unwrap();
+                assert_eq!(
+                    last,
+                    format!("\\begin{{figure}}\n  {pic}\n  \\caption{{C}}\n  \\label{{l}}\n\\end{{figure}}")
+                        .replace("\\begin{figure}\n", if last.contains("[h]") { "\\begin{figure}[h]\n" } else { "\\begin{figure}\n" }),
+                    "{steps:?}"
+                );
+            }
+        }
+    }
+
+    /// Every step of every order compiles: `cargo test every_order_compiles -- --ignored`.
+    #[test]
+    #[ignore]
+    fn every_order_compiles() {
+        let dir = std::env::temp_dir().join(format!("rtd-orders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = image::RgbaImage::from_pixel(30, 20, image::Rgba([9, 9, 9, 255]));
+        png.save(dir.join("a.png")).unwrap();
+        let mut body = String::new();
+        for pic in PICTURES {
+            for steps in ORDERS {
+                for (i, s) in after(pic, steps).into_iter().enumerate() {
+                    let own = format!("\\label{{l{i}{}}}", body.len());
+                    body += &s.replace("\\label{l}", &own);
+                    body += "\n\nSome words of text beside it.\\clearpage\n\n";
+                }
+            }
+        }
+        std::fs::write(
+            dir.join("m.tex"),
+            format!("\\documentclass{{article}}\n\\usepackage{{graphicx,wrapfig,adjustbox}}\n\\begin{{document}}\n{body}\\end{{document}}\n"),
+        )
+        .unwrap();
+        let out = std::process::Command::new("lualatex")
+            .args(["-interaction=nonstopmode", "m.tex"])
+            .current_dir(&dir)
+            .env("PATH", crate::engine::tex_path())
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        let errors: Vec<&str> = log.lines().filter(|l| l.starts_with('!')).collect();
+        assert!(out.status.success() && errors.is_empty(), "{errors:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
