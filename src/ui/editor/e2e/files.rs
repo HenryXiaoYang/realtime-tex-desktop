@@ -174,3 +174,35 @@ fn wide_characters_are_typed_moved_over_and_deleted(cx: &mut TestAppContext) {
     let src = cx.read(|cx| doc.read(cx).source.clone());
     assert!(src.is_char_boundary(cx.read(|cx| doc.read(cx).caret.as_ref().unwrap().off)));
 }
+
+/// A chapter's outline has the numbers LaTeX printed for it in the whole document: its first
+/// section is the second one of the document, as the main file's contents list says.
+#[gpui_kit::test]
+#[ignore]
+fn a_chapters_outline_is_numbered_as_the_whole_document_is(cx: &mut TestAppContext) {
+    let dir = scratch(
+        "chapter-toc",
+        "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{One}\nA.\n\\input{chapters/c}\n\\end{document}\n",
+    );
+    std::fs::create_dir_all(dir.join("chapters")).unwrap();
+    std::fs::write(dir.join("chapters/c.tex"), "\\section{Two}\nB.\n").unwrap();
+    let (doc, cx) = open(cx, dir, "chapters/c.tex", 0);
+    let numbers = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| {
+            doc.read(cx)
+                .outline
+                .iter()
+                .map(|h| h.number.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    // by its own text alone it would be the first
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while numbers(cx) != [Some("2".to_string())] {
+        assert!(std::time::Instant::now() < until, "{:?}", numbers(cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

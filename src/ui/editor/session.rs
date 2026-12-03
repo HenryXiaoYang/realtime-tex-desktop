@@ -238,9 +238,10 @@ impl Doc {
     }
 
     /// The `.toc` of the newest pass, if the document has a contents page: only the main file
-    /// has one, named after it.
+    /// has one, named after it (a chapter is typeset through its main file: that one's).
     fn read_toc(&mut self) {
-        let name = std::path::Path::new(&self.path).with_extension("toc");
+        let main = engine::main_for(&self.root, &self.path);
+        let name = std::path::Path::new(&main).with_extension("toc");
         let Some(name) = name.file_name() else {
             return;
         };
