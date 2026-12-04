@@ -18,6 +18,18 @@ struct PickItem {
 type OnPick = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnOk = dyn Fn(&mut Window, &mut App);
 
+/// A command name as the `&'static str` a format takes: each name is kept once, for good (a
+/// handful of styles at most).
+fn intern(name: &str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let mut names = NAMES.get_or_init(Default::default).lock().unwrap();
+    names
+        .entry(name.to_string())
+        .or_insert_with(|| Box::leak(name.to_string().into_boxed_str()))
+}
+
 /// The most rows a picker draws at once (a .bib can hold thousands): typing narrows them down.
 const PICKER_ROWS: usize = 200;
 
@@ -25,12 +37,14 @@ const PICKER_ROWS: usize = 200;
 /// takes a row.
 struct Picker {
     input: Entity<InputState>,
-    items: Vec<PickItem>,
+    /// None while they are read.
+    items: Option<Vec<PickItem>>,
     empty: &'static str,
     on_pick: OnPick,
     /// The row ↑/↓ have moved to (among the matches).
     selected: usize,
     scroll: ScrollHandle,
+    _read: Task<()>,
     _sub: Subscription,
 }
 
@@ -39,6 +53,7 @@ impl Picker {
         let q = self.input.read(cx).value().to_lowercase();
         self.items
             .iter()
+            .flatten()
             .filter(|it| {
                 let hay = format!("{} {} {}", it.title, it.detail, it.value).to_lowercase();
                 q.split_whitespace().all(|w| hay.contains(w))
@@ -73,10 +88,10 @@ impl Render for Picker {
                     .p_2()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child(if self.items.is_empty() {
-                        self.empty
-                    } else {
-                        "Nothing matches. Try fewer letters"
+                    .child(match &self.items {
+                        None => "Reading the document’s files…",
+                        Some(items) if items.is_empty() => self.empty,
+                        Some(_) => "Nothing matches. Try fewer letters",
                     }),
             );
         }
@@ -183,6 +198,52 @@ impl Render for Picker {
     }
 }
 
+/// The signs of the Symbol picker and the TeX each goes in as.
+const SYMBOLS: &[(&str, &str)] = &[
+    ("©", "\\textcopyright{}"),
+    ("®", "\\textregistered{}"),
+    ("™", "\\texttrademark{}"),
+    ("§", "\\S{}"),
+    ("¶", "\\P{}"),
+    ("†", "\\dag{}"),
+    ("‡", "\\ddag{}"),
+    ("•", "\\textbullet{}"),
+    ("…", "\\ldots{}"),
+    ("–", "--"),
+    ("—", "---"),
+    ("°", "\\textdegree{}"),
+    ("€", "\\texteuro{}"),
+    ("£", "\\pounds{}"),
+    ("±", "$\\pm$"),
+    ("×", "$\\times$"),
+    ("÷", "$\\div$"),
+    ("≠", "$\\neq$"),
+    ("≤", "$\\leq$"),
+    ("≥", "$\\geq$"),
+    ("≈", "$\\approx$"),
+    ("∞", "$\\infty$"),
+    ("→", "$\\rightarrow$"),
+    ("←", "$\\leftarrow$"),
+    ("⇒", "$\\Rightarrow$"),
+    ("∈", "$\\in$"),
+    ("∂", "$\\partial$"),
+    ("∑", "$\\sum$"),
+    ("√", "$\\surd$"),
+    ("∠", "$\\angle$"),
+    ("α", "$\\alpha$"),
+    ("β", "$\\beta$"),
+    ("γ", "$\\gamma$"),
+    ("δ", "$\\delta$"),
+    ("θ", "$\\theta$"),
+    ("λ", "$\\lambda$"),
+    ("μ", "$\\mu$"),
+    ("π", "$\\pi$"),
+    ("σ", "$\\sigma$"),
+    ("ω", "$\\omega$"),
+    ("Δ", "$\\Delta$"),
+    ("Ω", "$\\Omega$"),
+];
+
 impl Workspace {
     /// Whether the open document is a .tex file shown in Visual mode.
     pub(super) fn visual(&self, cx: &App) -> bool {
@@ -206,14 +267,7 @@ impl Workspace {
                 |this, _, cx| this.insert_block("\\newpage", cx),
             ))
             .child(self.space_menu(enabled, cx))
-            .child(self.big_tool(
-                "ins-toc",
-                "icons/list-tree.svg",
-                "Contents",
-                enabled,
-                cx,
-                |this, _, cx| this.insert_block("\\tableofcontents", cx),
-            ))
+            .child(self.contents_menu(enabled, cx))
             .into_any_element();
         let tables = self.table_menu(enabled, cx);
         let pictures = self
@@ -237,6 +291,7 @@ impl Workspace {
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_math(window, cx)),
             ))
+            .child(self.symbol_menu(enabled, cx))
             .child(self.big_tool(
                 "ins-display",
                 "icons/sigma.svg",
@@ -278,6 +333,14 @@ impl Workspace {
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_footnote(window, cx)),
             ))
             .child(self.big_tool(
+                "ins-comment",
+                "icons/message-square.svg",
+                "Comment",
+                enabled,
+                cx,
+                |this, window, cx| this.with_doc(cx, |d, cx| d.insert_comment(window, cx)),
+            ))
+            .child(self.big_tool(
                 "ins-cite",
                 "icons/quote.svg",
                 "Citation",
@@ -296,6 +359,14 @@ impl Workspace {
             ),
             Self::group("Formulas", vec![formulas], cx),
             Self::group("Links", vec![links], cx),
+            Self::group(
+                "Styles",
+                vec![
+                    self.styles_menu(enabled, cx),
+                    self.changes_menu(enabled, cx),
+                ],
+                cx,
+            ),
             Self::last_group("References", vec![refs], cx),
         ]
     }
@@ -406,6 +477,335 @@ impl Workspace {
                 list
             })
             .into_any_element()
+    }
+
+    /// Symbol: a grid of signs a keyboard lacks, put in at the caret as TeX (a text command, or
+    /// inline math for the mathematical ones).
+    fn symbol_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-symbol",
+            "icons/omega.svg",
+            "Symbol",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        if !enabled {
+            return face.disabled(true).into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-symbol-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut grid = div().flex().flex_wrap().gap_0p5().w(px(280.0)).p_1();
+                for (i, (sign, tex)) in SYMBOLS.iter().enumerate() {
+                    let (weak, popover) = (weak.clone(), popover.clone());
+                    grid = grid.child(
+                        Button::new(("symbol", i))
+                            .ghost()
+                            .small()
+                            .w(px(34.0))
+                            .label(*sign)
+                            .accessibility_label(*tex)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.with_doc(cx, |d, cx| d.insert_inline(tex, &[], cx))
+                                });
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                grid
+            })
+            .into_any_element()
+    }
+
+    /// Contents: the table of contents, or a list of the figures or the tables.
+    fn contents_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-toc",
+            "icons/list-tree.svg",
+            "Contents",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        if !enabled {
+            return face.disabled(true).into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-toc-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut list = div().flex().flex_col().min_w(px(180.0));
+                for (i, (label, tex)) in [
+                    ("Table of Contents", "\\tableofcontents"),
+                    ("List of Figures", "\\listoffigures"),
+                    ("List of Tables", "\\listoftables"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (weak, popover) = (weak.clone(), popover.clone());
+                    list = list.child(
+                        Button::new(("contents", i))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .label(label)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| this.insert_block(tex, cx));
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                list
+            })
+            .into_any_element()
+    }
+
+    /// Styles: the text styles the preamble defines, applied to the selected text, and a dialog
+    /// to make a new one.
+    fn styles_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-styles",
+            "icons/palette.svg",
+            "Styles",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        let Some(doc) = self.doc().cloned().filter(|_| enabled) else {
+            return face.disabled(true).into_any_element();
+        };
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-styles-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut list = div().flex().flex_col().min_w(px(200.0));
+                let styles = doc.read(cx).styles();
+                for (i, (name, body)) in styles.iter().enumerate() {
+                    let (weak, popover, name) = (weak.clone(), popover.clone(), name.clone());
+                    let look = body.replace("#1", "text");
+                    list = list.child(
+                        Button::new(("style", i))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .label(name.clone())
+                            .tooltip(look)
+                            .on_click(move |_, window, cx| {
+                                let op = crate::ui::editor::FormatOp::Inline(intern(&name));
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.with_doc(cx, |d, cx| d.format(op, window, cx))
+                                });
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                if styles.is_empty() {
+                    list = list.child(
+                        div()
+                            .p_2()
+                            .text_xs()
+                            .child("No styles yet. Make one, then apply it to selected text."),
+                    );
+                }
+                let (weak, popover) = (weak.clone(), popover.clone());
+                list.child(
+                    Button::new("style-new")
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .justify_start()
+                        .label("New Style…")
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| this.open_style_dialog(window, cx));
+                            popover.update(cx, |p, cx| p.dismiss(window, cx));
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Changes: mark the selected text as added or deleted (the `changes` package), and accept
+    /// or reject every marked change at once.
+    fn changes_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let face = widgets::big_button(
+            "ins-changes",
+            "icons/diff.svg",
+            "Changes",
+            true,
+            self.insert_compact(),
+            enabled,
+            cx,
+        );
+        if !enabled {
+            return face.disabled(true).into_any_element();
+        }
+        let weak = cx.entity().downgrade();
+        gpui_kit::component::popover::Popover::new("ins-changes-menu")
+            .trigger(face)
+            .content(move |_, _, cx| {
+                let popover = cx.entity();
+                let mut list = div().flex().flex_col().min_w(px(200.0));
+                for (i, label) in [
+                    "Mark as Added",
+                    "Mark as Deleted",
+                    "Accept All Changes",
+                    "Reject All Changes",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (weak, popover) = (weak.clone(), popover.clone());
+                    list = list.child(
+                        Button::new(("change", i))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .label(label)
+                            .on_click(move |_, window, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.with_doc(cx, |d, cx| match i {
+                                        0 => d.format(
+                                            crate::ui::editor::FormatOp::Inline("added"),
+                                            window,
+                                            cx,
+                                        ),
+                                        1 => d.format(
+                                            crate::ui::editor::FormatOp::Inline("deleted"),
+                                            window,
+                                            cx,
+                                        ),
+                                        _ => {
+                                            d.resolve_changes(i == 2, cx);
+                                        }
+                                    })
+                                });
+                                popover.update(cx, |p, cx| p.dismiss(window, cx));
+                            }),
+                    );
+                }
+                list
+            })
+            .into_any_element()
+    }
+
+    /// A dialog to name a style and choose its looks.
+    pub(super) fn open_style_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        if !self.visual(cx) {
+            return;
+        }
+        let name =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Name, letters only (keyterm)"));
+        let looks = Rc::new(std::cell::RefCell::new(vec![
+            false;
+            crate::document::styles::LOOKS
+                .len()
+        ]));
+        let ok: Rc<OnOk> = {
+            let (doc, name, looks) = (doc.clone(), name.clone(), looks.clone());
+            Rc::new(move |window, cx| {
+                let n = name.read(cx).value().trim().to_string();
+                let chosen: Vec<&str> = crate::document::styles::LOOKS
+                    .iter()
+                    .zip(looks.borrow().iter())
+                    .filter(|(_, on)| **on)
+                    .map(|(l, _)| l.0)
+                    .collect();
+                if chosen.is_empty() || doc.read(cx).style_name_problem(&n).is_some() {
+                    return;
+                }
+                if doc.update(cx, |d, cx| d.define_style(&n, &chosen, cx)) {
+                    window.close_dialog(cx);
+                }
+            })
+        };
+        self._dialog_subs = {
+            let ok = ok.clone();
+            vec![
+                cx.subscribe_in(&name, window, move |_, _, ev: &InputEvent, window, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        ok(window, cx);
+                    }
+                }),
+            ]
+        };
+        let first = std::cell::Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                name.focus_handle(cx).focus(window, cx);
+            }
+            let ok = ok.clone();
+            let n = name.read(cx).value().trim().to_string();
+            let problem = if n.is_empty() {
+                None
+            } else {
+                doc.read(cx).style_name_problem(&n)
+            };
+            let mut row = div().flex().flex_wrap().gap_1();
+            for (i, (label, _, _)) in crate::document::styles::LOOKS.iter().enumerate() {
+                let looks = looks.clone();
+                let on = looks.borrow()[i];
+                row = row.child(
+                    Button::new(("style-look", i))
+                        .small()
+                        .outline()
+                        .selected(on)
+                        .label(*label)
+                        .on_click(move |_, window, _| {
+                            let v = !looks.borrow()[i];
+                            looks.borrow_mut()[i] = v;
+                            window.refresh();
+                        }),
+                );
+            }
+            dialog
+                .title("New Style")
+                .w(px(440.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_xs().child("Name"))
+                        .child(Input::new(&name))
+                        .when_some(problem, |d, p| d.child(div().text_xs().child(p)))
+                        .child(div().text_xs().child("Looks"))
+                        .child(row)
+                        .child(div().text_xs().child(
+                            "It is saved in the preamble as a macro: change it there to change every use.",
+                        )),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("style-cancel")
+                                .label("Cancel")
+                                .outline()
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("style-ok")
+                                .label("Create")
+                                .primary()
+                                .on_click(move |_, window, cx| ok(window, cx)),
+                        ),
+                )
+        });
     }
 
     /// Table: a grid to size it, as in Word.
@@ -547,35 +947,38 @@ impl Workspace {
         let Some(doc) = self.doc().cloned() else {
             return;
         };
-        let mut labels = doc.read(cx).labels();
+        let files = doc.read(cx).files();
         let order = [
             "Chapter", "Section", "Figure", "Table", "Equation", "Item", "Label",
         ];
-        labels.sort_by_key(|l| order.iter().position(|k| *k == l.kind));
-        let items = labels
-            .iter()
-            .map(|l| PickItem {
-                group: match l.kind {
-                    "Chapter" | "Section" => "Headings".into(),
-                    "Figure" => "Figures".into(),
-                    "Table" => "Tables".into(),
-                    "Equation" => "Equations".into(),
-                    "Item" => "Numbered items".into(),
-                    _ => "Other labels".into(),
-                },
-                title: if l.title.is_empty() {
-                    l.key.clone().into()
-                } else {
-                    l.title.clone().into()
-                },
-                detail: if l.title.is_empty() {
-                    SharedString::default()
-                } else {
-                    l.key.clone().into()
-                },
-                value: l.reference(),
-            })
-            .collect();
+        let items = move || {
+            let mut labels = files.labels();
+            labels.sort_by_key(|l| order.iter().position(|k| *k == l.kind));
+            labels
+                .iter()
+                .map(|l| PickItem {
+                    group: match l.kind {
+                        "Chapter" | "Section" => "Headings".into(),
+                        "Figure" => "Figures".into(),
+                        "Table" => "Tables".into(),
+                        "Equation" => "Equations".into(),
+                        "Item" => "Numbered items".into(),
+                        _ => "Other labels".into(),
+                    },
+                    title: if l.title.is_empty() {
+                        l.key.clone().into()
+                    } else {
+                        l.title.clone().into()
+                    },
+                    detail: if l.title.is_empty() {
+                        SharedString::default()
+                    } else {
+                        l.key.clone().into()
+                    },
+                    value: l.reference(),
+                })
+                .collect()
+        };
         let d = doc.clone();
         self.open_picker(
             "Insert Cross-reference",
@@ -592,17 +995,19 @@ impl Workspace {
         let Some(doc) = self.doc().cloned() else {
             return;
         };
-        let items = doc
-            .read(cx)
-            .bib_entries()
-            .iter()
-            .map(|e| PickItem {
-                group: "Sources".into(),
-                title: e.key.clone().into(),
-                detail: bib_line(e).into(),
-                value: e.key.clone(),
-            })
-            .collect();
+        let files = doc.read(cx).files();
+        let items = move || {
+            files
+                .bib_entries()
+                .iter()
+                .map(|e| PickItem {
+                    group: "Sources".into(),
+                    title: e.key.clone().into(),
+                    detail: bib_line(e).into(),
+                    value: e.key.clone(),
+                })
+                .collect()
+        };
         let d = doc.clone();
         self.open_picker(
             "Insert Citation",
@@ -614,11 +1019,12 @@ impl Workspace {
         );
     }
 
+    /// The dialog at once, its `items` when they are read (off the UI thread: they are in files).
     fn open_picker(
         &mut self,
         title: &'static str,
         empty: &'static str,
-        items: Vec<PickItem>,
+        items: impl FnOnce() -> Vec<PickItem> + Send + 'static,
         on_pick: OnPick,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -627,7 +1033,15 @@ impl Workspace {
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let read = cx.background_executor().spawn(async move { items() });
         let picker = cx.new(|cx| {
+            let read = cx.spawn(async move |p, cx| {
+                let items = read.await;
+                let _ = p.update(cx, |p: &mut Picker, cx| {
+                    p.items = Some(items);
+                    cx.notify();
+                });
+            });
             let sub = cx.subscribe_in(
                 &input,
                 window,
@@ -642,11 +1056,12 @@ impl Workspace {
             );
             Picker {
                 input: input.clone(),
-                items,
+                items: None,
                 empty,
                 on_pick,
                 selected: 0,
                 scroll: ScrollHandle::new(),
+                _read: read,
                 _sub: sub,
             }
         });

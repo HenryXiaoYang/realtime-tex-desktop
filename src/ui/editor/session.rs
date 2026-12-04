@@ -4,6 +4,8 @@ use super::*;
 
 /// How long a failed full run stays failed before the notification says so.
 const TYPESET_NOTICE_AFTER: Duration = Duration::from_secs(2);
+/// How long the pages stay as they are before the words on them are counted again.
+const WORDS_AFTER: Duration = Duration::from_millis(500);
 
 /// The most of rtex's log a Doc keeps (bytes); past it the older half goes.
 const LOG_MAX: usize = 256 * 1024;
@@ -59,6 +61,7 @@ impl Doc {
                 self.compiling = stale_since.is_some();
                 // a full run that caught up with the source
                 if stale_since.is_none() {
+                    self.read_toc(cx);
                     self.quit_run_done();
                     self.image_pending = None;
                 }
@@ -108,7 +111,7 @@ impl Doc {
                     cx.background_executor().timer(TYPESET_NOTICE_AFTER).await;
                     let _ = this.update(cx, |d, cx| {
                         if d.typeset_failed {
-                            d.notices.push(Notice::TypesetFailed);
+                            d.notices.push(Notice::TypesetFailed(d.first_error()));
                             cx.notify();
                         }
                     });
@@ -171,8 +174,110 @@ impl Doc {
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
         self.maps.borrow_mut().clear();
         self.page_text.borrow_mut().clear();
+        self.count_words_later(cx);
+        self.check_spelling_later(cx);
         self.render_live(window, cx);
         cx.notify();
+    }
+
+    /// The first error of the last LaTeX run, as "line 12: Undefined control sequence." (the
+    /// line left out when LaTeX gave none, or it is in another file).
+    pub(super) fn first_error(&self) -> Option<String> {
+        let p = self.problems.iter().find(|p| p.severity == "error")?;
+        // a run that died is reported with the log's tail: the "! …" line says why
+        let message = p
+            .message
+            .lines()
+            .find_map(|l| l.strip_prefix("! "))
+            .or_else(|| p.message.lines().next())
+            .unwrap_or("")
+            .trim()
+            .trim_end_matches('.');
+        let message = &message[..message.floor_char_boundary(200)];
+        let here = p
+            .file
+            .as_deref()
+            .is_none_or(|f| f.trim_start_matches("./") == self.path);
+        Some(match p.line.filter(|_| here) {
+            Some(line) => format!("Line {line}: {message}."),
+            None => format!("{message}."),
+        })
+    }
+
+    /// The words recounted once the pages have stopped changing for a moment.
+    fn count_words_later(&mut self, cx: &mut Context<Self>) {
+        self.words_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(WORDS_AFTER).await;
+            let _ = this.update(cx, |d, cx| {
+                let words = d.count_words();
+                if words != d.words {
+                    d.words = words;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// The words printed on the pages, counted as a word processor does (a Chinese character is
+    /// one, see `document::spell::count`).
+    fn count_words(&self) -> usize {
+        let (_, total) = self.page_position();
+        (1..=total)
+            .map(|n| document::spell::count(&self.text_of_page(n)))
+            .sum()
+    }
+
+    /// The headings with the numbers LaTeX printed: those worked out from the source, corrected
+    /// by the last full run's where nothing above them changed since.
+    pub(super) fn refresh_outline(&mut self) {
+        let mut outline = document::outline(&self.source);
+        document::keep_printed(&mut outline, &self.printed);
+        self.outline = outline;
+    }
+
+    /// The `.toc` of the newest pass, if the document has a contents page: only the main file
+    /// has one, named after it (a chapter is typeset through its main file: that one's).
+    fn read_toc(&mut self, cx: &mut Context<Self>) {
+        let (root, path) = (self.root.clone(), self.path.clone());
+        let edits = self.edits_sent;
+        let read = cx.background_executor().spawn(async move {
+            let main = engine::main_for(&root, &path);
+            let whole = main == path;
+            let name = Path::new(&main).with_extension("toc");
+            let name = name.file_name()?;
+            let newest = std::fs::read_dir(engine::build_dir(&root, &path).join("bg"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path().join(name))
+                .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+                .max_by_key(|(t, _)| *t);
+            Some((std::fs::read_to_string(newest?.1).ok()?, whole))
+        });
+        self.toc_task = Some(cx.spawn(async move |this, cx| {
+            let toc = read.await;
+            let _ = this.update(cx, |this, cx| {
+                // edited meanwhile: the headings are not the ones the run had
+                if this.edits_sent != edits {
+                    return;
+                }
+                let mut outline = document::outline(&this.source);
+                let was: Vec<_> = outline
+                    .iter()
+                    .map(|h| (h.level, h.number.clone()))
+                    .collect();
+                if let Some((toc, whole)) = toc {
+                    document::reconcile(&mut outline, &toc, whole);
+                }
+                this.printed = was
+                    .into_iter()
+                    .zip(&outline)
+                    .map(|((level, number), h)| (level, number, h.number.clone()))
+                    .collect();
+                this.refresh_outline();
+                cx.notify();
+            });
+        }));
     }
 
     /// rtex copies each installed layout to bg/layout-<version>.pdf; one still being written

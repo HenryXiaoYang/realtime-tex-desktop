@@ -330,6 +330,7 @@ impl Doc {
         self.sync_box(true, cx);
         let after = self.end_formula(cx);
         self.active = None;
+        self.new_comment = None;
         self.table = None;
         self.pointing = None;
         self.tikz_ui = Default::default();
@@ -532,7 +533,7 @@ impl Doc {
         if self.find.is_some() {
             self.refind(cx);
         }
-        self.outline = document::outline(&self.source);
+        self.refresh_outline();
         self.dirty = true;
         let s = AppSettings::get(cx);
         if s.autosave {
@@ -621,7 +622,12 @@ impl Doc {
         }
         let key = ks.key.as_str();
         if key == "escape" {
+            let text = self.input.read(cx).value();
+            let cancelled = self.new_comment.take().is_some_and(|t| t == text.as_ref());
             self.finish_formula(window, cx);
+            if cancelled {
+                self.undo(window, cx);
+            }
             cx.stop_propagation();
             return;
         }

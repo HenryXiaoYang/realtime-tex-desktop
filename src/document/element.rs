@@ -5,6 +5,7 @@
 // \includegraphics option, the \caption, a [placement]), never the rest of what the user wrote.
 use super::caret::{group_close, item_at};
 use super::format::{add_package, heading_levels};
+use super::pagelayout;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,7 +141,9 @@ pub fn element_at(src: &str, block: Option<Range<usize>>, at: usize) -> Element 
         Kind::Heading
     } else if begins("itemize") || begins("enumerate") || begins("description") {
         Kind::List
-    } else if t.contains("\\includegraphics") && !t.contains("\\begin{tabular") {
+    } else if (t.contains("\\includegraphics") || t.contains("\\adjincludegraphics"))
+        && !t.contains("\\begin{tabular")
+    {
         Kind::Image
     } else {
         return doc;
@@ -263,71 +266,562 @@ pub(super) fn find_cmd(src: &str, r: Range<usize>, name: &str) -> Option<Cmd> {
     loop {
         let i = src[from..end].find(&pat)? + from;
         let after = i + pat.len();
-        if src[after..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+        // a longer name, or one in a comment (`%\\documentclass[12pt]{report}` toggled off)
+        if src[after..].starts_with(|c: char| c.is_ascii_alphabetic())
+            || super::preamble::commented(src, i)
+        {
             from = after;
             continue;
         }
-        let mut j = after;
-        if src[j..].starts_with('*') {
-            j += 1;
-        }
-        let after_name = j;
-        let mut opts = None;
-        let ws = |k: usize| k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
-        let k = ws(j);
-        if src[k..].starts_with('[') {
-            let close = src[k..].find(']').map(|e| k + e)?;
-            opts = Some(k + 1..close);
-            j = close + 1;
-        }
-        let k = ws(j);
-        let mut arg = None;
-        let mut end = j;
-        if src[k..].starts_with('{') {
-            let close = group_close(src, k)?;
-            arg = Some(k + 1..close);
-            end = close + 1;
-        }
-        return Some(Cmd {
-            start: i,
-            opts,
-            after_name,
-            arg,
-            end,
-        });
+        return cmd_at(src, i, after);
     }
+}
+
+/// The command at `start`, whose name ends at `after`, with its options and its argument.
+fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
+    let mut j = after;
+    if src[j..].starts_with('*') {
+        j += 1;
+    }
+    let after_name = j;
+    let mut opts = None;
+    // (past spaces, a comment and a line end, as LaTeX looks)
+    let ws = |k: usize| {
+        let spaces = |k: usize| k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
+        let mut k = spaces(k);
+        while src[k..].starts_with('%') {
+            let Some(n) = src[k..].find('\n') else { break };
+            k = spaces(k + n + 1);
+        }
+        let next = src[k..].strip_prefix('\n').map_or(k, |_| spaces(k + 1));
+        if src[next..].starts_with(['[', '{']) {
+            next
+        } else {
+            k
+        }
+    };
+    let k = ws(j);
+    if src[k..].starts_with('[') {
+        let close = super::caret::opts_close(src, k)?;
+        opts = Some(k + 1..close);
+        j = close + 1;
+    }
+    let k = ws(j);
+    let mut arg = None;
+    let mut end = j;
+    if src[k..].starts_with('{') {
+        let close = group_close(src, k)?;
+        arg = Some(k + 1..close);
+        end = close + 1;
+    }
+    Some(Cmd {
+        start,
+        opts,
+        after_name,
+        arg,
+        end,
+    })
 }
 
 /// A figure's or table's `\begin{env}` line: its end, and its [placement].
 fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, usize)> {
-    let t = &src[el.range.clone()];
+    let t = src.get(el.range.clone())?;
     let rest = t.strip_prefix("\\begin{")?;
-    let name = rest.split('}').next()?.to_string();
+    let name = rest.split_once('}')?.0.to_string();
+    if !name.chars().all(|c| c.is_alphanumeric() || c == '*') {
+        return None;
+    }
     let after = el.range.start + "\\begin{".len() + name.len() + 1;
     // \begin{wrapfigure}[lines]{r}{width}: no placement, the head runs past its arguments
     if name.starts_with("wrap") {
-        let mut end = after;
-        if src[end..].starts_with('[') {
-            end = src[end..].find(']').map(|e| end + e + 1)?;
-        }
-        for _ in 0..2 {
-            if src[end..].starts_with('{') {
-                end = group_close(src, end)? + 1;
-            }
+        let option = |at: usize| match src[at..].starts_with('[') {
+            true => src[at..]
+                .find(']')
+                .filter(|e| of_head(&src[at + 1..at + e]))
+                .map(|e| at + e + 1),
+            false => Some(at),
+        };
+        let arg = |at: usize| {
+            src[at..].starts_with('{').then_some(())?;
+            let close = group_close(src, at)?;
+            of_head(&src[at + 1..close]).then_some(close + 1)
+        };
+        // (past spaces, comments and a line end, as LaTeX looks)
+        let spaces = |at: usize| blanks(src, at..el.range.end);
+        let place = arg(spaces(option(spaces(after))?))?;
+        let mut end = arg(spaces(option(spaces(place))?))?;
+        // (and past the note of what the figure was)
+        // (a head that ends after the figure does is not finished)
+        if wrapped(src.get(end..el.range.end)?).is_some() {
+            let rest = &src[end..el.range.end];
+            end += rest.find('\n').unwrap_or(rest.len());
         }
         return Some((name, None, end));
     }
     let (opts, end) = if src[after..].starts_with('[') {
         let close = src[after..].find(']').map(|e| after + e)?;
+        let float = name.starts_with("figure") || name.starts_with("table");
+        if float && !of_head(&src[after + 1..close]) {
+            return None;
+        }
         (Some(after + 1..close), close + 1)
     } else {
         (None, after)
     };
-    Some((name, opts, end))
+    (end <= el.range.end).then_some((name, opts, end))
+}
+
+/// Whether `s`, read as an argument in a float's head, can be one, and is not the float's body
+/// up to a bracket there, when its own is missing.
+fn of_head(s: &str) -> bool {
+    let body = ["graphics", "\\begin", "\\end{", "\\caption", "\\label"];
+    !s.contains(['\n', '[', '%']) && !body.iter().any(|b| s.contains(b))
+}
+
+/// Past the spaces, comments and one line end at the start of `within`.
+fn blanks(src: &str, within: Range<usize>) -> usize {
+    let s = src.as_bytes();
+    let (mut at, mut line_ends) = (within.start, 0);
+    while at < within.end {
+        match s[at] {
+            b' ' | b'\t' => at += 1,
+            b'\n' if line_ends == 0 => (at, line_ends) = (at + 1, 1),
+            b'%' => match src[at..within.end].find('\n') {
+                Some(n) => (at, line_ends) = (at + n + 1, 1),
+                None => break,
+            },
+            _ => break,
+        }
+    }
+    at
+}
+
+/// Which side of the text a figure sits on: "none" for a plain `figure`, else the side its
+/// `wrapfigure` takes (`r`, `R`, `o`, `O` the right, `l`, `L`, `i`, `I` the left).
+fn wrap_side(src: &str, el: &Element) -> &'static str {
+    match wrap_head(src, el) {
+        Some((side, _)) => match src.as_bytes()[side].to_ascii_lowercase() {
+            b'l' | b'i' => "left",
+            _ => "right",
+        },
+        None => "none",
+    }
+}
+
+/// Where the side letter of a `wrapfigure`'s `{r}` is, and where its head ends.
+fn wrap_head(src: &str, el: &Element) -> Option<(usize, usize)> {
+    let t = &src[el.range.clone()];
+    let name = "\\begin{wrapfigure}";
+    if !t.starts_with(name) {
+        return None;
+    }
+    let mut at = el.range.start + name.len();
+    if src[at..].starts_with('[') {
+        at = src[at..].find(']').map(|e| at + e + 1)?;
+    }
+    let side = at + 1;
+    let (_, _, end) = env_head(src, el)?;
+    (src[at..].starts_with('{') && side < end).then_some((side, end))
+}
+
+/// What a figure was before it was wrapped, kept in a comment at the end of the `wrapfigure`'s
+/// head: `% figure[tbp] 0.8\linewidth`, or `% figure[tbp] fit`.
+const WRAPPED: &str = "% figure";
+/// In the note: the picture was put in FIT.
+const FITTED: &str = "fit";
+/// What keeps a picture whose size is not a share of the line inside the wrap.
+const FIT: &str = "\\adjustbox{max width=\\linewidth}{";
+
+/// What a wrapped figure's note says it was.
+#[derive(Clone, Copy)]
+struct Note<'a> {
+    /// `[tbp]`, or "" for none.
+    placement: &'a str,
+    /// The width of its picture, when it was too wide to keep, or FITTED.
+    width: Option<&'a str>,
+    /// Its head's line went on: the line end after the note is the note's (`% figure[!ht]%`).
+    went_on: bool,
+}
+
+/// The note at the start of `s`; None when none is there (a comment of the user's is not one).
+fn wrapped(s: &str) -> Option<Note<'_>> {
+    let was = s.split('\n').next()?.strip_prefix(WRAPPED)?;
+    let (was, went_on) = match was.strip_suffix('%') {
+        Some(w) => (w, true),
+        None => (was, false),
+    };
+    let (placement, width) = match was.split_once(' ') {
+        Some((p, w)) => (p, Some(w)),
+        None => (was, None),
+    };
+    let fine = (placement.is_empty() || placement.starts_with('[') && placement.ends_with(']'))
+        && width.is_none_or(|w| w == FITTED || share(w).is_some());
+    fine.then_some(Note {
+        placement,
+        width,
+        went_on,
+    })
+}
+
+/// The most of the line a wrapped picture takes: more leaves the text no room beside it.
+const WRAP_MOST: f64 = 0.6;
+/// The same for a picture as wide as a length, which is about that much of a line.
+const WRAP_MOST_MM: f32 = 70.0;
+
+/// Where the value of option `key` is in the options `opts` of `src`, the comments between them
+/// looked past.
+fn opt_value(src: &str, opts: Range<usize>, key: &str) -> Option<Range<usize>> {
+    let (mut depth, mut start) = (0, opts.start);
+    let ends = src[opts.clone()].char_indices().filter_map(|(i, c)| {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            ',' if depth == 0 => return Some(opts.start + i),
+            _ => {}
+        }
+        None
+    });
+    for end in ends.chain([opts.end]).collect::<Vec<_>>() {
+        let mut at = start;
+        loop {
+            let rest = &src[at..end];
+            at += rest.len() - rest.trim_start().len();
+            if !src[at..end].starts_with('%') {
+                break;
+            }
+            at = src[at..end].find('\n').map_or(end, |n| at + n + 1);
+        }
+        if let Some(v) = src[at..end].strip_prefix(key)
+            && let Some(v) = v.trim_start().strip_prefix('=')
+        {
+            let from = end - v.trim_start().len();
+            let value = v.trim_start();
+            let value = &value[..super::caret::comment_start(value).unwrap_or(value.len())];
+            return Some(from..from + value.trim_end().len());
+        }
+        start = end + 1;
+    }
+    None
+}
+
+/// A width that is a share of a line as the share and its unit: `0.8\linewidth`.
+fn share(v: &str) -> Option<(f64, &str)> {
+    let v = v.trim();
+    let (n, unit) = v.split_at(v.find('\\')?);
+    let n = if n.trim().is_empty() {
+        1.0
+    } else {
+        n.trim().parse().ok()?
+    };
+    ["\\linewidth", "\\textwidth", "\\columnwidth"]
+        .contains(&unit)
+        .then_some((n, unit))
+}
+
+/// Length `v` times `by`: `0.3\linewidth` halved is `0.15\linewidth`.
+fn times(v: &str, by: f64) -> Option<String> {
+    let v = v.trim();
+    let (n, unit) = v.split_at(v.find(|c: char| !(c.is_ascii_digit() || c == '.'))?);
+    let n: f64 = if n.is_empty() { 1.0 } else { n.parse().ok()? };
+    Some(format!("{}{unit}", trim_zeros(n * by)))
+}
+
+/// `0.3` for 0.3 and 0.30000000000000004.
+fn trim_zeros(f: f64) -> String {
+    let f = format!("{f:.4}");
+    f.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Whether text can go around figure `el`: it has no more than one picture, and not in parts.
+fn wrappable(src: &str, el: &Element) -> bool {
+    let body = &src[el.range.clone()];
+    let pictures = body.matches("includegraphics").count();
+    let parts = [
+        "{subfigure}",
+        "{minipage}",
+        "\\subfloat",
+        "\\subcaptionbox",
+        "{tabular",
+    ];
+    pictures <= 1 && !parts.iter().any(|p| body.contains(p))
+}
+
+/// A figure as a `wrapfigure` on a side, or back as a plain figure. The picture stays the size
+/// it is where that leaves the text room: a share of the line becomes the wrap's width, which it
+/// then fills; what is wider, or not known, is kept inside the wrap. It is given back its size,
+/// and the rest of its command is the user's.
+fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
+    let letter = match v {
+        "right" => "r",
+        "left" => "l",
+        _ => "",
+    };
+    if v == wrap_side(src, el) {
+        return None;
+    }
+    let r = el.range.clone();
+    let g = graphics(src, el);
+    let width = g
+        .as_ref()
+        .and_then(|g| opt_value(src, g.opts.clone()?, "width"));
+    // the figure's body from `from` on, with the edits made (in order)
+    let body = |from: usize, end: &str, edits: Vec<(Range<usize>, String)>| {
+        let mut body = src.get(from..r.end)?.strip_suffix(end)?.to_string();
+        for (at, text) in edits.into_iter().rev() {
+            body.replace_range(at.start - from..at.end - from, &text);
+        }
+        Some(body)
+    };
+    if let Some((side, head_end)) = wrap_head(src, el) {
+        if !letter.is_empty() {
+            return change(side..side + 1, letter);
+        }
+        let open = src[side..].find('{').map(|i| side + i)?;
+        let close = group_close(src, open)?;
+        // (a head that is not finished has no width)
+        let note = wrapped(src.get(close + 1..head_end)?);
+        let mut edits = vec![];
+        if note.and_then(|n| n.width) == Some(FITTED)
+            && let Some(g) =
+                g.filter(|g| src[..g.start].ends_with(FIT) && src[g.end..].starts_with('}'))
+        {
+            edits.push((g.start - FIT.len()..g.start, String::new()));
+            edits.push((g.end..g.end + 1, String::new()));
+        }
+        if let Some(at) = width
+            && let Some((n, _)) = share(&src[at.clone()])
+        {
+            // a share of the wrap's width is that share of the width the wrap has
+            let was = match note
+                .and_then(|n| n.width)
+                .filter(|w| n == 1.0 && *w != FITTED)
+            {
+                Some(full) => Some(full.to_string()),
+                None => times(&src[open + 1..close], n),
+            };
+            edits.extend(was.map(|w| (at, w)));
+        }
+        edits.sort_by_key(|e| e.0.start);
+        // (past the text when that ends there)
+        let from = head_end + usize::from(note.is_some_and(|n| n.went_on));
+        let body = body(from, "\\end{wrapfigure}", edits)?;
+        let placement = note.map_or("[h]", |n| n.placement);
+        return change(
+            r.clone(),
+            format!("\\begin{{figure}}{placement}{body}\\end{{figure}}"),
+        );
+    }
+    if letter.is_empty() || !src[r.clone()].starts_with("\\begin{figure}") || !wrappable(src, el) {
+        return None;
+    }
+    let (_, opts, head_end) = env_head(src, el)?;
+    let mut edits = vec![];
+    let mut kept = String::new();
+    let mut packages = vec!["wrapfig"];
+    let part = width.clone().and_then(|w| share(&src[w]));
+    let length = width.clone().map(|w| src[w].to_string());
+    let wide = match (part, width, length) {
+        (Some((n, unit)), Some(at), Some(w)) if n > 0.0 => {
+            if n > WRAP_MOST {
+                kept = format!(" {w}");
+            }
+            edits.push((at, "\\linewidth".to_string()));
+            format!("{}{unit}", trim_zeros(n.min(WRAP_MOST)))
+        }
+        (_, _, Some(w)) if super::preamble::length_mm(&w).is_some_and(|l| l <= WRAP_MOST_MM) => w,
+        (_, _, w) => {
+            if let Some(g) = g {
+                edits.push((g.start..g.start, FIT.to_string()));
+                edits.push((g.end..g.end, "}".to_string()));
+                kept = format!(" {FITTED}");
+                packages.push("adjustbox");
+            }
+            w.map_or("0.4\\textwidth".into(), |_| {
+                format!("{WRAP_MOST}\\linewidth")
+            })
+        }
+    };
+    let body = body(head_end, "\\end{figure}", edits)?;
+    let was = opts.map_or(String::new(), |o| format!("[{}]", &src[o]));
+    // (the note is a comment, which ends its line: where the head's went on, it says so)
+    let nl = if body.starts_with('\n') { "" } else { "%\n" };
+    Some(Change {
+        range: r.clone(),
+        text: format!(
+            "\\begin{{wrapfigure}}{{{letter}}}{{{wide}}}{WRAPPED}{was}{kept}{nl}{body}\\end{{wrapfigure}}"
+        ),
+        packages,
+    })
 }
 
 fn graphics(src: &str, el: &Element) -> Option<Cmd> {
-    find_cmd(src, el.range.clone(), "includegraphics")
+    graphics_in(src, el.range.clone())
+}
+
+/// The picture command in `r`: `\includegraphics`, or `\adjincludegraphics` (adjustbox's, which
+/// a cropped picture uses), whichever comes first.
+fn graphics_in(src: &str, r: Range<usize>) -> Option<Cmd> {
+    let plain = find_cmd(src, r.clone(), "includegraphics");
+    let adj = find_cmd(src, r, "adjincludegraphics");
+    match (plain, adj) {
+        (Some(a), Some(b)) => Some(if a.start <= b.start { a } else { b }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The keys of the four crops, in the order `trim` takes them: left, bottom, right, top.
+const CROPS: [&str; 4] = ["crop_l", "crop_b", "crop_r", "crop_t"];
+
+/// The options `\includegraphics` has.
+const GRAPHICX: [&str; 20] = [
+    "width",
+    "height",
+    "totalheight",
+    "keepaspectratio",
+    "scale",
+    "angle",
+    "origin",
+    "page",
+    "pagebox",
+    "viewport",
+    "trim",
+    "clip",
+    "bb",
+    "natwidth",
+    "natheight",
+    "draft",
+    "final",
+    "interpolate",
+    "quiet",
+    "type",
+];
+
+/// How much of the picture in `el` is cropped off each side, in percent (left, bottom, right,
+/// top): the `trim={0.1\width …}` an `\adjincludegraphics` has. Zeros for any other picture (a
+/// `trim` in lengths is the Trim field's).
+fn crop_of(src: &str, el: &Element) -> [f64; 4] {
+    let none = [0.0; 4];
+    let Some(g) = graphics(src, el).filter(|g| src[g.start..].starts_with("\\adjincludegraphics"))
+    else {
+        return none;
+    };
+    let Some(Some(trim)) = opt_of(src, &g, "trim") else {
+        return none;
+    };
+    let trim = trim.trim().trim_start_matches('{').trim_end_matches('}');
+    let mut out = [0.0; 4];
+    let parts: Vec<&str> = trim.split_whitespace().collect();
+    if parts.len() != 4 {
+        return none;
+    }
+    for (o, p) in out.iter_mut().zip(parts) {
+        *o = match p.split_once('\\') {
+            Some((n, unit)) if unit == "width" || unit == "height" => {
+                let n = if n.is_empty() {
+                    1.0
+                } else {
+                    n.parse::<f64>().unwrap_or(f64::NAN)
+                };
+                n * 100.0
+            }
+            None if p.parse::<f64>() == Ok(0.0) => 0.0,
+            _ => return none,
+        };
+        if !o.is_finite() {
+            return none;
+        }
+    }
+    out
+}
+
+/// Crop `i` for the field: empty when nothing is cropped there.
+fn crop_value(src: &str, el: &Element, i: usize) -> String {
+    let c = crop_of(src, el)[i];
+    if c > 0.0 {
+        format!("{}", (c * 100.0).round() / 100.0)
+    } else {
+        String::new()
+    }
+}
+
+/// A crop in percent as the fraction of the picture `trim` is given: `0.1`.
+fn crop_fraction(percent: f64) -> String {
+    trim_zeros(percent / 100.0)
+}
+
+/// One side of the picture cropped to `v` percent (empty: none), the other three kept: the
+/// picture is `\adjincludegraphics` with `trim` and `clip` while anything is cropped, and
+/// `\includegraphics` again when nothing is.
+fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+    let g = graphics(src, el)?;
+    let mut crop = crop_of(src, el);
+    let i = CROPS.iter().position(|k| *k == key)?;
+    crop[i] = if v.is_empty() {
+        0.0
+    } else {
+        // a share of the picture: not negative, not NaN, and some of it left
+        v.parse::<f64>().ok().filter(|c| (0.0..=90.0).contains(c))?
+    };
+    // nothing would be left of the picture
+    if crop[0] + crop[2] >= 100.0 || crop[1] + crop[3] >= 100.0 {
+        return None;
+    }
+    let adj = src[g.start..].starts_with("\\adjincludegraphics");
+    let cropped = crop.iter().any(|c| *c > 0.0);
+    // a trim in lengths of the user's is theirs to keep until something is cropped
+    if !cropped && !adj {
+        return None;
+    }
+    let old = if adj {
+        "adjincludegraphics"
+    } else {
+        "includegraphics"
+    };
+    // (\adjincludegraphics has no starred form: the star is the clip it is given)
+    let star = if cropped {
+        ""
+    } else {
+        &src[g.start + 1 + old.len()..g.after_name]
+    };
+    let mut opts = g
+        .opts
+        .clone()
+        .map(|o| parse_opts(&src[o]))
+        .unwrap_or_default();
+    opts.retain(|(k, _)| k != "trim" && k != "clip");
+    if cropped {
+        let f = |p: f64| crop_fraction(p);
+        opts.push((
+            "trim".into(),
+            Some(format!(
+                "{{{}\\width {}\\height {}\\width {}\\height}}",
+                f(crop[0]),
+                f(crop[1]),
+                f(crop[2]),
+                f(crop[3])
+            )),
+        ));
+        opts.push(("clip".into(), None));
+    }
+    // (an option graphicx does not have is adjustbox's, and so is the command)
+    let own = opts.iter().any(|(k, _)| !GRAPHICX.contains(&k.as_str()));
+    let name = if cropped || own {
+        "adjincludegraphics"
+    } else {
+        "includegraphics"
+    };
+    let list = if opts.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", render_opts(&opts))
+    };
+    let text = format!("\\{name}{star}{list}");
+    let range = g.start..g.opts.map_or(g.after_name, |o| o.end + 1);
+    (src[range.clone()] != text).then_some(Change {
+        range,
+        text,
+        packages: vec![if cropped { "adjustbox" } else { "graphicx" }],
+    })
 }
 
 fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> {
@@ -361,7 +855,9 @@ pub fn image_width_percent(src: &str, el: &Element) -> Option<f64> {
             .find(|f| f.key == k)
             .map_or("", |f| f.value.trim())
     };
-    if ["scale", "trim"].iter().any(|k| !get(k).is_empty()) {
+    // (a crop of ours leaves the picture the width the source gives it; a trim in lengths does not)
+    let cropped = crop_of(src, el).iter().any(|c| *c > 0.0);
+    if !get("scale").is_empty() || (!get("trim").is_empty() && !cropped) {
         return None;
     }
     // (`keepaspectratio` with a height fits the picture in a box: its size is neither alone)
@@ -439,6 +935,21 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     align.into(),
                 ));
                 out.push(f(
+                    "wrap",
+                    "Text around it",
+                    Input::Choice(if wrappable(src, el) || wrap_side(src, el) != "none" {
+                        vec![
+                            ("none", "Above and below"),
+                            ("right", "Wraps, picture on the right"),
+                            ("left", "Wraps, picture on the left"),
+                        ]
+                    } else {
+                        vec![("none", "Above and below")]
+                    }),
+                    false,
+                    wrap_side(src, el).into(),
+                ));
+                out.push(f(
                     "caption",
                     "Caption",
                     Input::Text,
@@ -464,6 +975,34 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     Input::Toggle,
                     true,
                     opt("keepaspectratio"),
+                ),
+                f(
+                    "crop_l",
+                    "Crop left (% of the picture)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 0),
+                ),
+                f(
+                    "crop_b",
+                    "Crop bottom (%)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 1),
+                ),
+                f(
+                    "crop_r",
+                    "Crop right (%)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 2),
+                ),
+                f(
+                    "crop_t",
+                    "Crop top (%)",
+                    Input::Number,
+                    true,
+                    crop_value(src, el, 3),
                 ),
                 f(
                     "trim",
@@ -668,6 +1207,84 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     has("landscape").to_string(),
                 ),
                 f(
+                    "spacing",
+                    "Line spacing",
+                    Input::Choice(vec![
+                        ("", "Single"),
+                        ("onehalf", "1.5 lines"),
+                        ("double", "Double"),
+                    ]),
+                    false,
+                    pagelayout::spacing(src),
+                ),
+                f(
+                    "title",
+                    "Title",
+                    Input::Text,
+                    false,
+                    pagelayout::meta(src, "title"),
+                ),
+                f(
+                    "author",
+                    "Author",
+                    Input::Text,
+                    false,
+                    pagelayout::meta(src, "author"),
+                ),
+                f(
+                    "date",
+                    "Date (none for no date)",
+                    Input::Text,
+                    false,
+                    pagelayout::meta(src, "date"),
+                ),
+                f(
+                    "headings",
+                    "Headings",
+                    Input::Choice(vec![
+                        ("", "As the class sets them"),
+                        ("sans", "Sans-serif"),
+                        ("smallcaps", "Small capitals"),
+                        ("centered", "Centred"),
+                        ("sans-centered", "Sans-serif, centred"),
+                    ]),
+                    false,
+                    pagelayout::headings(src),
+                ),
+                f(
+                    "parskip",
+                    "Between paragraphs",
+                    Input::Text,
+                    false,
+                    pagelayout::parskip(src),
+                ),
+                f(
+                    "pagenumber",
+                    "Page number",
+                    Input::Choice(vec![
+                        ("center", "Bottom centre"),
+                        ("right", "Bottom right"),
+                        ("headright", "Top right"),
+                        ("none", "None"),
+                    ]),
+                    false,
+                    pagelayout::head_foot(src).number.into(),
+                ),
+                f(
+                    "header",
+                    "Header",
+                    Input::Text,
+                    false,
+                    pagelayout::head_foot(src).header,
+                ),
+                f(
+                    "footer",
+                    "Footer",
+                    Input::Text,
+                    false,
+                    pagelayout::head_foot(src).footer,
+                ),
+                f(
                     "margin",
                     "All sides",
                     Input::Text,
@@ -758,7 +1375,7 @@ fn label_after(src: &str, el: &Element) -> Option<(Range<usize>, String)> {
 
 /// The value of option `key` of the `geometry` package, when the preamble loads it with one.
 fn geometry_opt(src: &str, key: &str) -> Option<String> {
-    let begin = src.find("\\begin{document}").unwrap_or(src.len());
+    let begin = super::preamble::begin_document(src).unwrap_or(src.len());
     let mut from = 0;
     while let Some(c) = find_cmd(src, from..begin, "usepackage") {
         if c.arg
@@ -843,8 +1460,11 @@ fn checked(key: &str, v: &str) -> Option<String> {
     let ok = match key {
         "width" => number(v.trim_end_matches('%').trim()) || is_length(v),
         "scale" | "angle" => number(v),
+        "crop_l" | "crop_b" | "crop_r" | "crop_t" => {
+            v.parse::<f64>().is_ok_and(|n| (0.0..=90.0).contains(&n))
+        }
         "page" | "start" => v.parse::<u32>().is_ok(),
-        "height" | "margin" | "top" | "bottom" | "left" | "right" => is_length(v),
+        "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => is_length(v),
         "trim" => {
             let parts: Vec<&str> = v.split_whitespace().collect();
             parts.len() == 4 && parts.iter().all(|p| number(p) || is_length(p))
@@ -852,7 +1472,10 @@ fn checked(key: &str, v: &str) -> Option<String> {
         "placement" => v.chars().all(|c| "htbpH!".contains(c)),
         "label" => !v.contains(['\\', '{', '}', '#', '%', '~', '$', '&', '^', ',']),
         "file" => !v.contains(['{', '}', '%', '#', '\\']),
-        "caption" | "short" | "label-format" => return tex_text(v),
+        "caption" | "short" | "label-format" | "header" | "footer" | "title" | "author"
+        | "date" => {
+            return tex_text(v);
+        }
         _ => true,
     };
     ok.then(|| v.to_string())
@@ -869,8 +1492,11 @@ pub fn hint(kind: Kind, key: &str, value: &str) -> Option<&'static str> {
     checked(key, value.trim()).is_none().then_some(match key {
         "width" => "A percentage of the line, or a length like 6cm",
         "scale" | "angle" => "A number",
+        "crop_l" | "crop_b" | "crop_r" | "crop_t" => {
+            "A number from 0 to 90 (percent of the picture)"
+        }
         "page" | "start" => "A whole number",
-        "height" | "margin" | "top" | "bottom" | "left" | "right" => {
+        "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => {
             "A length like 2cm, 1in or 0.5\\textheight"
         }
         "trim" => "Four lengths: left bottom right top",
@@ -891,6 +1517,10 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
     };
     let v = &checked(checked_key, value.trim())?;
     let v = v.as_str();
+    // a float whose head is not finished is left alone
+    if matches!(el.kind, Kind::Figure | Kind::Table) {
+        env_head(src, el)?;
+    }
     match (el.kind, key) {
         (Kind::Figure | Kind::Image, "file") => {
             let g = graphics(src, el)?;
@@ -901,13 +1531,14 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 None
             } else if let Ok(p) = v.trim_end_matches('%').trim().parse::<f64>() {
                 // 33.3 is 0.333, not 0.33299999999999996
-                let f = format!("{:.4}", p / 100.0);
-                let f = f.trim_end_matches('0').trim_end_matches('.');
-                Some(format!("{f}\\linewidth"))
+                Some(format!("{}\\linewidth", trim_zeros(p / 100.0)))
             } else {
                 Some(v.to_string())
             };
             set_graphics_opt(src, el, "width", val)
+        }
+        (Kind::Figure | Kind::Image, "crop_l" | "crop_b" | "crop_r" | "crop_t") => {
+            set_crop(src, el, key, v)
         }
         (Kind::Figure | Kind::Image, "keepaspectratio" | "clip") => {
             set_graphics_opt(src, el, key, (v == "true").then(String::new))
@@ -915,6 +1546,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         (Kind::Figure | Kind::Image, "height" | "scale" | "angle" | "trim" | "page") => {
             set_graphics_opt(src, el, key, (!v.is_empty()).then(|| v.to_string()))
         }
+        (Kind::Figure, "wrap") => set_wrap(src, el, v),
         (Kind::Figure, "align") => {
             let decl = match v {
                 "center" => "\\centering",
@@ -1046,6 +1678,13 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         (Kind::Document, "margin" | "top" | "bottom" | "left" | "right") => {
             set_geometry(src, key, v)
         }
+        (Kind::Document, "spacing") => pagelayout::set_spacing(src, v),
+        (Kind::Document, "headings") => pagelayout::set_headings(src, v),
+        (Kind::Document, "title" | "author" | "date") => pagelayout::set_meta(src, key, v),
+        (Kind::Document, "parskip") => pagelayout::set_parskip(src, v),
+        (Kind::Document, "pagenumber" | "header" | "footer") => {
+            pagelayout::set_head_foot(src, key, v)
+        }
         _ => None,
     }
 }
@@ -1057,31 +1696,36 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
         (Some(c), true) => {
             // the whole line it is on, when it is alone there
             let line = src[..c.start].rfind('\n').map_or(0, |i| i + 1);
-            let start = if src[line..c.start].trim().is_empty() {
-                line.saturating_sub(1)
-            } else {
-                c.start
-            };
-            change(start..c.end, "")
+            let rest = src[c.end..].split('\n').next().unwrap_or("");
+            if line > 0 && src[line..c.start].trim().is_empty() && rest.trim().is_empty() {
+                return change(line - 1..c.end, "");
+            }
+            // as it was before this put it there
+            const PUT: &str = "\n  ";
+            if src[..c.start].ends_with(PUT)
+                && let Some(arg) = c.arg.clone()
+            {
+                let put = c.start - PUT.len()..c.end;
+                let was = format!("{}{}", &src[..put.start], &src[put.end..]);
+                let el = Element {
+                    kind: el.kind,
+                    range: el.range.start..el.range.end - put.len(),
+                };
+                let again = set_cmd_arg(&was, &el, name, &src[arg]);
+                if again.is_some_and(|a| {
+                    a.range == (put.start..put.start) && a.text == src[put.clone()]
+                }) {
+                    return change(put, "");
+                }
+            }
+            let apart = super::caret::apart(&src[..c.start], &src[c.end..]);
+            change(c.start..c.end, apart)
         }
         (Some(c), false) => change(c.arg?, v),
         (None, false) => {
             let r = el.range.clone();
-            // what it shows: the picture or the tabular
-            let content = find_cmd(src, r.clone(), "includegraphics")
-                .map(|c| c.end)
-                .or_else(|| {
-                    [
-                        "\\end{tabular}",
-                        "\\end{tabularx}",
-                        "\\end{tabular*}",
-                        "\\end{longtable}",
-                    ]
-                    .iter()
-                    .filter_map(|e| src[r.clone()].find(e).map(|i| r.start + i + e.len()))
-                    .min()
-                });
             let head = || env_head(src, el).map(|(_, _, e)| e);
+            let content = shown_end(src, head().unwrap_or(r.start)..r.end);
             // a label follows the caption (\ref numbers what came before it); a caption goes in
             // before a label already there
             let label = find_cmd(src, r.clone(), "label");
@@ -1091,7 +1735,9 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
                     .or(content)
                     .or_else(head),
                 (_, Some(l)) => {
+                    // (in the float, whose head the label may be on the line of)
                     let line = src[..l.start].rfind('\n').unwrap_or(l.start);
+                    let line = line.max(head().unwrap_or(r.start));
                     return change(line..line, format!("\n  \\{name}{{{v}}}"));
                 }
                 _ => content.or_else(head),
@@ -1101,6 +1747,204 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
         }
         (None, true) => None,
     }
+}
+
+/// Environments a caption may be in as it may be outside them.
+const OPEN_ENVS: [&str; 6] = [
+    "center",
+    "flushleft",
+    "flushright",
+    "threeparttable",
+    "ThreePartTable",
+    "measuredfigure",
+];
+/// Environments of text as it stands.
+const VERBATIM: [&str; 6] = [
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "lstlisting",
+    "minted",
+    "comment",
+];
+
+/// Where the line ends (`\\*[2pt]`, `\newline`) that `within` begins with end; None when it begins
+/// with none.
+fn line_ends(src: &str, within: Range<usize>) -> Option<usize> {
+    let mut end = None;
+    loop {
+        let at = blanks(src, end.unwrap_or(within.start)..within.end);
+        let rest = &src[at..within.end];
+        let name = ["\\\\", "\\newline", "\\linebreak"]
+            .into_iter()
+            .find(|n| rest.starts_with(n));
+        let Some(name) = name else { return end };
+        let after = &rest[name.len()..];
+        if name != "\\\\" && after.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return end;
+        }
+        let mut to = at + name.len();
+        to += usize::from(name == "\\\\" && after.starts_with('*'));
+        // (its option is a length or a number)
+        if name != "\\newline" {
+            let option = blanks(src, to..within.end);
+            let close = src[option..within.end].strip_prefix('[').and_then(|o| {
+                o.find(|c: char| !c.is_ascii_alphanumeric() && !" .-+\\".contains(c))
+                    .filter(|n| o[*n..].starts_with(']'))
+            });
+            to = close.map_or(to, |n| option + n + 2);
+        }
+        end = Some(to);
+    }
+}
+
+/// Where what an `\iffalse` before `within` leaves out ends: its `\else` or its `\fi`.
+fn false_end(src: &str, within: Range<usize>) -> usize {
+    let s = src.as_bytes();
+    let (mut depth, mut i) = (0, within.start);
+    while i < within.end {
+        match s[i] {
+            b'%' => i += src[i..within.end].find('\n').unwrap_or(within.end - i),
+            b'\\' => {
+                let rest = &src[i + 1..within.end];
+                let after = rest.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+                let name = &rest[..rest.len() - after.len()];
+                i += 1 + name.len().max(1);
+                match name {
+                    "fi" | "else" if depth == 0 => return i,
+                    "fi" => depth -= 1,
+                    // (\iff is a sign)
+                    _ if name.starts_with("if") && name != "iff" => depth += 1,
+                    _ => {}
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    within.end
+}
+
+/// Where what the float's text `within` shows ends: its pictures and tables, the groups and
+/// environments they are in, and the boxes after them in their row. None when it shows none.
+/// Read once, however long it is.
+fn shown_end(src: &str, within: Range<usize>) -> Option<usize> {
+    let s = src.as_bytes();
+    // the groups (true) and environments that are open
+    let mut open: Vec<bool> = vec![];
+    // where it ends, and where the last picture does, which may be in what is never closed
+    let (mut end, mut last) = (None, None);
+    // what is open shows something; what comes is in the row of what was shown
+    let (mut shows, mut row) = (false, false);
+    let (mut i, mut line_is_blank, mut literal_from) = (within.start, false, 0);
+    let mut unfinished = false;
+    while i < within.end {
+        let c = s[i];
+        let at = i;
+        i += 1;
+        match c {
+            b'\n' => {
+                row &= !line_is_blank;
+                line_is_blank = true;
+                continue;
+            }
+            b' ' | b'\t' => continue,
+            b'%' => {
+                i = src[at..].find('\n').map_or(within.end, |n| at + n + 1);
+                line_is_blank = true;
+                continue;
+            }
+            b'{' => open.push(true),
+            b'}' if open.last() == Some(&true) => {
+                open.pop();
+            }
+            b'\\' => {
+                let rest = &src[i..within.end];
+                let name = rest.len()
+                    - rest
+                        .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                        .len();
+                let name = &rest[..name];
+                i += name.len().max(usize::from(!rest.is_empty()));
+                if at >= literal_from {
+                    match super::preamble::literal_end(src, at) {
+                        Some(Some(to)) => i = to,
+                        Some(None) => {
+                            literal_from = src[at..].find('\n').map_or(src.len(), |n| at + n)
+                        }
+                        None => {}
+                    }
+                }
+                let env = || {
+                    let env = rest[name.len()..].strip_prefix('{')?;
+                    let n = env.find(|c: char| !c.is_alphanumeric() && c != '*')?;
+                    env[n..].starts_with('}').then_some(&env[..n])
+                };
+                match name {
+                    "includegraphics" | "adjincludegraphics" => {
+                        // (one that is not finished is read for its end but once)
+                        let whole = if unfinished { None } else { cmd_at(src, at, i) };
+                        unfinished |= whole.is_none();
+                        shows = true;
+                        i = whole.as_ref().map_or(i, |c| c.end).min(within.end);
+                        last = Some(i);
+                        if open.is_empty() && whole.is_some() {
+                            (end, shows, row) = (last, false, true);
+                        }
+                    }
+                    "parbox" if row && open.is_empty() => shows = true,
+                    "par" | "caption" | "label" if open.is_empty() => row = false,
+                    // (a row's end is in it: after a caption there is no line to end)
+                    "" | "newline" | "linebreak" if row && open.is_empty() => {
+                        if let Some(to) = line_ends(src, at..within.end) {
+                            (i, end, row) = (to, Some(to), false);
+                        }
+                    }
+                    "iffalse" => i = false_end(src, i..within.end),
+                    "begin" | "end" => {
+                        let Some(env) = env() else { continue };
+                        i += env.len() + 2;
+                        if OPEN_ENVS.contains(&env) {
+                            row = false;
+                        } else if name == "end" {
+                            // (the float's own)
+                            if open.is_empty() {
+                                break;
+                            }
+                            if open.last() == Some(&false) {
+                                open.pop();
+                            }
+                        } else if VERBATIM.contains(&env) {
+                            let close = format!("\\end{{{env}}}");
+                            i = src[i..within.end]
+                                .find(&close)
+                                .map_or(within.end, |n| i + n + close.len());
+                        } else {
+                            let box_ = row && open.is_empty() && env == "minipage";
+                            shows |=
+                                box_ || env.starts_with("tabular") || env.starts_with("longtable");
+                            open.push(false);
+                        }
+                    }
+                    _ => {}
+                }
+                line_is_blank = false;
+                if name != "end" {
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        line_is_blank = false;
+        if matches!(c, b'}' | b'\\') && shows && open.is_empty() {
+            // (`\parbox{3cm}{…}`, `\stackunder{…}{…}`: another group is the same command's)
+            let next = blanks(src, i.min(within.end)..within.end);
+            if s.get(next) == Some(&b'{') && next < within.end {
+                continue;
+            }
+            (end, shows, row) = (Some(i.min(within.end)), false, true);
+        }
+    }
+    end.or(last)
 }
 
 fn set_graphics_opt(src: &str, el: &Element, key: &str, value: Option<String>) -> Option<Change> {
@@ -1173,7 +2017,7 @@ fn set_equation_env(src: &str, el: &Element, env: &str, starred: bool) -> Option
 /// Option `key` (a margin, or one side's) of the `geometry` package made `v`: changing its option,
 /// or adding the package when `v` is not empty.
 fn set_geometry(src: &str, key: &str, v: &str) -> Option<Change> {
-    let begin = src.find("\\begin{document}")?;
+    let begin = super::preamble::begin_document(src)?;
     let mut from = 0;
     while let Some(c) = find_cmd(src, from..begin, "usepackage") {
         if c.arg
@@ -1325,6 +2169,23 @@ mod tests {
     }
 
     #[test]
+    fn a_class_toggled_off_in_a_comment_is_not_the_class() {
+        let d = "%\\documentclass[12pt]{report}\n\\documentclass[a4paper]{article}\n\\begin{document}\nx\n\\end{document}";
+        let el = element_at(d, None, 0);
+        assert_eq!(el.kind, Kind::Document);
+        assert_eq!(value(d, &el, "class"), "article");
+        assert_eq!(value(d, &el, "fontsize"), "10pt");
+        let s = apply(d, set(d, &el, "fontsize", "11pt").unwrap());
+        assert!(
+            s.starts_with(
+                "%\\documentclass[12pt]{report}\n\\documentclass[a4paper, 11pt]{article}"
+            ),
+            "{s}"
+        );
+        assert!(!crate::document::format::heading_levels(d).contains(&"chapter"));
+    }
+
+    #[test]
     fn the_document() {
         let d = "\\documentclass[12pt,a4paper]{article}\n\\usepackage{amsmath}\n\\begin{document}\nx\n\\end{document}";
         let el = element_at(d, None, 0);
@@ -1377,6 +2238,798 @@ mod tests {
                 set(fig, &el, "caption", "50% & #1 {x} $y_2$ a_b").unwrap()
             )
             .contains("\\caption{50\\% \\& \\#1 {x} $y_2$ a\\_b}")
+        );
+    }
+
+    #[test]
+    fn a_picture_is_cropped_by_percent_and_uncropped() {
+        let fig = "\\begin{figure}[h]\n  \\includegraphics[width=0.5\\linewidth]{a.png}\n  \\caption{A}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        assert_eq!(value(fig, &el, "crop_l"), "");
+        let c = set(fig, &el, "crop_l", "10").unwrap();
+        assert_eq!(c.packages, vec!["adjustbox"]);
+        let s = apply(fig, c);
+        assert!(
+            s.contains("\\adjincludegraphics[width=0.5\\linewidth, trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{a.png}"),
+            "{s}"
+        );
+        let el = element_at(&s, Some(0..s.len()), 0);
+        assert_eq!(el.kind, Kind::Figure);
+        assert_eq!(value(&s, &el, "crop_l"), "10");
+        assert_eq!(value(&s, &el, "width"), "50");
+        // the other sides add to it
+        let s = apply(&s, set(&s, &el, "crop_t", "25.5").unwrap());
+        assert!(
+            s.contains("trim={0.1\\width 0\\height 0\\width 0.255\\height}"),
+            "{s}"
+        );
+        let el = element_at(&s, Some(0..s.len()), 0);
+        assert_eq!(value(&s, &el, "crop_t"), "25.5");
+        // the picture is still sized by its width alone
+        assert_eq!(image_width_percent(&s, &el), Some(50.0));
+        // a side taken out; and all of them: the plain command comes back
+        let s = apply(&s, set(&s, &el, "crop_l", "").unwrap());
+        assert!(
+            s.contains("trim={0\\width 0\\height 0\\width 0.255\\height}"),
+            "{s}"
+        );
+        // (and an element that is not the text's any more is left alone)
+        assert_eq!(set(&s, &el, "crop_t", ""), None);
+        let el = element_at(&s, Some(0..s.len()), 0);
+        let s = apply(&s, set(&s, &el, "crop_t", "").unwrap());
+        assert_eq!(s, fig);
+        // nothing left of the picture is refused; so is a crop that is not a number
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        let s = apply(fig, set(fig, &el, "crop_l", "60").unwrap());
+        let el = element_at(&s, Some(0..s.len()), 0);
+        assert_eq!(set(&s, &el, "crop_r", "40"), None);
+        assert_eq!(set(&s, &el, "crop_b", "x"), None);
+        for bad in ["-5", "nan", "inf", "95"] {
+            assert_eq!(set(&s, &el, "crop_b", bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn uncropping_keeps_adjustboxs_own_options() {
+        let fig = "\\begin{figure}\n  \\adjincludegraphics[max width=5cm, trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{a.png}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        let s = apply(fig, set(fig, &el, "crop_l", "").unwrap());
+        assert!(
+            s.contains("\\adjincludegraphics[max width=5cm]{a.png}"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn a_starred_picture_is_cropped_without_its_star() {
+        let fig = "\\begin{figure}\n  \\includegraphics*[width=5cm]{a.png}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        let s = apply(fig, set(fig, &el, "crop_l", "10").unwrap());
+        assert!(
+            s.contains("\\adjincludegraphics[width=5cm, trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{a.png}"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn a_trim_in_lengths_is_left_alone() {
+        let fig = "\\begin{figure}\n  \\includegraphics[trim=1cm 0 0 0, clip, width=5cm]{a.png}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        assert_eq!(value(fig, &el, "crop_l"), "");
+        // setting no crop does not touch it
+        assert_eq!(set(fig, &el, "crop_l", ""), None);
+        // and a trim like that is not what the handles size from
+        assert_eq!(image_width_percent(fig, &el), None);
+    }
+
+    #[test]
+    fn a_figure_wraps_the_text_and_stops() {
+        let fig = "\\begin{figure}[tbp]\n  \\includegraphics[width=0.3\\linewidth, height=2cm]{a}\n  \\caption{A}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        assert_eq!(value(fig, &el, "wrap"), "none");
+        let c = set(fig, &el, "wrap", "right").unwrap();
+        assert_eq!(c.packages, vec!["wrapfig"]);
+        // the picture fills a wrap as wide as it was: it keeps its size
+        let w = apply(fig, c);
+        assert!(
+            w.starts_with("\\begin{wrapfigure}{r}{0.3\\linewidth}% figure[tbp]\n  \\includegraphics[width=\\linewidth, height=2cm]"),
+            "{w}"
+        );
+        assert!(w.ends_with("\\end{wrapfigure}"), "{w}");
+        let el = element_at(&w, Some(0..w.len()), 0);
+        assert_eq!(value(&w, &el, "wrap"), "right");
+        // the other side changes only the letter
+        let l = apply(&w, set(&w, &el, "wrap", "left").unwrap());
+        assert_eq!(l, w.replace("{r}", "{l}"));
+        // nothing to do when it is already so
+        let el = element_at(&l, Some(0..l.len()), 0);
+        assert_eq!(set(&l, &el, "wrap", "left"), None);
+        // and back to the figure it was
+        assert_eq!(apply(&l, set(&l, &el, "wrap", "none").unwrap()), fig);
+        // a line put in the head does not lose what the figure was
+        let a = apply(&l, set(&l, &el, "align", "center").unwrap());
+        let el = element_at(&a, Some(0..a.len()), 0);
+        let b = apply(&a, set(&a, &el, "wrap", "none").unwrap());
+        assert!(
+            b.starts_with("\\begin{figure}[tbp]\n  \\centering\n"),
+            "{b}"
+        );
+    }
+
+    /// A figure with the picture `pic`, and what each of `steps` (a field and its value) makes of it.
+    fn after(pic: &str, steps: &[(&str, &str)]) -> Vec<String> {
+        let mut s = format!("\\begin{{figure}}\n  {pic}\n\\end{{figure}}");
+        steps
+            .iter()
+            .map(|(key, v)| {
+                let el = element_at(&s, Some(0..s.len()), 0);
+                s = apply(
+                    &s,
+                    set(&s, &el, key, v).unwrap_or_else(|| panic!("{key}: {s}")),
+                );
+                s.clone()
+            })
+            .collect()
+    }
+
+    const PICTURES: [&str; 6] = [
+        "\\includegraphics[scale=2]{a}",
+        "\\includegraphics{a}",
+        "\\includegraphics[width=15cm]{a}",
+        "\\includegraphics[width=0.8\\linewidth]{a}",
+        "\\centerline{\\includegraphics{a}}",
+        "\\includegraphics[scale=2]% half\n  {a}",
+    ];
+    const ORDERS: [&[(&str, &str)]; 7] = [
+        &[
+            ("wrap", "right"),
+            ("caption", "C"),
+            ("label", "l"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("wrap", "right"),
+            ("label", "l"),
+            ("caption", "C"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("caption", "C"),
+            ("wrap", "left"),
+            ("label", "l"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("label", "l"),
+            ("wrap", "left"),
+            ("caption", "C"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("caption", "C"),
+            ("label", "l"),
+            ("wrap", "left"),
+            ("wrap", "none"),
+        ],
+        &[
+            ("wrap", "left"),
+            ("wrap", "none"),
+            ("caption", "C"),
+            ("label", "l"),
+        ],
+        &[
+            ("wrap", "right"),
+            ("caption", "C"),
+            ("wrap", "none"),
+            ("label", "l"),
+        ],
+    ];
+
+    #[test]
+    fn a_caption_and_a_label_go_after_the_pictures_box_in_every_order() {
+        for pic in PICTURES {
+            for steps in ORDERS {
+                for s in after(pic, steps) {
+                    // outside every group: the picture's box, a comment's line
+                    for cmd in ["\\caption", "\\label"] {
+                        let Some(at) = s.find(cmd) else { continue };
+                        let head = s.find('\n').unwrap();
+                        let open = s[head..at].matches('{').count();
+                        assert_eq!(open, s[head..at].matches('}').count(), "{s}");
+                    }
+                }
+                let last = after(pic, steps).pop().unwrap();
+                assert_eq!(
+                    last,
+                    format!("\\begin{{figure}}\n  {pic}\n  \\caption{{C}}\n  \\label{{l}}\n\\end{{figure}}")
+                        .replace("\\begin{figure}\n", if last.contains("[h]") { "\\begin{figure}[h]\n" } else { "\\begin{figure}\n" }),
+                    "{steps:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_caption_goes_by_what_is_not_in_comments() {
+        let captioned = |body: &str| {
+            let s = format!("\\begin{{figure}}\n{body}\n\\end{{figure}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            apply(&s, set(&s, &el, "caption", "C").unwrap())
+        };
+        for (body, want) in [
+            (
+                "% \\resizebox{3cm}{!}{\n\\includegraphics{a}",
+                "\\includegraphics{a}\n  \\caption{C}\n\\end",
+            ),
+            (
+                "% \\resizebox{3cm}{!}{%\n\\includegraphics{a}\n% }",
+                "\\includegraphics{a}\n  \\caption{C}\n% }\n\\end",
+            ),
+            (
+                "\\fbox{% {\n\\includegraphics{a}% }\n}",
+                "% }\n}\n  \\caption{C}\n\\end",
+            ),
+            (
+                "\\fbox{100\\% \\{\\includegraphics{a}}",
+                "{a}}\n  \\caption{C}\n\\end",
+            ),
+            // a group that is never closed holds the rest
+            ("{\\includegraphics{a}", "{a}\n  \\caption{C}\n\\end"),
+        ] {
+            let s = captioned(body);
+            assert!(s.contains(want), "{s}");
+        }
+    }
+
+    const TABLES: [(&str, &str); 21] = [
+        (
+            "\\includegraphics{a}\\hfill\\includegraphics{a}\\\\\nwords",
+            "{a}\\\\\n  \\caption{C}\nwords",
+        ),
+        (
+            "\\includegraphics{a}\\includegraphics{a}\\\\*%\n [2pt]words",
+            " [2pt]\n  \\caption{C}words",
+        ),
+        (
+            "\\begin{tabular}{l}a\\end{tabular}\n\\newline\\\\",
+            "\\newline\\\\\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{tabular}{l}a\\end{tabular}\\vspace{1pt}\\linebreak[4]",
+            "[4]\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{center}\\fbox{\\includegraphics{a}}\\\\\\end{center}",
+            "\\\\\n  \\caption{C}\\end{center}",
+        ),
+        (
+            "\\includegraphics{a}\n\\iffalse\n\\ifx\\a\\b\\fi % \\fi\n\\includegraphics{a}\\fi",
+            "\\includegraphics{a}\n  \\caption{C}\n\\iffalse",
+        ),
+        (
+            "\\iffalse\\fbox{\\else\\includegraphics{a}\\fi",
+            "\\includegraphics{a}\n  \\caption{C}\\fi",
+        ),
+        (
+            "\\iffalse\\begin{tabular}{\\fi\\includegraphics{a}",
+            "\\fi\\includegraphics{a}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{adjustbox}{max width=3cm}\n\\begin{tabular}{l}a\\end{tabular}\n\\end{adjustbox}",
+            "\\end{adjustbox}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{tabular}{l}\\begin{tabular}{l}a\\end{tabular}\\\\b\\end{tabular}",
+            "b\\end{tabular}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{tabular}{l}\\includegraphics{a}\\\\b\\end{tabular}",
+            "b\\end{tabular}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{center}\n\\begin{tabular}{l}a\\end{tabular}\n\\end{center}",
+            "\\end{tabular}\n  \\caption{C}\n\\end{center}",
+        ),
+        (
+            "\\parbox{2cm}{\\includegraphics{a}}\n\\parbox{2cm}{words}",
+            "{words}\n  \\caption{C}\n",
+        ),
+        (
+            "\\parbox{2cm}{words}%\n\\parbox{2cm}%\n{\\includegraphics{a}}",
+            "{a}}\n  \\caption{C}\n",
+        ),
+        (
+            "\\parbox{2cm}{\\includegraphics{a}}\n\n\\parbox{2cm}{a note}",
+            "{a}}\n  \\caption{C}\n\n\\parbox",
+        ),
+        (
+            "\\stackunder{\\includegraphics{a}}{words}",
+            "{a}}{words}\n  \\caption{C}\n",
+        ),
+        (
+            "\\url{x%y}\\fbox{%\n\\includegraphics{a}}",
+            "{a}}\n  \\caption{C}\n",
+        ),
+        (
+            "\\url{x%y} \\verb|%{| \\begin{tabular}{l}a\\end{tabular}",
+            "\\end{tabular}\n  \\caption{C}\n",
+        ),
+        (
+            "\\resizebox{\\textwidth}{!}{%\n\\begin{tabular}{l}a\\end{tabular}%\n}",
+            "%\n}\n  \\caption{C}\n",
+        ),
+        (
+            "\\begin{tabular}{l}a\\end{tabular}",
+            "\\end{tabular}\n  \\caption{C}\n",
+        ),
+        (
+            "% \\begin{tabular}{l}\\end{tabular}\n\\scalebox{2}{\\begin{tabular}{l}\\textbf{a}\\end{tabular}}",
+            "\\end{tabular}}\n  \\caption{C}\n",
+        ),
+    ];
+
+    #[test]
+    fn a_tables_caption_goes_after_the_box_it_is_in() {
+        for (body, want) in TABLES {
+            let s = format!("\\begin{{table}}\n{body}\n\\end{{table}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let s = apply(&s, set(&s, &el, "caption", "C").unwrap());
+            assert!(s.contains(want), "{s}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let s = apply(&s, set(&s, &el, "label", "l").unwrap());
+            assert!(s.contains("\\caption{C}\n  \\label{l}"), "{s}");
+        }
+    }
+
+    #[test]
+    fn clearing_a_caption_leaves_what_is_on_its_line() {
+        let cleared = |s: &str, key: &str| {
+            let el = element_at(s, Some(0..s.len()), 0);
+            apply(s, set(s, &el, key, "").unwrap())
+        };
+        let fig = |body: &str| format!("\\begin{{figure}}\n{body}\\end{{figure}}");
+        for (body, want) in [
+            (
+                "\\includegraphics{a}%\n\\caption{X}\\label{f}\n",
+                "\\includegraphics{a}%\n\\label{f}\n",
+            ),
+            (
+                "\\includegraphics{a}%\n  \\caption{X}",
+                "\\includegraphics{a}%\n  ",
+            ),
+            (
+                "\\includegraphics{a}%\n\\caption{X} % note\n",
+                "\\includegraphics{a}%\n % note\n",
+            ),
+            // alone on its line: the line goes
+            (
+                "\\includegraphics{a}%\n\\caption{X}  \n",
+                "\\includegraphics{a}%  \n",
+            ),
+            ("\\centering\\caption{X}words\n", "\\centering words\n"),
+        ] {
+            assert_eq!(cleared(&fig(body), "caption"), fig(want));
+        }
+        // above a wrapped picture
+        for (head, want) in [
+            (
+                "\n\\caption{X}\\label{f}\n\\includegraphics{a}\n",
+                "\n\\label{f}\n",
+            ),
+            (
+                "\\caption{X}\\includegraphics{a}\n",
+                "%\n\\adjustbox{max width=\\linewidth}{\\includegraphics{a}}\n",
+            ),
+        ] {
+            let s = format!("\\begin{{figure}}{head}\\end{{figure}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let w = apply(&s, set(&s, &el, "wrap", "left").unwrap());
+            let w = cleared(&w, "caption");
+            assert!(w.contains(want), "{w}");
+            let el = element_at(&w, Some(0..w.len()), 0);
+            let back = apply(&w, set(&w, &el, "wrap", "none").unwrap());
+            assert!(
+                back.contains("\\includegraphics{a}") && !back.contains('%'),
+                "{back}"
+            );
+        }
+        let eq = "\\begin{equation}% one\n\\label{e}x=1\n\\end{equation}";
+        assert_eq!(
+            cleared(eq, "label"),
+            "\\begin{equation}% one\nx=1\n\\end{equation}"
+        );
+    }
+
+    #[test]
+    fn a_caption_or_a_label_set_and_cleared_leaves_the_text_it_was() {
+        for body in [
+            "\n\\includegraphics{a} % note\n",
+            "\n\\includegraphics{a}words\n",
+            "\n\\includegraphics{a}\\label{f}\n",
+            "\n\\includegraphics{a}",
+            "\n\\includegraphics{a}\\\\[2pt] words\n",
+            "\\includegraphics{a}\\label{f}",
+            "\n\\includegraphics{a}\n\\caption{Own}words\n",
+            "[h]\\centering words\n",
+            "% figure\n\\includegraphics{a}\n",
+        ] {
+            for env in ["figure", "wrapfigure}{l}{3cm"] {
+                let name = env.split('}').next().unwrap();
+                let s = format!("\\begin{{{env}}}{body}\\end{{{name}}}");
+                if env != name && body.starts_with('[') {
+                    continue;
+                }
+                for key in ["caption", "label"] {
+                    let el = element_at(&s, Some(0..s.len()), 0);
+                    if find_cmd(&s, 0..s.len(), key).is_some() {
+                        continue;
+                    }
+                    let set_ = apply(&s, set(&s, &el, key, "C").unwrap());
+                    let el = element_at(&set_, Some(0..set_.len()), 0);
+                    assert_eq!(apply(&set_, set(&set_, &el, key, "").unwrap()), s, "{set_}");
+                }
+            }
+        }
+    }
+
+    /// A head cut off anywhere, with the body after it: no field changes a float whose head is
+    /// not whole.
+    #[test]
+    fn a_float_whose_head_is_cut_is_left_alone() {
+        let keys = [
+            ("wrap", "left"),
+            ("wrap", "none"),
+            ("caption", "C"),
+            ("label", "l"),
+            ("crop_l", "10"),
+            ("placement", "t"),
+            ("placement", ""),
+            ("align", "right"),
+            ("width", "30"),
+        ];
+        let bodies = [
+            "\n\\includegraphics[width=0.5\\linewidth]{a}\n",
+            "\\includegraphics[width=0.5\\linewidth]{a}",
+            "\n\\centering\n{\\includegraphics{a}}\n\\caption[s]{X}\\label{f}\n",
+            "\\caption[s]{X}\\label{f}\\begin{tabular}[t]{l}a\\end{tabular}",
+            "{\\includegraphics{a}}",
+            "\\includegraphics{a}} as in 1]\n",
+            " % [x] {y}\n\\begin{tabular}[t]{l}a\\end{tabular}\n",
+            "",
+        ];
+        let heads = [
+            ("figure", "", "[h!tbp]"),
+            ("figure*", "", "[t]"),
+            ("table", "", "[h]"),
+            ("wrapfigure", "[12]", "{l}{0.4\\textwidth}"),
+            ("wrapfigure", "", "{r}[1cm] {3cm}"),
+        ];
+        let mut whole = 0;
+        for (env, option, rest) in heads {
+            let begin = format!("\\begin{{{env}}}");
+            let head = format!("{begin}{option}{rest}");
+            for cut in 0..=head.len() {
+                let finished =
+                    cut == head.len() || (cut == begin.len() && !env.starts_with("wrap"));
+                for body in bodies {
+                    for tail in ["", "\nAnd [1] {x}."] {
+                        let text = format!("{}{body}\\end{{{env}}}{tail}", &head[..cut]);
+                        let range = 0..text.len() - tail.len();
+                        let el = element_at(&text, Some(range), 0);
+                        if !matches!(el.kind, Kind::Figure | Kind::Table) {
+                            continue;
+                        }
+                        for (key, v) in keys {
+                            let set = set(&text, &el, key, v);
+                            assert!(finished || set.is_none(), "{key} {v}: {text} {set:?}");
+                            whole += usize::from(set.is_some());
+                        }
+                    }
+                }
+            }
+        }
+        // (and one that is whole is set)
+        assert!(whole > 200, "{whole}");
+    }
+
+    #[test]
+    fn a_caption_after_an_address_is_found() {
+        for before in ["\\url{a%20b}", "\\href{a%b}{x}", "\\verb|%|", "\\url{{%}a}"] {
+            let s = format!("\\begin{{figure}}\n{before} \\caption{{X}}\n\\end{{figure}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let set = apply(&s, set(&s, &el, "caption", "C").unwrap());
+            assert_eq!(set, s.replace("{X}", "{C}"));
+        }
+        // a comment is one, and a command that is not finished takes nothing
+        for before in [
+            "% \\url{a}",
+            "\\url{a% b",
+            "\\\\url{a%b}",
+            "\\urlx{a%b}",
+            "\\path (a%b)",
+        ] {
+            let s = format!("{before} \\caption{{X}}");
+            assert!(super::super::preamble::commented(&s, s.len() - 11), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_caption_for_a_label_on_the_heads_line_stays_in_the_float() {
+        for s in [
+            "\\begin{figure}[h]\\label{f}\n\\includegraphics{a}\n\\end{figure}",
+            "Text.\n\\begin{figure}\\includegraphics{a}\\label{f}\\end{figure}",
+        ] {
+            let at = s.find("\\begin").unwrap();
+            let el = element_at(s, Some(at..s.len()), at);
+            let s = apply(s, set(s, &el, "caption", "C").unwrap());
+            let i = s.find("\\caption").unwrap();
+            assert!(
+                s.find("\\begin").unwrap() < i && i < s.find("\\label").unwrap(),
+                "{s}"
+            );
+        }
+    }
+
+    /// Every field of a float cut off anywhere, and in a text that goes on, is set or not, and
+    /// the app goes on.
+    #[test]
+    fn a_float_that_is_not_finished_is_no_fault() {
+        let whole = [
+            "\\begin{wrapfigure}[3]{l}{3cm}% figure[h] fit%\n\\adjustbox{max width=\\linewidth}{\\includegraphics[width=0.5\\linewidth]{é}}\\caption{\\url{a%b}}\n\\label{f}\n\\end{wrapfigure}",
+            "\\begin{wrapfigure}{l}{3cm}% figure%\n\\includegraphics{a}\n\\end{wrapfigure}",
+            "\\begin{figure}[!ht]%\n\\parbox{é}{\\includegraphics{é}}\\parbox{é}{\\verb|é%|}\n\\end{figure}",
+            "\\begin{table}\\href[é]{a%}{é}\\begin{tabular}{l}é\\end{tabular}\n\\end{table}",
+        ];
+        let mut sets = 0;
+        for s in whole {
+            for (cut, _) in s.char_indices().chain([(s.len(), ' ')]) {
+                for tail in ["", "\\end{wrapfigure}", "\n\n{x} [y] é% z\n\\end{figure}"] {
+                    let text = format!("{}{tail}", &s[..cut]);
+                    for range in [0..cut, 0..text.len()] {
+                        let el = element_at(&text, Some(range), 0);
+                        for f in fields(&text, &el) {
+                            for v in ["", "none", "left", "right", "C", "10", "center"] {
+                                sets += usize::from(set(&text, &el, f.key, v).is_some());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(sets > 1000, "{sets}");
+        // an unfinished head's options are not taken from the text after it
+        let s = "\\begin{figure}[h\n\nSee [1].";
+        let el = element_at(s, Some(0..s.find("\n\n").unwrap()), 0);
+        assert_eq!(env_head(s, &el), None);
+    }
+
+    #[test]
+    fn a_long_floats_caption_is_set_in_time() {
+        for unit in [
+            "\\end{tabular}",
+            "\\begin{tabular}",
+            "\\begin{",
+            "{",
+            "\\url{",
+            "\\url{%}",
+            "\\verb",
+            "\\includegraphics[",
+            "\\includegraphics{",
+            "\\includegraphics{a}",
+            "{\\includegraphics{a}}\n",
+            "\\parbox{",
+            "%",
+            "\\begin{verbatim}",
+            "\\href[",
+            "\\\\ ",
+            "\\includegraphics{a}\\\\",
+            "\\includegraphics{a}\\\\[",
+            "\\iffalse",
+            "\\iffalse\\fi",
+        ] {
+            let s = format!(
+                "\\begin{{table}}\n{}\n\\end{{table}}",
+                unit.repeat(500_000 / unit.len())
+            );
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let start = std::time::Instant::now();
+            let _ = set(&s, &el, "caption", "C");
+            // and with one at the end of a line as long
+            let s = format!(
+                "\\begin{{table}}\n{}\\caption{{X}}\n\\end{{table}}",
+                unit.repeat(500_000 / unit.len())
+            );
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let _ = set(&s, &el, "caption", "C");
+            let took = start.elapsed();
+            assert!(took < std::time::Duration::from_secs(1), "{unit}: {took:?}");
+        }
+    }
+
+    /// Every step of every order compiles: `cargo test every_order_compiles -- --ignored`.
+    #[test]
+    #[ignore]
+    fn every_order_compiles() {
+        let dir = std::env::temp_dir().join(format!("rtd-orders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = image::RgbaImage::from_pixel(30, 20, image::Rgba([9, 9, 9, 255]));
+        png.save(dir.join("a.png")).unwrap();
+        let mut body = String::new();
+        for pic in PICTURES {
+            for steps in ORDERS {
+                for (i, s) in after(pic, steps).into_iter().enumerate() {
+                    let own = format!("\\label{{l{i}{}}}", body.len());
+                    body += &s.replace("\\label{l}", &own);
+                    body += "\n\nSome words of text beside it.\\clearpage\n\n";
+                }
+            }
+        }
+        for (table, _) in TABLES {
+            let s = format!("\\begin{{table}}\n{table}\n\\end{{table}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            body += &apply(&s, set(&s, &el, "caption", "C").unwrap());
+            body += "\n\n";
+        }
+        std::fs::write(
+            dir.join("m.tex"),
+            format!("\\documentclass{{article}}\n\\usepackage{{graphicx,wrapfig,adjustbox,url,stackengine}}\n\\begin{{document}}\n{body}\\end{{document}}\n"),
+        )
+        .unwrap();
+        let out = std::process::Command::new("lualatex")
+            .args(["-interaction=nonstopmode", "m.tex"])
+            .current_dir(&dir)
+            .env("PATH", crate::engine::tex_path())
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        let errors: Vec<&str> = log.lines().filter(|l| l.starts_with('!')).collect();
+        assert!(out.status.success() && errors.is_empty(), "{errors:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_wrapped_picture_keeps_its_size() {
+        let wrap = |opts: &str, head: &str| {
+            let fig =
+                format!("\\begin{{figure}}{head}\\includegraphics{opts}{{a}}\n\\end{{figure}}");
+            let el = element_at(&fig, Some(0..fig.len()), 0);
+            let w = apply(&fig, set(&fig, &el, "wrap", "left").unwrap());
+            let el = element_at(&w, Some(0..w.len()), 0);
+            let back = apply(&w, set(&w, &el, "wrap", "none").unwrap());
+            (w, back, fig)
+        };
+        // no placement, the picture on the same line
+        let (w, back, _) = wrap("[width=0.5\\textwidth]", "");
+        assert_eq!(
+            w,
+            "\\begin{wrapfigure}{l}{0.5\\textwidth}% figure%\n\\includegraphics[width=\\linewidth]{a}\n\\end{wrapfigure}"
+        );
+        assert_eq!(
+            back,
+            "\\begin{figure}\\includegraphics[width=0.5\\textwidth]{a}\n\\end{figure}"
+        );
+        for head in [
+            "[!ht]%\n",
+            "[!ht] % note\n  ",
+            "% figure\n",
+            "[t]\\centering\n",
+        ] {
+            for opts in [
+                "[width=0.3\\linewidth]",
+                "[scale=2]",
+                "[width=0.8\\linewidth]",
+            ] {
+                let (w, back, fig) = wrap(opts, head);
+                assert_eq!(back, fig, "{w}");
+            }
+        }
+        // a length is the wrap's too
+        let (w, back, fig) = wrap("[width=6cm]", "[b]\n");
+        assert!(w.contains("{6cm}% figure[b]\n\\includegraphics[width=6cm]"));
+        assert_eq!(back, fig);
+        // too wide to leave the text room: as wide as leaves it some, and given back
+        let (w, back, fig) = wrap("[width=0.8\\linewidth]", "\n");
+        assert!(
+            w.contains("{0.6\\linewidth}% figure 0.8\\linewidth\n")
+                && w.contains("[width=\\linewidth]"),
+            "{w}"
+        );
+        assert_eq!(back, fig);
+        let (w, back, fig) = wrap("[width=0.8\\textwidth]", "[tbp]\n");
+        assert!(
+            w.contains("{0.6\\textwidth}% figure[tbp] 0.8\\textwidth\n"),
+            "{w}"
+        );
+        assert_eq!(back, fig);
+        // a size that is not a share of the line is kept inside the wrap, and given back
+        for (opts, want) in [
+            ("[width=15cm]", "{0.6\\linewidth}% figure fit\n"),
+            ("[scale=0.5]", "{0.4\\textwidth}% figure fit\n"),
+            ("", "{0.4\\textwidth}% figure fit\n"),
+            ("[height=3cm]", "{0.4\\textwidth}% figure fit\n"),
+            // with all of it the user's own
+            ("[max width=\\textwidth]", "% figure fit\n"),
+            ("*[scale=2]", "% figure fit\n"),
+            (
+                "[scale=2,% as it was\n  angle=3 % turned\n]",
+                "% figure fit\n",
+            ),
+        ] {
+            let (w, back, fig) = wrap(opts, "\n");
+            assert!(w.contains(want), "{w}");
+            let inner =
+                format!("\\adjustbox{{max width=\\linewidth}}{{\\includegraphics{opts}{{a}}}}");
+            assert!(w.contains(&inner), "{w}");
+            assert_eq!(back, fig);
+        }
+        for opts in [
+            "[width=0.8\\linewidth, max width=5cm]",
+            "*[width=0.5\\linewidth,clip]",
+            "[% wide\n  angle=3,% turned\n  width = 0.8\\linewidth % most\n]",
+        ] {
+            let (w, back, fig) = wrap(opts, "[t]\n");
+            let now = opts
+                .replace("0.8\\linewidth", "\\linewidth")
+                .replace("0.5\\linewidth", "\\linewidth");
+            assert!(w.contains(&format!("\\includegraphics{now}{{a}}")), "{w}");
+            assert_eq!(back, fig);
+        }
+        // a share of the line given it while it is wrapped is one of the wrap's
+        for (now, then) in [
+            ("0.5\\linewidth", "0.2\\textwidth"),
+            ("\\linewidth", "0.4\\textwidth"),
+        ] {
+            let (w, ..) = wrap("[scale=2]", "\n");
+            let w = w.replace("[scale=2]", &format!("[scale=2, width={now}]"));
+            let el = element_at(&w, Some(0..w.len()), 0);
+            let back = apply(&w, set(&w, &el, "wrap", "none").unwrap());
+            let want = format!("\n\\includegraphics[scale=2, width={then}]{{a}}\n");
+            assert!(back.contains(&want), "{back}");
+        }
+        // an adjustbox of the user's, and adjustbox's own command, stay theirs
+        for body in [
+            "\\adjustbox{max width=\\linewidth}{\\includegraphics[width=0.3\\linewidth]{a}}",
+            "\\adjustbox{max width=\\linewidth}{\\includegraphics{a}}",
+            "\\adjincludegraphics[frame, max height=3cm]{a}",
+            "\\adjincludegraphics[valign=t, width=0.9\\textwidth]{a}",
+        ] {
+            let fig = format!("\\begin{{figure}}\n{body}\n\\end{{figure}}");
+            let el = element_at(&fig, Some(0..fig.len()), 0);
+            let w = apply(&fig, set(&fig, &el, "wrap", "left").unwrap());
+            let el = element_at(&w, Some(0..w.len()), 0);
+            assert_eq!(apply(&w, set(&w, &el, "wrap", "none").unwrap()), fig);
+        }
+        let fig = "\\begin{figure}\n\\includegraphics[scale=2]{a}\n\\end{figure}";
+        let el = element_at(fig, Some(0..fig.len()), 0);
+        let c = set(fig, &el, "wrap", "right").unwrap();
+        assert_eq!(c.packages, ["wrapfig", "adjustbox"]);
+        // a figure of several pictures, or of parts, is not wrapped: they would all change size
+        for body in [
+            "\\includegraphics[width=0.4\\linewidth]{a}\\includegraphics[width=0.4\\linewidth]{b}",
+            "\\begin{subfigure}{0.4\\linewidth}\\includegraphics{a}\\end{subfigure}",
+        ] {
+            let fig = format!("\\begin{{figure}}\n{body}\n\\end{{figure}}");
+            let el = element_at(&fig, Some(0..fig.len()), 0);
+            assert_eq!(set(&fig, &el, "wrap", "left"), None);
+            let f = fields(&fig, &el)
+                .into_iter()
+                .find(|f| f.key == "wrap")
+                .unwrap();
+            assert_eq!(f.input, Input::Choice(vec![("none", "Above and below")]));
+        }
+        // a comment of the user's there stays, and is no note
+        let own = "\\begin{wrapfigure}{r}{3cm}% figure of a cat\n\\includegraphics[width=2cm]{a}\n\\end{wrapfigure}";
+        let el = element_at(own, Some(0..own.len()), 0);
+        assert_eq!(
+            apply(own, set(own, &el, "wrap", "none").unwrap()),
+            "\\begin{figure}[h]% figure of a cat\n\\includegraphics[width=2cm]{a}\n\\end{figure}"
+        );
+        // a share of a wrap of the user's own is that share of its width
+        let own = "\\begin{wrapfigure}[8]{R}{0.4\\textwidth}\n\\includegraphics[width=0.5\\linewidth]{a}\n\\end{wrapfigure}";
+        let el = element_at(own, Some(0..own.len()), 0);
+        assert_eq!(
+            apply(own, set(own, &el, "wrap", "none").unwrap()),
+            "\\begin{figure}[h]\n\\includegraphics[width=0.2\\textwidth]{a}\n\\end{figure}"
         );
     }
 

@@ -35,6 +35,9 @@ written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 - Change a figure, table, heading, equation or the page setup from the sidebar.
 - Switch to Source mode for the whole file in a code editor, with its pages beside it.
 - Find and replace over the printed text, through markup.
+- Drag a picture or any block to a new place; wrap text around pictures; crop them.
+- Spell check with the system's dictionaries, comments, named text styles and tracked changes.
+- Export a PDF.
 - Pick a light and a dark theme, including ports of VS Code themes, and change any color.
 
 The [guide](docs/guide.md) describes every feature.

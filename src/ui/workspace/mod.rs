@@ -177,6 +177,9 @@ impl Workspace {
         };
         crate::ui::warm_fonts(cx);
         this._tree_watch = Self::watch_tree(window, cx);
+        for kept in crate::ui::editor::take_told() {
+            this.show_kept(kept, window, cx);
+        }
         // a colour typed in the palette's hex field, on Enter
         let hex = this.color_hex.clone();
         this._subs.push(cx.subscribe_in(

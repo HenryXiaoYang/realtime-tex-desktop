@@ -69,7 +69,7 @@ pub fn outline(src: &str) -> Vec<Heading> {
     // each heading, with its counters and whether it is in the appendix when it is numbered
     let mut found = vec![];
     // a preamble's `\appendix` is a definition (`\renewcommand{\appendix}`, `\let`), not the switch
-    let body = src.find("\\begin{document}").unwrap_or(0);
+    let body = super::preamble::begin_document(src).unwrap_or(0);
     let mut i = 0;
     while let Some(k) = src[i..].find('\\') {
         i += k;
@@ -174,6 +174,140 @@ pub fn outline(src: &str) -> Vec<Heading> {
             offset,
         })
         .collect()
+}
+
+/// One entry of a `.toc` file: the number LaTeX printed (none for an unnumbered one) and the
+/// title as TeX has it.
+struct TocEntry {
+    number: Option<String>,
+    title: String,
+}
+
+/// The text of the brace group that begins at or after `from` in `s` (only spaces before it),
+/// and where it ends.
+fn brace_group(s: &str, from: usize) -> Option<(&str, usize)> {
+    let rest = s.get(from..)?;
+    let open = from + rest.find('{').filter(|n| rest[..*n].trim().is_empty())?;
+    let mut depth = 0;
+    for (n, b) in s.as_bytes()[open..].iter().enumerate() {
+        match b {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&s[open + 1..open + n], open + n + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The entries of a `.toc` file, in order: `\contentsline {section}{\numberline {1}Title}{3}{..}`,
+/// and the `0\hskip 1em\relax Title` that `\addcontentsline` makes of a number typed by hand.
+fn toc_entries(toc: &str) -> Vec<TocEntry> {
+    let mut out = vec![];
+    for line in toc.lines() {
+        let Some(at) = line.find("\\contentsline") else {
+            continue;
+        };
+        let Some((_level, after)) = brace_group(line, at + "\\contentsline".len()) else {
+            continue;
+        };
+        let Some((title, _)) = brace_group(line, after) else {
+            continue;
+        };
+        let (number, title) = if let Some(rest) = title.strip_prefix("\\numberline") {
+            match brace_group(rest, 0) {
+                Some((n, end)) => (Some(n.trim()), &rest[end..]),
+                None => (None, title),
+            }
+        } else if let Some((n, rest)) = title.split_once("\\hskip 1em\\relax") {
+            (Some(n.trim()), rest)
+        } else {
+            (None, title)
+        };
+        // a number with TeX in it is not one to show
+        let number = number
+            .filter(|n| !n.is_empty() && !n.contains(['\\', '{', '}']))
+            .map(str::to_string);
+        out.push(TocEntry {
+            number,
+            title: title.trim().to_string(),
+        });
+    }
+    out
+}
+
+/// A title as it is compared: the letters and digits it prints, in lower case.
+fn title_key(title: &str) -> String {
+    crate::document::glyphmap::plain_text(title)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Take the numbers from the contents file LaTeX wrote (`toc`, the text of the `.toc`) where it
+/// lists a heading: each of its entries, in order, is matched to the next heading with the same
+/// title, and that heading gets the number the entry has (or none). A heading the file does not
+/// list, or whose title has changed since, keeps the number worked out from the source.
+/// Headings that are not the `whole` document's are matched where most of them stand together
+/// (every chapter has its "Summary"); where that is not one place, they keep their own numbers.
+pub fn reconcile(headings: &mut [Heading], toc: &str, whole: bool) {
+    let keys: Vec<String> = headings.iter().map(|h| title_key(&h.title)).collect();
+    let entries: Vec<(String, Option<String>)> = toc_entries(toc)
+        .into_iter()
+        .map(|e| (title_key(&e.title), e.number))
+        .filter(|e| !e.0.is_empty())
+        .collect();
+    // the entries from `start` on, matched in order: (heading, entry) pairs
+    let matched = |start: usize| {
+        let (mut from, mut pairs) = (0, vec![]);
+        for (i, (key, _)) in entries.iter().enumerate().skip(start) {
+            if let Some(j) = (from..keys.len()).find(|&j| keys[j] == *key) {
+                pairs.push((j, i));
+                from = j + 1;
+            }
+        }
+        pairs
+    };
+    let starts = (0..entries.len()).filter(|&i| keys.contains(&entries[i].0));
+    let mut best: Vec<Vec<(usize, usize)>> = vec![];
+    // the most headings matched, then (in a part of the document) the closest together
+    let rank = |p: &[(usize, usize)]| {
+        let span = p.last().map_or(0, |l| l.1) - p.first().map_or(0, |f| f.1);
+        (p.len(), std::cmp::Reverse(if whole { 0 } else { span }))
+    };
+    for pairs in starts.map(matched) {
+        match best.first().map(|b| rank(&pairs).cmp(&rank(b))) {
+            None | Some(std::cmp::Ordering::Greater) => best = vec![pairs],
+            Some(std::cmp::Ordering::Equal) => best.push(pairs),
+            Some(std::cmp::Ordering::Less) => {}
+        }
+    }
+    if !whole && best.len() > 1 {
+        return;
+    }
+    for &(j, i) in best.first().into_iter().flatten() {
+        headings[j].number = entries[i].1.clone();
+    }
+}
+
+/// A heading as the last full run had it: its level, the number the source gave it, and the one
+/// LaTeX printed.
+pub type Printed = (usize, Option<String>, Option<String>);
+
+/// The numbers LaTeX printed at the last full run, kept by the headings up to the first one added
+/// or taken out since: those from there on have the ones the source gives them.
+pub fn keep_printed(headings: &mut [Heading], run: &[Printed]) {
+    for (h, (level, number, printed)) in headings.iter_mut().zip(run) {
+        if (h.level, &h.number) != (*level, number) {
+            break;
+        }
+        h.number = printed.clone();
+    }
 }
 
 /// The heading the reader is under: the last of `headings` (their offsets, in order) at or
@@ -329,5 +463,116 @@ mod tests {
             got,
             vec![(0, Some("1"), "A"), (3, None, "P"), (1, Some("1.1"), "B")]
         );
+    }
+
+    #[test]
+    fn the_contents_file_gives_the_numbers_it_printed() {
+        let src = "\\section*{Experimental Premises}\n\\subsection{SI Units \\& Prefixes}\n\\subsection{Error}\n\\section{Next}";
+        let toc = "\\babel@toc {nil}{}\\relax \n\\contentsline {section}{0\\hskip 1em\\relax Experimental Premises}{5}{section*.3}%\n\\contentsline {subsection}{\\numberline {0.1}SI Units \\& Prefixes}{5}{subsection.0.1}%\n\\contentsline {subsection}{\\numberline {0.2}Error}{5}{subsection.0.2}%\n\\contentsline {section}{\\numberline {1}Next}{7}{section.1}%\n";
+        let mut o = outline(src);
+        // from the source alone, the starred section has no number and the rest count from 1
+        assert_eq!(o[0].number, None);
+        reconcile(&mut o, toc, true);
+        let nums: Vec<_> = o.iter().map(|h| h.number.as_deref()).collect();
+        assert_eq!(nums, [Some("0"), Some("0.1"), Some("0.2"), Some("1")]);
+    }
+
+    #[test]
+    fn a_heading_the_contents_file_does_not_list_keeps_its_number() {
+        // renamed since the file was written; and one below the contents depth
+        let src = "\\section{Renamed}\n\\subsubsection{Deep}\n\\section{Two}";
+        let toc = "\\contentsline {section}{\\numberline {1}Old name}{1}{section.1}%\n\\contentsline {section}{\\numberline {2}Two}{2}{section.2}%\n";
+        let mut o = outline(src);
+        reconcile(&mut o, toc, true);
+        let nums: Vec<_> = o.iter().map(|h| h.number.as_deref()).collect();
+        assert_eq!(nums, [Some("1"), Some("1.0.1"), Some("2")]);
+    }
+
+    #[test]
+    fn a_title_that_comes_twice_is_matched_in_order() {
+        let src = "\\section{Intro}\n\\section{Middle}\n\\section{Intro}";
+        let toc = "\\contentsline {section}{\\numberline {1}Intro}{1}{section.1}%\n\\contentsline {section}{\\numberline {7}Middle}{2}{section.2}%\n\\contentsline {section}{\\numberline {8}Intro}{3}{section.3}%\n";
+        let mut o = outline(src);
+        reconcile(&mut o, toc, true);
+        let nums: Vec<_> = o.iter().map(|h| h.number.as_deref()).collect();
+        assert_eq!(nums, [Some("1"), Some("7"), Some("8")]);
+    }
+
+    fn nums(o: &[Heading]) -> Vec<Option<&str>> {
+        o.iter().map(|h| h.number.as_deref()).collect()
+    }
+
+    #[test]
+    fn a_heading_added_since_the_run_does_not_have_anothers_number() {
+        let was = "\\section{A}\n\\section{B}\n\\section{C}";
+        let mut o = outline(was);
+        let run: Vec<Printed> = o
+            .iter()
+            .map(|h| (h.level, h.number.clone(), h.number.clone()))
+            .collect();
+        // added above, below and as another level; a renamed one keeps its number
+        for (now, want) in [
+            (
+                "\\section{A}\n\\section{New}\n\\section{B}\n\\section{C}",
+                vec!["1", "2", "3", "4"],
+            ),
+            (
+                "\\section{A}\n\\subsection{New}\n\\section{B}\n\\section{C}",
+                vec!["1", "1.1", "2", "3"],
+            ),
+            ("\\section{B}\n\\section{C}", vec!["1", "2"]),
+            (
+                "\\section{A}\n\\section{Renamed}\n\\section{C}",
+                vec!["1", "2", "3"],
+            ),
+        ] {
+            o = outline(now);
+            keep_printed(&mut o, &run);
+            assert_eq!(
+                nums(&o).into_iter().flatten().collect::<Vec<_>>(),
+                want,
+                "{now}"
+            );
+        }
+        // the printed numbers stay up to the change
+        let run: Vec<Printed> = vec![
+            (0, Some("1".into()), Some("7".into())),
+            (0, Some("2".into()), Some("8".into())),
+        ];
+        o = outline("\\section{A}\n\\subsection{N}\n\\section{B}");
+        keep_printed(&mut o, &run);
+        assert_eq!(nums(&o), [Some("7"), Some("1.1"), Some("2")]);
+    }
+
+    #[test]
+    fn a_chapter_is_not_numbered_as_another() {
+        let line = |n: &str, t: &str| {
+            format!("\\contentsline {{section}}{{\\numberline {{{n}}}{t}}}{{1}}{{x}}%\n")
+        };
+        let toc: String = [
+            ("1", "One"),
+            ("1.1", "Summary"),
+            ("2", "Two"),
+            ("2.1", "Summary"),
+            ("3", "Three"),
+            ("3.1", "More"),
+            ("3.2", "Summary"),
+        ]
+        .iter()
+        .map(|(n, t)| line(n, t))
+        .collect();
+        let of = |src: &str| {
+            let mut o = outline(src);
+            reconcile(&mut o, &toc, false);
+            o.into_iter().map(|h| h.number.unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(of("\\chapter{One}\n\\section{Summary}"), ["1", "1.1"]);
+        assert_eq!(of("\\chapter{Two}\n\\section{Summary}"), ["2", "2.1"]);
+        assert_eq!(
+            of("\\chapter{Three}\n\\section{More}\n\\section{Summary}"),
+            ["3", "3.1", "3.2"]
+        );
+        // which Summary it is cannot be told: none of the others' numbers
+        assert_eq!(of("\\section{Summary}"), ["1"]);
     }
 }

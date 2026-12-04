@@ -36,6 +36,7 @@ pub fn inline_package(cmd: &str) -> Option<&'static str> {
     match cmd {
         "textcolor" => Some("xcolor"),
         "sout" | "uline" => Some("ulem"),
+        "added" | "deleted" => Some("changes"),
         _ => None,
     }
 }
@@ -831,11 +832,9 @@ pub enum Style {
 
 /// The heading levels the document class has, largest first.
 pub fn heading_levels(src: &str) -> Vec<&'static str> {
-    let class = src
-        .find("\\documentclass")
-        .and_then(|i| src[i..].find('{').map(|j| i + j + 1))
-        .and_then(|i| src[i..].find('}').map(|j| &src[i..i + j]))
-        .unwrap_or("article");
+    let class = super::element::find_cmd(src, 0..src.len(), "documentclass")
+        .and_then(|c| c.arg)
+        .map_or("article", |a| src[a].trim());
     let chapters = ["book", "report", "memoir", "scrbook", "scrreprt"].contains(&class);
     let mut out = vec!["part"];
     if chapters {
@@ -983,11 +982,11 @@ pub fn set_style_each(src: &str, blocks: &[Range<usize>], style: Style) -> Optio
 
 /// `\title{text}` in the preamble (replacing one there), and the block made `\maketitle`.
 fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
-    let begin = src.find("\\begin{document}")?;
-    let has_make = src[begin..].contains("\\maketitle");
+    let begin = super::preamble::begin_document(src)?;
+    let has_make = super::preamble::find_live(&src[begin..], "\\maketitle").is_some();
     let title = format!("\\title{{{text}}}");
     // one edit from the preamble's \title (or \begin{document}) to the block's end
-    let (from, old_title) = match src[..begin].find("\\title{") {
+    let (from, old_title) = match super::preamble::find_live(&src[..begin], "\\title{") {
         Some(i) => (i, group_close(src, i + 6).map(|c| i..c + 1)?),
         None => (begin, begin..begin),
     };
@@ -1018,25 +1017,26 @@ fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
 /// Where `\usepackage{name}` goes when the preamble does not load `name` yet: after its last
 /// `\usepackage`, else before `\begin{document}`. None when it is loaded already.
 pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
-    let begin = src.find("\\begin{document}")?;
-    let pre = &src[..begin];
-    let mut last = None;
-    let mut from = 0;
-    while let Some(i) = pre[from..].find("\\usepackage").map(|i| i + from) {
-        let line_end = pre[i..].find('\n').map_or(begin, |j| i + j + 1);
-        // \usepackage[opts]{a,b,name}
-        let args = &pre[i..line_end];
-        let list = args
-            .rsplit_once('{')
-            .map_or("", |(_, l)| l.split('}').next().unwrap_or(""));
-        if list.split(',').any(|p| p.trim() == name) {
-            return None;
-        }
-        last = Some(line_end);
-        from = line_end;
+    let begin = super::preamble::begin_document(src)?;
+    let uses = super::preamble::uses(src);
+    if uses
+        .iter()
+        .any(|(_, names)| names.iter().any(|n| n == name))
+    {
+        return None;
     }
+    let last = uses.last().map(|(c, _)| {
+        src[c.end..begin]
+            .find('\n')
+            .map_or(begin, |j| c.end + j + 1)
+    });
     let at = last.unwrap_or(begin);
-    Some((at, format!("\\usepackage{{{name}}}\n")))
+    // (`changes` has a \comment of its own, which the comment and verbatim packages have too)
+    let opts = match name {
+        "changes" => "[commandnameprefix=ifneeded]",
+        _ => "",
+    };
+    Some((at, format!("\\usepackage{opts}{{{name}}}\n")))
 }
 
 /// LuaLaTeX named for the document (`% !TEX program = lualatex` on its first line), as fontspec
@@ -1335,6 +1335,39 @@ mod tests {
         assert!(add_lualatex(src).is_some());
         assert!(add_lualatex("% !TEX program = xelatex\nx").is_none());
     }
+    #[test]
+    fn changes_is_loaded_so_that_comment_and_verbatim_can_be_too() {
+        let src = "\\documentclass{article}\n\\usepackage{comment}\n\\begin{document}\nx\n\\end{document}";
+        let (at, text) = add_package(src, "changes").unwrap();
+        assert_eq!(text, "\\usepackage[commandnameprefix=ifneeded]{changes}\n");
+        let mut s = src.to_string();
+        s.insert_str(at, &text);
+        assert_eq!(add_package(&s, "changes"), None);
+    }
+
+    #[test]
+    fn a_package_or_title_in_a_comment_is_not_there() {
+        // % \usepackage{xcolor} loads nothing: xcolor is added, after the live line
+        let src = "\\documentclass{article}\n% \\usepackage{xcolor}\n\\usepackage{amsmath}\n\\begin{document}\nx\n\\end{document}";
+        let (at, text) = add_package(src, "xcolor").unwrap();
+        assert_eq!(
+            &src[..at],
+            "\\documentclass{article}\n% \\usepackage{xcolor}\n\\usepackage{amsmath}\n"
+        );
+        assert_eq!(text, "\\usepackage{xcolor}\n");
+        assert_eq!(add_package(src, "amsmath"), None);
+        // a title toggled off above the real one: the real one is replaced, the note stays
+        let src = "\\documentclass{article}\n%\\title{Old}\n\\title{Live}\n\\begin{document}\n% \\maketitle\nNew name\n\\end{document}";
+        let b = src.find("New name").unwrap();
+        let t = set_style(src, b..b + 8, Style::Title).unwrap();
+        let mut out = src.to_string();
+        out.replace_range(t.range.clone(), &t.text);
+        assert_eq!(
+            out,
+            "\\documentclass{article}\n%\\title{Old}\n\\title{New name}\n\\begin{document}\n% \\maketitle\n\\maketitle\n\\end{document}"
+        );
+    }
+
     #[test]
     fn the_font_and_colour_at_the_caret() {
         let s = "a {\\fontspec{Avenir Next} b \\textcolor[HTML]{1A2B3C}{c \\textcolor{red}{d}}}";

@@ -67,6 +67,10 @@ pub struct AppSettings {
     /// Enter in running text puts two line breaks (`\\\\`) in the same paragraph, so what
     /// follows has no first-line indent; off, it starts a paragraph (a blank line).
     pub enter_no_indent: bool,
+    /// Misspelled words are underlined on the pages, and the right-click menu offers corrections.
+    /// (Off in settings saved before there was the choice.)
+    #[serde(default)]
+    pub spell_check: bool,
     pub line_numbers: bool,
     pub soft_wrap: bool,
     /// The LaTeX completion menu opens as you type.
@@ -178,6 +182,7 @@ impl Default for AppSettings {
             live_preview: true,
             backslash_opens_source: true,
             enter_no_indent: false,
+            spell_check: true,
             line_numbers: true,
             soft_wrap: true,
             autocomplete: true,
@@ -1368,41 +1373,53 @@ fn pages(cx: &App) -> Vec<SettingPage> {
     let editor = SettingPage::new("Editor")
         .icon(icon("pencil-line"))
         .group(
-            group(cx).title("Pages").items([
-                SettingItem::new(
-                    "Open files at",
-                    choice(zooms, |s| s.default_zoom, |s, v| s.default_zoom = v),
-                )
-                .keywords(["zoom"]),
-                SettingItem::new(
-                    "Open .tex files in",
-                    choice(
-                        [(TexView::Visual, "Visual"), (TexView::Source, "Source")],
-                        |s| s.open_tex_in,
-                        |s, v| s.open_tex_in = v,
+            group(cx)
+                .title("Pages")
+                .items([
+                    SettingItem::new(
+                        "Open files at",
+                        choice(zooms, |s| s.default_zoom, |s, v| s.default_zoom = v),
+                    )
+                    .keywords(["zoom"]),
+                    SettingItem::new(
+                        "Open .tex files in",
+                        choice(
+                            [(TexView::Visual, "Visual"), (TexView::Source, "Source")],
+                            |s| s.open_tex_in,
+                            |s, v| s.open_tex_in = v,
+                        ),
                     ),
-                ),
-                SettingItem::new(
-                    "Live formula preview",
-                    switch(|s| s.live_preview, |s, v| s.live_preview = v),
-                ),
-                SettingItem::new(
-                    "Enter makes a gap with \\\\\\\\ (no first-line indent), not a paragraph",
-                    switch(|s| s.enter_no_indent, |s, v| s.enter_no_indent = v),
-                ),
-                SettingItem::new(
-                    "Typing \\ opens the source",
-                    switch(
-                        |s| s.backslash_opens_source,
-                        |s, v| s.backslash_opens_source = v,
+                    SettingItem::new(
+                        "Live formula preview",
+                        switch(|s| s.live_preview, |s, v| s.live_preview = v),
                     ),
-                )
-                .keywords(["backslash"]),
-                SettingItem::new(
-                    "Pinch to zoom",
-                    switch(|s| s.pinch_zoom, |s, v| s.pinch_zoom = v),
-                ),
-            ]),
+                    SettingItem::new(
+                        "Enter makes a gap with \\\\\\\\ (no first-line indent), not a paragraph",
+                        switch(|s| s.enter_no_indent, |s, v| s.enter_no_indent = v),
+                    ),
+                ])
+                // (where there is a checker to ask)
+                .items(crate::ui::editor::SPELL_AVAILABLE.then(|| {
+                    SettingItem::new(
+                        "Underline misspelled words",
+                        switch(|s| s.spell_check, |s, v| s.spell_check = v),
+                    )
+                    .keywords(["spelling", "spell check"])
+                }))
+                .items([
+                    SettingItem::new(
+                        "Typing \\ opens the source",
+                        switch(
+                            |s| s.backslash_opens_source,
+                            |s, v| s.backslash_opens_source = v,
+                        ),
+                    )
+                    .keywords(["backslash"]),
+                    SettingItem::new(
+                        "Pinch to zoom",
+                        switch(|s| s.pinch_zoom, |s, v| s.pinch_zoom = v),
+                    ),
+                ]),
         )
         .group(
             group(cx).title("Source").items([
@@ -1653,6 +1670,8 @@ mod tests {
         // a settings file from before these settings reads with their defaults
         let old: AppSettings = serde_json::from_str(r#"{"autosave":true}"#).unwrap();
         assert_eq!(old.autosave_delay, 1.0);
+        // (spell checking is not turned on for someone who never chose it; a new install has it)
+        assert!(!old.spell_check && AppSettings::default().spell_check);
         assert!(old.picture_cache);
         assert!(!old.compile_on_quit);
         assert!(!old.export_on_quit);
@@ -1775,6 +1794,8 @@ mod tests {
                 s,
                 AppSettings {
                     theme: "dark".into(),
+                    // (it was never chosen)
+                    spell_check: false,
                     ..AppSettings::default()
                 }
             );

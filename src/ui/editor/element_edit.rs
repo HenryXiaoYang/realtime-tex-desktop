@@ -94,6 +94,94 @@ impl Doc {
         cx.notify();
     }
 
+    /// How many marked changes (`\added`, `\deleted`, `\replaced`) the document has.
+    pub fn marked_changes(&self) -> usize {
+        document::review::count(&self.source)
+    }
+
+    /// How many marked changes the document has in its title and in its other files.
+    fn changes_elsewhere(&self) -> usize {
+        let others = self.files().others();
+        document::review::count_in_title(&self.source)
+            + others
+                .iter()
+                .map(|t| document::review::count(t) + document::review::count_in_title(t))
+                .sum::<usize>()
+    }
+
+    /// Every marked change accepted (or rejected), as one undo step; false when there are none.
+    pub fn resolve_changes(&mut self, accept: bool, cx: &mut Context<Self>) -> bool {
+        // the title's and the other files' are left, which is said
+        let left = match self.changes_elsewhere() {
+            0 => String::new(),
+            n => format!("; {n} in the title or the document’s other files left as they are"),
+        };
+        let Some(new) = document::review::resolve(&self.source, accept) else {
+            self.status = format!("No marked changes in this text{left}");
+            cx.notify();
+            return false;
+        };
+        let n = self.marked_changes();
+        self.checkpoint();
+        self.typing = None;
+        self.overlay = None;
+        // only the span that differs is replaced, so the caret and the view stay where they are
+        let old = self.source.clone();
+        let mut lo = old
+            .bytes()
+            .zip(new.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(lo) || !new.is_char_boundary(lo) {
+            lo -= 1;
+        }
+        let mut tail = old[lo..]
+            .bytes()
+            .rev()
+            .zip(new[lo..].bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(old.len() - tail) || !new.is_char_boundary(new.len() - tail) {
+            tail -= 1;
+        }
+        self.replace(lo..old.len() - tail, &new[lo..new.len() - tail], cx);
+        self.status = format!(
+            "{} {n} change{}{left}. Undo (⌘Z) puts {} back",
+            if accept { "Accepted" } else { "Rejected" },
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "it" } else { "them" }
+        );
+        cx.notify();
+        true
+    }
+
+    /// The text styles the preamble defines (name, and what each does to its text).
+    pub fn styles(&self) -> Vec<(String, String)> {
+        document::styles::styles(&self.source)
+    }
+
+    /// Why `name` cannot be a new style's name; None when it can.
+    pub fn style_name_problem(&self, name: &str) -> Option<&'static str> {
+        document::styles::name_problem(&self.source, name, super::complete::known_command)
+    }
+
+    /// A style `name` with `looks` written into the preamble, as one undo step; false when the
+    /// name or the looks will not do.
+    pub fn define_style(&mut self, name: &str, looks: &[&str], cx: &mut Context<Self>) -> bool {
+        if self.style_name_problem(name).is_some() {
+            return false;
+        }
+        let Some(change) = document::styles::define(&self.source, name, looks) else {
+            return false;
+        };
+        self.checkpoint();
+        self.typing = None;
+        self.overlay = None;
+        self.replace(change.range, &change.text, cx);
+        cx.notify();
+        true
+    }
+
     /// The packages the preamble loads.
     pub fn packages(&self) -> Vec<String> {
         preamble::packages(&self.source)

@@ -204,6 +204,42 @@ impl Doc {
 
     /// Boxes in `color` over the glyphs on page `n` that show the source `sel`.
     pub(super) fn highlights(&self, n: u32, sel: Range<usize>, color: Hsla) -> Vec<AnyElement> {
+        self.boxes_over(n, sel, false)
+            .into_iter()
+            .map(|r| {
+                div()
+                    .absolute()
+                    .left(px(page_px(r[0], self.zoom)))
+                    .top(px(page_px(r[1], self.zoom)))
+                    .w(px(page_px(r[2] - r[0], self.zoom).max(1.0)))
+                    .h(px(page_px(r[3] - r[1], self.zoom)))
+                    .bg(color)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// A line in `color` under each run of the glyphs on page `n` that show the source `sel`
+    /// themselves (not the formulas between them).
+    pub(super) fn underlines(&self, n: u32, sel: Range<usize>, color: Hsla) -> Vec<AnyElement> {
+        self.boxes_over(n, sel, true)
+            .into_iter()
+            .map(|r| {
+                div()
+                    .absolute()
+                    .left(px(page_px(r[0], self.zoom)))
+                    .top(px(page_px(r[3], self.zoom) - 1.5))
+                    .w(px(page_px(r[2] - r[0], self.zoom).max(1.0)))
+                    .h(px(1.5))
+                    .bg(color)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// `[left, top, right, bottom]`, in page units, of a box over each run of the glyphs on page
+    /// `n` that show the source `sel`; `own`: only of those whose source it is.
+    pub(super) fn boxes_over(&self, n: u32, sel: Range<usize>, own: bool) -> Vec<[f64; 4]> {
         let mut boxes: Vec<[f64; 4]> = vec![];
         for bi in 0..self.blocks.len() {
             let b = &self.blocks[bi];
@@ -231,7 +267,7 @@ impl Doc {
                 picked[k] = match &c.src {
                     Some(r) => r.start >= sel.start && r.end <= sel.end,
                     None => {
-                        prev_end[k].is_some_and(|e| e >= sel.start)
+                        !own && prev_end[k].is_some_and(|e| e >= sel.start)
                             && next_start.is_some_and(|s| s <= sel.end)
                     }
                 };
@@ -253,18 +289,6 @@ impl Doc {
             }
         }
         boxes
-            .into_iter()
-            .map(|r| {
-                div()
-                    .absolute()
-                    .left(px(page_px(r[0], self.zoom)))
-                    .top(px(page_px(r[1], self.zoom)))
-                    .w(px(page_px(r[2] - r[0], self.zoom).max(1.0)))
-                    .h(px(page_px(r[3] - r[1], self.zoom)))
-                    .bg(color)
-                    .into_any_element()
-            })
-            .collect()
     }
 
     /// ⌘C: the selection as plain text, and as its TeX (for a paste back here) when that stands

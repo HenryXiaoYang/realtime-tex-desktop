@@ -154,6 +154,7 @@ const CELLS: &[&str] = &[
     " ",
     "AB",
     "é日",
+    "😀",
     "{A & B}",
     "A \\& B",
     "\\multicolumn{2}{c}{M}",
@@ -465,8 +466,12 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 continue;
             }
             match what {
-                "add_col" if t2.cols() != cols + 1 => f.note("add_col: cols != before + 1", src),
-                "del_col" if t2.cols() + 1 != cols => f.note("del_col: cols != before - 1", src),
+                "add_col" if t2.width(&out) != t.width(src) + 1 => {
+                    f.note("add_col: cols != before + 1", src)
+                }
+                "del_col" if t2.width(&out) + 1 != t.width(src) => {
+                    f.note("del_col: cols != before - 1", src)
+                }
                 "set_align" if t2.align(&out, col) != Some('r') => {
                     f.note("set_align: the column is not right-aligned after", src)
                 }
@@ -614,7 +619,7 @@ fn fuzz_tables() {
 
 // ---------------------------------------------------------------- formatting
 
-const WORDS: &[&str] = &["AB", "CD", "E", "é日", "ÉCOLE", "X Y"];
+const WORDS: &[&str] = &["AB", "CD", "E", "é日", "😀x", "ÉCOLE", "X Y"];
 
 /// The source built so far, and the places in it a caret or selection edge can be: the page shows
 /// only text, so they are the starts and ends of its words, never inside a command.
@@ -744,7 +749,9 @@ type FmtFn = Box<dyn Fn(&str, Range<usize>, Range<usize>) -> Option<format::Fmt>
 
 fn fmt_ops() -> Vec<(String, FmtFn)> {
     let mut v: Vec<(String, FmtFn)> = vec![];
-    for cmd in ["textbf", "textit", "uline", "sout", "texttt"] {
+    for cmd in [
+        "textbf", "textit", "uline", "sout", "texttt", "added", "deleted", "keyterm",
+    ] {
         v.push((
             format!("toggle {cmd}"),
             Box::new(move |s, b, sel| format::toggle_inline(s, b, sel, cmd)),
@@ -1120,7 +1127,7 @@ fn gen_pic(r: &mut Rng) -> String {
 }
 
 const LABELS: &[&str] = &[
-    "", "Q", "a b", "é日", "x_{1}", "f(0,1)", "{", "}", "a}b", "\\", "50%", "a\\%b",
+    "", "Q", "a b", "é日", "😀", "x_{1}", "f(0,1)", "{", "}", "a}b", "\\", "50%", "a\\%b",
 ];
 
 #[test]
@@ -1288,8 +1295,13 @@ const PIECES: &[&str] = &[
     "\\section{Intro}\n",
     "\\section*{No number}\n\\label{sec:a}\n",
     "Some text with \\textbf{bold}, 50\\% and é日.\n\n",
+    "Emoji 😀 and \\textit{😀😀} in text 𝒳.\n\n",
     "\\begin{figure}[ht]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{pic.png}\n\\caption{A caption}\n\\label{fig:a}\n\\end{figure}\n\n",
     "\\includegraphics[width=3cm,angle=90]{pic.png}\n\n",
+    "\\begin{wrapfigure}{r}{0.4\\textwidth}\n\\centering\n\\includegraphics[width=\\linewidth]{pic.png}\n\\caption{Wrapped}\n\\end{wrapfigure}\n\n",
+    "\\begin{wrapfigure}[8]{L}{5cm}\n\\adjincludegraphics[width=5cm,trim={0.1\\width 0\\height 0\\width 0.2\\height},clip]{pic.png}\n\\end{wrapfigure}\n\n",
+    "\\begin{figure}[h]\n\\adjincludegraphics[trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{é.png}\n\\end{figure}\n\n",
+    "\\begin{figure}\n\\includegraphics[trim=1cm 0 0 0, clip, width=5cm]{pic.png}\n\\caption{Trimmed}\n\\end{figure}\n\n",
     "\\begin{figure}\n\\includegraphics{pic.png}\n\\end{figure}\n\n",
     "\\begin{table}[h]\n\\caption{T}\n\\begin{tabular}{ll}\nA & B \\\\\n\\end{tabular}\n\\end{table}\n\n",
     "\\begin{equation}\nx^2 % note\n\\end{equation}\n\n",
@@ -1664,6 +1676,154 @@ fn fuzz_parsers() {
                             &format!("{t}\n=> {out}"),
                         );
                     }
+                }
+            }
+        }
+    }
+    f.report();
+}
+
+/// The change-marks, styles, title page and spelling readers on soups of the awkward bits: no
+/// panic, and what must hold afterwards.
+#[test]
+fn fuzz_review_styles_layout() {
+    use super::{pagelayout, review, spell, styles};
+    let mut f = Failures::default();
+    let (n, seed) = runs(6000);
+    let mut r = Rng(0x5EED_CAFE_0001 ^ seed.wrapping_mul(0x9E37_79B9));
+    let pool = [
+        "\\begin{document}\n",
+        "\\added{",
+        "\\deleted{",
+        "\\replaced{",
+        "\\replaced[id=3]{",
+        "\\added",
+        "\\addedx{",
+        "\\\\",
+        "\\%",
+        "%",
+        "}",
+        "{",
+        "}{",
+        " ",
+        "\n",
+        "word ",
+        "é日 ",
+        "\\title{",
+        "\\author{",
+        "\\authorrunning{",
+        "\\date{}",
+        "\\newcommand{\\key}[1]{\\textbf{#1}}\n",
+        "\\renewcommand\\em[1]{",
+        "#1",
+        "\\textbf{",
+        "$x$ ",
+        "\\ref{a} ",
+        "don't ",
+        "NASA ",
+        "r2d2 ",
+    ];
+    for _ in 0..n {
+        let mut t = soup(&mut r, &pool, 40);
+        if r.chance(80) && !t.contains("\\begin{document}") {
+            t.insert_str(0, "\\documentclass{article}\n\\begin{document}\n");
+        }
+        for accept in [true, false] {
+            if let Some(out) = f.guard("review::resolve", &t, || review::resolve(&t, accept)) {
+                if let Some(out) = out {
+                    if balanced(&t) && !balanced(&out) {
+                        f.note(
+                            "resolve: the TeX no longer balances",
+                            &format!("{t}\n=> {out}"),
+                        );
+                    }
+                    if review::resolve(&out, accept).is_some() && balanced(&t) {
+                        f.note(
+                            "resolve: marks are left after resolving",
+                            &format!("{t}\n=> {out}"),
+                        );
+                    }
+                } else if balanced(&t) && review::count(&t) > 0 {
+                    f.note("resolve: None though count says marks", &t);
+                }
+            }
+        }
+        f.guard("review::count", &t, || review::count(&t));
+
+        f.guard("styles::styles", &t, || styles::styles(&t));
+        let name = *r.pick(&["keyterm", "ab", "key2", "", "emph", "Big"]);
+        let looks = [*r.pick(&["bold", "italic", "nonsense"])];
+        f.guard("styles::name_problem", &t, || {
+            styles::name_problem(&t, name, |n| n == "emph")
+        });
+        if let Some(Some(c)) = f.guard("styles::define", &t, || styles::define(&t, name, &looks)) {
+            if !on_edges(&t, &c.range) {
+                f.note("define: the range is off the text", &t);
+            } else {
+                let out = format!("{}{}{}", &t[..c.range.start], c.text, &t[c.range.end..]);
+                if balanced(&t) && !balanced(&out) {
+                    f.note("define: the TeX no longer balances", &t);
+                }
+                if !styles::styles(&out).iter().any(|(n, _)| n == name)
+                    && t.contains("\\begin{document}")
+                {
+                    f.note(
+                        "define: the style is not listed after",
+                        &format!("{t}\n=> {out}"),
+                    );
+                }
+            }
+        }
+
+        for key in ["title", "author", "date"] {
+            f.guard("pagelayout::meta", &t, || pagelayout::meta(&t, key));
+            let v = *r.pick(&["Ann Lee", "none", "", "A } B", "x\ny", "é {日}", " pad "]);
+            if let Some(Some(c)) = f.guard("pagelayout::set_meta", &t, || {
+                pagelayout::set_meta(&t, key, v)
+            }) {
+                if !on_edges(&t, &c.range) {
+                    f.note("set_meta: the range is off the text", &t);
+                    continue;
+                }
+                let out = format!("{}{}{}", &t[..c.range.start], c.text, &t[c.range.end..]);
+                if balanced(&t) && !balanced(&out) {
+                    f.note(
+                        "set_meta: the TeX no longer balances",
+                        &format!("{t}\n=> {out}"),
+                    );
+                }
+                let want = v.trim();
+                let got = pagelayout::meta(&out, key);
+                let want = if key == "date" && want == "none" {
+                    "none"
+                } else {
+                    want
+                };
+                // (a field cleared shows the one before, when there were two)
+                let several = want.is_empty() && t.matches(&format!("\\{key}")).count() > 1;
+                if balanced(&t)
+                    && super::preamble::begin_document(&t).is_some()
+                    && got != want
+                    && !several
+                {
+                    f.note(
+                        format!("set_meta: {key} reads back {got:?}, not {want:?}"),
+                        &format!("{t}\n=> {out}"),
+                    );
+                }
+            }
+        }
+
+        // the words: on character edges, inside the blocks
+        let whole = 0..t.len();
+        if let Some(ws) = f.guard("spell::words", &t, || {
+            spell::words(&t, std::slice::from_ref(&whole))
+        }) {
+            for (w, r) in ws {
+                if !on_edges(&t, &r)
+                    || t[r.clone()].chars().filter(|c| c.is_alphabetic()).count() == 0
+                {
+                    f.note(format!("words: {w:?} is not where the source has it"), &t);
                 }
             }
         }

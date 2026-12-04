@@ -15,6 +15,51 @@ use std::path::{Path, PathBuf};
 pub const MARK: char = '\u{E000}';
 const MAX_ITEMS: usize = 80;
 
+/// Whether `\name` is a command LaTeX or a common package has (a style may not take its name).
+pub fn known_command(name: &str) -> bool {
+    const CORE: &[&str] = &[
+        "par",
+        "item",
+        "the",
+        "relax",
+        "def",
+        "let",
+        "vskip",
+        "hskip",
+        "box",
+        "kern",
+        "new",
+        "today",
+        "maketitle",
+        "title",
+        "author",
+        "date",
+        "emph",
+        "cite",
+        "ref",
+        "url",
+        "href",
+        "left",
+        "right",
+        "over",
+        "not",
+        "and",
+        "input",
+        "include",
+        "part",
+        "big",
+        "Big",
+        "huge",
+        "Huge",
+        "tiny",
+        "large",
+        "Large",
+        "small",
+        "normalsize",
+    ];
+    CORE.contains(&name) || COMMANDS.iter().any(|c| c.0 == name)
+}
+
 /// Name and argument shape; the caret goes into the first `{}`.
 const COMMANDS: &[(&str, &str)] = &[
     ("begin", "{}"),
@@ -74,6 +119,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("input", "{}"),
     ("include", "{}"),
     ("includegraphics", "{}"),
+    ("adjincludegraphics", "{}"),
     ("caption", "{}"),
     ("centering", ""),
     ("maketitle", ""),
@@ -332,7 +378,7 @@ fn context(line: &str) -> Option<(Ctx, usize)> {
         "end" => Ctx::Env { end: true },
         "usepackage" | "RequirePackage" => Ctx::Package,
         "input" | "include" | "subfile" => Ctx::File { images: false },
-        "includegraphics" => Ctx::File { images: true },
+        "includegraphics" | "adjincludegraphics" => Ctx::File { images: true },
         n if n.ends_with("ref") => Ctx::Ref,
         n if n.contains("cite") => Ctx::Cite,
         _ => return None,
@@ -443,6 +489,8 @@ fn ext(p: &str) -> String {
 fn candidates(
     ctx: &Ctx,
     root: &Path,
+    // the folder the document's paths are relative to
+    base: &Path,
     source: &str,
     before: &str,
     indent: &str,
@@ -551,7 +599,7 @@ fn candidates(
             }
         }
         Ctx::File { images } => {
-            for f in project_files(root) {
+            for f in project_files(base) {
                 let e = ext(&f);
                 if *images && IMAGE_EXTS.contains(&e.as_str()) {
                     out.push((f.clone(), f, String::new(), CompletionItemKind::FILE));
@@ -622,14 +670,18 @@ impl CompletionProvider for Latex {
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
         let before = text.slice(0..offset).to_string();
-        let source = self
+        let (source, path) = self
             .doc
             .upgrade()
-            .map(|d| d.read(cx).source.clone())
-            .unwrap_or_else(|| text.to_string());
+            .map(|d| {
+                let d = d.read(cx);
+                (d.source.clone(), d.path.clone())
+            })
+            .unwrap_or_else(|| (text.to_string(), String::new()));
         let root = self.root.clone();
         cx.background_spawn(async move {
-            let mut items = candidates(&ctx, &root, &source, &before, &indent);
+            let base = crate::engine::main_dir(&root, &path);
+            let mut items = candidates(&ctx, &root, &base, &source, &before, &indent);
             // environment items close their own brace; put back the one swallowed for the rest
             let close = end > offset && !matches!(ctx, Ctx::Env { .. });
             let ranked = rank(
@@ -698,6 +750,7 @@ mod tests {
     fn environment_items_wrap_the_caret() {
         let items = candidates(
             &Ctx::Env { end: false },
+            Path::new("/nonexistent"),
             Path::new("/nonexistent"),
             "",
             "",

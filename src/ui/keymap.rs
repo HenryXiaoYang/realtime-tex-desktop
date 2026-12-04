@@ -41,7 +41,7 @@ macro_rules! cmd {
 
 /// Every command you can give a shortcut, in the order the settings list them.
 pub fn commands() -> Vec<Command> {
-    vec![
+    let mut all = vec![
         cmd!(
             "new-project",
             "File",
@@ -84,6 +84,14 @@ pub fn commands() -> Vec<Command> {
             OpenReplace
         ),
         cmd!("find-next", "Edit", "Find Next", BOTH, "cmd-g", FindNext),
+        cmd!(
+            "next-misspelling",
+            "Edit",
+            "Next Misspelled Word",
+            BOTH,
+            "cmd-;",
+            NextMisspelling
+        ),
         cmd!(
             "find-previous",
             "Edit",
@@ -265,7 +273,10 @@ pub fn commands() -> Vec<Command> {
             "cmd-shift-e",
             ToggleSource
         ),
-    ]
+    ];
+    // (the spelling command is for where there is a checker to ask)
+    all.retain(|c| c.id != "next-misspelling" || crate::ui::editor::SPELL_AVAILABLE);
+    all
 }
 
 /// The key `c` has now: the settings' override (empty: none), else its default.

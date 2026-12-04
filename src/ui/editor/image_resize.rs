@@ -28,6 +28,11 @@ pub(super) struct ImageBox {
 }
 
 impl ImageBox {
+    /// The line the picture sits in: where it starts and how wide it is (sp).
+    pub(super) fn line(&self) -> (f64, f64) {
+        self.line
+    }
+
     /// The box at `percent` of the line wide, its top where it is and its shape kept.
     #[cfg(test)]
     pub(super) fn at(&self, percent: f64) -> [f64; 4] {
@@ -284,6 +289,30 @@ impl Doc {
             div()
                 .absolute()
                 .inset_0()
+                // the picture itself: held to move the figure among the blocks
+                .when(grips && self.moving.is_none(), |d| {
+                    let moved = img.clone();
+                    d.child(
+                        div()
+                            .id("image-move")
+                            .role(Role::Button)
+                            .aria_label("Move the figure")
+                            .absolute()
+                            .left(px(l))
+                            .top(px(t))
+                            .w(px(r - l))
+                            .h(px(b - t))
+                            .cursor_grab()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.move_start(moved.clone(), ev.position);
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                })
                 .when(dragging, |d| {
                     d.child(
                         div()

@@ -16,6 +16,8 @@ type Stamp = (Option<SystemTime>, u64);
 pub(super) struct Disk {
     /// Its text.
     pub(super) text: String,
+    /// It has Windows line endings, which it keeps when it is saved.
+    crlf: bool,
     stamp: Option<Stamp>,
     /// A change seen once: taken in when the next look finds it as it was, so a write still going
     /// on (a file emptied and filled again) is not taken half done.
@@ -23,13 +25,95 @@ pub(super) struct Disk {
 }
 
 impl Disk {
-    pub(super) fn of(text: &str, root: &Path, path: &str) -> Self {
+    pub(super) fn of(text: &str, crlf: bool, root: &Path, path: &str) -> Self {
         Self {
             text: text.to_string(),
+            crlf,
             stamp: stamp(&root.join(path)),
             pending: None,
         }
     }
+}
+
+/// A TeX file's text with Unix line endings, and whether most of the file's are Windows ones: the
+/// editor looks for blank lines as `\n\n`, and a `\r\n` file would have no paragraphs to
+/// it. The file itself is left as it is. Other files are read as they are.
+pub(super) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
+    let text = std::fs::read_to_string(path)?;
+    if !tex || !text.contains("\r\n") {
+        return Ok((text, false));
+    }
+    let windows = text.matches("\r\n").count();
+    let crlf = windows > text.matches('\n').count() - windows;
+    Ok((text.replace("\r\n", "\n"), crlf))
+}
+
+/// Edits put aside when their file could not be saved: what to say of them, and where they are.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    pub message: String,
+    pub path: Option<PathBuf>,
+}
+
+/// The app's folder (a test's own in a test).
+fn kept_dir() -> PathBuf {
+    if cfg!(test) {
+        // (and each test's thread its own)
+        let of = (std::process::id(), std::thread::current().id());
+        return std::env::temp_dir().join(format!("rtd-kept-{of:?}"));
+    }
+    engine::app_dir()
+}
+
+/// `text` in a new file of `dir` named after `name`: never over one kept before.
+fn keep_copy(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    for n in 1.. {
+        let path = dir.join(match n {
+            1 => format!("{name}.mine"),
+            n => format!("{name}.mine-{n}"),
+        });
+        match std::fs::File::create_new(&path) {
+            Ok(mut f) => {
+                f.write_all(text.as_bytes()).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&path);
+                })?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("a name is free")
+}
+
+fn told_file() -> PathBuf {
+    kept_dir().join("kept.json")
+}
+
+/// `kept` to be told in the next project window: the one it was in is closing.
+pub fn tell_later(kept: Vec<Kept>) {
+    if kept.is_empty() {
+        return;
+    }
+    let all: Vec<Kept> = waiting().into_iter().chain(kept).collect();
+    let _ = std::fs::create_dir_all(kept_dir());
+    let _ = std::fs::write(told_file(), serde_json::to_string(&all).unwrap_or_default());
+}
+
+fn waiting() -> Vec<Kept> {
+    std::fs::read_to_string(told_file())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// What is waiting to be told, told now.
+pub fn take_told() -> Vec<Kept> {
+    let all = waiting();
+    let _ = std::fs::remove_file(told_file());
+    all
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
@@ -85,10 +169,11 @@ impl Doc {
             return;
         }
         // gone or half written: the next look sees it whole
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok((text, crlf)) = read(&path, self.tex) else {
             return;
         };
         self.disk.stamp = now;
+        self.disk.crlf = crlf;
         if text == self.disk.text {
             return;
         }
@@ -172,10 +257,11 @@ impl Doc {
         if now.is_none() || now == self.disk.stamp {
             return false;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok((text, crlf)) = read(&path, self.tex) else {
             return false;
         };
         self.disk.stamp = now;
+        self.disk.crlf = crlf;
         // only touched, or already what is here: nothing to lose
         if text == self.disk.text || text == self.source {
             self.disk.text = text;
@@ -190,33 +276,70 @@ impl Doc {
         true
     }
 
-    /// The tab, window or app closing: saved, or with a conflict not decided, the edits put in
-    /// `<file>.mine` beside it (the file keeps what was written there): nothing is lost unasked.
-    pub fn save_closing(&mut self, cx: &mut Context<Self>) {
+    /// The tab, window or app closing: saved, or with a conflict not decided or a save that failed,
+    /// the edits put in `<file>.mine` beside it (the file keeps what was written there) or, where
+    /// nothing can be written, in the app's own folder: nothing is lost unasked. Where they went.
+    pub fn save_closing(&mut self, cx: &mut Context<Self>) -> Option<Kept> {
         if !self.dirty {
-            return;
+            return None;
         }
         if self.conflict.is_none() {
             self.save(cx);
-            if self.conflict.is_none() {
-                return;
+            if !self.dirty {
+                return None;
             }
         }
-        let side = self.root.join(format!("{}.mine", self.path));
-        if let Err(e) = std::fs::write(&side, &self.source) {
-            self.status = format!("Couldn’t keep your edits of {}: {e}", self.path);
+        let file = self.root.join(&self.path);
+        let project = self.root.file_name().unwrap_or_default().to_string_lossy();
+        // (two projects may have a file of the same name)
+        let apart = format!("{project}-{}", self.path.replace(['/', '\\'], "-"));
+        let kept = file
+            .parent()
+            .ok_or(std::io::ErrorKind::NotFound.into())
+            .and_then(|dir| keep_copy(dir, self.name(), &self.source))
+            .or_else(|_| keep_copy(&kept_dir().join("Unsaved"), &apart, &self.source));
+        Some(match kept {
+            Ok(path) => Kept {
+                message: format!(
+                    "{} couldn’t be saved when it closed: your edits are in {}",
+                    self.path,
+                    path.display()
+                ),
+                path: Some(path),
+            },
+            Err(e) => Kept {
+                message: format!(
+                    "Couldn’t keep your edits of {}: {}",
+                    self.path,
+                    crate::ui::plain_error(&e)
+                ),
+                path: None,
+            },
+        })
+    }
+
+    /// The text as it is saved: with the line endings the file has.
+    pub(super) fn to_write(&self) -> std::borrow::Cow<'_, str> {
+        if self.disk.crlf {
+            (self.source.replace("\r\n", "\n").replace('\n', "\r\n")).into()
+        } else {
+            self.source.as_str().into()
         }
     }
 
     /// The text just written is what the disk has.
     pub(super) fn written(&mut self) {
-        self.disk = Disk::of(&self.source, &self.root, &self.path);
+        self.disk = Disk::of(&self.source, self.disk.crlf, &self.root, &self.path);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::lines_apart;
+    use super::super::Doc;
+    use super::{lines_apart, read};
+    use crate::engine;
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::TestAppContext;
 
     #[test]
     fn lines_apart_counts_the_middle() {
@@ -224,5 +347,133 @@ mod tests {
         assert_eq!(lines_apart("a\nb\nc", "a\nX\nc"), 1);
         assert_eq!(lines_apart("a\nb\nc", "a\nX\nY\nZ\nc"), 3);
         assert_eq!(lines_apart("a", "a\nb"), 1);
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rtd-disk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn windows_endings_are_read_as_unix_ones_in_a_tex_file() {
+        let d = dir("crlf");
+        let f = d.join("main.tex");
+        let reads = |text: &str, tex: bool| {
+            std::fs::write(&f, text).unwrap();
+            read(&f, tex).unwrap()
+        };
+        assert_eq!(reads("a\r\n\r\nb\r\n", true), ("a\n\nb\n".into(), true));
+        assert_eq!(reads("a\n\nb\n", true), ("a\n\nb\n".into(), false));
+        // one stray ending does not make it another kind of file
+        assert_eq!(reads("a\r\nb\r\nc\n", true), ("a\nb\nc\n".into(), true));
+        assert_eq!(reads("a\nb\nc\r\n", true), ("a\nb\nc\n".into(), false));
+        // a lone carriage return is not a line ending here
+        assert_eq!(reads("a\rb\r\nc\n", true), ("a\rb\nc\n".into(), false));
+        // other files are read as they are
+        assert_eq!(reads("a\r\nb\r\n", false), ("a\r\nb\r\n".into(), false));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_windows_file_leaves_it_and_saving_keeps_its_endings(cx: &mut TestAppContext) {
+        let d = dir("crlf-open");
+        let f = d.join("main.tex");
+        let disk = "\\documentclass{article}\r\n\\begin{document}\r\nOne\r\n\\end{document}\r\n";
+        std::fs::write(&f, disk).unwrap();
+        // no rtex: the file alone
+        engine::configure("/nonexistent/rtex", "");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let root = d.clone();
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(root, "main.tex".into(), Default::default(), window, cx)
+        });
+        cx.run_until_parked();
+        let on_disk = || std::fs::read_to_string(&f).unwrap();
+        doc.update(cx, |d, cx| {
+            assert!(!d.source.contains('\r'));
+            assert!(!d.dirty);
+            d.save(cx);
+        });
+        assert_eq!(on_disk(), disk, "nothing edited, nothing written");
+        doc.update(cx, |d, cx| {
+            let at = d.source.find("One").unwrap();
+            d.replace(at..at, "Only\n", cx);
+            d.save(cx);
+            assert!(!d.dirty);
+        });
+        assert_eq!(on_disk(), disk.replace("One", "Only\r\nOne"));
+        // another program's write, with Windows endings too, is the same text
+        std::fs::write(&f, disk.replace("One", "Their line\r\nOne")).unwrap();
+        doc.update_in(cx, |d, window, cx| d.check_disk(window, cx));
+        doc.update(cx, |d, _| {
+            assert!(d.source.contains("Their line\nOne") && !d.source.contains('\r'));
+            assert!(!d.dirty);
+        });
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // unix: the test takes write permission away with a Unix mode
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn closing_after_a_save_that_failed_keeps_the_edits(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("close");
+        let f = d.join("notes.txt");
+        std::fs::write(&f, "notes\n").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let root = d.clone();
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(root, "notes.txt".into(), Default::default(), window, cx)
+        });
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let close = |cx: &mut gpui_kit::VisualTestContext| {
+            let kept = doc.update(cx, |d, cx| d.save_closing(cx)).expect("told");
+            let path = kept.path.expect("kept");
+            assert!(kept.message.contains(&path.display().to_string()));
+            path
+        };
+        doc.update(cx, |d, cx| d.replace(0..0, "more ", cx));
+        // beside the file, and not over the edits kept the time before
+        std::fs::write(d.join("notes.txt.mine"), "earlier").unwrap();
+        let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        let path = close(cx);
+        assert_eq!(path, d.join("notes.txt.mine-2"));
+        assert_eq!(text(&path), "more notes\n");
+        assert_eq!(text(&d.join("notes.txt.mine")), "earlier");
+        assert_eq!(text(&f), "notes\n");
+        // where nothing can be written: the app's folder, and each project's apart
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let spare = close(cx);
+        let again = close(cx);
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let project = d.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            spare
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&project)
+        );
+        assert!(spare != again && text(&spare) == text(&again));
+        // told in the next window, once
+        let kept = super::Kept {
+            message: "kept".into(),
+            path: Some(spare),
+        };
+        super::take_told();
+        super::tell_later(vec![kept.clone()]);
+        super::tell_later(vec![kept.clone()]);
+        assert_eq!(super::take_told(), [kept.clone(), kept]);
+        assert_eq!(super::take_told(), []);
+        let _ = std::fs::remove_dir_all(super::kept_dir());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

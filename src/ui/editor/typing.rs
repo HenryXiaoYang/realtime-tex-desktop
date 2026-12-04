@@ -895,13 +895,25 @@ impl Doc {
             }
             return;
         }
+        // at the start of a paragraph not drawn yet (Backspace right after Enter): joined as a
+        // drawn one is
+        if back
+            && let Some(bi) = self.block_of(off)
+            && let b = self.blocks[bi].range.clone()
+            && !glyphmap::has_visible(&self.source[b.start.min(off)..off])
+            && glyphmap::has_visible(&self.source[off..b.end.max(off)])
+        {
+            return self.join(bi, true, cx);
+        }
         // between blocks (an empty new paragraph): back to the block before
         if back && let Some(i) = self.blocks.iter().rposition(|b| b.range.end <= off) {
             let end = self.blocks[i].range.end;
             if self.source[end..off].trim().is_empty() {
+                // (text right after the caret keeps a space from the text before it)
+                let glued = self.source[off..].starts_with(|c: char| !c.is_whitespace());
                 let e = Edit {
                     range: end..off,
-                    text: String::new(),
+                    text: if glued { " ".into() } else { String::new() },
                     caret: end,
                 };
                 self.apply(e, cx);
@@ -913,8 +925,15 @@ impl Doc {
     /// (after) when both are running text; otherwise the caret goes into that block, or it is
     /// selected (a formula, a picture).
     fn join(&mut self, bi: usize, back: bool, cx: &mut Context<Self>) {
-        // the nearest block that prints something (not a \\newpage)
-        let shown = |&o: &usize| !self.blocks[o].rows.is_empty();
+        // the nearest block that prints something (not a \\newpage), or text not drawn yet
+        let shown = |&o: &usize| {
+            let b = &self.blocks[o];
+            !b.rows.is_empty()
+                || self
+                    .source
+                    .get(b.range.clone())
+                    .is_some_and(|t| caret::is_prose(t) && glyphmap::has_visible(t))
+        };
         let other = if back {
             (0..bi).rev().find(shown)
         } else {

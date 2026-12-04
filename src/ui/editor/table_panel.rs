@@ -62,6 +62,10 @@ pub(super) enum Op {
     DelRow,
     ColRight,
     DelCol,
+    /// The focused cell and the one to its right made one (`\multicolumn`).
+    Merge,
+    /// A merged cell made separate cells again.
+    Split,
 }
 
 /// A cell's TeX the table can take: its braces balance and it holds no `&` or `\\` of its own
@@ -229,11 +233,14 @@ impl Doc {
             return;
         };
         let src = &self.source;
+        let col = t.col_of(src, r, c);
         let changes = match op {
             Op::RowBelow => t.add_row(src, r).map(|c| vec![c]),
             Op::DelRow => t.del_row(src, r).map(|c| vec![c]),
-            Op::ColRight => t.add_col(src, c),
-            Op::DelCol => t.del_col(src, c),
+            Op::ColRight => t.add_col(src, col),
+            Op::DelCol => t.del_col(src, col),
+            Op::Merge => t.merge_right(src, r, c).map(|c| vec![c]),
+            Op::Split => t.split(src, r, c).map(|c| vec![c]),
         };
         let Some(changes) = changes else {
             return;
@@ -246,18 +253,19 @@ impl Doc {
             Op::DelRow => (r.min(rows.saturating_sub(2)), c),
             Op::ColRight => (r, c + 1),
             Op::DelCol => (r, c.min(cols.saturating_sub(2))),
+            Op::Merge | Op::Split => (r, c),
         };
         self.build_table(focus, window, cx);
     }
 
     /// The focused cell's column made `l`, `c` or `r`.
     pub(super) fn table_align(&mut self, to: char, window: &Window, cx: &mut Context<Self>) {
-        let Some((_, c)) = self.focused_cell(window, cx) else {
+        let Some((r, c)) = self.focused_cell(window, cx) else {
             return;
         };
         let Some(ch) = self
             .live_table()
-            .and_then(|t| t.set_align(&self.source, c, to))
+            .and_then(|t| t.set_cell_align(&self.source, r, c, to))
         else {
             return;
         };
@@ -374,10 +382,13 @@ impl Doc {
 
     /// The focused column back to the width its text asks for.
     fn table_auto_width(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some((_, c)) = self.focused_cell(window, cx) else {
+        let Some((r, c)) = self.focused_cell(window, cx) else {
             return;
         };
-        if let Some(ch) = self.live_table().and_then(|t| t.auto_col(&self.source, c)) {
+        if let Some(ch) = self.live_table().and_then(|t| {
+            let col = t.col_of(&self.source, r, c);
+            t.auto_col(&self.source, col)
+        }) {
             self.checkpoint();
             self.replace(ch.range, &ch.text, cx);
         }
@@ -599,7 +610,9 @@ impl Doc {
                 }),
             )
         };
-        let align = live.as_ref().and_then(|t| t.align(&self.source, edit.at.1));
+        let align = live
+            .as_ref()
+            .and_then(|t| t.cell_align(&self.source, edit.at.0, edit.at.1));
         let borders = live.as_ref().map(|t| t.borders(&self.source));
         let header = live.as_ref().is_some_and(|t| t.header(&self.source));
         let align_tool =
@@ -755,7 +768,9 @@ impl Doc {
                         .child(tool("table-row-add", "+ Row", Op::RowBelow, cx))
                         .child(tool("table-row-del", "− Row", Op::DelRow, cx))
                         .child(tool("table-col-add", "+ Column", Op::ColRight, cx))
-                        .child(tool("table-col-del", "− Column", Op::DelCol, cx)),
+                        .child(tool("table-col-del", "− Column", Op::DelCol, cx))
+                        .child(tool("table-merge", "Merge →", Op::Merge, cx))
+                        .child(tool("table-split", "Split", Op::Split, cx)),
                 )
                 .child(
                     div()

@@ -1,6 +1,7 @@
 // One open file: for a .tex file, its typeset pages from `rtex serve`, where the block under the
 // cursor (a paragraph, a heading, a display formula) turns into its TeX source in place and every
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
+mod autoscroll;
 mod complete;
 mod disk;
 #[cfg(test)]
@@ -11,6 +12,7 @@ mod file_view;
 mod find_bar;
 mod formatting;
 mod formula;
+mod image_move;
 mod image_resize;
 mod inserting;
 mod menu;
@@ -20,6 +22,7 @@ mod preamble_panel;
 mod selection;
 mod session;
 mod source_box;
+mod spell;
 mod table_handles;
 mod table_panel;
 mod text_selection;
@@ -31,6 +34,7 @@ use crate::engine;
 use crate::render::{self, viewer};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
 use futures::StreamExt;
 use gpui_kit::component::input::{
@@ -42,6 +46,8 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use source_box::*;
+pub use spell::AVAILABLE as SPELL_AVAILABLE;
+use spell::Spelling;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -71,8 +77,9 @@ pub enum Notice {
     EngineMissing(String),
     EngineStopped(String),
     EngineRunning,
-    /// The full run failed on the last change; later, one that worked again.
-    TypesetFailed,
+    /// The full run failed on the last change, with the first error LaTeX gave (if it gave
+    /// one); later, one that worked again.
+    TypesetFailed(Option<String>),
     Typeset,
     /// A PDF export ended: where (None: no PDF made) and whether LaTeX ran clean.
     Exported {
@@ -151,7 +158,8 @@ actions!(
         OpenReplace,
         FindNext,
         FindPrev,
-        CloseFind
+        CloseFind,
+        NextMisspelling
     ]
 );
 
@@ -321,7 +329,8 @@ type BoxSpot = (u32, [f64; 4], Option<engine::FontDesc>);
 /// A page and where it was last drawn (window coordinates).
 type PageBounds = (u32, Bounds<Pixels>);
 /// A right-click: page, y (sp) and the start of the block there.
-type MenuTarget = (u32, f64, Option<usize>);
+/// (page, y in sp, the start of the block clicked, that of the misspelled word clicked)
+type MenuTarget = (u32, f64, Option<usize>, Option<usize>);
 
 /// What a panel under the page edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -458,6 +467,19 @@ pub struct Doc {
     preview: document::Preview,
     blocks: Vec<document::Block>,
     pub outline: Vec<document::Heading>,
+    /// The headings as the last full run numbered them, by its contents file (`.toc`).
+    printed: Vec<document::Printed>,
+    toc_task: Option<Task<()>>,
+    /// The words on the pages as of the last full run (counted when it arrives, not as typed),
+    /// and whether a run has come in that they were not counted for yet.
+    pub words: usize,
+    /// The recount waiting for typing to pause.
+    words_task: Option<Task<()>>,
+    /// The misspelled words (see `spell`) and the check in wait.
+    spelling: Spelling,
+    spell_task: Option<Task<()>>,
+    /// Whether spell checking was on when last drawn: the settings switch is acted on once.
+    spell_seen: bool,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
     images: HashMap<u32, PageImage>,
@@ -532,8 +554,17 @@ pub struct Doc {
     caret_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// A drag that began on text is under way: moving the pointer selects.
     dragging: bool,
+    /// Where the pointer is during a drag, and the scrolling it is making at an edge.
+    drag_pos: Option<Point<Pixels>>,
+    /// The source box's text as Insert Comment left it: Escape with nothing typed takes it back.
+    new_comment: Option<String>,
+    /// Where the button went down on the pages (window px).
+    drag_from: Option<Point<Pixels>>,
+    scroll_task: Option<Task<()>>,
     /// A drag of the selected figure's picture handle under way.
     resizing: Option<image_resize::Resizing>,
+    /// The selected figure's picture held, being moved among the blocks.
+    moving: Option<image_move::Moving>,
     /// The round handle of the selected figure's picture held, turning it.
     turning: Option<image_resize::Turning>,
     /// The size last written to a picture, until the page is typeset with it.
@@ -566,7 +597,7 @@ impl Doc {
         cx: &mut Context<Self>,
     ) -> Self {
         let tex = path.ends_with(".tex");
-        let source = std::fs::read_to_string(root.join(&path));
+        let source = disk::read(&root.join(&path), tex);
         // an editor (not a textarea) for its completion menu; it never scrolls: the box grows to
         // its text and the page below moves
         let input = cx.new(|cx| box_state(tex, window, cx));
@@ -660,6 +691,13 @@ impl Doc {
             preview: Default::default(),
             blocks: vec![],
             outline: vec![],
+            printed: vec![],
+            toc_task: None,
+            words: 0,
+            words_task: None,
+            spelling: Spelling::default(),
+            spell_task: None,
+            spell_seen: true,
             resources,
             layout_version: 0,
             images: HashMap::new(),
@@ -708,7 +746,12 @@ impl Doc {
             blink: None,
             caret_bounds: Default::default(),
             dragging: false,
+            drag_pos: None,
+            drag_from: None,
+            new_comment: None,
+            scroll_task: None,
             resizing: None,
+            moving: None,
             turning: None,
             image_pending: None,
             line_drag: None,
@@ -732,8 +775,11 @@ impl Doc {
             }
             return this;
         }
-        match source {
-            Ok(s) => this.source = s,
+        let crlf = match source {
+            Ok((s, crlf)) => {
+                this.source = s;
+                crlf
+            }
             Err(e) => {
                 this.status = format!("Couldn’t open {}: {e}", this.path);
                 this.notices.push(Notice::Failed {
@@ -742,9 +788,9 @@ impl Doc {
                 });
                 return this;
             }
-        }
-        this.outline = document::outline(&this.source);
-        this.disk = disk::Disk::of(&this.source, &this.root, &this.path);
+        };
+        this.refresh_outline();
+        this.disk = disk::Disk::of(&this.source, crlf, &this.root, &this.path);
         this._watch = Self::watch_disk(window, cx);
         let text = this.source.clone();
         this.code.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -760,6 +806,12 @@ impl Doc {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         match engine::Rtex::start(&self.root, &self.path, tx) {
             Ok(mut r) => {
+                // rtex read the file itself: its offsets must be those of the text here
+                // (which has Unix line endings whatever the file has)
+                let file = self.root.join(&self.path);
+                if std::fs::read_to_string(file).is_ok_and(|t| t != self.source) {
+                    r.set_document(&self.source);
+                }
                 r.request_spans();
                 self.spans_pending = 1;
                 (self.edits_sent, self.first_revision) = (0, None);
@@ -823,7 +875,7 @@ impl Doc {
             cx.notify();
             return;
         }
-        match std::fs::write(self.root.join(&self.path), &self.source) {
+        match std::fs::write(self.root.join(&self.path), self.to_write().as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
                 self.written();
@@ -900,7 +952,9 @@ impl Doc {
             self.quit_export = QuitExport::No;
             return;
         };
-        let out = self.root.join(&self.path).with_extension("pdf");
+        // the PDF is of the whole document, named after its main file (a chapter's too)
+        let main = engine::main_for(&self.root, &self.path);
+        let out = self.root.join(main).with_extension("pdf");
         r.export_pdf(&out);
         self.quit_export = QuitExport::Asked;
         let name = out
@@ -958,15 +1012,13 @@ impl Doc {
         if self.rtex.is_none() {
             return;
         }
-        let stem = Path::new(&self.path)
+        // the PDF is of the whole document, so named after its main file (from a chapter too)
+        let main = self.root.join(engine::main_for(&self.root, &self.path));
+        let stem = main
             .file_stem()
             .map_or("document".into(), |s| s.to_string_lossy().to_string());
-        let dir = into.unwrap_or_else(|| {
-            self.root
-                .join(&self.path)
-                .parent()
-                .map_or(self.root.clone(), Path::to_path_buf)
-        });
+        let dir =
+            into.unwrap_or_else(|| main.parent().map_or(self.root.clone(), Path::to_path_buf));
         let rx = cx.prompt_for_new_path(&dir, Some(&format!("{stem}.pdf")));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(out))) = rx.await {
@@ -993,6 +1045,12 @@ impl Render for Doc {
         }
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
+        // the spelling switch in the settings takes effect at once: off clears the underlines,
+        // on checks what is there
+        if st.spell_check != self.spell_seen {
+            self.spell_seen = st.spell_check;
+            self.spell_changed(cx);
+        }
         let fs = st.source_font_size as f32;
         if !self.tex || self.source_mode {
             let family = st.source_family();
@@ -1144,6 +1202,7 @@ impl Doc {
             }))
             .on_action(cx.listener(|d, _: &OpenReplace, w, cx| d.open_find(true, w, cx)))
             .on_action(cx.listener(|d, _: &FindNext, w, cx| d.find_step(1, w, cx)))
+            .on_action(cx.listener(|d, _: &NextMisspelling, _, cx| d.next_misspelling(cx)))
             .on_action(cx.listener(|d, _: &FindPrev, w, cx| d.find_step(-1, w, cx)));
         let view = view
             .key_context(if typing { "Caret" } else { "Pages" })
@@ -1268,6 +1327,15 @@ impl Doc {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.leave(window, cx)),
+            )
+            // let go beside the pages or out of them (a page's own release has ended the drag)
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.drag_over(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.drag_over(cx)),
             )
             .when(st.pinch_zoom, |v| {
                 v.on_pinch(cx.listener(|this, ev: &PinchEvent, window, cx| {

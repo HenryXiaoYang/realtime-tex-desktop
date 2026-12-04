@@ -13,7 +13,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - The window is laid out like Zed: the project name and **Export PDF** in the title bar, a
   project panel (files and outline) you can resize or hide, tabs for open files, and a status bar
-  with the engine state and page number.
+  with the engine state, the page number and the number of words on the pages (each Chinese character or kana counts as one, as in a word processor).
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
@@ -82,18 +82,20 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 ## Insert blocks and change their settings
 
-- The Insert tab: a page break, space, the table of contents, a table (sized on a grid, as in
+- The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), a table (sized on a grid, as in
   Word), a picture, a formula
   (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
-  cross-reference (the document's labels by kind, searchable; it goes in as "Figure~\\ref{…}"),
-  a footnote, and a citation (the entries of the .bib files the document names, or of those
+  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable, from every file it `\\input`s, `\\include`s or `\\subfile`s too; it goes in as "Figure~\\ref{…}"),
+  a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
+  tracked changes (Changes: Mark as Added / Mark as Deleted wraps the selected text in `\added{}` / `\deleted{}` of the `changes` package, which shows them in colour and struck through; Accept All or Reject All settles every mark in the body at once, as one undo step, leaving marks in comments alone),
+  a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
-  beside the document (GIF, TIFF, HEIC, WebP converted to PNG) and goes in as a figure with
+  beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, BMP, WebP and, on a Mac, HEIC converted to PNG) and goes in as a figure with
   its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
   list offers its settings in the sidebar.
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
-  of what the caret is in or what is selected — a figure (width, placement, caption, label), an
+  of what the caret is in or what is selected — a figure (width, whether text wraps around it, placement, caption, label), an
   image, a table, a heading (level, numbered, short title, label), an equation (numbered,
   environment, label), a list, or the document (class, font size, paper, orientation, columns, margins) — common ones
   first, the rest under Advanced. Changes apply as they are made, adding any package they need;
@@ -102,7 +104,9 @@ This page lists what the app does and how to reach each feature. To build and ru
 - With nothing selected the sidebar is the document's page setup: the paper drawn to scale with
   its text area, a margin field for all sides and one per side (written as `geometry` options,
   which are added when missing), landscape, and the packages the preamble loads — × stops
-  loading one, the field below adds one on Enter. Each change is one undo step. Custom macros
+  loading one, the field below adds one on Enter. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
+  1.5 lines or double, by `setspace`), the space between paragraphs, where the page number goes
+  (bottom centre, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
   are not listed: they stay in the preamble's source, the editor under the controls, which
   holds everything before `\begin{document}` as text. What is typed there goes into the source
   as it is typed (one undo step for a visit), except a command still being typed (`\ti`), which
@@ -119,7 +123,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 - Tables have a cell editor: right-click a table → Edit Table (or double-click the table beside
   its text) and a grid of inputs opens under it, one per cell, written into the `tabular` as you
   type. Tab and Enter move between cells (past the last, a new row), ⇧Tab and ⇧Enter back, ↑ ↓
-  between rows; + Row, − Row, + Column and − Column act next to the focused cell. A cell keeps
+  between rows; + Row, − Row, + Column and − Column act next to the focused cell, and Merge → joins the focused cell with the one to its right (a `\multicolumn`) while Split makes a merged cell separate cells again. A cell keeps
   its TeX (a `\multicolumn`, `\&`), and one holding an unescaped `&`, a `\\` or an open brace
   waits until it is whole. Rows with a `\multicolumn` are left as they are when columns change.
   Escape closes it.
@@ -129,8 +133,16 @@ This page lists what the app does and how to reach each feature. To build and ru
 - A selected figure's picture has eight handles and a round one above it. A corner scales the
   picture with its shape kept; a side stretches it, the width alone (left, right) or the height
   alone (top, bottom); the round handle turns it about its middle, to whole degrees and snapping
-  at 0°, 90° and 180° (written as `angle=`). A dashed outline shows the new size from the release
-  until the page has been typeset with it. Each drag is one undo step.
+  at 0°, 90° and 180° (written as `angle=`). Under Advanced, Crop left, bottom, right and top (percent of the picture) cut the picture's edges: the picture becomes an `\adjincludegraphics` with `trim` and `clip` (`adjustbox` is added), and taking all crops out brings back `\includegraphics`. A dashed outline shows the new size from the release
+  until the page has been typeset with it. Each drag is one undo step. Dragging the picture
+  itself moves the figure: a blue line shows which two blocks it will go between (up or down the
+  pointer decides), and the left, middle or right third of the line sets its alignment (for a
+  figure the text wraps around, the side it is on). Releasing writes the new order and alignment
+  as one undo step. LaTeX places a figure in the flow of the text, so there is no free position;
+  a figure moves only between blocks. A press on a figure's picture selects it and drags it in one go. Any selected block
+  has a grip (⋮⋮) in the left margin by its first line: drag it to move that block among the others (no alignment
+  change). While you drag a figure, a block or a text selection, the pages scroll by themselves when the pointer
+  is near the top or bottom edge of the view.
 - TikZ pictures: Insert → TikZ starts one from a template (shapes, axes and a curve, a flowchart,
   a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
@@ -171,7 +183,10 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - Right-click a block for Edit Source, Show in Source, Cut, Copy, Paste Below, Duplicate, Delete,
   Insert Paragraph Above/Below and Insert Below (section, equation, list, figure, table…).
-  Right-click empty space to insert a paragraph, a template or the clipboard there.
+  Right-click empty space to insert a paragraph, a template or the clipboard there. A misspelled word is underlined in red
+  (the system's spell checker, so its language and your own dictionary; Settings → Underline misspelled words turns it off);
+  right-click it for the checker's guesses, Ignore Spelling and Add to Dictionary. ⌘; (Edit → Find → Next Misspelled Word) selects the next misspelled word.
+  The language follows the system's spelling settings.
 - Selecting blocks, while no source box is open: a click or right-click selects one (outlined in blue),
   Shift-click or Shift-right-click extends to another, ⇧↑/⇧↓ extend by a block, ⌘A selects all.
   On the selection: Enter (or Edit Source) edits all of it in one box, Show in Source selects it there, ↑/↓ select the previous/next block, ⌃⇧↑/⌃⇧↓ move
@@ -182,10 +197,13 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - Right-click a file or folder in the project panel: Open, Open in Default App, New File, New
   Folder, Reveal in Finder, Copy Path, Copy Relative Path, Rename… (in place; Enter renames,
-  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one). It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
+  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one), and once a full run has finished it takes the numbers from the contents page LaTeX wrote, where that lists the heading. It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
   Go to Section, Edit Heading, Show in Source, Copy Title.
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
   open as source, PDFs and PNG/JPEG images open in a viewer (zoom and pinch work there too). Closing a tab or the window saves its edits. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
+- A `.tex` file with Windows line endings (`\r\n`) is rewritten with Unix ones (`\n`) when it opens, and the status bar says so: paragraphs are told apart by a blank line, and the editor and rtex have to count the same bytes. Other files keep their endings.
+- A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
+- Chinese, Japanese and Korean need a document class or package that brings a font, as in any LaTeX document: `\documentclass[fontset=fandol]{ctexart}` typesets Chinese with the fonts TeX Live ships (`ctexart` alone asks for system fonts such as STSong and STKaiti, which current macOS no longer has, and fails with a fontspec error). Without one the characters are typed and kept in the source but LaTeX prints nothing for them.
 
 ## Keyboard shortcuts
 

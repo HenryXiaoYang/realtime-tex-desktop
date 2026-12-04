@@ -81,6 +81,11 @@ pub fn plain_error(e: &std::io::Error) -> String {
         ReadOnlyFilesystem => "The disk is read-only".into(),
         NotFound => "The file or its folder is no longer there".into(),
         AlreadyExists => "Something with that name is already there".into(),
+        // reading a file that is not UTF-8 (GBK, Latin-1…): LuaLaTeX reads UTF-8 only
+        InvalidData => {
+            "The file is not UTF-8 text: save it again as UTF-8 (LuaLaTeX reads nothing else)"
+                .into()
+        }
         _ => {
             // "Operation timed out (os error 60)": the code means nothing to a person
             let s = e.to_string();
@@ -164,6 +169,17 @@ mod tests {
         );
         assert_eq!(super::clip("短い文字列です", 3), "短い文…");
         assert_eq!(super::clip("short", 10), "short");
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_says_so() {
+        let dir = std::env::temp_dir().join(format!("rtd-utf8-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("old.tex");
+        std::fs::write(&f, [0xc4, 0xe3, 0xba, 0xc3]).unwrap(); // “你好” in GBK
+        let e = std::fs::read_to_string(&f).unwrap_err();
+        assert!(super::plain_error(&e).contains("not UTF-8"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

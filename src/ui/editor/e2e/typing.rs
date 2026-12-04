@@ -74,9 +74,22 @@ fn type_on_pages(cx: &mut TestAppContext) {
     // typed text shows in the document's font, as the text before the caret is set: its
     // OpenType twin here (the test text system has no fonts to register it with)
     let twin = |d: &Doc| {
-        let name = d.caret_font().and_then(|f| f.name).unwrap_or_default();
-        let file = super::super::source_box::latin_modern(&name)
-            .unwrap_or_else(|| panic!("a Latin Modern twin of {name:?}"));
+        let font = d.caret_font();
+        let name = font
+            .as_ref()
+            .and_then(|f| f.name.clone())
+            .unwrap_or_default();
+        // an OpenType font is its own file (LuaLaTeX's default now); a TFM one has a twin
+        let own = font
+            .as_ref()
+            .and_then(|f| f.filename.as_deref())
+            .filter(|f| f.ends_with(".otf"))
+            .and_then(|f| f.rsplit('/').next())
+            .map(str::to_string);
+        let file = own.unwrap_or_else(|| {
+            super::super::source_box::latin_modern(&name)
+                .unwrap_or_else(|| panic!("a Latin Modern twin of {name:?}"))
+        });
         assert!(
             engine::kpsewhich(&file).is_some(),
             "{file} is in the TeX tree"
@@ -206,6 +219,20 @@ fn type_on_pages(cx: &mut TestAppContext) {
     // once it is typeset
     let (_, _, y_now, _) = cx.read(|cx| doc.read(cx).caret_at().unwrap());
     assert!(y_now > y0, "below the item before at once: {y0} → {y_now}");
+    calm(cx, &doc);
+    // what follows the list moves down with it: LaTeX's second look at the page can come a
+    // moment after the first (until then the next paragraph is drawn under the new item)
+    wait(cx, &doc, "the text below the list moved down", |d| {
+        let Some(bi) = d.block_of(item) else {
+            return false;
+        };
+        let bottom = d.blocks[bi].rows.iter().map(|r| r.bbox[3]).reduce(f64::max);
+        let below = d.blocks.get(bi + 1).and_then(|b| b.rows.first());
+        match (bottom, below) {
+            (Some(bottom), Some(r)) => r.page != d.blocks[bi].rows[0].page || r.bbox[1] >= bottom,
+            _ => true,
+        }
+    });
     calm(cx, &doc);
     let (_, x1, y1, size) = cx.read(|cx| doc.read(cx).caret_at().unwrap());
     assert!(y1 > y0 + size, "a line lower: {y0} → {y1}");

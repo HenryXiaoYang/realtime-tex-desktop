@@ -351,9 +351,16 @@ impl Workspace {
                     d.status.clone()
                 };
                 let (page, total) = d.page_position();
+                let words = |n: usize| match n {
+                    1 => "1 word".to_string(),
+                    n => format!("{n} words"),
+                };
                 (
                     status,
-                    (d.tex && total > 0).then(|| format!("Page {page} of {total}")),
+                    (d.tex && total > 0).then(|| match d.words {
+                        0 => format!("Page {page} of {total}"),
+                        n => format!("Page {page} of {total} · {}", words(n)),
+                    }),
                 )
             }
             None => (self.status.clone(), None),

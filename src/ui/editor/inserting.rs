@@ -6,11 +6,87 @@ use super::*;
 use document::caret::{self, Edit, MARK};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
 
+/// A document's files: the one open here (its text as it is, unsaved edits too) and the others
+/// as they are on disk.
+pub struct Files {
+    root: PathBuf,
+    path: String,
+    source: String,
+}
+
+impl Files {
+    /// The text of each file of the document, in the order LaTeX reads them: the main file and
+    /// the files it brings in. A file the main one does not bring in is the document of its own.
+    fn texts(&self) -> Vec<String> {
+        self.each().into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// The texts of the files that are not the one open here.
+    pub fn others(&self) -> Vec<String> {
+        let others = self.each().into_iter().filter(|(own, _)| !own);
+        others.map(|(_, t)| t).collect()
+    }
+
+    /// Each file's text, and whether it is the one open here.
+    fn each(&self) -> Vec<(bool, String)> {
+        let main = crate::engine::main_for(&self.root, &self.path);
+        let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
+        let own = own.canonicalize().unwrap_or(own);
+        let main_text = if main == self.path {
+            self.source.clone()
+        } else {
+            std::fs::read_to_string(&main_path).unwrap_or_default()
+        };
+        let dir = crate::engine::main_dir(&self.root, &self.path);
+        let mut files = insert::tex_tree(&main_path, &main_text, &dir);
+        if !files.iter().any(|(p, _)| *p == own) {
+            files.push((own.clone(), self.source.clone()));
+        }
+        files
+            .into_iter()
+            .map(|(p, t)| {
+                if p == own {
+                    (true, self.source.clone())
+                } else {
+                    (false, t)
+                }
+            })
+            .collect()
+    }
+
+    /// The labels in the document (all its files), for a cross-reference.
+    pub fn labels(&self) -> Vec<Label> {
+        let mut seen = std::collections::HashSet::new();
+        self.texts()
+            .iter()
+            .flat_map(|t| insert::labels(t))
+            .filter(|l| seen.insert(l.key.clone()))
+            .collect()
+    }
+
+    /// The entries of the .bib files the document cites from.
+    pub fn bib_entries(&self) -> Vec<BibEntry> {
+        // a chapter has its bibliography named in the document it is part of
+        let main = crate::engine::main_for(&self.root, &self.path);
+        let named = if main == self.path {
+            self.source.clone()
+        } else {
+            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
+            format!("{text}\n{}", self.source)
+        };
+        insert::bib_files(&named, &crate::engine::main_dir(&self.root, &self.path))
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .flat_map(|t| insert::bib_entries(&t))
+            .collect()
+    }
+}
+
 impl Doc {
-    /// The folder the document is in.
+    /// The folder paths in the document are relative to: the main document's (a chapter in
+    /// chapters/ names its pictures from where the main file is, not from chapters/).
     pub fn dir(&self) -> PathBuf {
-        let p = self.root.join(&self.path);
-        p.parent().map_or(self.root.clone(), Path::to_path_buf)
+        crate::engine::main_dir(&self.root, &self.path)
     }
 
     /// `tex` (its caret at MARK, else after it) as a block of its own at the caret, or after
@@ -110,6 +186,36 @@ impl Doc {
         self.edit_tex_at_caret(&format!("{p}\\footnote{{{}}}", complete::MARK), window, cx);
     }
 
+    /// A comment at the caret (a note to yourself or a co-author, shown in a box in the text by
+    /// `todonotes`), written in the source box.
+    pub fn insert_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.caret.is_none() {
+            return;
+        }
+        // one undo step, the package with it
+        self.checkpoint();
+        // the package first: the box opened below keeps offsets into the source as it is then
+        self.add_packages(&["todonotes"], cx);
+        let p = if self.caret_for_box(true) {
+            "\\protect"
+        } else {
+            ""
+        };
+        let with_package = self.source.clone();
+        self.edit_tex_at_caret(
+            &format!("{p}\\todo[inline]{{{}}}", complete::MARK),
+            window,
+            cx,
+        );
+        // (the box's own step would be one with the package alone)
+        let step = self.undo.len();
+        if step > 1 && self.undo[step - 1] == with_package && self.undo[step - 2] != with_package {
+            self.undo.pop();
+        }
+        let text = self.input.read(cx).value().replace(complete::MARK, "");
+        self.new_comment = self.active.is_some().then_some(text);
+    }
+
     /// A numbered display formula at the caret, written in the source box.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = complete::MARK;
@@ -123,7 +229,11 @@ impl Doc {
 
     /// A `rows` × `cols` table at the caret.
     pub fn insert_table(&mut self, rows: usize, cols: usize, cx: &mut Context<Self>) {
-        let label = insert::new_label(&self.source, "tab", &(self.labels().len() + 1).to_string());
+        let label = insert::new_label(
+            &self.document_texts().join("\n"),
+            "tab",
+            &(self.labels().len() + 1).to_string(),
+        );
         self.insert_block(&insert::table(rows, cols, &label), &[], cx);
     }
 
@@ -176,20 +286,22 @@ impl Doc {
             .unwrap_or_default()
     }
 
-    /// The labels in the document, for a cross-reference.
-    // shortcut: this file's labels only, not those of files it \input's; read those too when
-    // projects split into files need it.
-    pub fn labels(&self) -> Vec<Label> {
-        insert::labels(&self.source)
+    /// What the document's files are read with, off the UI thread too.
+    pub fn files(&self) -> Files {
+        Files {
+            root: self.root.clone(),
+            path: self.path.clone(),
+            source: self.source.clone(),
+        }
     }
 
-    /// The entries of the .bib files the document cites from.
-    pub fn bib_entries(&self) -> Vec<BibEntry> {
-        insert::bib_files(&self.source, &self.dir())
-            .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .flat_map(|t| insert::bib_entries(&t))
-            .collect()
+    fn document_texts(&self) -> Vec<String> {
+        self.files().texts()
+    }
+
+    /// The labels in the document (all its files).
+    pub fn labels(&self) -> Vec<Label> {
+        self.files().labels()
     }
 
     /// A citation of `key` at the caret, after a citation just before it.
@@ -292,7 +404,7 @@ impl Doc {
         let stem = Path::new(rel)
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let label = insert::new_label(&self.source, "fig", &stem);
+        let label = insert::new_label(&self.document_texts().join("\n"), "fig", &stem);
         let caption = caret::escape(&stem.replace(['-', '_'], " "));
         // `rel` has no TeX specials (picture_path saw to it)
         let tex = insert::figure(rel, &label, &caption);
@@ -311,9 +423,16 @@ pub(super) fn is_picture(file: &Path) -> bool {
         || ["gif", "tif", "tiff", "heic", "webp", "bmp"].contains(&ext.as_str())
 }
 
-/// A picture LaTeX cannot read (GIF, TIFF, HEIC, WebP…) as PNG.
-// shortcut: converts with macOS's `sips`; other platforms need an image crate here.
+/// A picture LaTeX cannot read (GIF, TIFF, BMP, WebP, HEIC…) as PNG.
 fn to_png(file: &Path) -> Result<Vec<u8>, String> {
+    // what the image crate reads (a GIF's first frame) needs no helper program, on any system
+    if let Ok(img) = image::open(file) {
+        let mut png = std::io::Cursor::new(Vec::new());
+        if img.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+            return Ok(png.into_inner());
+        }
+    }
+    // the rest (HEIC, odd TIFFs) by macOS's `sips`; elsewhere that is a refusal
     let out = std::env::temp_dir().join(format!("realtime-tex-{}.png", std::process::id()));
     let ok = std::process::Command::new("sips")
         .args(["-s", "format", "png"])
@@ -326,4 +445,33 @@ fn to_png(file: &Path) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(&out).ok().filter(|_| ok);
     let _ = std::fs::remove_file(&out);
     bytes.ok_or_else(|| "LaTeX cannot use this kind of picture; use PNG, JPEG or PDF".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_png;
+    use image::{ImageFormat, RgbaImage};
+
+    #[test]
+    fn pictures_latex_cannot_read_become_png_without_a_helper_program() {
+        let dir = std::env::temp_dir().join(format!("rtd-topng-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = RgbaImage::from_pixel(3, 2, image::Rgba([200, 30, 30, 255]));
+        for (name, format) in [
+            ("a.gif", ImageFormat::Gif),
+            ("a.bmp", ImageFormat::Bmp),
+            ("a.tiff", ImageFormat::Tiff),
+        ] {
+            let path = dir.join(name);
+            img.save_with_format(&path, format).unwrap();
+            let png = to_png(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{name}");
+            let back = image::load_from_memory(&png).unwrap();
+            assert_eq!((back.width(), back.height()), (3, 2), "{name}");
+        }
+        std::fs::write(dir.join("x.heic"), b"not a picture").unwrap();
+        assert!(to_png(&dir.join("x.heic")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -36,7 +36,7 @@ impl Doc {
         type Act = Rc<dyn Fn(&mut Doc, usize, &mut Window, &mut Context<Doc>)>;
         let (weak, target) = (cx.entity().downgrade(), self.menu_target.clone());
         move |menu, window, cx| {
-            let Some((page, y, off)) = target.get() else {
+            let Some((page, y, off, word)) = target.get() else {
                 return menu;
             };
             // `f` gets the block's index; in empty space, usize::MAX
@@ -105,6 +105,43 @@ impl Doc {
                     .separator()
                     .item(paste);
             }
+            // a misspelled word: the checker's guesses, and leaving it be
+            let menu = match weak.upgrade().and_then(|d| d.read(cx).misspelled_at(word?)) {
+                Some((range, word)) => {
+                    let was = weak
+                        .upgrade()
+                        .and_then(|d| d.read(cx).source.get(range.clone()).map(str::to_string))
+                        .unwrap_or_default();
+                    let guesses = super::spell::suggestions(&word);
+                    let mut menu = menu;
+                    for g in guesses.into_iter().take(5) {
+                        let (weak, range, was) = (weak.clone(), range.clone(), was.clone());
+                        let label = g.clone();
+                        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |d, cx| {
+                                // not if the text has moved on since the menu opened
+                                if d.source.get(range.clone()) == Some(was.as_str()) {
+                                    d.checkpoint();
+                                    d.replace(range.clone(), &document::caret::escape(&g), cx);
+                                }
+                            });
+                        }));
+                    }
+                    let (w1, w2, word2) = (weak.clone(), weak.clone(), word.clone());
+                    menu.item(
+                        PopupMenuItem::new("Ignore Spelling").on_click(move |_, _, cx| {
+                            let _ = w1.update(cx, |d, cx| d.ignore_word(&word, cx));
+                        }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Add to Dictionary").on_click(move |_, _, cx| {
+                            let _ = w2.update(cx, |d, cx| d.learn_word(&word2, cx));
+                        }),
+                    )
+                    .separator()
+                }
+                None => menu,
+            };
             // the clicked element's settings, in the sidebar (right-click selected it)
             let kind = weak.upgrade().and_then(|d| {
                 let d = d.read(cx);

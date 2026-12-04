@@ -3,18 +3,27 @@
 // #[ignore]d (they need a TeX installation): `cargo test --release <name> -- --ignored
 // --nocapture`, with RTD_TYPE=/abs/copy.tex for those that take a document (use a copy: rtex
 // writes beside it).
+mod comment;
 mod disk;
+mod errors;
+mod files;
 mod formula;
 mod image;
+mod image_move;
 mod insert;
+mod outline;
 mod page_setup;
 mod perf;
 mod quit;
+mod review;
 mod sidebar;
 mod source_mode;
+mod spell;
 mod stress;
+mod styles;
 mod table;
 mod typing;
+mod words;
 mod zoom;
 
 use super::Doc;
