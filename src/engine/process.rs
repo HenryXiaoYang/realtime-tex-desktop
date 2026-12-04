@@ -21,49 +21,6 @@ pub fn stop_all() {
     for pgid in RUNNING.lock().unwrap().drain(..) {
         kill_group(pgid);
     }
-    for dir in SCRATCH.lock().unwrap().drain(..) {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
-
-/// The scratch folders in use now.
-static SCRATCH: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
-
-/// A temporary folder of its own, gone with this, or when the app quits.
-pub struct Scratch(PathBuf);
-
-impl Scratch {
-    pub fn new(name: &str) -> std::io::Result<Self> {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        // (its real name, which a sandbox goes by; cmd.exe has no use for Windows' long form)
-        let mut temp = std::env::temp_dir();
-        if cfg!(unix) {
-            temp = temp.canonicalize()?;
-        }
-        loop {
-            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = temp.join(format!("{name}-{}-{n}", std::process::id()));
-            match std::fs::create_dir(&dir) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                made => {
-                    made?;
-                    SCRATCH.lock().unwrap().push(dir.clone());
-                    return Ok(Self(dir));
-                }
-            }
-        }
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        SCRATCH.lock().unwrap().retain(|d| *d != self.0);
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// Process group `pgid` ended: rtex and any lualatex it left running.
@@ -83,41 +40,6 @@ pub(super) fn kill_group(pid: u32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-}
-
-/// `cmd` run with nothing to read and what it prints in `log`, for no longer than `limit`: how it
-/// ended, or None when it (and all it started) was stopped.
-pub fn run_bounded(
-    cmd: &mut Command,
-    log: &Path,
-    limit: Duration,
-) -> std::io::Result<Option<std::process::ExitStatus>> {
-    let log = std::fs::File::create(log)?;
-    #[cfg(unix)]
-    cmd.process_group(0);
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .spawn()?;
-    let pgid = child.id();
-    RUNNING.lock().unwrap().push(pgid);
-    let until = Instant::now() + limit;
-    let ended = loop {
-        match child.try_wait() {
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
-            Ok(None) => {
-                kill_group(pgid);
-                let _ = child.kill();
-                let _ = child.wait();
-                break Ok(None);
-            }
-            Ok(status) => break Ok(status),
-            Err(e) => break Err(e),
-        }
-    };
-    RUNNING.lock().unwrap().retain(|p| *p != pgid);
-    ended
 }
 
 pub struct Rtex {

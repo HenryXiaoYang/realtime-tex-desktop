@@ -23,7 +23,6 @@ mod stress;
 mod styles;
 mod table;
 mod typing;
-mod word;
 mod words;
 mod zoom;
 

@@ -28,7 +28,6 @@ mod table_panel;
 mod text_selection;
 mod tikz_points;
 mod typing;
-mod word;
 
 use crate::document::{self, glyphmap};
 use crate::engine;

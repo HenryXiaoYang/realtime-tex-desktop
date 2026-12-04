@@ -95,7 +95,7 @@ pub(super) fn literal_end(src: &str, at: usize) -> Option<Option<usize>> {
 }
 
 /// Where `pat` first stands in `src` outside a comment.
-pub fn find_live(src: &str, pat: &str) -> Option<usize> {
+pub(super) fn find_live(src: &str, pat: &str) -> Option<usize> {
     src.match_indices(pat)
         .map(|(i, _)| i)
         .find(|i| !commented(src, *i))
