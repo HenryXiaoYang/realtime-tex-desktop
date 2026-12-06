@@ -1299,7 +1299,7 @@ const PIECES: &[&str] = &[
     "\\begin{figure}[ht]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{pic.png}\n\\caption{A caption}\n\\label{fig:a}\n\\end{figure}\n\n",
     "\\includegraphics[width=3cm,angle=90]{pic.png}\n\n",
     "\\begin{wrapfigure}{r}{0.4\\textwidth}\n\\centering\n\\includegraphics[width=\\linewidth]{pic.png}\n\\caption{Wrapped}\n\\end{wrapfigure}\n\n",
-    "\\begin{wrapfigure}[8]{L}{5cm}\n\\adjincludegraphics[width=5cm,trim={0.1\\width 0\\height 0\\width 0.2\\height},clip]{pic.png}\n\\end{wrapfigure}\n\n",
+    "\\begin{wrapfigure}[8]{L}{5cm}\n\\adjincludegraphics[width=5cm,trim={{0.1\\width} {0\\height} {0\\width} {0.2\\height}},clip]{pic.png}\n\\end{wrapfigure}\n\n",
     "\\begin{figure}[h]\n\\adjincludegraphics[trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{é.png}\n\\end{figure}\n\n",
     "\\begin{figure}\n\\includegraphics[trim=1cm 0 0 0, clip, width=5cm]{pic.png}\n\\caption{Trimmed}\n\\end{figure}\n\n",
     "\\begin{figure}\n\\includegraphics{pic.png}\n\\end{figure}\n\n",

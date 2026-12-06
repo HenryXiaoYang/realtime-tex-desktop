@@ -697,8 +697,8 @@ const GRAPHICX: [&str; 20] = [
 ];
 
 /// How much of the picture in `el` is cropped off each side, in percent (left, bottom, right,
-/// top): the `trim={0.1\width …}` an `\adjincludegraphics` has. Zeros for any other picture (a
-/// `trim` in lengths is the Trim field's).
+/// top): the `trim={{0.1\width} …}` an `\adjincludegraphics` has, or one written without the
+/// inner braces. Zeros for any other picture (a `trim` in lengths is the Trim field's).
 fn crop_of(src: &str, el: &Element) -> [f64; 4] {
     let none = [0.0; 4];
     let Some(g) = graphics(src, el).filter(|g| src[g.start..].starts_with("\\adjincludegraphics"))
@@ -708,7 +708,7 @@ fn crop_of(src: &str, el: &Element) -> [f64; 4] {
     let Some(Some(trim)) = opt_of(src, &g, "trim") else {
         return none;
     };
-    let trim = trim.trim().trim_start_matches('{').trim_end_matches('}');
+    let trim = trim.replace(['{', '}'], " ");
     let mut out = [0.0; 4];
     let parts: Vec<&str> = trim.split_whitespace().collect();
     if parts.len() != 4 {
@@ -791,10 +791,12 @@ fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     opts.retain(|(k, _)| k != "trim" && k != "clip");
     if cropped {
         let f = |p: f64| crop_fraction(p);
+        // each in its own braces: TeX takes the space after `\width` as the end of the name,
+        // and the four would run together
         opts.push((
             "trim".into(),
             Some(format!(
-                "{{{}\\width {}\\height {}\\width {}\\height}}",
+                "{{{{{}\\width}} {{{}\\height}} {{{}\\width}} {{{}\\height}}}}",
                 f(crop[0]),
                 f(crop[1]),
                 f(crop[2]),
@@ -2250,7 +2252,7 @@ mod tests {
         assert_eq!(c.packages, vec!["adjustbox"]);
         let s = apply(fig, c);
         assert!(
-            s.contains("\\adjincludegraphics[width=0.5\\linewidth, trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{a.png}"),
+            s.contains("\\adjincludegraphics[width=0.5\\linewidth, trim={{0.1\\width} {0\\height} {0\\width} {0\\height}}, clip]{a.png}"),
             "{s}"
         );
         let el = element_at(&s, Some(0..s.len()), 0);
@@ -2260,7 +2262,7 @@ mod tests {
         // the other sides add to it
         let s = apply(&s, set(&s, &el, "crop_t", "25.5").unwrap());
         assert!(
-            s.contains("trim={0.1\\width 0\\height 0\\width 0.255\\height}"),
+            s.contains("trim={{0.1\\width} {0\\height} {0\\width} {0.255\\height}}"),
             "{s}"
         );
         let el = element_at(&s, Some(0..s.len()), 0);
@@ -2270,7 +2272,7 @@ mod tests {
         // a side taken out; and all of them: the plain command comes back
         let s = apply(&s, set(&s, &el, "crop_l", "").unwrap());
         assert!(
-            s.contains("trim={0\\width 0\\height 0\\width 0.255\\height}"),
+            s.contains("trim={{0\\width} {0\\height} {0\\width} {0.255\\height}}"),
             "{s}"
         );
         // (and an element that is not the text's any more is left alone)
@@ -2306,9 +2308,32 @@ mod tests {
         let el = element_at(fig, Some(0..fig.len()), 0);
         let s = apply(fig, set(fig, &el, "crop_l", "10").unwrap());
         assert!(
-            s.contains("\\adjincludegraphics[width=5cm, trim={0.1\\width 0\\height 0\\width 0\\height}, clip]{a.png}"),
+            s.contains("\\adjincludegraphics[width=5cm, trim={{0.1\\width} {0\\height} {0\\width} {0\\height}}, clip]{a.png}"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn a_crop_written_without_inner_braces_is_read_and_rewritten() {
+        // (what was written before: TeX runs those values together; the next edit braces them)
+        let old = "\\begin{figure}\n  \\adjincludegraphics[trim={0.1\\width 0\\height 0\\width 0.255\\height}, clip]{a.png}\n\\end{figure}";
+        let el = element_at(old, Some(0..old.len()), 0);
+        assert_eq!(value(old, &el, "crop_l"), "10");
+        assert_eq!(value(old, &el, "crop_t"), "25.5");
+        let s = apply(old, set(old, &el, "crop_b", "5").unwrap());
+        assert!(
+            s.contains("trim={{0.1\\width} {0.05\\height} {0\\width} {0.255\\height}}"),
+            "{s}"
+        );
+        let el = element_at(&s, Some(0..s.len()), 0);
+        for (key, was) in [
+            ("crop_l", "10"),
+            ("crop_b", "5"),
+            ("crop_r", ""),
+            ("crop_t", "25.5"),
+        ] {
+            assert_eq!(value(&s, &el, key), was, "{key}");
+        }
     }
 
     #[test]
@@ -2884,6 +2909,88 @@ mod tests {
         let log = String::from_utf8_lossy(&out.stdout);
         let errors: Vec<&str> = log.lines().filter(|l| l.starts_with('!')).collect();
         assert!(out.status.success() && errors.is_empty(), "{errors:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A cropped picture is as big as what is left of it, by real TeX:
+    /// `cargo test a_cropped_picture_measures_what_is_left -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_cropped_picture_measures_what_is_left() {
+        let dir = std::env::temp_dir().join(format!("rtd-crop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // (240 by 160 pixels at 72 to the inch: that many big points)
+        let png = image::RgbaImage::from_pixel(240, 160, image::Rgba([9, 9, 9, 255]));
+        png.save(dir.join("a.png")).unwrap();
+        let (wide, high) = (240.0 * 72.27 / 72.0, 160.0 * 72.27 / 72.0);
+        let crops: [[u32; 4]; 7] = [
+            [30, 0, 0, 0],
+            [0, 30, 0, 0],
+            [0, 0, 30, 0],
+            [0, 0, 0, 30],
+            [20, 10, 5, 15],
+            [60, 0, 0, 0],
+            [0, 90, 0, 0],
+        ];
+        let mut body = String::new();
+        let mut want = vec![];
+        for width in [None, Some(4.0 * 72.27 / 2.54)] {
+            for crop in crops {
+                let opts = if width.is_some() { "[width=4cm]" } else { "" };
+                let mut s =
+                    format!("\\begin{{figure}}\n\\includegraphics{opts}{{a.png}}\n\\end{{figure}}");
+                for (key, v) in CROPS.iter().zip(crop) {
+                    if v > 0 {
+                        let el = element_at(&s, Some(0..s.len()), 0);
+                        s = apply(&s, set(&s, &el, key, &v.to_string()).unwrap());
+                    }
+                }
+                let g = graphics_in(&s, 0..s.len()).unwrap();
+                let picture = &s[g.start..g.end];
+                body += &format!(
+                    "\\setbox0=\\hbox{{{picture}}}\n\\typeout{{SIZE \\the\\wd0 \\space\\the\\ht0}}\n"
+                );
+                let part = |a: u32, b: u32| 1.0 - f64::from(a + b) / 100.0;
+                let (w, h) = (wide * part(crop[0], crop[2]), high * part(crop[1], crop[3]));
+                // a width the source gives is the width of what is left
+                let by = width.map_or(1.0, |to| to / w);
+                want.push((format!("{opts} {crop:?}"), w * by, h * by));
+            }
+        }
+        std::fs::write(
+            dir.join("m.tex"),
+            format!("\\documentclass{{article}}\n\\usepackage{{graphicx,adjustbox}}\n\\begin{{document}}\n{body}\\end{{document}}\n"),
+        )
+        .unwrap();
+        let out = std::process::Command::new("lualatex")
+            .args(["-interaction=nonstopmode", "m.tex"])
+            .current_dir(&dir)
+            .env("PATH", crate::engine::tex_path())
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        let got: Vec<(f64, f64)> = log
+            .lines()
+            .filter_map(|l| l.strip_prefix("SIZE "))
+            .map(|l| {
+                let mut n = l
+                    .split_whitespace()
+                    .map(|v| v.trim_end_matches("pt").parse::<f64>().unwrap());
+                (n.next().unwrap(), n.next().unwrap())
+            })
+            .collect();
+        let mut wrong = vec![];
+        for ((name, w, h), (gw, gh)) in want.iter().zip(&got) {
+            if (w - gw).abs() > 0.5 || (h - gh).abs() > 0.5 {
+                wrong.push(format!("{name}: {gw}x{gh}, not {w:.1}x{h:.1}"));
+            }
+        }
+        let errors: Vec<&str> = log.lines().filter(|l| l.starts_with('!')).collect();
+        assert!(
+            errors.is_empty() && wrong.is_empty() && got.len() == want.len(),
+            "{errors:?}\n{}",
+            wrong.join("\n")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
