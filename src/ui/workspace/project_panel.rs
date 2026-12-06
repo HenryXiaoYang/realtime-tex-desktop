@@ -414,6 +414,8 @@ impl Workspace {
                 )
                 .into_any_element()
         };
+        // a search of the project shows in their place
+        let sections = self.render_search(cx).unwrap_or(sections);
         div()
             .size_full()
             // the theme's sidebar, set off from the pages; glass when it is translucent

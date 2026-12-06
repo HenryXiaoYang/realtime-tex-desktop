@@ -174,6 +174,7 @@ impl Doc {
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
         self.maps.borrow_mut().clear();
         self.page_text.borrow_mut().clear();
+        self.reveal_waiting(cx);
         self.count_words_later(cx);
         self.check_spelling_later(cx);
         self.render_live(window, cx);

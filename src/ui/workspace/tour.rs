@@ -1182,7 +1182,7 @@ mod e2e {
         assert!(cx.read(|cx| chapter.read(cx).source.contains("Mine. This section")));
         reach(cx, 7);
         assert!(cx.read(|cx| ws.read(cx).shown_file(cx)).as_deref() == Some("main.tex"));
-        press(cx, "escape");
+        // no box is open, and the pages' own Escape would end the tour: Return goes on
         press(cx, "enter");
         assert_eq!(step(cx), Some(8));
 

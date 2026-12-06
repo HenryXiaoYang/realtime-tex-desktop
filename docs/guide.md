@@ -79,6 +79,10 @@ This page lists what the app does and how to reach each feature. To build and ru
   text (through markup, not in formulas or pictures) and highlighted, the current one stronger;
   Enter or ⌘G next, ⇧Enter or ⌘⇧G previous, Escape closes. Replace puts the text in as typed,
   keeping markup a match runs through; Replace All is one undo step.
+- Search Project: ⌘⇧F (Edit → Find → Search Project…) searches the printed text of every `.tex`
+  and `.ltx` file of the project, with unsaved edits, and lists the matches by file in the project
+  panel's place; choosing one opens its file with the match selected. Comments, labels, `.bib`
+  files and the preamble are not searched. × or Escape in the search closes it.
 
 ## Insert blocks and change their settings
 

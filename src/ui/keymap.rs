@@ -85,6 +85,14 @@ pub fn commands() -> Vec<Command> {
         ),
         cmd!("find-next", "Edit", "Find Next", BOTH, "cmd-g", FindNext),
         cmd!(
+            "search-project",
+            "Edit",
+            "Search Project",
+            ANY,
+            "cmd-shift-f",
+            SearchProject
+        ),
+        cmd!(
             "next-misspelling",
             "Edit",
             "Next Misspelled Word",

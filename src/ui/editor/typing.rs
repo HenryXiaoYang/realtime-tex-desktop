@@ -265,6 +265,7 @@ impl Doc {
             marked: None,
         });
         self.typing = None;
+        self.reveal = None;
         self.restart_blink(cx);
         self.scroll_to(off, true, cx);
         cx.notify();

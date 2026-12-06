@@ -38,7 +38,7 @@ impl Disk {
 /// A TeX file's text with Unix line endings, and whether most of the file's are Windows ones: the
 /// editor looks for blank lines as `\n\n`, and a `\r\n` file would have no paragraphs to
 /// it. The file itself is left as it is. Other files are read as they are.
-pub(super) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
+pub(crate) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
     let text = std::fs::read_to_string(path)?;
     if !tex || !text.contains("\r\n") {
         return Ok((text, false));

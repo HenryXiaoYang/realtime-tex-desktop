@@ -16,6 +16,7 @@ pub mod pagelayout;
 pub mod preamble;
 mod preview;
 pub mod review;
+pub mod search;
 pub mod spell;
 pub mod styles;
 pub mod table;

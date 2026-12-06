@@ -14,6 +14,7 @@ pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
 mod project_panel;
 mod ribbon;
+mod search;
 pub mod tour;
 mod widgets;
 
@@ -67,7 +68,8 @@ actions!(
         FitWidth,
         MinimizeWindow,
         ZoomWindow,
-        ToggleFullScreen
+        ToggleFullScreen,
+        SearchProject
     ]
 );
 
@@ -125,6 +127,10 @@ pub struct Workspace {
     save_alerted: std::collections::HashSet<String>,
     /// The tour, in its scratch project's window.
     tour: Option<tour::Tour>,
+    /// The project's search, while it shows in the project panel's place.
+    search: Option<search::ProjectSearch>,
+    /// Where the keys go while no file takes them: none open, or a picture or PDF in view.
+    focus: FocusHandle,
     _subs: Vec<Subscription>,
     _rename_sub: Option<Subscription>,
     _tree_watch: Task<()>,
@@ -164,6 +170,8 @@ impl Workspace {
             rename_error: None,
             save_alerted: Default::default(),
             tour: None,
+            search: None,
+            focus: cx.focus_handle(),
             expanded: Default::default(),
             files_scroll: ScrollHandle::new(),
             outline_scroll: ScrollHandle::new(),
@@ -233,10 +241,23 @@ impl Workspace {
                     "No document here: this folder has no .tex file with \\documentclass. Open one from the project panel".into()
             }
         }
+        // shortcuts go where the focus is, and with none they go nowhere: it is there from the
+        // start, and comes back when what had it goes (a tab switched or closed)
+        this.take_keys(window, cx);
+        this._subs
+            .push(cx.on_focus_lost(window, |this, window, cx| this.take_keys(window, cx)));
         if this.root == tour::dir() {
             this.tour_start(window, cx);
         }
         this
+    }
+
+    /// The keys go to the file in view, or with none that takes them to the window itself.
+    fn take_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.doc().cloned() {
+            Some(d) if d.read(cx).has_text() => d.update(cx, |d, cx| d.take_focus(window, cx)),
+            _ => window.focus(&self.focus, cx),
+        }
     }
 
     /// The file shown, relative to the folder.
@@ -419,6 +440,9 @@ impl Render for Workspace {
             // no fill of its own: each part paints its own, the project panel glass when the
             // theme's sidebar is translucent
             .text_color(theme.foreground)
+            // of no size, so that no click lands on it: it only gives the window's own focus a
+            // place under these actions
+            .child(div().absolute().size_0().track_focus(&self.focus))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 this.with_doc(cx, |d, cx| d.undo(window, cx))
@@ -447,6 +471,9 @@ impl Render for Workspace {
                 })
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_left(cx)))
+            .on_action(
+                cx.listener(|this, _: &SearchProject, window, cx| this.open_search(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &FitWidth, window, cx| {
                 this.with_doc(cx, |d, cx| d.fit_width(window, cx))
             }))

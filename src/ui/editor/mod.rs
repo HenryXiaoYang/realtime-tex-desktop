@@ -34,6 +34,7 @@ use crate::engine;
 use crate::render::{self, viewer};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+pub(crate) use disk::read as read_text;
 pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
 use futures::StreamExt;
@@ -576,6 +577,8 @@ pub struct Doc {
     tikz_ui: tikz_points::Ui,
     /// The Find and Replace bar, while open.
     find: Option<find_bar::Find>,
+    /// A place to scroll to once its page is there (a project search's match).
+    reveal: Option<usize>,
     /// Edits sent to rtex, and the source revision it began at (what its first reply had): the
     /// revision of the last edit is their sum.
     edits_sent: u64,
@@ -758,6 +761,7 @@ impl Doc {
             pointing: None,
             tikz_ui: Default::default(),
             find: None,
+            reveal: None,
             last_edit: 0..0,
             _tasks: vec![],
             _subs: [sub, keys, code_sub, code_moves, preamble_sub],
