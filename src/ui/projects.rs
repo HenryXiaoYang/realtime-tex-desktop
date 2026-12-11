@@ -86,11 +86,14 @@ pub fn init(cx: &mut App) {
             .iter()
             .find(|w| Some(w.1) == active)
             .cloned();
+        // once the action is over: the window it came through is not free until then
         if let Some((root, handle, ws)) = found {
-            let _ = handle.update(cx, |_, window, cx| {
-                if should_close(&root, &ws, window, cx) {
-                    window.remove_window();
-                }
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    if should_close(&root, &ws, window, cx) {
+                        window.remove_window();
+                    }
+                });
             });
         }
     });
@@ -159,13 +162,26 @@ pub fn quit(cx: &mut App) {
     let Some(over) = over.filter(|_| !p.quitting && !unsaved::silent(cx)) else {
         return quit_now(cx);
     };
+    cx.global_mut::<Projects>().asking = true;
+    // asked once the action is over: the window it came through is not free until then
+    cx.defer(move |cx| ask_to_quit(over, files, asked, cx));
+}
+
+/// The question about edits not saved, asked over `over` before quitting: Save or Don't Save
+/// then quits, Cancel does not.
+fn ask_to_quit(
+    over: AnyWindowHandle,
+    files: Vec<String>,
+    asked: Vec<(AnyWindowHandle, WeakEntity<Workspace>)>,
+    cx: &mut App,
+) {
     let Ok(answer) = over.update(cx, |_, window, cx| {
         window.activate_window();
         unsaved::ask(&files, window, cx)
     }) else {
+        cx.global_mut::<Projects>().asking = false;
         return quit_now(cx);
     };
-    cx.global_mut::<Projects>().asking = true;
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| {
@@ -185,6 +201,23 @@ pub fn quit(cx: &mut App) {
         })
     })
     .detach();
+}
+
+/// A project window known to quitting, as `open_in` makes it known (for the tests).
+#[cfg(test)]
+pub(crate) fn track(
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: WeakEntity<Workspace>,
+    cx: &mut App,
+) {
+    cx.global_mut::<Projects>().windows.push((root, handle, ws));
+}
+
+/// Whether quitting has begun (the question about edits not saved answered), for the tests.
+#[cfg(test)]
+pub(crate) fn quitting(cx: &App) -> bool {
+    cx.global::<Projects>().quitting
 }
 
 /// Quit, the edits not saved having been answered for.

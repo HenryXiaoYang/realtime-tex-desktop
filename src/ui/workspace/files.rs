@@ -793,6 +793,38 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn quitting_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
+        use crate::ui::projects;
+        let (dir, ws, cx) = window_on("quit", "a.txt", "words\n", AppSettings::default(), cx);
+        let file = dir.join("a.txt");
+        cx.update(|window, cx| {
+            cx.set_global(projects::Projects::default());
+            cx.on_action(|_: &crate::ui::workspace::Quit, cx| projects::quit(cx));
+            projects::track(dir.clone(), window.window_handle(), ws.downgrade(), cx);
+        });
+        type_in(&ws, "more ", cx);
+        // as the menu and ⌘Q send it
+        let quit = |cx: &mut VisualTestContext| {
+            cx.dispatch_action(crate::ui::workspace::Quit);
+            cx.run_until_parked();
+        };
+        quit(cx);
+        assert!(cx.has_pending_prompt(), "asked before quitting");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!cx.read(projects::quitting), "Cancel: no quitting");
+        assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
+        // Don't Save: the file as it was, and the app quits
+        quit(cx);
+        cx.simulate_prompt_answer("Don’t Save");
+        cx.run_until_parked();
+        assert!(cx.read(projects::quitting));
+        assert!(cx.read(|cx| ws.read(cx).unsaved(cx)).is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "words\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
     fn with_auto_save_on_closing_saves_without_asking(cx: &mut TestAppContext) {
         let settings = AppSettings {
             autosave: true,

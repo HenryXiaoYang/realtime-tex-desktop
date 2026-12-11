@@ -10,12 +10,15 @@ const TICK: Duration = Duration::from_millis(250);
 /// The bar stops here until the PDF is written: an estimate is never "done".
 const MOST: f32 = 0.95;
 
-/// What each PDF's export took this session, by its path: the next one goes by it.
+/// What each document's last export took this session, by its main file: the next one goes
+/// by it, whatever the PDF is called.
 static TAKEN: LazyLock<Mutex<HashMap<PathBuf, Duration>>> = LazyLock::new(Default::default);
 
 /// An export under way.
 pub(super) struct Exporting {
     out: PathBuf,
+    /// The document's main file, its export timed under it.
+    main: PathBuf,
     since: Instant,
     estimate: Option<Duration>,
     /// Redraws while it runs, so the bar moves on.
@@ -23,16 +26,17 @@ pub(super) struct Exporting {
 }
 
 /// An export's place on the bar (None: no estimate, the bar only shows it is working) and the
-/// words for the time: "about 3 s left", "almost done", "4 s so far" ("" in the first second).
+/// words for the time: "about 3 s left" (at least 1 s while the estimate runs), "almost done"
+/// past it, "4 s so far" with no estimate ("" in the first second).
 pub fn progress(elapsed: Duration, estimate: Option<Duration>) -> (Option<f32>, String) {
     match estimate.filter(|e| !e.is_zero()) {
         Some(e) => {
             let part = (elapsed.as_secs_f32() / e.as_secs_f32()).min(MOST);
             let left = e.saturating_sub(elapsed);
-            let words = if left >= Duration::from_millis(1500) {
-                format!("about {} left", seconds(left.as_secs_f32().ceil() as u64))
-            } else {
+            let words = if left.is_zero() {
                 "almost done".into()
+            } else {
+                format!("about {} left", seconds(left.as_secs_f32().ceil() as u64))
             };
             (Some(part), words)
         }
@@ -53,10 +57,11 @@ fn seconds(s: u64) -> String {
 impl Doc {
     /// rtex was asked for a PDF at `out`: the bar starts.
     pub(super) fn export_started(&mut self, out: &Path, cx: &mut Context<Self>) {
+        let main = self.root.join(engine::main_for(&self.root, &self.path));
         let estimate = TAKEN
             .lock()
             .ok()
-            .and_then(|t| t.get(out).copied())
+            .and_then(|t| t.get(&main).copied())
             .or(self.last_full);
         let tick = cx.spawn(async move |this, cx| {
             loop {
@@ -68,6 +73,7 @@ impl Doc {
         });
         self.exporting = Some(Exporting {
             out: out.to_path_buf(),
+            main,
             since: Instant::now(),
             estimate,
             _tick: tick,
@@ -80,7 +86,7 @@ impl Doc {
             return;
         };
         if written && let Ok(mut t) = TAKEN.lock() {
-            t.insert(e.out, e.since.elapsed());
+            t.insert(e.main, e.since.elapsed());
         }
     }
 
@@ -140,7 +146,14 @@ mod tests {
         );
         // a part of a second left counts as one
         assert_eq!(progress(s(5.5), Some(s(8.0))).1, "about 3 s left");
-        assert_eq!(progress(s(7.0), Some(s(8.0))).1, "almost done");
+        // under a second left is still "about 1 s", however short the estimate
+        assert_eq!(progress(s(7.5), Some(s(8.0))).1, "about 1 s left");
+        assert_eq!(
+            progress(s(0.0), Some(s(0.6))),
+            (Some(0.0), "about 1 s left".into())
+        );
+        // past it
+        assert_eq!(progress(s(8.0), Some(s(8.0))).1, "almost done");
         // longer than the estimate: most of the way, not done
         assert_eq!(
             progress(s(20.0), Some(s(8.0))),
