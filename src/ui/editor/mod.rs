@@ -8,6 +8,7 @@ mod disk;
 mod e2e;
 mod editing;
 mod element_edit;
+mod export_progress;
 mod file_view;
 mod find_bar;
 mod formatting;
@@ -449,6 +450,12 @@ pub struct Doc {
     quit_runs: u32,
     /// The PDF exported as the app quits (see `export_for_quit`).
     quit_export: QuitExport,
+    /// A PDF export under way, for its progress bar.
+    exporting: Option<export_progress::Exporting>,
+    /// When the full LaTeX run under way started, and how long the last one took: an
+    /// export's estimate when there is none of its own.
+    full_since: Option<Instant>,
+    last_full: Option<Duration>,
     /// rtex's events and stderr, oldest first.
     pub log: String,
     /// The last full run's errors and warnings.
@@ -681,6 +688,9 @@ impl Doc {
             compiling: false,
             quit_runs: 0,
             quit_export: QuitExport::No,
+            exporting: None,
+            full_since: None,
+            last_full: None,
             log: String::new(),
             problems: vec![],
             notices: vec![],
@@ -820,6 +830,7 @@ impl Doc {
                 self.spans_pending = 1;
                 (self.edits_sent, self.first_revision) = (0, None);
                 self.rtex = Some(r);
+                self.full_run_started();
                 self.status = "Typesetting…".into();
                 if std::mem::take(&mut self.engine_failed) {
                     self.notices.push(Notice::EngineRunning);
@@ -904,6 +915,7 @@ impl Doc {
             Some(r) => {
                 r.request_layout();
                 self.compiling = true;
+                self.full_run_started();
             }
             None if self.tex => {
                 self.save(cx);
@@ -925,6 +937,7 @@ impl Doc {
             r.request_layout();
         }
         self.compiling = true;
+        self.full_run_started();
         self.quit_runs = runs;
         self.status = "Compiling before quitting… (⌘Q again quits now)".into();
         cx.notify();
@@ -941,14 +954,14 @@ impl Doc {
         self.save(cx);
         self.quit_export = QuitExport::Wanted;
         if self.quit_runs == 0 {
-            self.export_now_for_quit();
+            self.export_now_for_quit(cx);
         }
         cx.notify();
         true
     }
 
     /// The export wanted for the quit asked of rtex, the compile runs being over.
-    fn export_now_for_quit(&mut self) {
+    fn export_now_for_quit(&mut self, cx: &mut Context<Self>) {
         if self.quit_export != QuitExport::Wanted {
             return;
         }
@@ -961,6 +974,7 @@ impl Doc {
         let out = self.root.join(main).with_extension("pdf");
         r.export_pdf(&out);
         self.quit_export = QuitExport::Asked;
+        self.export_started(&out, cx);
         let name = out
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
@@ -974,7 +988,7 @@ impl Doc {
     }
 
     /// A full run came back: the next of the quit's runs asked for, if there is one.
-    fn quit_run_done(&mut self) {
+    fn quit_run_done(&mut self, cx: &mut Context<Self>) {
         if self.quit_runs == 0 {
             return;
         }
@@ -983,11 +997,12 @@ impl Doc {
             Some(r) if self.quit_runs > 0 => {
                 r.request_layout();
                 self.compiling = true;
+                self.full_run_started();
             }
             _ => self.quit_runs = 0,
         }
         if self.quit_runs == 0 {
-            self.export_now_for_quit();
+            self.export_now_for_quit(cx);
         }
     }
 
@@ -1029,6 +1044,7 @@ impl Doc {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(r) = this.rtex.as_mut() {
                         r.export_pdf(&out);
+                        this.export_started(&out, cx);
                         let name = out
                             .file_name()
                             .map_or(String::new(), |n| n.to_string_lossy().to_string());

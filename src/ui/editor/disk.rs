@@ -215,6 +215,27 @@ impl Doc {
         cx.notify();
     }
 
+    /// `text` typed at the start of the file, for the tests of what closing does with it.
+    #[cfg(test)]
+    pub fn type_at_start(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.replace(0..0, text, cx);
+    }
+
+    /// The edits not saved thrown away ("Don’t Save"): the file as it is on disk, here and on
+    /// the pages.
+    pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dirty {
+            return;
+        }
+        // the file as last read; a change on disk not taken in yet is the newer one
+        let text = self
+            .conflict
+            .take()
+            .unwrap_or_else(|| self.disk.text.clone());
+        self.leave(window, cx);
+        self.take_disk(text, window, cx);
+    }
+
     /// The unsaved edits kept (the file is theirs to overwrite at the next save), or the file's
     /// text taken in their place (one undo step brings the edits back).
     pub fn resolve_conflict(

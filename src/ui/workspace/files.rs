@@ -1,6 +1,7 @@
 // The project's files: the project panel's tree, opening files in tabs, and the file commands
 // (new, rename, duplicate, trash).
 use super::*;
+use crate::ui::unsaved;
 
 /// A file command on a project path.
 type FileAction = dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>);
@@ -102,8 +103,56 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Close a tab; its unsaved edits are saved first, so nothing is lost.
+    /// Close a tab. Edits not saved are asked about first (Save, Don’t Save, Cancel); with
+    /// Auto-save on they are saved.
     pub(super) fn close(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.tabs.get(ix).cloned() else {
+            return;
+        };
+        // (the tour's scratch copy is not asked about)
+        if !doc.read(cx).dirty || unsaved::silent(cx) || self.root == tour::dir() {
+            return self.close_now(ix, window, cx);
+        }
+        let answer = unsaved::ask(&[doc.read(cx).path.clone()], window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // the tabs may have moved while the question was open
+                let Some(ix) = this.tabs.iter().position(|d| d == &doc) else {
+                    return;
+                };
+                match answer {
+                    unsaved::Answer::Cancel => {}
+                    unsaved::Answer::Save => this.close_now(ix, window, cx),
+                    unsaved::Answer::DontSave => {
+                        doc.update(cx, |d, cx| d.discard(window, cx));
+                        this.close_now(ix, window, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The open files with edits not saved, by their paths in the project.
+    pub fn unsaved(&self, cx: &App) -> Vec<String> {
+        self.tabs
+            .iter()
+            .map(|d| d.read(cx))
+            .filter(|d| d.dirty)
+            .map(|d| d.path.clone())
+            .collect()
+    }
+
+    /// Every open file's edits not saved thrown away ("Don’t Save").
+    pub fn discard_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for d in &self.tabs {
+            d.update(cx, |d, cx| d.discard(window, cx));
+        }
+    }
+
+    /// Close a tab now; its unsaved edits are saved first, so nothing is lost.
+    fn close_now(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
             return;
         }
@@ -313,7 +362,8 @@ impl Workspace {
             let doc = self.tabs[ix].clone();
             closed.push(doc.read(cx).path.clone());
             if save {
-                self.close(ix, window, cx);
+                // a rename or move: the edits go with the file, nothing to ask
+                self.close_now(ix, window, cx);
             } else {
                 self.tabs.remove(ix);
                 doc.update(cx, |d, _| d.release_images(window));
@@ -623,6 +673,143 @@ fn trash_command(path: &Path) -> std::process::Command {
 #[cfg(test)]
 mod tests {
     use super::{NOT_TEXT, PLACEHOLDER, hidden, list_dir, unreadable};
+    use crate::ui::workspace::Workspace;
+    use gpui_kit::component::Root;
+    use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, Window, px, size};
+
+    /// A window on `file` of a project holding it, nothing clicked in.
+    pub(crate) fn window_on<'a>(
+        name: &str,
+        file: &str,
+        text: &str,
+        settings: AppSettings,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        std::path::PathBuf,
+        Entity<Workspace>,
+        &'a mut VisualTestContext,
+    ) {
+        let dir = std::env::temp_dir().join(format!("rtd-unsaved-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), text).unwrap();
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(settings);
+        });
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window: &mut Window, cx| {
+            let ws = cx.new(|cx| Workspace::new(dir.clone(), Some(file.into()), window, cx));
+            made = Some(ws.clone());
+            Root::new(ws, window, cx)
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.run_until_parked();
+        (dir, made.unwrap(), cx)
+    }
+
+    /// Something typed in the open file, not saved.
+    pub(crate) fn type_in(ws: &Entity<Workspace>, text: &str, cx: &mut VisualTestContext) {
+        let doc = cx
+            .read(|cx| ws.read(cx).doc().cloned())
+            .expect("a file open");
+        doc.update(cx, |d, cx| d.type_at_start(text, cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| doc.read(cx).dirty));
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_tab_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = window_on("tab", "a.txt", "words\n", AppSettings::default(), cx);
+        let file = dir.join("a.txt");
+        let tabs = |cx: &mut VisualTestContext| cx.read(|cx| ws.read(cx).tabs.len());
+        let close = |cx: &mut VisualTestContext| {
+            ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
+            cx.run_until_parked();
+        };
+        type_in(&ws, "more ", cx);
+        assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
+        // Cancel: the tab stays, with its edits
+        close(cx);
+        assert!(cx.has_pending_prompt(), "asked");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(tabs(cx), 1);
+        assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
+        // Don't Save: closed, the file as it was
+        close(cx);
+        cx.simulate_prompt_answer("Don’t Save");
+        cx.run_until_parked();
+        assert_eq!(tabs(cx), 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "words\n");
+        // Save: closed, the edits in the file
+        ws.update_in(cx, |ws, window, cx| ws.open("a.txt".into(), window, cx));
+        cx.run_until_parked();
+        type_in(&ws, "more ", cx);
+        close(cx);
+        cx.simulate_prompt_answer("Save");
+        cx.run_until_parked();
+        assert_eq!(tabs(cx), 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "more words\n");
+        // nothing to save: nothing asked
+        ws.update_in(cx, |ws, window, cx| ws.open("a.txt".into(), window, cx));
+        cx.run_until_parked();
+        close(cx);
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(tabs(cx), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn closing_a_window_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = window_on("window", "a.txt", "words\n", AppSettings::default(), cx);
+        cx.update(|_, cx| cx.set_global(crate::ui::projects::Projects::default()));
+        let this = cx.update(|window, _| window.window_handle());
+        let file = dir.join("a.txt");
+        let close = |cx: &mut VisualTestContext| {
+            let weak = ws.downgrade();
+            let now =
+                cx.update(|window, cx| crate::ui::projects::should_close(&dir, &weak, window, cx));
+            cx.run_until_parked();
+            now
+        };
+        type_in(&ws, "more ", cx);
+        // asked, and it stays open until answered; Cancel keeps it and its edits
+        assert!(!close(cx));
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
+        assert!(cx.read(|cx| cx.windows().contains(&this)), "still open");
+        // Don't Save: it closes, and the file is as it was
+        assert!(!close(cx));
+        cx.simulate_prompt_answer("Don’t Save");
+        cx.run_until_parked();
+        // (the welcome window takes its place, the last project window being gone)
+        assert!(!cx.read(|cx| cx.windows().contains(&this)), "closed");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "words\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn with_auto_save_on_closing_saves_without_asking(cx: &mut TestAppContext) {
+        let settings = AppSettings {
+            autosave: true,
+            ..AppSettings::default()
+        };
+        let (dir, ws, cx) = window_on("auto", "a.txt", "words\n", settings, cx);
+        type_in(&ws, "more ", cx);
+        ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(cx.read(|cx| ws.read(cx).tabs.len()), 0);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "more words\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::ui::settings::AppSettings;
     use std::collections::HashSet;
 

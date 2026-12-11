@@ -2,6 +2,7 @@
 // settings; each is marked open while its window is, and stays so when the app quits. At launch
 // the app opens again those still open; with none, the welcome window lists them all.
 use crate::ui::settings::{AppSettings, OnLaunch, support_dir};
+use crate::ui::unsaved;
 use crate::ui::welcome;
 use crate::ui::workspace::{MIN_WINDOW, TITLE_BAR_H, Workspace, tour};
 use gpui_kit::component::TitleBar;
@@ -36,6 +37,8 @@ pub struct Projects {
     welcome: Option<AnyWindowHandle>,
     /// Quit was asked once (a second one does not wait for the compile).
     quitting: bool,
+    /// Quitting waits for the answer about edits not saved.
+    asking: bool,
 }
 
 impl Global for Projects {}
@@ -84,8 +87,11 @@ pub fn init(cx: &mut App) {
             .find(|w| Some(w.1) == active)
             .cloned();
         if let Some((root, handle, ws)) = found {
-            closing(&root, &ws, cx);
-            let _ = handle.update(cx, |_, window, _| window.remove_window());
+            let _ = handle.update(cx, |_, window, cx| {
+                if should_close(&root, &ws, window, cx) {
+                    window.remove_window();
+                }
+            });
         }
     });
     // what each window shows is remembered, and nothing typed is lost; they stay open
@@ -128,6 +134,61 @@ const QUIT_RUN_LIMIT: Duration = Duration::from_secs(45);
 /// the chosen number of times; with "Export the PDF when quitting" on, each is then exported
 /// beside its file. ⌘Q again quits without waiting.
 pub fn quit(cx: &mut App) {
+    let p = cx.global::<Projects>();
+    if p.asking {
+        return;
+    }
+    // edits not saved are asked about first (the tour's scratch copy is not)
+    let asked: Vec<_> = p
+        .windows
+        .iter()
+        .filter(|w| w.0 != tour::dir())
+        .map(|w| (w.1, w.2.clone()))
+        .collect();
+    let mut files = vec![];
+    let mut over = None;
+    for (handle, ws) in &asked {
+        let mine = ws
+            .read_with(cx, |ws, cx| ws.unsaved(cx))
+            .unwrap_or_default();
+        if !mine.is_empty() {
+            over.get_or_insert(*handle);
+        }
+        files.extend(mine);
+    }
+    let Some(over) = over.filter(|_| !p.quitting && !unsaved::silent(cx)) else {
+        return quit_now(cx);
+    };
+    let Ok(answer) = over.update(cx, |_, window, cx| {
+        window.activate_window();
+        unsaved::ask(&files, window, cx)
+    }) else {
+        return quit_now(cx);
+    };
+    cx.global_mut::<Projects>().asking = true;
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| {
+            cx.global_mut::<Projects>().asking = false;
+            for (handle, ws) in &asked {
+                let _ = handle.update(cx, |_, window, cx| {
+                    ws.update(cx, |ws, cx| match answer {
+                        unsaved::Answer::Save => ws.save_all(cx),
+                        unsaved::Answer::DontSave => ws.discard_all(window, cx),
+                        unsaved::Answer::Cancel => {}
+                    })
+                });
+            }
+            if answer != unsaved::Answer::Cancel {
+                quit_now(cx);
+            }
+        })
+    })
+    .detach();
+}
+
+/// Quit, the edits not saved having been answered for.
+fn quit_now(cx: &mut App) {
     let s = AppSettings::get(cx);
     let (compile, export) = (s.compile_on_quit, s.export_on_quit);
     let runs = if compile {
@@ -458,11 +519,8 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
         window.set_window_title(&title);
         let ws = cx.new(|cx| Workspace::new(at.clone(), file, window, cx));
         let weak = ws.downgrade();
-        // nothing is lost on close: unsaved edits are written to their files
-        window.on_window_should_close(cx, move |_, cx| {
-            closing(&at, &weak, cx);
-            true
-        });
+        // edits not saved are asked about first; nothing is lost unasked
+        window.on_window_should_close(cx, move |window, cx| should_close(&at, &weak, window, cx));
         ws
     });
     let Ok((handle, ws)) = opened else {
@@ -493,6 +551,44 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
     if let Some(w) = p.welcome.take() {
         let _ = w.update(cx, |_, window, _| window.remove_window());
     }
+}
+
+/// Whether a project's window may close now (it has been closed down, see `closing`). With
+/// edits not saved it is asked about first and stays open: Save or Don’t Save then closes it.
+/// The tour's scratch copy is not asked about.
+pub(crate) fn should_close(
+    root: &Path,
+    ws: &WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let files = ws
+        .read_with(cx, |ws, cx| ws.unsaved(cx))
+        .unwrap_or_default();
+    if files.is_empty() || unsaved::silent(cx) || root == tour::dir() {
+        closing(root, ws, cx);
+        return true;
+    }
+    let answer = unsaved::ask(&files, window, cx);
+    let (root, ws) = (root.to_path_buf(), ws.clone());
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| {
+            if answer == unsaved::Answer::Cancel {
+                return;
+            }
+            let _ = handle.update(cx, |_, window, cx| {
+                if answer == unsaved::Answer::DontSave {
+                    let _ = ws.update(cx, |ws, cx| ws.discard_all(window, cx));
+                }
+                closing(&root, &ws, cx);
+                window.remove_window();
+            });
+        })
+    })
+    .detach();
+    false
 }
 
 /// Project `root`'s window closing: its edits saved, it marked closed with the file it shows;

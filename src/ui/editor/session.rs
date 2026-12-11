@@ -59,10 +59,14 @@ impl Doc {
                 self.bump(dirty);
                 self.status.clear();
                 self.compiling = stale_since.is_some();
+                if self.compiling {
+                    self.full_run_started();
+                }
                 // a full run that caught up with the source
                 if stale_since.is_none() {
+                    self.full_run_done();
                     self.read_toc(cx);
-                    self.quit_run_done();
+                    self.quit_run_done(cx);
                     self.image_pending = None;
                 }
                 if std::mem::take(&mut self.typeset_failed) {
@@ -117,11 +121,15 @@ impl Doc {
                     });
                 }));
                 self.compiling = false;
+                self.full_since = None;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
                 self.image_pending = None;
             }
-            engine::Msg::Compiling => self.compiling = true,
+            engine::Msg::Compiling => {
+                self.compiling = true;
+                self.full_run_started();
+            }
             engine::Msg::Exported { path, ok } => {
                 let name = |p: &str| {
                     Path::new(p)
@@ -129,6 +137,7 @@ impl Doc {
                         .map_or(p.to_string(), |n| n.to_string_lossy().to_string())
                 };
                 // the export a quit asked for is no time to open a viewer
+                self.export_ended(path.is_some());
                 let quitting =
                     std::mem::replace(&mut self.quit_export, QuitExport::No) == QuitExport::Asked;
                 if let Some(p) = path
@@ -167,6 +176,8 @@ impl Doc {
                 self.compiling = false;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
+                self.export_ended(false);
+                self.full_since = None;
                 // no typeset is coming: the handles come back
                 self.image_pending = None;
             }
