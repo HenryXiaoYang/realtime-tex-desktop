@@ -454,6 +454,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::{MOST, Workspace, search_files, settings::AppSettings, summary, tex_files};
+    use crate::ui::keymap::platform_key;
     use gpui_kit::component::Root;
     use gpui_kit::{AppContext, TestAppContext, VisualTestContext, Window, px, size};
     use std::path::PathBuf;
@@ -573,7 +574,7 @@ mod tests {
 
     /// ⌘⇧F opens the search and Escape closes it again.
     fn search_answers(ws: &gpui_kit::Entity<Workspace>, cx: &mut VisualTestContext, when: &str) {
-        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_keystrokes(&platform_key("cmd-shift-f"));
         cx.run_until_parked();
         assert!(cx.read(|cx| ws.read(cx).search.is_some()), "⌘⇧F {when}");
         cx.simulate_keystrokes("escape");
@@ -624,7 +625,7 @@ mod tests {
         crate::engine::configure("", "/Library/TeX/texbin");
         let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
         let finds = |cx: &mut VisualTestContext, when: &str| {
-            cx.simulate_keystrokes("cmd-f");
+            cx.simulate_keystrokes(&platform_key("cmd-f"));
             cx.run_until_parked();
             let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
             assert!(cx.read(|cx| doc.read(cx).finding()), "⌘F {when}");
@@ -688,7 +689,7 @@ mod tests {
             d.update(cx, |d, cx| d.take_focus(window, cx));
         });
         cx.run_until_parked();
-        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_keystrokes(&platform_key("cmd-shift-f"));
         cx.run_until_parked();
         assert!(cx.read(|cx| ws.read(cx).search.is_some()), "⌘⇧F opens it");
         cx.simulate_input("needle");
@@ -718,7 +719,7 @@ mod tests {
         let status = cx.read(|cx| ws.read(cx).status.clone());
         assert_eq!(status, "“needle” is no longer in chapter.tex");
         // Escape in the search closes it
-        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_keystrokes(&platform_key("cmd-shift-f"));
         cx.run_until_parked();
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
