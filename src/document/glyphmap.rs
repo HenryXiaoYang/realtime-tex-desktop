@@ -43,31 +43,35 @@ fn tfm_char(c: u32) -> Option<&'static str> {
     })
 }
 
+/// What a glyph prints.
+enum Printed {
+    Nothing,
+    Char(char),
+    Letters(&'static str),
+}
+
 /// The text of a glyph: TFM fonts (no glyph index) number their slots by encoding, OpenType
 /// fonts by Unicode; private-use codes give nothing.
-fn glyph_text(c: u32, has_index: bool) -> String {
+fn glyph_text(c: u32, has_index: bool) -> Printed {
     if !has_index {
-        return tfm_char(c).map(String::from).unwrap_or_else(|| {
-            if (33..127).contains(&c) {
-                char::from(c as u8).to_string()
-            } else {
-                String::new()
-            }
-        });
+        return match tfm_char(c) {
+            Some(s) => Printed::Letters(s),
+            None if (33..127).contains(&c) => Printed::Char(char::from(c as u8)),
+            None => Printed::Nothing,
+        };
     }
     if c <= 32 || (0xe000..=0xf8ff).contains(&c) || c >= 0xf0000 {
-        return String::new();
+        return Printed::Nothing;
     }
-    char::from_u32(c)
-        .map(|ch| match ch {
-            'ﬀ' => "ff".into(),
-            'ﬁ' => "fi".into(),
-            'ﬂ' => "fl".into(),
-            'ﬃ' => "ffi".into(),
-            'ﬄ' => "ffl".into(),
-            _ => ch.to_string(),
-        })
-        .unwrap_or_default()
+    match char::from_u32(c) {
+        Some('ﬀ') => Printed::Letters("ff"),
+        Some('ﬁ') => Printed::Letters("fi"),
+        Some('ﬂ') => Printed::Letters("fl"),
+        Some('ﬃ') => Printed::Letters("ffi"),
+        Some('ﬄ') => Printed::Letters("ffl"),
+        Some(ch) => Printed::Char(ch),
+        None => Printed::Nothing,
+    }
 }
 
 /// The font most of the glyphs of `rows` are set in: what their source is shown in.
@@ -92,26 +96,63 @@ pub fn main_font(rows: &[&Row]) -> Option<FontDesc> {
 /// The text of `rows`: glyphs in order, a space where rows change or a gap is wider than a
 /// sixth of the font size.
 pub fn glyph_text_of(rows: &[&Row]) -> GlyphText {
-    let mut gt = GlyphText {
-        text: vec![],
-        glyphs: vec![],
-    };
+    let mut glyphs = vec![];
+    let text = walk(rows, |g| {
+        glyphs.push(Glyph {
+            x: g.x,
+            y: g.y,
+            adv: g.adv,
+            size: g.size,
+            font: g.font.cloned(),
+            start: g.at.start,
+            len: g.at.len(),
+        })
+    });
+    GlyphText { text, glyphs }
+}
+
+/// The text `glyph_text_of` gives, for what only reads the words: nothing is kept about where
+/// the glyphs are (a whole document's pages go through here after every change).
+pub fn plain_text_of(rows: &[&Row]) -> String {
+    walk(rows, |_| {}).into_iter().collect()
+}
+
+/// A glyph as `walk` meets it: where it is (sp), its font, and where its text is.
+struct Met<'a> {
+    x: f64,
+    y: f64,
+    adv: f64,
+    size: f64,
+    font: Option<&'a FontDesc>,
+    at: Range<usize>,
+}
+
+fn walk<'a>(rows: &[&'a Row], mut on: impl FnMut(Met<'a>)) -> Vec<char> {
+    let mut out: Vec<char> = vec![];
     for (ri, r) in rows.iter().enumerate() {
         let mut prev: Option<(f64, f64)> = None; // y, end x
         let line = &r.dl.lines[r.line];
+        // glyphs come in runs of one font: its description looked up once a run
+        let mut last: Option<(i64, Option<&'a FontDesc>)> = None;
         for it in &line.items {
             let Some(a) = it.as_array().filter(|a| a.len() >= 7 && a[0] == "g") else {
                 continue;
             };
             let text = glyph_text(a[2].as_u64().unwrap_or(0) as u32, !a[3].is_null());
-            if text.is_empty() {
+            if matches!(text, Printed::Nothing) {
                 continue;
             }
-            let font = a[1]
-                .as_i64()
-                .and_then(|f| r.dl.fonts.get(&f.to_string()))
-                .cloned();
-            let size = font.as_ref().and_then(|d| d.size).unwrap_or(655360.0);
+            let font = a[1].as_i64().and_then(|f| {
+                if let Some((id, d)) = last
+                    && id == f
+                {
+                    return d;
+                }
+                let d = r.dl.fonts.get(&f.to_string());
+                last = Some((f, d));
+                d
+            });
+            let size = font.and_then(|d| d.size).unwrap_or(655360.0);
             let (x, y, adv) = (
                 a[4].as_f64().unwrap_or(0.0) + r.dx,
                 a[5].as_f64().unwrap_or(0.0) + r.dy,
@@ -122,29 +163,32 @@ pub fn glyph_text_of(rows: &[&Row]) -> GlyphText {
                 continue;
             }
             let gap = match prev {
-                None => ri > 0 && !gt.text.is_empty(),
+                None => ri > 0 && !out.is_empty(),
                 Some((py, end)) => {
                     (y - py).abs() > size * 0.3 || x - end > size / 6.0 || x < end - size
                 }
             };
-            if gap && !gt.text.is_empty() {
-                gt.text.push(' ');
+            if gap && !out.is_empty() {
+                out.push(' ');
             }
-            let start = gt.text.len();
-            gt.text.extend(text.chars());
-            gt.glyphs.push(Glyph {
+            let start = out.len();
+            match text {
+                Printed::Char(c) => out.push(c),
+                Printed::Letters(s) => out.extend(s.chars()),
+                Printed::Nothing => {}
+            }
+            on(Met {
                 x,
                 y,
                 adv,
                 size,
                 font,
-                start,
-                len: gt.text.len() - start,
+                at: start..out.len(),
             });
             prev = Some((y, x + adv));
         }
     }
-    gt
+    out
 }
 
 /// The character under a click at (`x`, `y`) sp: the glyph whose box holds it or is nearest,
@@ -661,6 +705,15 @@ mod tests {
 
     fn text(gt: &GlyphText) -> String {
         gt.text.iter().collect()
+    }
+
+    #[test]
+    fn the_plain_text_is_the_glyph_text() {
+        let rows = [row("office hours, 5 pm", 10.0), row("then home", 22.0)];
+        let rows: Vec<&Row> = rows.iter().collect();
+        let plain = plain_text_of(&rows);
+        assert_eq!(plain, "office hours, 5 pm then home");
+        assert_eq!(plain, glyph_text_of(&rows).text.iter().collect::<String>());
     }
 
     #[test]

@@ -142,8 +142,14 @@ pub enum Msg {
     Log(String),
 }
 
+/// `parse`, for tests that replay what an rtex run said.
+#[cfg(test)]
+pub fn parse_line(line: &str) -> Option<Msg> {
+    parse(line)
+}
+
 pub(super) fn parse(line: &str) -> Option<Msg> {
-    let v: Value = serde_json::from_str(line).ok()?;
+    let mut v: Value = serde_json::from_str(line).ok()?;
     let rev = |v: &Value| v["versions"]["source_revision"].as_u64().unwrap_or(0);
     if let Some(ev) = v["event"].as_str() {
         return match ev {
@@ -151,9 +157,11 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
                 if v["compile"]["state"] == "Failed" {
                     return Some(Msg::Failed);
                 }
+                // taken, not copied: a big document's pages are megabytes
+                let pages = v["pages_changed"].take();
                 let conv = &v["convergence"];
                 Some(Msg::Layout {
-                    pages: serde_json::from_value(v["pages_changed"].clone()).ok()?,
+                    pages: serde_json::from_value(pages).ok()?,
                     pages_total: v["pages_total"].as_u64()? as u32,
                     placements: serde_json::from_value(v["placements"].clone()).ok()?,
                     layout_version: v["versions"]["layout_version"].as_u64().unwrap_or(0),

@@ -5,7 +5,7 @@ pub mod viewer;
 
 pub use resources::*;
 
-use crate::engine::{DisplayList, FontDesc, ImageInfo, kpsewhich};
+use crate::engine::{DisplayList, FontDesc, ImageInfo, kpsewhich, kpsewhich_all};
 use serde_json::Value;
 use skrifa::font::Kind;
 use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScalerFont};
@@ -100,7 +100,25 @@ fn onto_dark(px: &mut [u8], d: DarkPaper) {
 }
 
 /// Rasterize `job` on its paper: (width, height, BGRA pixels).
+/// The display lists `job` draws glyphs from, each once (a page's rows are nearly all of
+/// one): under a PDF, only the live rows' (the rest of the list is pictures).
+fn glyph_lists(job: &Job) -> Vec<&Arc<DisplayList>> {
+    let other = job.other.iter().filter(|_| job.pdf.is_none());
+    let mut lists: Vec<&Arc<DisplayList>> = vec![];
+    for dl in job.rows.iter().map(|r| &r.dl).chain(other) {
+        if !lists.iter().any(|l| Arc::ptr_eq(l, dl)) {
+            lists.push(dl);
+        }
+    }
+    lists
+}
+
 pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
+    fonts.prepare(
+        glyph_lists(job)
+            .into_iter()
+            .flat_map(|dl| dl.fonts.values()),
+    );
     let [x0, y0, w, h] = job.region;
     let (pw, ph) = (
         ((w * job.scale).ceil() as u32).max(1),
@@ -122,19 +140,27 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
     // the PDF can be caught mid-write by the next pass; a parser panic then falls back to the
     // display list instead of leaving the page blank
     let from_pdf = job.pdf.as_ref().and_then(|(f, n)| {
-        std::panic::catch_unwind(|| pdf_page(f, *n, pw, ph, true))
-            .ok()
-            .flatten()
+        // (a layout the parser panicked on is left out of what is kept, and read again)
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fonts.layout_page(f, *n, pw, ph)
+        }))
+        .ok()
+        .flatten()
     });
     if let Some(pdf) = &from_pdf {
-        pix.draw_pixmap(
-            0,
-            0,
-            pdf.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
-            None,
-        );
+        // the page's own size and opaque: copied, which is many times quicker than drawn
+        if (pdf.width(), pdf.height()) == (pw, ph) {
+            pix.data_mut().copy_from_slice(pdf.data());
+        } else {
+            pix.draw_pixmap(
+                0,
+                0,
+                pdf.as_ref().as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
         if let Some(d) = job.dark {
             // shortcut: a PDF-drawn page (TikZ) is inverted onto dark paper, so its colours flip
             // hue too (the included pictures are drawn again below); draw such pages from their
@@ -433,6 +459,36 @@ fn pdf_color(data: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_from_the_pdf_asks_for_no_fonts_of_its_own() {
+        let list = || -> Arc<DisplayList> {
+            Arc::new(serde_json::from_value(serde_json::json!({"lines": []})).unwrap())
+        };
+        let (page, live) = (list(), list());
+        let mut job = Job {
+            rows: vec![],
+            other: Some(page.clone()),
+            region: [0.0, 0.0, 1.0, 1.0],
+            scale: 1.0,
+            pdf: Some(("layout.pdf".into(), 0)),
+            clear: vec![],
+            dark: None,
+        };
+        assert!(glyph_lists(&job).is_empty());
+        // a line typed on it is drawn from glyphs, its list once however many rows it has
+        let row = Row {
+            dl: live.clone(),
+            line: 0,
+            dx: 0.0,
+            dy: 0.0,
+        };
+        job.rows = vec![row.clone(), row];
+        let got = glyph_lists(&job);
+        assert!(got.len() == 1 && Arc::ptr_eq(got[0], &live));
+        job.pdf = None;
+        assert_eq!(glyph_lists(&job).len(), 2);
+    }
 
     #[test]
     fn parses_colors() {

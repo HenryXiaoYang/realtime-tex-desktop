@@ -685,14 +685,29 @@ pub fn rtex_found() -> bool {
 
 /// `kpsewhich <name>`: where TeX finds a file.
 pub fn kpsewhich(name: &str) -> Option<PathBuf> {
-    let out = command(find_tex()?.bin_dir.join(exe("kpsewhich")))
-        .arg(name)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    let s = String::from_utf8(out.stdout).ok()?;
-    let s = s.trim();
-    (!s.is_empty()).then(|| PathBuf::from(s))
+    kpsewhich_all(&[name]).remove(name)
+}
+
+/// Where TeX keeps each of `names` that it has, by name, asked in one run: each run takes some
+/// half a second, and a document's fonts need a score of files.
+pub fn kpsewhich_all(names: &[&str]) -> std::collections::HashMap<String, PathBuf> {
+    let run = || {
+        command(find_tex()?.bin_dir.join(exe("kpsewhich")))
+            .args(names)
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+    };
+    // (it fails when any name is not found, and still prints the others)
+    let out = run().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    out.iter()
+        .flat_map(|s| s.lines())
+        .filter_map(|l| {
+            let path = PathBuf::from(l.trim());
+            let name = path.file_name()?.to_str()?.to_string();
+            names.contains(&name.as_str()).then_some((name, path))
+        })
+        .collect()
 }
 
 /// PATH for rtex and its LaTeX runs: the TeX in use first, so that every TeX program is its

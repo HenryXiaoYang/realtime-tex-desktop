@@ -57,6 +57,7 @@ impl Doc {
                     self.fit_width(window, cx);
                 }
                 self.bump(dirty);
+                self.find_fonts(cx);
                 self.status.clear();
                 self.compiling = stale_since.is_some();
                 if self.compiling {
@@ -216,6 +217,18 @@ impl Doc {
         })
     }
 
+    /// The files of the pages' fonts looked up before they are needed: a page drawn from the
+    /// PDF needs none until a line is typed on it.
+    fn find_fonts(&self, cx: &mut Context<Self>) {
+        let pages: Vec<_> = self.preview.pages.values().cloned().collect();
+        let fonts = self.resources.clone();
+        cx.background_executor()
+            .spawn(async move {
+                render::prepare_ahead(&fonts, pages.iter().flat_map(|dl| dl.fonts.values()));
+            })
+            .detach();
+    }
+
     /// The words recounted once the pages have stopped changing for a moment.
     fn count_words_later(&mut self, cx: &mut Context<Self>) {
         self.words_task = Some(cx.spawn(async move |this, cx| {
@@ -297,8 +310,13 @@ impl Doc {
     pub(super) fn layout_pdf(&self) -> Option<PathBuf> {
         let p = engine::build_dir(&self.root, &self.path)
             .join(format!("bg/layout-{}.pdf", self.layout_version));
-        let data = std::fs::read(&p).ok()?;
-        let tail = &data[data.len().saturating_sub(1024)..];
+        // only its end is read: this is on the UI thread, and a guide's PDF is tens of MB
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(&p).ok()?;
+        let len = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(1024))).ok()?;
+        let mut tail = vec![];
+        file.read_to_end(&mut tail).ok()?;
         tail.windows(5).any(|w| w == b"%%EOF").then_some(p)
     }
 

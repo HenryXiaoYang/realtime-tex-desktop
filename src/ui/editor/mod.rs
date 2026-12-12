@@ -328,6 +328,9 @@ pub fn bind_keys(cx: &mut App) {
 
 /// A page, a box on it in sp, and the font of the text there.
 type BoxSpot = (u32, [f64; 4], Option<engine::FontDesc>);
+
+/// Where the caret is drawn: page, x, baseline y, size (sp) and font.
+type CaretSpot = (u32, f64, f64, f64, Option<engine::FontDesc>);
 /// A page and where it was last drawn (window coordinates).
 type PageBounds = (u32, Bounds<Pixels>);
 /// A right-click: page, y (sp) and the start of the block there.
@@ -1139,13 +1142,14 @@ impl Doc {
                 last
             }
         });
+        let spot = self.caret_spot();
         let mut pages: Vec<AnyElement> = self
             .preview
             .pages
             .iter()
             .map(|(&n, dl)| {
                 let here = at.as_ref().filter(|_| box_page == Some(n));
-                self.render_page(n, dl, here, window, cx)
+                self.render_page(n, dl, here, spot.as_ref(), window, cx)
             })
             .collect();
         let width = |dl: Option<&Arc<engine::DisplayList>>| {

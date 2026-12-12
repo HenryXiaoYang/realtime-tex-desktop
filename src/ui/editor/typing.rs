@@ -1149,7 +1149,7 @@ impl Doc {
 
     /// Where the caret is drawn: page, x, baseline y, size (sp) and font. At the overlay that
     /// holds it while the page catches up with an edit, else at its stop.
-    pub(super) fn caret_spot(&self) -> Option<(u32, f64, f64, f64, Option<engine::FontDesc>)> {
+    pub(super) fn caret_spot(&self) -> Option<CaretSpot> {
         let off = self.caret.as_ref()?.off;
         match self.overlay.as_ref().filter(|o| o.end == off) {
             Some(o) => Some((o.page, o.x, o.y, o.size, o.font.clone())),
@@ -1160,11 +1160,13 @@ impl Doc {
         }
     }
 
-    /// The caret on page `n`, with typed text not typeset yet and an input method's text being
+    /// The caret on page `n`, if `spot` (`caret_spot`, worked out once for all pages: it reads
+    /// the source) is on it, with typed text not typeset yet and an input method's text being
     /// composed (underlined), drawn where they go.
     pub(super) fn render_caret(
         &self,
         n: u32,
+        spot: Option<&CaretSpot>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1174,7 +1176,7 @@ impl Doc {
             return None;
         }
         let overlay = self.overlay.as_ref().filter(|o| o.end == c.off);
-        let (page, x, y, size, desc) = self.caret_spot()?;
+        let (page, x, y, size, desc) = spot?.clone();
         if page != n {
             return None;
         }
