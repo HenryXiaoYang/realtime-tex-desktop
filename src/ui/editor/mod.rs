@@ -496,6 +496,10 @@ pub struct Doc {
     layout_version: u64,
     /// The last typeset pages, up until rtex's first layout (see `saved_pages`).
     saved: Option<saved_pages::Saved>,
+    /// The source revision of the last layout kept for the next opening, since rtex started.
+    kept_revision: Option<u64>,
+    /// The full layout asked for once typing pauses, to keep the copy up to date.
+    refresh_task: Option<Task<()>>,
     images: HashMap<u32, PageImage>,
     versions: HashMap<u32, u64>,
     inflight: HashSet<(u32, u64, (u32, Option<render::DarkPaper>))>,
@@ -720,6 +724,8 @@ impl Doc {
             resources,
             layout_version: 0,
             saved: None,
+            kept_revision: None,
+            refresh_task: None,
             images: HashMap::new(),
             versions: HashMap::new(),
             inflight: HashSet::new(),
@@ -837,6 +843,7 @@ impl Doc {
                 r.request_spans();
                 self.spans_pending = 1;
                 (self.edits_sent, self.first_revision) = (0, None);
+                self.kept_revision = None;
                 self.rtex = Some(r);
                 self.full_run_started();
                 self.status = "Typesetting…".into();

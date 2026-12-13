@@ -172,6 +172,17 @@ pub(super) fn load(dir: &Path) -> Option<Loaded> {
     Some(Loaded { pdf, record, sizes })
 }
 
+/// How long typing has paused before an out-of-date copy is brought up to date. rtex sends no
+/// full layout for an edit its fast path took, so after typing the copy would stay behind.
+pub(super) const REFRESH_AFTER: Duration = Duration::from_secs(20);
+
+/// Whether to ask rtex for a full layout to keep: `kept` is the revision of the last layout
+/// kept, `latest` the last edit's; `live`, whether rtex's first layout is in; `failed`, whether
+/// the last run failed.
+pub(super) fn refresh_wanted(kept: Option<u64>, latest: u64, live: bool, failed: bool) -> bool {
+    live && !failed && kept.is_none_or(|k| k < latest)
+}
+
 /// What the pages column holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Shown {
@@ -268,6 +279,35 @@ impl Doc {
                 save_when_written(&build.join(DIR), &pdf, &record(&root, &path, &source));
             })
             .detach();
+    }
+
+    /// After an edit: once typing has paused for `REFRESH_AFTER`, a full layout asked for if the
+    /// kept one is behind, so the next opening shows the text as it is. Each edit starts the
+    /// wait again; a run under way is waited out.
+    pub(super) fn refresh_saved_later(&mut self, cx: &mut Context<Self>) {
+        self.refresh_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(REFRESH_AFTER).await;
+                let again = this.update(cx, |d, cx| {
+                    if d.compiling {
+                        return true;
+                    }
+                    let (live, latest) = (!d.preview.pages.is_empty(), d.expected_revision());
+                    if refresh_wanted(d.kept_revision, latest, live, d.typeset_failed)
+                        && let Some(r) = d.rtex.as_mut()
+                    {
+                        r.request_layout();
+                        d.compiling = true;
+                        d.full_run_started();
+                        cx.notify();
+                    }
+                    false
+                });
+                if !again.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
     }
 
     /// The saved pages taken down for the live ones; true when their zoom is to stay.
@@ -415,7 +455,7 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::{Record, Shown, load, record, save, shown};
+    use super::{Record, Shown, load, record, refresh_wanted, save, shown};
     use std::path::{Path, PathBuf};
 
     fn folder(name: &str) -> PathBuf {
@@ -562,5 +602,21 @@ mod tests {
         );
         assert_eq!(Shown::Placeholder.label(), None);
         assert_eq!(Shown::Live.label(), None);
+    }
+
+    #[test]
+    fn a_copy_behind_the_edits_is_brought_up_to_date() {
+        // (the revision last kept, the latest edit's, live pages up, the last run failed)
+        assert!(refresh_wanted(Some(3), 5, true, false), "behind the edits");
+        assert!(refresh_wanted(None, 5, true, false), "none kept yet");
+        assert!(!refresh_wanted(Some(5), 5, true, false), "up to date");
+        assert!(
+            !refresh_wanted(Some(3), 5, false, false),
+            "rtex's first layout is still coming"
+        );
+        assert!(
+            !refresh_wanted(Some(3), 5, true, true),
+            "a run that failed would fail again"
+        );
     }
 }

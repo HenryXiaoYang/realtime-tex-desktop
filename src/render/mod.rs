@@ -89,12 +89,22 @@ fn on_paper(c: [u8; 3], dark: Option<DarkPaper>) -> [u8; 3] {
 }
 
 /// RGBA pixels of a white page turned onto dark paper: white to the paper, black to the ink,
-/// each channel in between on the line from one to the other.
+/// greys in between on the line from one to the other. A colour keeps its hue and only its
+/// lightness is turned over (inverted, then turned half way round the colour wheel), so a red
+/// curve stays red rather than going cyan.
 fn onto_dark(px: &mut [u8], d: DarkPaper) {
     for px in px.as_chunks_mut::<4>().0 {
-        for (c, (p, i)) in px[..3].iter_mut().zip(d.paper.into_iter().zip(d.ink)) {
+        let rgb = [px[0], px[1], px[2]].map(i32::from);
+        let (hi, lo) = (rgb.into_iter().max(), rgb.into_iter().min());
+        let turn = 255 - hi.unwrap_or(0) - lo.unwrap_or(0);
+        for ((c, v), (p, i)) in px[..3]
+            .iter_mut()
+            .zip(rgb)
+            .zip(d.paper.into_iter().zip(d.ink))
+        {
             let (p, i) = (i32::from(p), i32::from(i));
-            *c = (p + (i - p) * (255 - i32::from(*c)) / 255) as u8;
+            // (between 255 - hi and 255 - lo: never out of range)
+            *c = (p + (i - p) * (v + turn) / 255) as u8;
         }
     }
 }
@@ -195,9 +205,9 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
             );
         }
         if let Some(d) = job.dark {
-            // shortcut: a PDF-drawn page (TikZ) is inverted onto dark paper, so its colours flip
-            // hue too (the included pictures are drawn again below); draw such pages from their
-            // display list when that can render TikZ
+            // a PDF-drawn page (TikZ, a saved page) is turned onto dark paper, its colours
+            // keeping their hue (the included pictures are drawn again below, as they were);
+            // draw such pages from their display list when that can render TikZ
             onto_dark(pix.data_mut(), d);
             if let Some((clear, areas)) = pictures {
                 keep_pictures(pix.data_mut(), pw, clear, areas, d.paper);
@@ -682,5 +692,19 @@ mod tests {
         let mut px = [255, 255, 255, 255, 0, 0, 0, 255, 128, 128, 128, 255];
         onto_dark(&mut px, DARK);
         assert_eq!(px[..11], [0, 0, 0, 255, 224, 224, 224, 255, 111, 111, 111]);
+    }
+
+    #[test]
+    fn a_pdf_drawn_page_keeps_its_colours_on_the_dark_paper() {
+        // red, blue, a light yellow fill, as RGBA: each keeps its hue, its lightness turned over
+        let mut px = [255, 0, 0, 255, 0, 0, 255, 255, 255, 255, 200, 255];
+        onto_dark(&mut px, DARK);
+        assert_eq!(px[..3], [224, 0, 0], "red stays red, not cyan");
+        assert_eq!(px[4..7], [0, 0, 224], "blue stays blue, not orange");
+        assert_eq!(
+            px[8..11],
+            [48, 48, 0],
+            "a pale fill turns dark, still yellow"
+        );
     }
 }

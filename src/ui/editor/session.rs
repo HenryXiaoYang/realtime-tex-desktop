@@ -64,6 +64,7 @@ impl Doc {
                 let latest = self.first_revision.unwrap_or(1) + self.edits_sent;
                 if stale_since.is_none() && source_revision >= latest {
                     self.keep_pages(cx);
+                    self.kept_revision = Some(source_revision);
                 }
                 self.status.clear();
                 self.compiling = stale_since.is_some();
