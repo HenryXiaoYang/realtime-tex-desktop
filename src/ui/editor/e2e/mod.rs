@@ -16,6 +16,7 @@ mod page_setup;
 mod perf;
 mod quit;
 mod review;
+mod saved_pages;
 mod sidebar;
 mod source_mode;
 mod spell;

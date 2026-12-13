@@ -475,7 +475,9 @@ impl Render for Workspace {
                 cx.listener(|this, _: &SearchProject, window, cx| this.open_search(window, cx)),
             )
             .on_action(cx.listener(|this, _: &FitWidth, window, cx| {
-                this.with_doc(cx, |d, cx| d.fit_width(window, cx))
+                this.with_doc(cx, |d, cx| {
+                    d.fit_width(window, cx);
+                })
             }))
             .on_action(
                 cx.listener(|this, _: &InsertLink, window, cx| this.open_link_dialog(window, cx)),

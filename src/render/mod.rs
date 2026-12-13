@@ -99,6 +99,34 @@ fn onto_dark(px: &mut [u8], d: DarkPaper) {
     }
 }
 
+/// The `areas` of the RGBA pixels `px`, rows `w` wide, as `clear` (the same page with no
+/// background) shows them on `paper`.
+fn keep_pictures(
+    px: &mut [u8],
+    w: u32,
+    clear: &Pixmap,
+    areas: &[hayro::kurbo::Rect],
+    paper: [u8; 3],
+) {
+    for a in areas {
+        let (x0, x1) = (a.x0.floor().max(0.0) as u32, (a.x1.ceil() as u32).min(w));
+        let (y0, y1) = (
+            a.y0.floor().max(0.0) as u32,
+            (a.y1.ceil() as u32).min(clear.height()),
+        );
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y * w + x) as usize * 4;
+                // premultiplied: what is not covered is left to the paper
+                let c = &clear.data()[i..i + 4];
+                for k in 0..3 {
+                    px[i + k] = c[k] + (u32::from(paper[k]) * u32::from(255 - c[3]) / 255) as u8;
+                }
+            }
+        }
+    }
+}
+
 /// Rasterize `job` on its paper: (width, height, BGRA pixels).
 /// The display lists `job` draws glyphs from, each once (a page's rows are nearly all of
 /// one): under a PDF, only the live rows' (the rest of the list is pictures).
@@ -142,12 +170,17 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
     let from_pdf = job.pdf.as_ref().and_then(|(f, n)| {
         // (a layout the parser panicked on is left out of what is kept, and read again)
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            fonts.layout_page(f, *n, pw, ph)
+            let page = fonts.layout_page(f, *n, pw, ph)?;
+            // a PDF page on its own (a saved one) has no list to draw its pictures again from
+            let pictures = (job.dark.is_some() && job.other.is_none())
+                .then(|| fonts.layout_pictures(f, *n, pw, ph))
+                .flatten();
+            Some((page, pictures))
         }))
         .ok()
         .flatten()
     });
-    if let Some(pdf) = &from_pdf {
+    if let Some((pdf, pictures)) = &from_pdf {
         // the page's own size and opaque: copied, which is many times quicker than drawn
         if (pdf.width(), pdf.height()) == (pw, ph) {
             pix.data_mut().copy_from_slice(pdf.data());
@@ -166,6 +199,9 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
             // hue too (the included pictures are drawn again below); draw such pages from their
             // display list when that can render TikZ
             onto_dark(pix.data_mut(), d);
+            if let Some((clear, areas)) = pictures {
+                keep_pictures(pix.data_mut(), pw, clear, areas, d.paper);
+            }
         }
         let mut white = Paint::default();
         white.set_color_rgba8(paper[0], paper[1], paper[2], 255);
@@ -493,6 +529,80 @@ mod tests {
     #[test]
     fn parses_colors() {
         assert_eq!(pdf_color("1 0 0 rg 0 0 1 RG"), Some([255, 0, 0]));
+    }
+
+    /// A one-page 40×20 PDF at a path of its own: `content` drawn with a 2×1 picture `/P`,
+    /// red and then fully clear.
+    fn picture_pdf(name: &str, content: &str) -> PathBuf {
+        let stream = |dict: &str, data: &str| {
+            format!(
+                "<< {dict} /Length {} >>\nstream\n{data}\nendstream",
+                data.len()
+            )
+        };
+        let image = "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /Filter /ASCIIHexDecode";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 20] /Contents 4 0 R /Resources << /XObject << /P 5 0 R >> >> >>".to_string(),
+            stream("", content),
+            stream(&format!("{image} /ColorSpace /DeviceRGB /SMask 6 0 R"), "ff0000ff0000>"),
+            stream(&format!("{image} /ColorSpace /DeviceGray"), "ff00>"),
+        ];
+        let mut out = "%PDF-1.5\n".to_string();
+        let mut at = vec![];
+        for (i, o) in objects.iter().enumerate() {
+            at.push(out.len());
+            out += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+        }
+        let xref = out.len();
+        let n = objects.len() + 1;
+        out += &format!("xref\n0 {n}\n0000000000 65535 f \n");
+        for a in at {
+            out += &format!("{a:010} 00000 n \n");
+        }
+        out += &format!("trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        let file =
+            std::env::temp_dir().join(format!("rtd-picture-{name}-{}.pdf", std::process::id()));
+        std::fs::write(&file, out).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_pdf_page_on_its_own_keeps_its_pictures_colours_on_dark_paper() {
+        // the picture at the left (red half, clear half), a black square right of it
+        let whole = picture_pdf("whole", "q 20 0 0 20 0 0 cm /P Do Q 30 0 10 20 re f");
+        // the picture over the whole page but cut to its left quarter: the square is outside it
+        let cut = picture_pdf(
+            "cut",
+            "q 0 0 10 20 re W n 40 0 0 20 0 0 cm /P Do Q 30 0 10 20 re f",
+        );
+        let at = |file: &Path, x: usize| {
+            let job = Job {
+                rows: vec![],
+                other: None,
+                region: [0.0, 0.0, 40.0, 20.0],
+                scale: 1.0,
+                pdf: Some((file.to_path_buf(), 0)),
+                clear: vec![],
+                dark: Some(DARK),
+            };
+            let (w, _, px) = render(&mut Resources::default(), &job);
+            let i = (10 * w as usize + x) * 4;
+            [px[i + 2], px[i + 1], px[i]]
+        };
+        assert_eq!(at(&whole, 5), [255, 0, 0], "the picture");
+        assert_eq!(at(&whole, 15), [0, 0, 0], "clear in the picture: paper");
+        assert_eq!(at(&whole, 25), [0, 0, 0], "paper");
+        assert_eq!(at(&whole, 35), [224, 224, 224], "ink");
+        assert_eq!(at(&cut, 5), [255, 0, 0], "what is left of the picture");
+        assert_eq!(
+            at(&cut, 35),
+            [224, 224, 224],
+            "ink outside the picture's clip"
+        );
+        let _ = std::fs::remove_file(whole);
+        let _ = std::fs::remove_file(cut);
     }
 
     #[test]

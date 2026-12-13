@@ -298,7 +298,9 @@ impl Workspace {
                             .item(
                                 PopupMenuItem::new("Fit Width").on_click(move |_, window, cx| {
                                     let _ = fit.update(cx, |this, cx| {
-                                        this.with_doc(cx, |d, cx| d.fit_width(window, cx))
+                                        this.with_doc(cx, |d, cx| {
+                                            d.fit_width(window, cx);
+                                        })
                                     });
                                 }),
                             )
@@ -357,7 +359,7 @@ impl Workspace {
                 } else {
                     d.status.clone()
                 };
-                let (page, total) = d.page_position();
+                let (page, total) = d.status_position();
                 let words = |n: usize| match n {
                     1 => "1 word".to_string(),
                     n => format!("{n} words"),

@@ -295,6 +295,23 @@ impl Resources {
 
     /// Page `page` (from 0) of a layout's PDF at `w`×`h` device pixels, on white: kept, so
     /// that asking again neither reads the file nor rasterizes the page.
+    /// The pictures of a layout page `layout_page` has just drawn: the page on a clear
+    /// background, and where on it they show. `None` when it has none.
+    pub(super) fn layout_pictures(
+        &self,
+        file: &Path,
+        page: usize,
+        w: u32,
+        h: u32,
+    ) -> Option<(Pixmap, Vec<hayro::kurbo::Rect>)> {
+        let pdf = &self.layouts.iter().find(|l| l.file == file)?.pdf;
+        let areas = picture_areas(pdf, page, w, h);
+        if areas.is_empty() {
+            return None;
+        }
+        Some((draw_page(pdf, page, w, h, false)?, areas))
+    }
+
     pub(super) fn layout_page(
         &mut self,
         file: &Path,
@@ -340,6 +357,11 @@ impl Resources {
         drawn
     }
 
+    /// What is kept of the layout `file` let go (its pages are tens of MB).
+    pub fn forget_layout(&mut self, file: &Path) {
+        self.layouts.retain(|l| l.file != file);
+    }
+
     /// An included graphic, `w` device pixels wide: PDF pages are rasterized at that size.
     pub(super) fn image(&mut self, info: &ImageInfo, w: u32, h: u32) -> Option<&Pixmap> {
         let file = self.root.join(&info.file);
@@ -362,10 +384,101 @@ impl Resources {
     }
 }
 
+/// How large each page of a PDF is, in points; None for a file that is not a PDF with pages.
+pub fn pdf_sizes(file: &Path) -> Option<Vec<(f32, f32)>> {
+    let data = std::fs::read(file).ok()?;
+    std::panic::catch_unwind(|| {
+        let pdf = hayro::hayro_syntax::Pdf::new(data).ok()?;
+        let sizes: Vec<_> = pdf.pages().iter().map(|p| p.render_dimensions()).collect();
+        (!sizes.is_empty()).then_some(sizes)
+    })
+    .ok()
+    .flatten()
+}
+
 /// Page `page` (from 0) of a PDF at `w`×`h` device pixels, on white or transparent.
 pub fn pdf_page(file: &Path, page: usize, w: u32, h: u32, white: bool) -> Option<Pixmap> {
     let pdf = hayro::hayro_syntax::Pdf::new(std::fs::read(file).ok()?).ok()?;
     draw_page(&pdf, page, w, h, white)
+}
+
+/// Where a page's raster pictures show, in pixels of a `w`×`h` page: each one cut by the clips
+/// around it. Vector graphics are not among them.
+fn picture_areas(
+    pdf: &hayro::hayro_syntax::Pdf,
+    page: usize,
+    w: u32,
+    h: u32,
+) -> Vec<hayro::kurbo::Rect> {
+    use hayro::hayro_interpret::util::TransformExt;
+    use hayro::hayro_interpret::{Context, InterpreterCache, interpret_page};
+    let Some(p) = pdf.pages().get(page) else {
+        return vec![];
+    };
+    let (pw, ph) = p.render_dimensions();
+    let all = hayro::kurbo::Rect::new(0.0, 0.0, w as f64, h as f64);
+    let at =
+        hayro::kurbo::Affine::scale_non_uniform((w as f32 / pw) as f64, (h as f32 / ph) as f64)
+            * p.initial_transform(true).to_kurbo();
+    let cache = InterpreterCache::new();
+    let mut context = Context::new(at, all, &cache, p.xref(), Default::default());
+    let mut pictures = Pictures {
+        clips: vec![all],
+        found: vec![],
+    };
+    interpret_page(p, &mut context, &mut pictures);
+    pictures.found
+}
+
+/// A device that only notes where pictures land.
+struct Pictures {
+    clips: Vec<hayro::kurbo::Rect>,
+    found: Vec<hayro::kurbo::Rect>,
+}
+
+impl<'a> hayro::hayro_interpret::Device<'a> for Pictures {
+    fn push_clip_path(&mut self, clip: &hayro::hayro_interpret::ClipPath) {
+        use hayro::kurbo::Shape;
+        let within = *self.clips.last().unwrap_or(&hayro::kurbo::Rect::ZERO);
+        self.clips.push(clip.path.bounding_box().intersect(within));
+    }
+    fn pop_clip(&mut self) {
+        self.clips.pop();
+    }
+    fn draw_image(
+        &mut self,
+        image: hayro::hayro_interpret::Image<'a, '_>,
+        props: hayro::hayro_interpret::ImageDrawProps<'a>,
+    ) {
+        let own = hayro::kurbo::Rect::new(0.0, 0.0, image.width() as f64, image.height() as f64);
+        let within = *self.clips.last().unwrap_or(&hayro::kurbo::Rect::ZERO);
+        let shown = props.transform.transform_rect_bbox(own).intersect(within);
+        if shown.area() > 0.0 {
+            self.found.push(shown);
+        }
+    }
+    fn draw_path(
+        &mut self,
+        _: &hayro::kurbo::BezPath,
+        _: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+    }
+    fn draw_glyph_run(
+        &mut self,
+        _: &hayro::hayro_interpret::font::GlyphRun<'_, 'a>,
+        _: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+    }
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<hayro::hayro_interpret::SoftMask<'a>>,
+        _: hayro::hayro_interpret::BlendMode,
+    ) {
+    }
+    fn pop_transparency_group(&mut self) {}
 }
 
 fn draw_page(

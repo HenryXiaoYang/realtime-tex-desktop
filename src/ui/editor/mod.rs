@@ -20,6 +20,7 @@ mod menu;
 mod navigation;
 mod pages;
 mod preamble_panel;
+mod saved_pages;
 mod selection;
 mod session;
 mod source_box;
@@ -59,7 +60,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use typing::*;
 
-const SP_PER_BP: f64 = 65781.76;
+pub(super) const SP_PER_BP: f64 = 65781.76;
 pub const ZOOMS: [f32; 9] = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const PAGE_GAP: f32 = 24.0;
 /// Above the first page: the desk's padding.
@@ -493,6 +494,8 @@ pub struct Doc {
     spell_seen: bool,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
+    /// The last typeset pages, up until rtex's first layout (see `saved_pages`).
+    saved: Option<saved_pages::Saved>,
     images: HashMap<u32, PageImage>,
     versions: HashMap<u32, u64>,
     inflight: HashSet<(u32, u64, (u32, Option<render::DarkPaper>))>,
@@ -716,6 +719,7 @@ impl Doc {
             spell_seen: true,
             resources,
             layout_version: 0,
+            saved: None,
             images: HashMap::new(),
             versions: HashMap::new(),
             inflight: HashSet::new(),
@@ -815,6 +819,7 @@ impl Doc {
             return this;
         }
         this.start_engine(window, cx);
+        this.load_saved(window, cx);
         this
     }
 
@@ -1124,6 +1129,7 @@ impl Doc {
     fn render_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
+        self.fit_saved(window, cx);
         self.ensure_images(window, cx);
         self.settle_overlay();
         // the source box's page, or the last one if the document got shorter
@@ -1143,22 +1149,31 @@ impl Doc {
             }
         });
         let spot = self.caret_spot();
-        let mut pages: Vec<AnyElement> = self
-            .preview
-            .pages
-            .iter()
-            .map(|(&n, dl)| {
-                let here = at.as_ref().filter(|_| box_page == Some(n));
-                self.render_page(n, dl, here, spot.as_ref(), window, cx)
-            })
-            .collect();
+        let saved = self.saved_up().is_some();
+        let mut pages: Vec<AnyElement> = if saved {
+            self.render_saved_pages(cx)
+        } else {
+            self.preview
+                .pages
+                .iter()
+                .map(|(&n, dl)| {
+                    let here = at.as_ref().filter(|_| box_page == Some(n));
+                    self.render_page(n, dl, here, spot.as_ref(), window, cx)
+                })
+                .collect()
+        };
         let width = |dl: Option<&Arc<engine::DisplayList>>| {
             page_px(
                 dl.and_then(|d| d.page_width).unwrap_or(40258437.0),
                 self.zoom,
             )
         };
-        let tail = below_pages(!pages.is_empty(), self.source_mode, self.tex);
+        // nothing goes below saved pages: the end strip edits the document
+        let tail = if saved {
+            Below::Nothing
+        } else {
+            below_pages(!pages.is_empty(), self.source_mode, self.tex)
+        };
         if tail == Below::Trailer {
             // the preamble is edited in the Document panel; only the end strip is on the desk
             let w1 = width(self.preview.pages.values().last());
@@ -1396,6 +1411,7 @@ impl Doc {
                 ),
             )
             .children(self.render_find_bar(cx))
+            .children(self.render_saved_label(cx))
             .into_any_element()
     }
 }

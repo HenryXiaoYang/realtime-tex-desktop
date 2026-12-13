@@ -293,6 +293,10 @@ impl Doc {
 
     /// The pages' sizes at zoom 1 (px): width and height, in order.
     fn page_sizes(&self) -> Vec<(f32, f32)> {
+        if let Some(saved) = self.saved_up() {
+            let px = |sp| page_px(sp, 1.0);
+            return saved.sizes().iter().map(|s| (px(s.0), px(s.1))).collect();
+        }
         self.preview
             .pages
             .values()
@@ -343,17 +347,14 @@ impl Doc {
 
     /// One step along `ZOOMS`.
     /// The zoom at which the widest page fills the column, with the gap beside it.
-    pub fn fit_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let widest = self
-            .preview
-            .pages
-            .values()
-            .filter_map(|dl| dl.page_width)
-            .fold(0.0, f64::max);
+    pub fn fit_width(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let widest = self.page_sizes().iter().map(|p| p.0).fold(0.0, f32::max);
         let column = f32::from(self.scroll.bounds().size.width) - 2.0 * PAGE_GAP;
-        if widest > 0.0 && column > 0.0 {
-            self.set_zoom(column / page_px(widest, 1.0), None, window, cx);
+        let fits = widest > 0.0 && column > 0.0;
+        if fits {
+            self.set_zoom(column / widest, None, window, cx);
         }
+        fits
     }
 
     pub fn zoom_step(&mut self, dir: i32, window: &mut Window, cx: &mut Context<Self>) {

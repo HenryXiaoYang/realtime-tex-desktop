@@ -50,14 +50,21 @@ impl Doc {
                 let dirty = self
                     .preview
                     .apply_layout(pages, pages_total, placements, stale_since);
+                // saved pages give way; the zoom fitted to them, or chosen over them, stays
                 if first
                     && !self.preview.pages.is_empty()
+                    && !self.drop_saved(window, cx)
                     && AppSettings::get(cx).default_zoom == Zoom::FitWidth
                 {
                     self.fit_width(window, cx);
                 }
                 self.bump(dirty);
                 self.find_fonts(cx);
+                // a layout with the latest edit in it: kept for the next time the file is opened
+                let latest = self.first_revision.unwrap_or(1) + self.edits_sent;
+                if stale_since.is_none() && source_revision >= latest {
+                    self.keep_pages(cx);
+                }
                 self.status.clear();
                 self.compiling = stale_since.is_some();
                 if self.compiling {
@@ -351,8 +358,9 @@ impl Doc {
         let view_h = f32::from(self.scroll.bounds().size.height).max(1000.0);
         let view_top = -f32::from(self.scroll.offset().y);
         let mut y = PAGES_TOP;
-        for (&n, dl) in &self.preview.pages {
-            let h = page_px(dl.page_height.unwrap_or(0.0), self.zoom);
+        let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
+        for (n, height) in self.page_heights() {
+            let h = page_px(height, self.zoom);
             let near = y + h > view_top - view_h && y < view_top + 2.0 * view_h;
             y += h + PAGE_GAP;
             let v = self.versions.get(&n).copied().unwrap_or(0);
@@ -362,32 +370,11 @@ impl Doc {
             {
                 continue;
             }
-            let (mut rows, live, clear) = self.preview.page_parts(n);
-            // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
-            let pdf = self
-                .preview
-                .inexact
-                .contains(&n)
-                .then(|| self.layout_pdf())
-                .flatten();
-            if pdf.is_some() {
-                rows.clear();
-            }
-            rows.extend(live);
-            let job = render::Job {
-                rows,
-                other: Some(dl.clone()),
-                region: [
-                    0.0,
-                    0.0,
-                    dl.page_width.unwrap_or(40258437.0),
-                    dl.page_height.unwrap_or(52099153.0),
-                ],
-                scale,
-                clear: if pdf.is_some() { clear } else { vec![] },
-                pdf: pdf.map(|p| (p, n as usize - 1)),
-                dark,
+            let job = match &saved {
+                Some(pdf) => self.saved_job(n, pdf, scale, dark),
+                None => self.page_job(n, scale, dark),
             };
+            let Some(job) = job else { continue };
             let fonts = self.resources.clone();
             let task = cx.background_executor().spawn(async move {
                 render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
@@ -416,6 +403,37 @@ impl Doc {
             })
             .detach();
         }
+    }
+
+    /// What draws live page `n`.
+    fn page_job(&self, n: u32, scale: f64, dark: Option<render::DarkPaper>) -> Option<render::Job> {
+        let dl = self.preview.pages.get(&n)?;
+        let (mut rows, live, clear) = self.preview.page_parts(n);
+        // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
+        let pdf = self
+            .preview
+            .inexact
+            .contains(&n)
+            .then(|| self.layout_pdf())
+            .flatten();
+        if pdf.is_some() {
+            rows.clear();
+        }
+        rows.extend(live);
+        Some(render::Job {
+            rows,
+            other: Some(dl.clone()),
+            region: [
+                0.0,
+                0.0,
+                dl.page_width.unwrap_or(40258437.0),
+                dl.page_height.unwrap_or(52099153.0),
+            ],
+            scale,
+            clear: if pdf.is_some() { clear } else { vec![] },
+            pdf: pdf.map(|p| (p, n as usize - 1)),
+            dark,
+        })
     }
 
     /// The live typeset result of the block being edited, shown under its source.
@@ -469,16 +487,52 @@ impl Doc {
 
     /// The page at the top third of the view, and how many there are.
     pub fn page_position(&self) -> (u32, u32) {
+        let heights = self
+            .preview
+            .pages
+            .iter()
+            .map(|(&n, dl)| (n, dl.page_height.unwrap_or(0.0)));
+        (self.page_at(heights), self.preview.pages_total)
+    }
+
+    /// `page_position` for what is on screen, which may be the saved pages.
+    pub fn status_position(&self) -> (u32, u32) {
+        match self.saved_up() {
+            Some(s) => {
+                let total = s.sizes().len() as u32;
+                (self.page_at(self.page_heights().into_iter()), total)
+            }
+            None => self.page_position(),
+        }
+    }
+
+    /// The number and height (sp) of each page on screen.
+    fn page_heights(&self) -> Vec<(u32, f64)> {
+        match self.saved_up() {
+            Some(s) => (1..).zip(s.sizes().iter().map(|s| s.1)).collect(),
+            None => self
+                .preview
+                .pages
+                .iter()
+                .map(|(&n, dl)| (n, dl.page_height.unwrap_or(0.0)))
+                .collect(),
+        }
+    }
+
+    /// The page of these (number, height in sp) at the top third of the view.
+    fn page_at(&self, pages: impl Iterator<Item = (u32, f64)>) -> u32 {
         let mark =
             -f32::from(self.scroll.offset().y) + f32::from(self.scroll.bounds().size.height) / 3.0;
         let mut y = PAGES_TOP;
-        for (&n, dl) in &self.preview.pages {
-            y += page_px(dl.page_height.unwrap_or(0.0), self.zoom) + PAGE_GAP;
+        let mut last = 0;
+        for (n, height) in pages {
+            y += page_px(height, self.zoom) + PAGE_GAP;
+            last = n;
             if y > mark {
-                return (n, self.preview.pages_total);
+                break;
             }
         }
-        (self.preview.pages_total, self.preview.pages_total)
+        last
     }
 }
 
