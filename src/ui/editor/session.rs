@@ -50,19 +50,32 @@ impl Doc {
                 let dirty = self
                     .preview
                     .apply_layout(pages, pages_total, placements, stale_since);
+                // saved pages give way; the zoom fitted to them, or chosen over them, stays
                 if first
                     && !self.preview.pages.is_empty()
+                    && !self.drop_saved(window, cx)
                     && AppSettings::get(cx).default_zoom == Zoom::FitWidth
                 {
                     self.fit_width(window, cx);
                 }
                 self.bump(dirty);
+                self.find_fonts(cx);
+                // a layout with the latest edit in it: kept for the next time the file is opened
+                let latest = self.first_revision.unwrap_or(1) + self.edits_sent;
+                if stale_since.is_none() && source_revision >= latest {
+                    self.keep_pages(cx);
+                    self.kept_revision = Some(source_revision);
+                }
                 self.status.clear();
                 self.compiling = stale_since.is_some();
+                if self.compiling {
+                    self.full_run_started();
+                }
                 // a full run that caught up with the source
                 if stale_since.is_none() {
+                    self.full_run_done();
                     self.read_toc(cx);
-                    self.quit_run_done();
+                    self.quit_run_done(cx);
                     self.image_pending = None;
                 }
                 if std::mem::take(&mut self.typeset_failed) {
@@ -117,20 +130,32 @@ impl Doc {
                     });
                 }));
                 self.compiling = false;
+                self.full_since = None;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
                 self.image_pending = None;
             }
-            engine::Msg::Compiling => self.compiling = true,
+            engine::Msg::Compiling => {
+                self.compiling = true;
+                self.full_run_started();
+            }
             engine::Msg::Exported { path, ok } => {
                 let name = |p: &str| {
                     Path::new(p)
                         .file_name()
                         .map_or(p.to_string(), |n| n.to_string_lossy().to_string())
                 };
+                // an earlier export's answer (rtex echoes the path asked for) leaves the bar
+                // of the one under way
+                let earlier = matches!((&path, &self.exporting),
+                    (Some(p), Some(e)) if Path::new(p) != e.out);
+                if !earlier {
+                    self.export_ended(path.is_some());
+                }
                 // the export a quit asked for is no time to open a viewer
-                let quitting =
-                    std::mem::replace(&mut self.quit_export, QuitExport::No) == QuitExport::Asked;
+                let quitting = !earlier
+                    && std::mem::replace(&mut self.quit_export, QuitExport::No)
+                        == QuitExport::Asked;
                 if let Some(p) = path
                     .as_ref()
                     .filter(|_| !quitting && AppSettings::get(cx).open_after_export)
@@ -167,6 +192,8 @@ impl Doc {
                 self.compiling = false;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
+                self.export_ended(false);
+                self.full_since = None;
                 // no typeset is coming: the handles come back
                 self.image_pending = None;
             }
@@ -174,6 +201,7 @@ impl Doc {
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
         self.maps.borrow_mut().clear();
         self.page_text.borrow_mut().clear();
+        self.reveal_waiting(cx);
         self.count_words_later(cx);
         self.check_spelling_later(cx);
         self.render_live(window, cx);
@@ -202,6 +230,18 @@ impl Doc {
             Some(line) => format!("Line {line}: {message}."),
             None => format!("{message}."),
         })
+    }
+
+    /// The files of the pages' fonts looked up before they are needed: a page drawn from the
+    /// PDF needs none until a line is typed on it.
+    fn find_fonts(&self, cx: &mut Context<Self>) {
+        let pages: Vec<_> = self.preview.pages.values().cloned().collect();
+        let fonts = self.resources.clone();
+        cx.background_executor()
+            .spawn(async move {
+                render::prepare_ahead(&fonts, pages.iter().flat_map(|dl| dl.fonts.values()));
+            })
+            .detach();
     }
 
     /// The words recounted once the pages have stopped changing for a moment.
@@ -285,8 +325,13 @@ impl Doc {
     pub(super) fn layout_pdf(&self) -> Option<PathBuf> {
         let p = engine::build_dir(&self.root, &self.path)
             .join(format!("bg/layout-{}.pdf", self.layout_version));
-        let data = std::fs::read(&p).ok()?;
-        let tail = &data[data.len().saturating_sub(1024)..];
+        // only its end is read: this is on the UI thread, and a guide's PDF is tens of MB
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(&p).ok()?;
+        let len = file.metadata().ok()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(1024))).ok()?;
+        let mut tail = vec![];
+        file.read_to_end(&mut tail).ok()?;
         tail.windows(5).any(|w| w == b"%%EOF").then_some(p)
     }
 
@@ -321,8 +366,9 @@ impl Doc {
         let view_h = f32::from(self.scroll.bounds().size.height).max(1000.0);
         let view_top = -f32::from(self.scroll.offset().y);
         let mut y = PAGES_TOP;
-        for (&n, dl) in &self.preview.pages {
-            let h = page_px(dl.page_height.unwrap_or(0.0), self.zoom);
+        let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
+        for (n, height) in self.page_heights() {
+            let h = page_px(height, self.zoom);
             let near = y + h > view_top - view_h && y < view_top + 2.0 * view_h;
             y += h + PAGE_GAP;
             let v = self.versions.get(&n).copied().unwrap_or(0);
@@ -332,32 +378,11 @@ impl Doc {
             {
                 continue;
             }
-            let (mut rows, live, clear) = self.preview.page_parts(n);
-            // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
-            let pdf = self
-                .preview
-                .inexact
-                .contains(&n)
-                .then(|| self.layout_pdf())
-                .flatten();
-            if pdf.is_some() {
-                rows.clear();
-            }
-            rows.extend(live);
-            let job = render::Job {
-                rows,
-                other: Some(dl.clone()),
-                region: [
-                    0.0,
-                    0.0,
-                    dl.page_width.unwrap_or(40258437.0),
-                    dl.page_height.unwrap_or(52099153.0),
-                ],
-                scale,
-                clear: if pdf.is_some() { clear } else { vec![] },
-                pdf: pdf.map(|p| (p, n as usize - 1)),
-                dark,
+            let job = match &saved {
+                Some(pdf) => self.saved_job(n, pdf, scale, dark),
+                None => self.page_job(n, scale, dark),
             };
+            let Some(job) = job else { continue };
             let fonts = self.resources.clone();
             let task = cx.background_executor().spawn(async move {
                 render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
@@ -386,6 +411,37 @@ impl Doc {
             })
             .detach();
         }
+    }
+
+    /// What draws live page `n`.
+    fn page_job(&self, n: u32, scale: f64, dark: Option<render::DarkPaper>) -> Option<render::Job> {
+        let dl = self.preview.pages.get(&n)?;
+        let (mut rows, live, clear) = self.preview.page_parts(n);
+        // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
+        let pdf = self
+            .preview
+            .inexact
+            .contains(&n)
+            .then(|| self.layout_pdf())
+            .flatten();
+        if pdf.is_some() {
+            rows.clear();
+        }
+        rows.extend(live);
+        Some(render::Job {
+            rows,
+            other: Some(dl.clone()),
+            region: [
+                0.0,
+                0.0,
+                dl.page_width.unwrap_or(40258437.0),
+                dl.page_height.unwrap_or(52099153.0),
+            ],
+            scale,
+            clear: if pdf.is_some() { clear } else { vec![] },
+            pdf: pdf.map(|p| (p, n as usize - 1)),
+            dark,
+        })
     }
 
     /// The live typeset result of the block being edited, shown under its source.
@@ -439,16 +495,52 @@ impl Doc {
 
     /// The page at the top third of the view, and how many there are.
     pub fn page_position(&self) -> (u32, u32) {
+        let heights = self
+            .preview
+            .pages
+            .iter()
+            .map(|(&n, dl)| (n, dl.page_height.unwrap_or(0.0)));
+        (self.page_at(heights), self.preview.pages_total)
+    }
+
+    /// `page_position` for what is on screen, which may be the saved pages.
+    pub fn status_position(&self) -> (u32, u32) {
+        match self.saved_up() {
+            Some(s) => {
+                let total = s.sizes().len() as u32;
+                (self.page_at(self.page_heights().into_iter()), total)
+            }
+            None => self.page_position(),
+        }
+    }
+
+    /// The number and height (sp) of each page on screen.
+    fn page_heights(&self) -> Vec<(u32, f64)> {
+        match self.saved_up() {
+            Some(s) => (1..).zip(s.sizes().iter().map(|s| s.1)).collect(),
+            None => self
+                .preview
+                .pages
+                .iter()
+                .map(|(&n, dl)| (n, dl.page_height.unwrap_or(0.0)))
+                .collect(),
+        }
+    }
+
+    /// The page of these (number, height in sp) at the top third of the view.
+    fn page_at(&self, pages: impl Iterator<Item = (u32, f64)>) -> u32 {
         let mark =
             -f32::from(self.scroll.offset().y) + f32::from(self.scroll.bounds().size.height) / 3.0;
         let mut y = PAGES_TOP;
-        for (&n, dl) in &self.preview.pages {
-            y += page_px(dl.page_height.unwrap_or(0.0), self.zoom) + PAGE_GAP;
+        let mut last = 0;
+        for (n, height) in pages {
+            y += page_px(height, self.zoom) + PAGE_GAP;
+            last = n;
             if y > mark {
-                return (n, self.preview.pages_total);
+                break;
             }
         }
-        (self.preview.pages_total, self.preview.pages_total)
+        last
     }
 }
 

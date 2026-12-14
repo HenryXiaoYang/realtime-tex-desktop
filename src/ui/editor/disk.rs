@@ -38,7 +38,7 @@ impl Disk {
 /// A TeX file's text with Unix line endings, and whether most of the file's are Windows ones: the
 /// editor looks for blank lines as `\n\n`, and a `\r\n` file would have no paragraphs to
 /// it. The file itself is left as it is. Other files are read as they are.
-pub(super) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
+pub(crate) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
     let text = std::fs::read_to_string(path)?;
     if !tex || !text.contains("\r\n") {
         return Ok((text, false));
@@ -213,6 +213,27 @@ impl Doc {
         self.dirty = false;
         self.conflict = None;
         cx.notify();
+    }
+
+    /// `text` typed at the start of the file, for the tests of what closing does with it.
+    #[cfg(test)]
+    pub fn type_at_start(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.replace(0..0, text, cx);
+    }
+
+    /// The edits not saved thrown away ("Don’t Save"): the file as it is on disk, here and on
+    /// the pages.
+    pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dirty {
+            return;
+        }
+        // the file as last read; a change on disk not taken in yet is the newer one
+        let text = self
+            .conflict
+            .take()
+            .unwrap_or_else(|| self.disk.text.clone());
+        self.leave(window, cx);
+        self.take_disk(text, window, cx);
     }
 
     /// The unsaved edits kept (the file is theirs to overwrite at the next save), or the file's

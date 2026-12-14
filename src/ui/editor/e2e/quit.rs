@@ -57,7 +57,21 @@ fn quitting_exports(cx: &mut TestAppContext) {
     assert!(doc.update(cx, |d, cx| d.compile_for_quit(2, cx)));
     assert!(doc.update(cx, |d, cx| d.export_for_quit(cx)));
     assert!(cx.read(|cx| doc.read(cx).quit_compiling()));
+    wait(cx, &doc, "the export to start", |d| {
+        d.export_progress().is_some()
+    });
+    let (part, words) = cx.read(|cx| doc.read(cx).export_progress()).unwrap();
+    // timed by the compile runs before it
+    assert!(part.is_some(), "an estimate: {words}");
+    assert!(
+        words.starts_with("Exporting main.pdf before quitting…"),
+        "{words}"
+    );
     wait(cx, &doc, "the runs and the export", |d| !d.quit_compiling());
+    assert!(
+        cx.read(|cx| doc.read(cx).export_progress()).is_none(),
+        "the bar goes"
+    );
     let bytes = std::fs::read(&pdf).expect("the PDF beside main.tex");
     assert!(bytes.starts_with(b"%PDF"), "not a PDF");
     let disk = std::fs::read_to_string(dir.join("main.tex")).unwrap();
@@ -65,6 +79,11 @@ fn quitting_exports(cx: &mut TestAppContext) {
     // the export alone, with no compile runs asked for
     std::fs::remove_file(&pdf).unwrap();
     assert!(doc.update(cx, |d, cx| d.export_for_quit(cx)));
+    // timed by the export before it
+    let (part, _) = cx
+        .read(|cx| doc.read(cx).export_progress())
+        .expect("the bar");
+    assert!(part.is_some());
     wait(cx, &doc, "the export alone", |d| !d.quit_compiling());
     assert!(pdf.exists(), "the PDF again");
 }

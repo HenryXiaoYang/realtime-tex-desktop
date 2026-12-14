@@ -498,6 +498,7 @@ impl Doc {
             self.edited_at = Instant::now();
             r.request_spans();
             self.spans_pending += 1;
+            self.refresh_saved_later(cx);
         }
         // the spans and the caret follow the edit until rtex's spans come back: the blocks stay
         // on their text, and new text at a block's start or end joins that block

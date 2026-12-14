@@ -193,8 +193,8 @@ fn a_drag_let_go_off_the_pages_is_over(cx: &mut TestAppContext) {
     });
 }
 
-/// A picture cropped by its sidebar fields typesets with real TeX (adjustbox is added), and
-/// taking the crop out brings the plain command back: `cargo test --release a_picture_is_cropped
+/// A picture cropped by its sidebar fields typesets with real TeX (adjustbox is added) as
+/// what is left of it, and taking the crop out brings the plain command back: `cargo test --release a_picture_is_cropped
 /// -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
@@ -208,6 +208,12 @@ fn a_picture_is_cropped(cx: &mut TestAppContext) {
             .unwrap()
     });
     doc.update(cx, |d, cx| d.set_selection(off, off, cx));
+    // how tall the picture's row is for its width
+    let shape = |cx: &mut gpui_kit::VisualTestContext| {
+        let [l, t, r, b] = cx.read(|cx| doc.read(cx).image_box()).unwrap().rect;
+        (b - t) / (r - l)
+    };
+    let whole = shape(cx);
     doc.update(cx, |d, cx| {
         d.set_element_fields(&[("crop_l", "20".into()), ("crop_t", "10".into())], cx)
     });
@@ -217,8 +223,12 @@ fn a_picture_is_cropped(cx: &mut TestAppContext) {
     calm(cx, &doc);
     let status = cx.read(|cx| doc.read(cx).status.clone());
     assert!(!status.contains("LaTeX"), "{status}");
-    // the figure still has its picture to size
-    assert!(cx.read(|cx| doc.read(cx).image_box()).is_some());
+    // as wide as before, so taller by what the sides lost and less by what the top did
+    let cropped = shape(cx);
+    assert!(
+        (cropped / whole - 0.9 / 0.8).abs() < 0.03,
+        "{whole} cropped is {cropped}"
+    );
     doc.update(cx, |d, cx| {
         d.set_element_fields(&[("crop_l", String::new()), ("crop_t", String::new())], cx)
     });

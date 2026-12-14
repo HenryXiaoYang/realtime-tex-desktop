@@ -20,12 +20,84 @@ pub(super) struct Find {
 }
 
 impl Doc {
+    /// The selection's text, as printed, when it is within a line: what a search starts from.
+    pub fn picked_text(&self) -> Option<String> {
+        self.selection_range()
+            .map(|r| glyphmap::plain_text(&self.source[r]))
+            .filter(|t| !t.contains('\n'))
+    }
+
+    /// This file and its text as open here, unless it is a picture or a PDF.
+    pub fn open_text(&self) -> Option<(String, String)> {
+        self.view
+            .is_none()
+            .then(|| (self.path.clone(), self.source.clone()))
+    }
+
+    /// Is the find bar up?
+    #[cfg(test)]
+    pub fn finding(&self) -> bool {
+        self.find.is_some()
+    }
+
+    /// Is this a file read as text, with somewhere for the keys to go (not a picture or a PDF)?
+    pub fn has_text(&self) -> bool {
+        self.view.is_none()
+    }
+
+    /// The keys go to this file again.
+    pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tex || self.source_mode {
+            self.code.update(cx, |s, cx| s.focus(window, cx));
+        } else {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    /// Select `r` of the source and show it: in the source editor, or on the pages, where the
+    /// view moves to it once its page is there.
+    pub fn show_match(&mut self, r: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tex || self.source_mode {
+            self.code.update(cx, |s, cx| s.set_selected_range(r, cx));
+            return self.take_focus(window, cx);
+        }
+        self.leave(window, cx);
+        self.take_focus(window, cx);
+        self.select_match(r.clone(), cx);
+        self.reveal = Some(r.start);
+        self.reveal_waiting(cx);
+    }
+
+    /// The selected source, and whether the pages have it in view.
+    #[cfg(test)]
+    pub fn shown_selection(&self) -> Option<(String, bool)> {
+        let r = self.selection_range()?;
+        let b = self.blocks.iter().find(|b| b.range.contains(&r.start));
+        let in_view = b.and_then(|b| b.rows.first()).is_some_and(|row| {
+            let at = self.page_y(row.page) + page_px(row.bbox[1], self.zoom);
+            let top = -f32::from(self.scroll.offset().y);
+            let height = f32::from(self.scroll.bounds().size.height);
+            self.reveal.is_none() && top > 0.0 && at >= top && at < top + height
+        });
+        Some((self.source[r].to_string(), in_view))
+    }
+
+    /// Scroll to the place waiting to be shown, if its page is there now.
+    pub(super) fn reveal_waiting(&mut self, cx: &mut Context<Self>) {
+        let Some(at) = self.reveal else { return };
+        let there = self
+            .blocks
+            .iter()
+            .any(|b| b.range.contains(&at) && !b.rows.is_empty());
+        if there {
+            self.reveal = None;
+            self.scroll_to(at, false, cx);
+        }
+    }
+
     /// ⌘F (with `replace`, ⌘⌥F): the bar opens, its query on the selection's text if any.
     pub(super) fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = self
-            .selection_range()
-            .map(|r| glyphmap::plain_text(&self.source[r]))
-            .filter(|t| !t.contains('\n'));
+        let picked = self.picked_text();
         if self.find.is_none() {
             let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
             let with = cx.new(|cx| InputState::new(window, cx).placeholder("Replace with"));

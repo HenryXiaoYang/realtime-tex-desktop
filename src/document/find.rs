@@ -1,9 +1,16 @@
 // Find and replace over the text a document prints, apart from any UI: matches are found in
 // the printed characters (markup between them does not count, formulas and pictures are
 // skipped) and come back as source ranges; a replacement keeps markup a match runs through.
-use super::caret::{self, atom_regions, delete_range};
+use super::caret::{self, atom_regions, delete_range, display_math_regions};
 use super::glyphmap::visible_chars;
 use std::ops::Range;
+
+/// What of `text` is not looked into: formulas, in the line or displayed, and pictures.
+pub(super) fn unsearched(text: &str) -> Vec<Range<usize>> {
+    let mut out = atom_regions(text);
+    out.extend(display_math_regions(text));
+    out
+}
 
 /// The source ranges where `query` is printed in `blocks` of `src`, in order. `case`: match
 /// case exactly.
@@ -24,7 +31,7 @@ pub fn find(src: &str, blocks: &[Range<usize>], query: &str, case: bool) -> Vec<
         let Some(text) = src.get(b.clone()) else {
             continue;
         };
-        let atoms = atom_regions(text);
+        let atoms = unsearched(text);
         let chars: Vec<(char, Range<usize>)> = visible_chars(text)
             .into_iter()
             .filter(|(_, r)| !atoms.iter().any(|a| a.start <= r.start && r.end <= a.end))
@@ -119,6 +126,18 @@ mod tests {
     /// All of `src` as the one block.
     fn whole(src: &str) -> Vec<Range<usize>> {
         std::iter::once(0..src.len()).collect()
+    }
+
+    #[test]
+    fn a_displayed_formula_is_not_looked_into() {
+        for src in [
+            "\\[\n  gap\n\\]",
+            "$$ gap $$",
+            "\\begin{align*}\n  gap &= 1\n\\end{align*}",
+        ] {
+            let found = super::find(src, std::slice::from_ref(&(0..src.len())), "gap", false);
+            assert!(found.is_empty(), "{src}: {found:?}");
+        }
     }
 
     #[test]

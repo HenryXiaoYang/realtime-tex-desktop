@@ -89,6 +89,7 @@ fn main() {
                             MenuItem::action("Find and Replace…", OpenReplace),
                             MenuItem::action("Find Next", FindNext),
                             MenuItem::action("Find Previous", FindPrev),
+                            MenuItem::action("Search Project…", SearchProject),
                             MenuItem::action("Hide Find Bar", CloseFind),
                         ]
                         .into_iter()

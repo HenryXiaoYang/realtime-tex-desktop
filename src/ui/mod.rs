@@ -10,6 +10,7 @@ pub mod settings;
 pub mod terminal;
 pub mod tex_setup;
 pub mod themes;
+pub mod unsaved;
 pub mod welcome;
 pub mod workspace;
 

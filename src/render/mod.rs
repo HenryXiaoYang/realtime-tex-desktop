@@ -5,7 +5,7 @@ pub mod viewer;
 
 pub use resources::*;
 
-use crate::engine::{DisplayList, FontDesc, ImageInfo, kpsewhich};
+use crate::engine::{DisplayList, FontDesc, ImageInfo, kpsewhich, kpsewhich_all};
 use serde_json::Value;
 use skrifa::font::Kind;
 use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScalerFont};
@@ -89,18 +89,75 @@ fn on_paper(c: [u8; 3], dark: Option<DarkPaper>) -> [u8; 3] {
 }
 
 /// RGBA pixels of a white page turned onto dark paper: white to the paper, black to the ink,
-/// each channel in between on the line from one to the other.
+/// greys in between on the line from one to the other. A colour keeps its hue and only its
+/// lightness is turned over (inverted, then turned half way round the colour wheel), so a red
+/// curve stays red rather than going cyan.
 fn onto_dark(px: &mut [u8], d: DarkPaper) {
     for px in px.as_chunks_mut::<4>().0 {
-        for (c, (p, i)) in px[..3].iter_mut().zip(d.paper.into_iter().zip(d.ink)) {
+        let rgb = [px[0], px[1], px[2]].map(i32::from);
+        let (hi, lo) = (rgb.into_iter().max(), rgb.into_iter().min());
+        let turn = 255 - hi.unwrap_or(0) - lo.unwrap_or(0);
+        for ((c, v), (p, i)) in px[..3]
+            .iter_mut()
+            .zip(rgb)
+            .zip(d.paper.into_iter().zip(d.ink))
+        {
             let (p, i) = (i32::from(p), i32::from(i));
-            *c = (p + (i - p) * (255 - i32::from(*c)) / 255) as u8;
+            // (between 255 - hi and 255 - lo: never out of range)
+            *c = (p + (i - p) * (v + turn) / 255) as u8;
+        }
+    }
+}
+
+/// The `areas` of the RGBA pixels `px`, rows `w` wide, as `clear` (the same page with no
+/// background) shows them on `paper`. `clear` can be a pixel narrower or shorter than `px`
+/// (the PDF's scaled size is truncated): what lies outside either is left alone.
+fn keep_pictures(
+    px: &mut [u8],
+    w: u32,
+    clear: &Pixmap,
+    areas: &[hayro::kurbo::Rect],
+    paper: [u8; 3],
+) {
+    let cw = clear.width();
+    let h = (px.len() / 4 / w.max(1) as usize) as u32;
+    let (xe, ye) = (w.min(cw), h.min(clear.height()));
+    for a in areas {
+        let (x0, x1) = (a.x0.floor().max(0.0) as u32, (a.x1.ceil() as u32).min(xe));
+        let (y0, y1) = (a.y0.floor().max(0.0) as u32, (a.y1.ceil() as u32).min(ye));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (i, j) = ((y * w + x) as usize * 4, (y * cw + x) as usize * 4);
+                // premultiplied: what is not covered is left to the paper
+                let c = &clear.data()[j..j + 4];
+                for k in 0..3 {
+                    px[i + k] = c[k] + (u32::from(paper[k]) * u32::from(255 - c[3]) / 255) as u8;
+                }
+            }
         }
     }
 }
 
 /// Rasterize `job` on its paper: (width, height, BGRA pixels).
+/// The display lists `job` draws glyphs from, each once (a page's rows are nearly all of
+/// one): under a PDF, only the live rows' (the rest of the list is pictures).
+fn glyph_lists(job: &Job) -> Vec<&Arc<DisplayList>> {
+    let other = job.other.iter().filter(|_| job.pdf.is_none());
+    let mut lists: Vec<&Arc<DisplayList>> = vec![];
+    for dl in job.rows.iter().map(|r| &r.dl).chain(other) {
+        if !lists.iter().any(|l| Arc::ptr_eq(l, dl)) {
+            lists.push(dl);
+        }
+    }
+    lists
+}
+
 pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
+    fonts.prepare(
+        glyph_lists(job)
+            .into_iter()
+            .flat_map(|dl| dl.fonts.values()),
+    );
     let [x0, y0, w, h] = job.region;
     let (pw, ph) = (
         ((w * job.scale).ceil() as u32).max(1),
@@ -122,24 +179,40 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
     // the PDF can be caught mid-write by the next pass; a parser panic then falls back to the
     // display list instead of leaving the page blank
     let from_pdf = job.pdf.as_ref().and_then(|(f, n)| {
-        std::panic::catch_unwind(|| pdf_page(f, *n, pw, ph, true))
-            .ok()
-            .flatten()
+        // (a layout the parser panicked on is left out of what is kept, and read again)
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let page = fonts.layout_page(f, *n, pw, ph)?;
+            // a PDF page on its own (a saved one) has no list to draw its pictures again from
+            let pictures = (job.dark.is_some() && job.other.is_none())
+                .then(|| fonts.layout_pictures(f, *n, pw, ph))
+                .flatten();
+            Some((page, pictures))
+        }))
+        .ok()
+        .flatten()
     });
-    if let Some(pdf) = &from_pdf {
-        pix.draw_pixmap(
-            0,
-            0,
-            pdf.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
-            None,
-        );
+    if let Some((pdf, pictures)) = &from_pdf {
+        // the page's own size and opaque: copied, which is many times quicker than drawn
+        if (pdf.width(), pdf.height()) == (pw, ph) {
+            pix.data_mut().copy_from_slice(pdf.data());
+        } else {
+            pix.draw_pixmap(
+                0,
+                0,
+                pdf.as_ref().as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
         if let Some(d) = job.dark {
-            // shortcut: a PDF-drawn page (TikZ) is inverted onto dark paper, so its colours flip
-            // hue too (the included pictures are drawn again below); draw such pages from their
-            // display list when that can render TikZ
+            // a PDF-drawn page (TikZ, a saved page) is turned onto dark paper, its colours
+            // keeping their hue (the included pictures are drawn again below, as they were);
+            // draw such pages from their display list when that can render TikZ
             onto_dark(pix.data_mut(), d);
+            if let Some((clear, areas)) = pictures {
+                keep_pictures(pix.data_mut(), pw, clear, areas, d.paper);
+            }
         }
         let mut white = Paint::default();
         white.set_color_rgba8(paper[0], paper[1], paper[2], 255);
@@ -435,8 +508,112 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_page_from_the_pdf_asks_for_no_fonts_of_its_own() {
+        let list = || -> Arc<DisplayList> {
+            Arc::new(serde_json::from_value(serde_json::json!({"lines": []})).unwrap())
+        };
+        let (page, live) = (list(), list());
+        let mut job = Job {
+            rows: vec![],
+            other: Some(page.clone()),
+            region: [0.0, 0.0, 1.0, 1.0],
+            scale: 1.0,
+            pdf: Some(("layout.pdf".into(), 0)),
+            clear: vec![],
+            dark: None,
+        };
+        assert!(glyph_lists(&job).is_empty());
+        // a line typed on it is drawn from glyphs, its list once however many rows it has
+        let row = Row {
+            dl: live.clone(),
+            line: 0,
+            dx: 0.0,
+            dy: 0.0,
+        };
+        job.rows = vec![row.clone(), row];
+        let got = glyph_lists(&job);
+        assert!(got.len() == 1 && Arc::ptr_eq(got[0], &live));
+        job.pdf = None;
+        assert_eq!(glyph_lists(&job).len(), 2);
+    }
+
+    #[test]
     fn parses_colors() {
         assert_eq!(pdf_color("1 0 0 rg 0 0 1 RG"), Some([255, 0, 0]));
+    }
+
+    /// A one-page 40×20 PDF at a path of its own: `content` drawn with a 2×1 picture `/P`,
+    /// red and then fully clear.
+    fn picture_pdf(name: &str, content: &str) -> PathBuf {
+        let stream = |dict: &str, data: &str| {
+            format!(
+                "<< {dict} /Length {} >>\nstream\n{data}\nendstream",
+                data.len()
+            )
+        };
+        let image = "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 /Filter /ASCIIHexDecode";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 20] /Contents 4 0 R /Resources << /XObject << /P 5 0 R >> >> >>".to_string(),
+            stream("", content),
+            stream(&format!("{image} /ColorSpace /DeviceRGB /SMask 6 0 R"), "ff0000ff0000>"),
+            stream(&format!("{image} /ColorSpace /DeviceGray"), "ff00>"),
+        ];
+        let mut out = "%PDF-1.5\n".to_string();
+        let mut at = vec![];
+        for (i, o) in objects.iter().enumerate() {
+            at.push(out.len());
+            out += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+        }
+        let xref = out.len();
+        let n = objects.len() + 1;
+        out += &format!("xref\n0 {n}\n0000000000 65535 f \n");
+        for a in at {
+            out += &format!("{a:010} 00000 n \n");
+        }
+        out += &format!("trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        let file =
+            std::env::temp_dir().join(format!("rtd-picture-{name}-{}.pdf", std::process::id()));
+        std::fs::write(&file, out).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_pdf_page_on_its_own_keeps_its_pictures_colours_on_dark_paper() {
+        // the picture at the left (red half, clear half), a black square right of it
+        let whole = picture_pdf("whole", "q 20 0 0 20 0 0 cm /P Do Q 30 0 10 20 re f");
+        // the picture over the whole page but cut to its left quarter: the square is outside it
+        let cut = picture_pdf(
+            "cut",
+            "q 0 0 10 20 re W n 40 0 0 20 0 0 cm /P Do Q 30 0 10 20 re f",
+        );
+        let at = |file: &Path, x: usize| {
+            let job = Job {
+                rows: vec![],
+                other: None,
+                region: [0.0, 0.0, 40.0, 20.0],
+                scale: 1.0,
+                pdf: Some((file.to_path_buf(), 0)),
+                clear: vec![],
+                dark: Some(DARK),
+            };
+            let (w, _, px) = render(&mut Resources::default(), &job);
+            let i = (10 * w as usize + x) * 4;
+            [px[i + 2], px[i + 1], px[i]]
+        };
+        assert_eq!(at(&whole, 5), [255, 0, 0], "the picture");
+        assert_eq!(at(&whole, 15), [0, 0, 0], "clear in the picture: paper");
+        assert_eq!(at(&whole, 25), [0, 0, 0], "paper");
+        assert_eq!(at(&whole, 35), [224, 224, 224], "ink");
+        assert_eq!(at(&cut, 5), [255, 0, 0], "what is left of the picture");
+        assert_eq!(
+            at(&cut, 35),
+            [224, 224, 224],
+            "ink outside the picture's clip"
+        );
+        let _ = std::fs::remove_file(whole);
+        let _ = std::fs::remove_file(cut);
     }
 
     #[test]
@@ -516,5 +693,38 @@ mod tests {
         let mut px = [255, 255, 255, 255, 0, 0, 0, 255, 128, 128, 128, 255];
         onto_dark(&mut px, DARK);
         assert_eq!(px[..11], [0, 0, 0, 255, 224, 224, 224, 255, 111, 111, 111]);
+    }
+
+    #[test]
+    fn a_pdf_drawn_page_keeps_its_colours_on_the_dark_paper() {
+        // red, blue, a light yellow fill, as RGBA: each keeps its hue, its lightness turned over
+        let mut px = [255, 0, 0, 255, 0, 0, 255, 255, 255, 255, 200, 255];
+        onto_dark(&mut px, DARK);
+        assert_eq!(px[..3], [224, 0, 0], "red stays red, not cyan");
+        assert_eq!(px[4..7], [0, 0, 224], "blue stays blue, not orange");
+        assert_eq!(
+            px[8..11],
+            [48, 48, 0],
+            "a pale fill turns dark, still yellow"
+        );
+    }
+
+    #[test]
+    fn pictures_are_kept_when_the_clear_page_is_a_pixel_smaller() {
+        // 595 pt drawn 1623 px wide: the clear page comes out truncated, 1622 × 3
+        let (w, h) = (1623u32, 4u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let mut clear = Pixmap::new(w - 1, h - 1).unwrap();
+        clear.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        // a picture over the whole page, reaching its last column and row
+        let all = hayro::kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h));
+        keep_pictures(&mut px, w, &clear, &[all], [0, 0, 0]);
+        let at = |x: u32, y: u32| &px[((y * w + x) * 4) as usize..][..3];
+        // each row of the clear page lands on its own row, not sheared
+        assert_eq!(at(0, 1), [255, 0, 0]);
+        assert_eq!(at(w - 2, 2), [255, 0, 0]);
+        // what the clear page does not reach is left as it was
+        assert_eq!(at(w - 1, 0), [0, 0, 0]);
+        assert_eq!(at(0, h - 1), [0, 0, 0]);
     }
 }

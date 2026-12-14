@@ -8,6 +8,7 @@ mod disk;
 mod e2e;
 mod editing;
 mod element_edit;
+mod export_progress;
 mod file_view;
 mod find_bar;
 mod formatting;
@@ -19,6 +20,7 @@ mod menu;
 mod navigation;
 mod pages;
 mod preamble_panel;
+mod saved_pages;
 mod selection;
 mod session;
 mod source_box;
@@ -34,6 +36,7 @@ use crate::engine;
 use crate::render::{self, viewer};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+pub(crate) use disk::read as read_text;
 pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
 use futures::StreamExt;
@@ -57,7 +60,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use typing::*;
 
-const SP_PER_BP: f64 = 65781.76;
+pub(super) const SP_PER_BP: f64 = 65781.76;
 pub const ZOOMS: [f32; 9] = [0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 const PAGE_GAP: f32 = 24.0;
 /// Above the first page: the desk's padding.
@@ -326,6 +329,9 @@ pub fn bind_keys(cx: &mut App) {
 
 /// A page, a box on it in sp, and the font of the text there.
 type BoxSpot = (u32, [f64; 4], Option<engine::FontDesc>);
+
+/// Where the caret is drawn: page, x, baseline y, size (sp) and font.
+type CaretSpot = (u32, f64, f64, f64, Option<engine::FontDesc>);
 /// A page and where it was last drawn (window coordinates).
 type PageBounds = (u32, Bounds<Pixels>);
 /// A right-click: page, y (sp) and the start of the block there.
@@ -448,6 +454,12 @@ pub struct Doc {
     quit_runs: u32,
     /// The PDF exported as the app quits (see `export_for_quit`).
     quit_export: QuitExport,
+    /// A PDF export under way, for its progress bar.
+    exporting: Option<export_progress::Exporting>,
+    /// When the full LaTeX run under way started, and how long the last one took: an
+    /// export's estimate when there is none of its own.
+    full_since: Option<Instant>,
+    last_full: Option<Duration>,
     /// rtex's events and stderr, oldest first.
     pub log: String,
     /// The last full run's errors and warnings.
@@ -482,6 +494,12 @@ pub struct Doc {
     spell_seen: bool,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
+    /// The last typeset pages, up until rtex's first layout (see `saved_pages`).
+    saved: Option<saved_pages::Saved>,
+    /// The source revision of the last layout kept for the next opening, since rtex started.
+    kept_revision: Option<u64>,
+    /// The full layout asked for once typing pauses, to keep the copy up to date.
+    refresh_task: Option<Task<()>>,
     images: HashMap<u32, PageImage>,
     versions: HashMap<u32, u64>,
     inflight: HashSet<(u32, u64, (u32, Option<render::DarkPaper>))>,
@@ -576,6 +594,8 @@ pub struct Doc {
     tikz_ui: tikz_points::Ui,
     /// The Find and Replace bar, while open.
     find: Option<find_bar::Find>,
+    /// A place to scroll to once its page is there (a project search's match).
+    reveal: Option<usize>,
     /// Edits sent to rtex, and the source revision it began at (what its first reply had): the
     /// revision of the last edit is their sum.
     edits_sent: u64,
@@ -678,6 +698,9 @@ impl Doc {
             compiling: false,
             quit_runs: 0,
             quit_export: QuitExport::No,
+            exporting: None,
+            full_since: None,
+            last_full: None,
             log: String::new(),
             problems: vec![],
             notices: vec![],
@@ -700,6 +723,9 @@ impl Doc {
             spell_seen: true,
             resources,
             layout_version: 0,
+            saved: None,
+            kept_revision: None,
+            refresh_task: None,
             images: HashMap::new(),
             versions: HashMap::new(),
             inflight: HashSet::new(),
@@ -758,6 +784,7 @@ impl Doc {
             pointing: None,
             tikz_ui: Default::default(),
             find: None,
+            reveal: None,
             last_edit: 0..0,
             _tasks: vec![],
             _subs: [sub, keys, code_sub, code_moves, preamble_sub],
@@ -798,6 +825,7 @@ impl Doc {
             return this;
         }
         this.start_engine(window, cx);
+        this.load_saved(window, cx);
         this
     }
 
@@ -815,7 +843,9 @@ impl Doc {
                 r.request_spans();
                 self.spans_pending = 1;
                 (self.edits_sent, self.first_revision) = (0, None);
+                self.kept_revision = None;
                 self.rtex = Some(r);
+                self.full_run_started();
                 self.status = "Typesetting…".into();
                 if std::mem::take(&mut self.engine_failed) {
                     self.notices.push(Notice::EngineRunning);
@@ -900,6 +930,7 @@ impl Doc {
             Some(r) => {
                 r.request_layout();
                 self.compiling = true;
+                self.full_run_started();
             }
             None if self.tex => {
                 self.save(cx);
@@ -921,6 +952,7 @@ impl Doc {
             r.request_layout();
         }
         self.compiling = true;
+        self.full_run_started();
         self.quit_runs = runs;
         self.status = "Compiling before quitting… (⌘Q again quits now)".into();
         cx.notify();
@@ -937,14 +969,14 @@ impl Doc {
         self.save(cx);
         self.quit_export = QuitExport::Wanted;
         if self.quit_runs == 0 {
-            self.export_now_for_quit();
+            self.export_now_for_quit(cx);
         }
         cx.notify();
         true
     }
 
     /// The export wanted for the quit asked of rtex, the compile runs being over.
-    fn export_now_for_quit(&mut self) {
+    fn export_now_for_quit(&mut self, cx: &mut Context<Self>) {
         if self.quit_export != QuitExport::Wanted {
             return;
         }
@@ -957,6 +989,7 @@ impl Doc {
         let out = self.root.join(main).with_extension("pdf");
         r.export_pdf(&out);
         self.quit_export = QuitExport::Asked;
+        self.export_started(&out, cx);
         let name = out
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
@@ -970,7 +1003,7 @@ impl Doc {
     }
 
     /// A full run came back: the next of the quit's runs asked for, if there is one.
-    fn quit_run_done(&mut self) {
+    fn quit_run_done(&mut self, cx: &mut Context<Self>) {
         if self.quit_runs == 0 {
             return;
         }
@@ -979,11 +1012,12 @@ impl Doc {
             Some(r) if self.quit_runs > 0 => {
                 r.request_layout();
                 self.compiling = true;
+                self.full_run_started();
             }
             _ => self.quit_runs = 0,
         }
         if self.quit_runs == 0 {
-            self.export_now_for_quit();
+            self.export_now_for_quit(cx);
         }
     }
 
@@ -995,6 +1029,8 @@ impl Doc {
         }
         self.save(cx);
         self.rtex = None;
+        // the old rtex's export never answers
+        self.export_ended(false);
         self.start_if_stopped(window, cx);
     }
 
@@ -1025,6 +1061,7 @@ impl Doc {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(r) = this.rtex.as_mut() {
                         r.export_pdf(&out);
+                        this.export_started(&out, cx);
                         let name = out
                             .file_name()
                             .map_or(String::new(), |n| n.to_string_lossy().to_string());
@@ -1101,6 +1138,7 @@ impl Doc {
     fn render_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
+        self.fit_saved(window, cx);
         self.ensure_images(window, cx);
         self.settle_overlay();
         // the source box's page, or the last one if the document got shorter
@@ -1119,22 +1157,32 @@ impl Doc {
                 last
             }
         });
-        let mut pages: Vec<AnyElement> = self
-            .preview
-            .pages
-            .iter()
-            .map(|(&n, dl)| {
-                let here = at.as_ref().filter(|_| box_page == Some(n));
-                self.render_page(n, dl, here, window, cx)
-            })
-            .collect();
+        let spot = self.caret_spot();
+        let saved = self.saved_up().is_some();
+        let mut pages: Vec<AnyElement> = if saved {
+            self.render_saved_pages(cx)
+        } else {
+            self.preview
+                .pages
+                .iter()
+                .map(|(&n, dl)| {
+                    let here = at.as_ref().filter(|_| box_page == Some(n));
+                    self.render_page(n, dl, here, spot.as_ref(), window, cx)
+                })
+                .collect()
+        };
         let width = |dl: Option<&Arc<engine::DisplayList>>| {
             page_px(
                 dl.and_then(|d| d.page_width).unwrap_or(40258437.0),
                 self.zoom,
             )
         };
-        let tail = below_pages(!pages.is_empty(), self.source_mode, self.tex);
+        // nothing goes below saved pages: the end strip edits the document
+        let tail = if saved {
+            Below::Nothing
+        } else {
+            below_pages(!pages.is_empty(), self.source_mode, self.tex)
+        };
         if tail == Below::Trailer {
             // the preamble is edited in the Document panel; only the end strip is on the desk
             let w1 = width(self.preview.pages.values().last());
@@ -1372,6 +1420,7 @@ impl Doc {
                 ),
             )
             .children(self.render_find_bar(cx))
+            .children(self.render_saved_label(cx))
             .into_any_element()
     }
 }

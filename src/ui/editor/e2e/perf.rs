@@ -150,3 +150,318 @@ fn caret_follows_edits(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// What each step of the app's own work costs on a big document, from the replies an rtex run
+/// saved, so there is no rtex and nothing to wait for. `RTD_TYPE=/abs/copy/main.tex
+/// RTD_REPLAY=/abs/replies RTD_PDF=/abs/build/bg/layout-1.pdf
+/// cargo test --release heavy_costs -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn heavy_costs(cx: &mut TestAppContext) {
+    use crate::ui::editor::{PAGE_GAP, PAGES_TOP, page_px};
+    use crate::{document, engine, render};
+    let (root, main) = rtd_type();
+    let replies = std::path::PathBuf::from(std::env::var("RTD_REPLAY").expect("RTD_REPLAY"));
+    let mut files: Vec<_> = std::fs::read_dir(replies)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let lines: Vec<(String, String)> = files
+        .iter()
+        .map(|f| {
+            let name = f.file_name().unwrap().to_string_lossy().to_string();
+            (name, std::fs::read_to_string(f).unwrap())
+        })
+        .collect();
+    let of = |label: &str, event: &str| {
+        lines
+            .iter()
+            .filter(|(n, l)| n.contains(label) && l.contains(event))
+            .map(|(_, l)| l.as_str())
+            .collect::<Vec<_>>()
+    };
+    let layout = *of("open", "\"LayoutUpdate\"").last().expect("a layout");
+    let spans = *of("spans", "\"spans\"").last().expect("spans");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(crate::ui::settings::AppSettings::default());
+    });
+    engine::configure("/nonexistent/rtex", "/Library/TeX/texbin");
+    let (path, dir) = (main.clone(), root.clone());
+    let (doc, cx) = cx.add_window_view(|window, cx| {
+        crate::ui::editor::Doc::new(dir, path, Default::default(), window, cx)
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.0), gpui_kit::px(900.0)));
+    cx.run_until_parked();
+
+    let t = Instant::now();
+    let msg = engine::parse_line(layout).unwrap();
+    println!(
+        "parse layout ({} KiB): {:?}",
+        layout.len() / 1024,
+        t.elapsed()
+    );
+    let engine::Msg::Layout { layout_version, .. } = &msg else {
+        panic!("not a layout")
+    };
+    let bg = engine::build_dir(&root, &main).join("bg");
+    std::fs::create_dir_all(&bg).unwrap();
+    std::fs::copy(
+        std::env::var("RTD_PDF").expect("RTD_PDF"),
+        bg.join(format!("layout-{layout_version}.pdf")),
+    )
+    .unwrap();
+    let spans = engine::parse_line(spans).unwrap();
+    doc.update_in(cx, |d, window, cx| d.on_msg(spans, window, cx));
+    let t = Instant::now();
+    doc.update_in(cx, |d, window, cx| d.on_msg(msg, window, cx));
+    println!("apply layout: {:?}", t.elapsed());
+    let t = Instant::now();
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        println!(
+            "first pages drawn: {:?} ({} pages, {} from the PDF, {} blocks, {} images)",
+            t.elapsed(),
+            d.preview.pages.len(),
+            d.preview.inexact.len(),
+            d.blocks.len(),
+            d.images.len()
+        );
+    });
+    let n = 20;
+    let t = Instant::now();
+    for _ in 0..n {
+        doc.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    println!("redraw, nothing changed: {:?}", t.elapsed() / n);
+
+    for label in ["prose", "tikz"] {
+        for line in of(label, "\"ParagraphUpdate\"") {
+            let t = Instant::now();
+            let msg = engine::parse_line(line).unwrap();
+            let parse = t.elapsed();
+            let engine::Msg::Paragraph { fragments, .. } = &msg else {
+                continue;
+            };
+            let Some(page) = fragments.first().map(|f| f.page) else {
+                continue;
+            };
+            // that page in view, its image drawn
+            doc.update(cx, |d, cx| {
+                let above: f32 = d
+                    .preview
+                    .pages
+                    .range(..page)
+                    .map(|(_, p)| page_px(p.page_height.unwrap_or(0.0), d.zoom) + PAGE_GAP)
+                    .sum();
+                d.scroll.set_offset(gpui_kit::point(
+                    gpui_kit::px(0.0),
+                    gpui_kit::px(-(PAGES_TOP + above)),
+                ));
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let t = Instant::now();
+            doc.update_in(cx, |d, window, cx| d.on_msg(msg, window, cx));
+            let applied = t.elapsed();
+            cx.run_until_parked();
+            let inexact = cx.read(|cx| doc.read(cx).preview.inexact.contains(&page));
+            println!(
+                "{label} edit, page {page} (from the PDF: {inexact}): parse {parse:?}, apply {applied:?}, on screen after {:?}",
+                t.elapsed()
+            );
+        }
+    }
+
+    // the keystroke's own work, before the engine has answered: what is typed is on screen
+    // after this
+    let at = cx.read(|cx| {
+        let d = doc.read(cx);
+        let (page, _) = d.page_position();
+        d.blocks
+            .iter()
+            .filter(|b| b.rows.iter().any(|r| r.page == page))
+            .max_by_key(|b| b.range.len())
+            .map(|b| {
+                let mid = b.range.start + b.range.len() / 2;
+                d.source[..mid].rfind(' ').map_or(b.range.start, |i| i + 1)
+            })
+            .expect("a paragraph in view")
+    });
+    doc.update_in(cx, |d, window, cx| {
+        d.set_caret(at, cx);
+        d.focus.focus(window, cx);
+    });
+    cx.run_until_parked();
+    for _ in 0..4 {
+        let t = Instant::now();
+        doc.update_in(cx, |d, window, cx| {
+            use gpui_kit::EntityInputHandler;
+            d.replace_text_in_range(None, "a", window, cx)
+        });
+        let typed = t.elapsed();
+        cx.run_until_parked();
+        println!(
+            "keystroke: in the app {typed:?}, drawn after {:?}",
+            t.elapsed()
+        );
+    }
+    // to be profiled: keys typed for as many seconds as RTD_SPIN says
+    if let Ok(secs) = std::env::var("RTD_SPIN") {
+        println!("typing on: pid {}", std::process::id());
+        let until = Instant::now() + std::time::Duration::from_secs(secs.parse().unwrap());
+        while Instant::now() < until {
+            doc.update_in(cx, |d, window, cx| {
+                use gpui_kit::EntityInputHandler;
+                d.replace_text_in_range(None, "a", window, cx)
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        // the page with the most included pictures
+        let pictured = d
+            .preview
+            .pages
+            .iter()
+            .max_by_key(|(_, dl)| {
+                dl.images_info
+                    .values()
+                    .filter(|i| !i.cached_picture)
+                    .count()
+            })
+            .map(|(&n, dl)| (n, dl.clone()))
+            .unwrap();
+        {
+            let (n, dl) = pictured;
+            let mut res = render::Resources::default();
+            res.root = root.clone();
+            let (rows, ..) = d.preview.page_parts(n);
+            let job = render::Job {
+                rows,
+                other: Some(dl.clone()),
+                region: [
+                    0.0,
+                    0.0,
+                    dl.page_width.unwrap_or(40258437.0),
+                    dl.page_height.unwrap_or(52099153.0),
+                ],
+                scale: 2.0 / crate::ui::editor::SP_PER_BP,
+                clear: vec![],
+                pdf: None,
+                dark: None,
+            };
+            let files: Vec<_> = dl
+                .images_info
+                .values()
+                .filter(|i| !i.cached_picture)
+                .map(|i| {
+                    let size = image::image_dimensions(root.join(&i.file)).unwrap_or_default();
+                    format!("{} {}x{}", i.file, size.0, size.1)
+                })
+                .collect();
+            println!("  page {n} holds {files:?}");
+            for pass in ["first", "again", "and again"] {
+                let t = Instant::now();
+                std::hint::black_box(render::render(&mut res, &job));
+                println!("  page {n} with its pictures, {pass}: {:?}", t.elapsed());
+            }
+        }
+        let t = Instant::now();
+        std::hint::black_box(document::outline(&d.source));
+        println!("  outline(): {:?}", t.elapsed());
+        let t = Instant::now();
+        std::hint::black_box(document::blocks(&d.spans, &d.source, &d.preview));
+        println!("  blocks(): {:?}", t.elapsed());
+        d.page_text.borrow_mut().clear();
+        let t = Instant::now();
+        for &n in d.preview.pages.keys() {
+            std::hint::black_box(d.text_of_page(n));
+        }
+        println!("  text of every page: {:?}", t.elapsed());
+        let t = Instant::now();
+        let pdf = d.layout_pdf().unwrap();
+        println!("  layout_pdf() (on the UI thread): {:?}", t.elapsed());
+        let t = Instant::now();
+        let parsed = hayro::hayro_syntax::Pdf::new(std::fs::read(&pdf).unwrap()).unwrap();
+        println!("  read + parse the PDF: {:?}", t.elapsed());
+        drop(parsed);
+        // what the first line drawn on a page costs with no font loaded yet
+        let t = Instant::now();
+        std::hint::black_box(d.preview.unplaced_rows());
+        println!("  unplaced_rows(): {:?}", t.elapsed());
+        let mut fresh = render::Resources::default();
+        fresh.root = root.clone();
+        for &n in [1u32, 58, 80]
+            .iter()
+            .filter(|n| d.preview.pages.contains_key(n))
+        {
+            let dl = d.preview.pages[&n].clone();
+            let (rows, ..) = d.preview.page_parts(n);
+            let job = render::Job {
+                rows,
+                other: Some(dl.clone()),
+                region: [
+                    0.0,
+                    0.0,
+                    dl.page_width.unwrap_or(40258437.0),
+                    dl.page_height.unwrap_or(52099153.0),
+                ],
+                scale: 2.0 / crate::ui::editor::SP_PER_BP,
+                clear: vec![],
+                pdf: None,
+                dark: None,
+            };
+            for pass in ["first", "again"] {
+                let t = Instant::now();
+                std::hint::black_box(render::render(&mut fresh, &job));
+                println!("  page {n} from its glyphs, {pass}: {:?}", t.elapsed());
+            }
+        }
+        let exact = d
+            .preview
+            .pages
+            .keys()
+            .copied()
+            .find(|n| !d.preview.inexact.contains(n));
+        let inexact: Vec<u32> = d.preview.inexact.iter().copied().take(3).collect();
+        for n in exact.into_iter().chain(inexact) {
+            let dl = d.preview.pages[&n].clone();
+            let (mut rows, live, clear) = d.preview.page_parts(n);
+            let from_pdf = d.preview.inexact.contains(&n);
+            if from_pdf {
+                rows.clear();
+            }
+            rows.extend(live);
+            let job = render::Job {
+                rows,
+                other: Some(dl.clone()),
+                region: [
+                    0.0,
+                    0.0,
+                    dl.page_width.unwrap_or(40258437.0),
+                    dl.page_height.unwrap_or(52099153.0),
+                ],
+                scale: 2.0 * d.zoom as f64 / crate::ui::editor::SP_PER_BP,
+                clear: if from_pdf { clear } else { vec![] },
+                pdf: from_pdf.then(|| (pdf.clone(), n as usize - 1)),
+                dark: None,
+            };
+            for pass in ["first", "again"] {
+                let t = Instant::now();
+                std::hint::black_box(render::render(&mut d.resources.lock().unwrap(), &job));
+                println!(
+                    "  draw page {n} (from the PDF: {from_pdf}), {pass}: {:?}",
+                    t.elapsed()
+                );
+            }
+        }
+    });
+    let _ = std::fs::remove_dir_all(engine::build_dir(&root, &main));
+}

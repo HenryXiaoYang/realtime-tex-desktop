@@ -2,6 +2,7 @@
 // and Export), the status bar.
 use super::*;
 use crate::ui::Tip;
+use gpui_kit::component::progress::Progress;
 
 /// The title bar's left inset, clear of the traffic lights (gpui-component's own padding).
 const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
@@ -297,7 +298,9 @@ impl Workspace {
                             .item(
                                 PopupMenuItem::new("Fit Width").on_click(move |_, window, cx| {
                                     let _ = fit.update(cx, |this, cx| {
-                                        this.with_doc(cx, |d, cx| d.fit_width(window, cx))
+                                        this.with_doc(cx, |d, cx| {
+                                            d.fit_width(window, cx);
+                                        })
                                     });
                                 }),
                             )
@@ -339,10 +342,16 @@ impl Workspace {
             .map(|d| d.read(cx))
             .filter(|d| d.view.is_some() || d.tex)
             .map(|d| d.zoom);
+        let mut export = None;
         let (status, pages) = match self.doc() {
             Some(d) => {
                 let d = d.read(cx);
-                let status = if !self.status.is_empty() {
+                // an export under way: its bar, and how far it is in words
+                let progress = d.export_progress();
+                let status = if let Some((part, words)) = progress {
+                    export = Some(part);
+                    words
+                } else if !self.status.is_empty() {
                     self.status.clone()
                 } else if d.status.is_empty() && d.compiling {
                     "Compiling… (this part is not live: the page updates after the full LaTeX run)"
@@ -350,7 +359,7 @@ impl Workspace {
                 } else {
                     d.status.clone()
                 };
-                let (page, total) = d.page_position();
+                let (page, total) = d.status_position();
                 let words = |n: usize| match n {
                     1 => "1 word".to_string(),
                     n => format!("{n} words"),
@@ -418,6 +427,14 @@ impl Workspace {
                             .children(self.tour_mark("problems")),
                     )
                     .children(self.text_elsewhere(cx))
+                    .children(export.map(|part| {
+                        div().flex_none().w(px(96.0)).child(
+                            Progress::new("export-progress")
+                                .value(part.unwrap_or(0.0) * 100.0)
+                                .loading(part.is_none())
+                                .accessibility_label("PDF exported"),
+                        )
+                    }))
                     // a long message (a LaTeX error) cut short, whole in its tooltip
                     .child({
                         let text = if status.is_empty() {

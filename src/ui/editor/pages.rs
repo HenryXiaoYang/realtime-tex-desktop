@@ -1,6 +1,7 @@
 // Drawing a typeset page: its image, split around the source box, with the selection outline,
 // the insert line and the compile spinner.
 use super::*;
+use std::collections::BTreeMap;
 
 impl Doc {
     /// The text printed on page `n`, block by block, for VoiceOver.
@@ -8,22 +9,27 @@ impl Doc {
         if let Some(t) = self.page_text.borrow().get(&n) {
             return t.clone();
         }
-        let text: Vec<String> = self
-            .blocks
-            .iter()
-            .filter_map(|b| {
-                let rows: Vec<_> = b
-                    .rows
-                    .iter()
-                    .filter(|r| r.page == n)
-                    .map(|r| &r.row)
-                    .collect();
-                (!rows.is_empty()).then(|| glyphmap::glyph_text_of(&rows).text.iter().collect())
-            })
-            .collect();
-        let t: SharedString = text.join("\n").into();
-        self.page_text.borrow_mut().insert(n, t.clone());
-        t
+        // every page's in one pass over the blocks: every page is asked for, and each going
+        // through all the blocks by itself took longer than typesetting the line typed
+        let mut pages: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+        for b in &self.blocks {
+            let mut rows: BTreeMap<u32, Vec<&render::Row>> = BTreeMap::new();
+            for r in &b.rows {
+                rows.entry(r.page).or_default().push(&r.row);
+            }
+            for (page, rows) in rows {
+                pages
+                    .entry(page)
+                    .or_default()
+                    .push(glyphmap::plain_text_of(&rows));
+            }
+        }
+        let mut kept = self.page_text.borrow_mut();
+        for &page in self.preview.pages.keys().chain([&n]) {
+            let text = pages.get(&page).map_or(String::new(), |t| t.join("\n"));
+            kept.insert(page, text.into());
+        }
+        kept[&n].clone()
     }
 
     pub(super) fn render_page(
@@ -31,6 +37,7 @@ impl Doc {
         n: u32,
         dl: &engine::DisplayList,
         at: Option<&BoxPlace>,
+        spot: Option<&CaretSpot>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -72,7 +79,11 @@ impl Doc {
             .inset_0()
             .role(Role::Document)
             .aria_label(format!("Page {n}"))
-            .aria_description(self.text_of_page(n));
+            // only a screen reader reads it, and it is every page's text worked out again after
+            // every keystroke: built while one is listening (switching one on redraws)
+            .when(window.is_a11y_active(), |d| {
+                d.aria_description(self.text_of_page(n))
+            });
         if self.source_mode {
             // a preview of the code editor's text: a click jumps there, nothing is edited here
             return div()
@@ -106,7 +117,7 @@ impl Doc {
                     }),
                 )
                 .child(slice(0.0, h))
-                .children(self.render_caret(n, window, cx))
+                .children(self.render_caret(n, spot, window, cx))
                 .children(spinner)
                 .into_any_element();
         }
@@ -324,7 +335,7 @@ impl Doc {
                 .children(self.render_spelling(n, cx))
                 .children(self.render_matches(n, cx))
                 .children(self.render_selection(n, cx))
-                .children(self.render_caret(n, window, cx))
+                .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
                 .children(self.render_table(n, dl, cx))
                 .children(spinner)

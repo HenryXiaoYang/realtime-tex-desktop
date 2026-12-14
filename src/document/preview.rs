@@ -252,14 +252,25 @@ impl Preview {
     /// live: a heading run into text, a float, a TikZ picture are not), in page order. Running
     /// heads and the like (no capture unit) are left out.
     pub fn unplaced_rows(&self) -> Vec<PlacedRow> {
-        let mut out = vec![];
-        for (&p, dl) in &self.pages {
-            let owned: BTreeSet<usize> = self
+        // each unit looked for on the pages it is placed on, not on every page
+        let mut owned: BTreeMap<u32, BTreeSet<usize>> = BTreeMap::new();
+        let ids: BTreeSet<&u64> = self.placements.keys().chain(self.overlays.keys()).collect();
+        for &id in ids {
+            let on: BTreeSet<u32> = self
                 .placements
-                .keys()
-                .chain(self.overlays.keys())
-                .flat_map(|id| self.own_lines(p, *id))
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .map(|f| f.page)
                 .collect();
+            for p in on {
+                owned.entry(p).or_default().extend(self.own_lines(p, id));
+            }
+        }
+        let mut out = vec![];
+        let none = BTreeSet::new();
+        for (&p, dl) in &self.pages {
+            let owned = owned.get(&p).unwrap_or(&none);
             let free =
                 (0..dl.lines.len()).filter(|i| !owned.contains(i) && dl.lines[*i].unit.is_some());
             out.extend(free.map(|i| {

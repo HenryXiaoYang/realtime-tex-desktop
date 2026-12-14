@@ -13,7 +13,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - The window is laid out like Zed: the project name and **Export PDF** in the title bar, a
   project panel (files and outline) you can resize or hide, tabs for open files, and a status bar
-  with the engine state, the page number and the number of words on the pages (each Chinese character or kana counts as one, as in a word processor).
+  with the engine state, the page number and the number of words on the pages (each Chinese character or kana counts as one, as in a word processor). While a PDF exports, the status bar shows a bar and about how long is left, estimated from the document's last export (else its last full LaTeX run): rtex does not report its progress.
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
@@ -79,6 +79,10 @@ This page lists what the app does and how to reach each feature. To build and ru
   text (through markup, not in formulas or pictures) and highlighted, the current one stronger;
   Enter or ⌘G next, ⇧Enter or ⌘⇧G previous, Escape closes. Replace puts the text in as typed,
   keeping markup a match runs through; Replace All is one undo step.
+- Search Project: ⌘⇧F (Edit → Find → Search Project…) searches the printed text of every `.tex`
+  and `.ltx` file of the project, with unsaved edits, and lists the matches by file in the project
+  panel's place; choosing one opens its file with the match selected. Comments, labels, `.bib`
+  files and the preamble are not searched. × or Escape in the search closes it.
 
 ## Insert blocks and change their settings
 
@@ -200,7 +204,8 @@ This page lists what the app does and how to reach each feature. To build and ru
   Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one), and once a full run has finished it takes the numbers from the contents page LaTeX wrote, where that lists the heading. It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
   Go to Section, Edit Heading, Show in Source, Copy Title.
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
-  open as source, PDFs and PNG/JPEG images open in a viewer (zoom and pinch work there too). Closing a tab or the window saves its edits. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
+  open as source, PDFs and PNG/JPEG images open in a viewer (zoom and pinch work there too). Closing a tab or the window, or quitting, with edits not saved asks first: Save, Don’t Save (the files stay as they are on disk) or Cancel. With auto-save on, nothing is asked and the edits are saved. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
+- A `.tex` file typeset before shows its last pages as soon as it opens, to read and scroll only, until the new ones are ready (which takes minutes for a long document). A label at the top says which they are: **Last typeset pages · updating…**, **Saved pages that don’t match the file · updating…** when the files have changed since, or hold unsaved changes you didn’t keep, (small edits are typeset a paragraph at a time, so about 20 seconds after you stop typing the app has the whole document typeset once more to bring the saved pages up to date; changes made just before closing may not be in them), or **Saved pages · couldn’t be updated** when LaTeX or rtex failed. Clearing the build cache (Settings) removes them.
 - A `.tex` file with Windows line endings (`\r\n`) is rewritten with Unix ones (`\n`) when it opens, and the status bar says so: paragraphs are told apart by a blank line, and the editor and rtex have to count the same bytes. Other files keep their endings.
 - A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
 - Chinese, Japanese and Korean need a document class or package that brings a font, as in any LaTeX document: `\documentclass[fontset=fandol]{ctexart}` typesets Chinese with the fonts TeX Live ships (`ctexart` alone asks for system fonts such as STSong and STKaiti, which current macOS no longer has, and fails with a fontspec error). Without one the characters are typed and kept in the source but LaTeX prints nothing for them.
