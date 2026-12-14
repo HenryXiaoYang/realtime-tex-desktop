@@ -825,6 +825,56 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn saving_when_a_window_closes_keeps_the_edits(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = window_on(
+            "window-save",
+            "a.txt",
+            "words\n",
+            AppSettings::default(),
+            cx,
+        );
+        cx.update(|_, cx| cx.set_global(crate::ui::projects::Projects::default()));
+        let this = cx.update(|window, _| window.window_handle());
+        type_in(&ws, "more ", cx);
+        let weak = ws.downgrade();
+        assert!(
+            !cx.update(|window, cx| crate::ui::projects::should_close(&dir, &weak, window, cx))
+        );
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Save");
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| cx.windows().contains(&this)), "closed");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "more words\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn saving_when_quitting_keeps_the_edits(cx: &mut TestAppContext) {
+        use crate::ui::projects;
+        let (dir, ws, cx) = window_on("quit-save", "a.txt", "words\n", AppSettings::default(), cx);
+        cx.update(|window, cx| {
+            cx.set_global(projects::Projects::default());
+            cx.on_action(|_: &crate::ui::workspace::Quit, cx| projects::quit(cx));
+            projects::track(dir.clone(), window.window_handle(), ws.downgrade(), cx);
+        });
+        type_in(&ws, "more ", cx);
+        cx.dispatch_action(crate::ui::workspace::Quit);
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Save");
+        cx.run_until_parked();
+        assert!(cx.read(projects::quitting));
+        assert!(cx.read(|cx| ws.read(cx).unsaved(cx)).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "more words\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
     fn with_auto_save_on_closing_saves_without_asking(cx: &mut TestAppContext) {
         let settings = AppSettings {
             autosave: true,

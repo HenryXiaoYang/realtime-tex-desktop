@@ -8,7 +8,9 @@ use super::*;
 use crate::engine;
 use crate::render;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io::{Error, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 /// The folder of the copy in a document's build folder, which rtex leaves alone.
@@ -118,12 +120,21 @@ pub(super) fn whole(path: &Path) -> bool {
     tail().is_ok_and(|t| t.windows(5).any(|w| w == b"%%EOF"))
 }
 
-/// The layout `pdf` and its record put in `dir`. A PDF still being written is an error, and
+/// Numbers saves in the order their layouts came (rtex's layout versions restart with it).
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+/// The layout `pdf` and its record put in `dir`, the `seq`th to come in (from `NEXT`): one
+/// older than the copy already there is left out. A PDF still being written is an error, and
 /// leaves what was there.
-pub(super) fn save(dir: &Path, pdf: &Path, record: &Record) -> std::io::Result<()> {
-    // two saves at once would share the temporary files and could mix their halves
-    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+pub(super) fn save(dir: &Path, pdf: &Path, record: &Record, seq: u64) -> std::io::Result<()> {
+    // two saves at once would share the temporary files and could mix their halves; and they
+    // can finish out of order: each folder's newest written
+    static SAVING: std::sync::Mutex<BTreeMap<PathBuf, u64>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let mut newest = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    if newest.get(dir).is_some_and(|&n| n > seq) {
+        return Ok(());
+    }
     std::fs::create_dir_all(dir)?;
     let (part, note) = (dir.join("pages.part"), dir.join("note.part"));
     // (a new name, which APFS copies by sharing the blocks)
@@ -137,14 +148,16 @@ pub(super) fn save(dir: &Path, pdf: &Path, record: &Record) -> std::io::Result<(
     // the record goes first and comes last, so it is never beside another layout's PDF
     let _ = std::fs::remove_file(dir.join(NOTE));
     std::fs::rename(part, dir.join(PDF))?;
-    std::fs::rename(note, dir.join(NOTE))
+    std::fs::rename(note, dir.join(NOTE))?;
+    newest.insert(dir.to_path_buf(), seq);
+    Ok(())
 }
 
 /// `save`, waiting for the PDF to be written to its end (rtex says a layout is in before that).
-pub(super) fn save_when_written(dir: &Path, pdf: &Path, record: &Record) {
+pub(super) fn save_when_written(dir: &Path, pdf: &Path, record: &Record, seq: u64) {
     for _ in 0..20 {
         if whole(pdf) {
-            let _ = save(dir, pdf, record);
+            let _ = save(dir, pdf, record, seq);
             return;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -190,7 +203,7 @@ pub(super) enum Shown {
     Placeholder,
     /// The saved pages, typeset from the files as they are.
     Updating,
-    /// The saved pages, typeset from the files as they were.
+    /// The saved pages, typeset from other files: older ones, or unsaved text since thrown away.
     Outdated,
     /// The saved pages, with no new ones coming.
     Failed,
@@ -212,7 +225,7 @@ impl Shown {
     pub(super) fn label(self) -> Option<&'static str> {
         match self {
             Shown::Updating => Some("Last typeset pages · updating…"),
-            Shown::Outdated => Some("Saved pages from before your latest changes · updating…"),
+            Shown::Outdated => Some("Saved pages that don’t match the file · updating…"),
             Shown::Failed => Some("Saved pages · couldn't be updated"),
             Shown::Placeholder | Shown::Live => None,
         }
@@ -271,12 +284,12 @@ impl Doc {
     /// The layout just in, kept for the next time the file is opened.
     pub(super) fn keep_pages(&self, cx: &mut Context<Self>) {
         let (root, path, source) = (self.root.clone(), self.path.clone(), self.source.clone());
-        let version = self.layout_version;
+        let (version, seq) = (self.layout_version, NEXT.fetch_add(1, Ordering::Relaxed));
         cx.background_executor()
             .spawn(async move {
                 let build = engine::build_dir(&root, &path);
                 let pdf = build.join(format!("bg/layout-{version}.pdf"));
-                save_when_written(&build.join(DIR), &pdf, &record(&root, &path, &source));
+                save_when_written(&build.join(DIR), &pdf, &record(&root, &path, &source), seq);
             })
             .detach();
     }
@@ -510,7 +523,7 @@ mod tests {
         let (source, dir) = (root.join("layout.pdf"), root.join("last"));
         assert!(load(&dir).is_none(), "a first open has none");
         pdf(&source, 3);
-        save(&dir, &source, &r).unwrap();
+        save(&dir, &source, &r, 1).unwrap();
         // rtex deletes its own as it starts
         std::fs::remove_file(&source).unwrap();
         let got = load(&dir).expect("the copy is whole");
@@ -561,11 +574,11 @@ mod tests {
         let (root, r) = project("half", "One.");
         let (source, dir) = (root.join("layout.pdf"), root.join("last"));
         pdf(&source, 2);
-        save(&dir, &source, &r).unwrap();
+        save(&dir, &source, &r, 1).unwrap();
         // a PDF still being written leaves the older copy as it was
         std::fs::write(&source, "%PDF-1.5\n1 0 obj\n").unwrap();
         let newer = record(&root, "main.tex", "Two.");
-        assert!(save(&dir, &source, &newer).is_err());
+        assert!(save(&dir, &source, &newer, 2).is_err());
         assert_eq!(load(&dir).expect("the older copy").record, r);
         // no record: the PDF alone is not used
         let note = std::fs::read(dir.join("pages.json")).unwrap();
@@ -574,6 +587,21 @@ mod tests {
         std::fs::write(dir.join("pages.json"), note).unwrap();
         std::fs::write(dir.join("pages.pdf"), "not a PDF").unwrap();
         assert!(load(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_older_layout_saved_last_leaves_the_newer_copy() {
+        let (root, older) = project("order", "One.");
+        let (source, dir) = (root.join("layout.pdf"), root.join("last"));
+        pdf(&source, 1);
+        let newer = record(&root, "main.tex", "Two.");
+        save(&dir, &source, &newer, 2).unwrap();
+        save(&dir, &source, &older, 1).unwrap();
+        assert_eq!(load(&dir).expect("the newer copy").record, newer);
+        let newest = record(&root, "main.tex", "Three.");
+        save(&dir, &source, &newest, 3).unwrap();
+        assert_eq!(load(&dir).expect("the newest copy").record, newest);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -594,7 +622,7 @@ mod tests {
         );
         assert_eq!(
             Shown::Outdated.label(),
-            Some("Saved pages from before your latest changes · updating…")
+            Some("Saved pages that don’t match the file · updating…")
         );
         assert_eq!(
             Shown::Failed.label(),

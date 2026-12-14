@@ -1029,6 +1029,8 @@ impl Doc {
         }
         self.save(cx);
         self.rtex = None;
+        // the old rtex's export never answers
+        self.export_ended(false);
         self.start_if_stopped(window, cx);
     }
 

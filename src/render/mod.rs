@@ -110,7 +110,8 @@ fn onto_dark(px: &mut [u8], d: DarkPaper) {
 }
 
 /// The `areas` of the RGBA pixels `px`, rows `w` wide, as `clear` (the same page with no
-/// background) shows them on `paper`.
+/// background) shows them on `paper`. `clear` can be a pixel narrower or shorter than `px`
+/// (the PDF's scaled size is truncated): what lies outside either is left alone.
 fn keep_pictures(
     px: &mut [u8],
     w: u32,
@@ -118,17 +119,17 @@ fn keep_pictures(
     areas: &[hayro::kurbo::Rect],
     paper: [u8; 3],
 ) {
+    let cw = clear.width();
+    let h = (px.len() / 4 / w.max(1) as usize) as u32;
+    let (xe, ye) = (w.min(cw), h.min(clear.height()));
     for a in areas {
-        let (x0, x1) = (a.x0.floor().max(0.0) as u32, (a.x1.ceil() as u32).min(w));
-        let (y0, y1) = (
-            a.y0.floor().max(0.0) as u32,
-            (a.y1.ceil() as u32).min(clear.height()),
-        );
+        let (x0, x1) = (a.x0.floor().max(0.0) as u32, (a.x1.ceil() as u32).min(xe));
+        let (y0, y1) = (a.y0.floor().max(0.0) as u32, (a.y1.ceil() as u32).min(ye));
         for y in y0..y1 {
             for x in x0..x1 {
-                let i = (y * w + x) as usize * 4;
+                let (i, j) = ((y * w + x) as usize * 4, (y * cw + x) as usize * 4);
                 // premultiplied: what is not covered is left to the paper
-                let c = &clear.data()[i..i + 4];
+                let c = &clear.data()[j..j + 4];
                 for k in 0..3 {
                     px[i + k] = c[k] + (u32::from(paper[k]) * u32::from(255 - c[3]) / 255) as u8;
                 }
@@ -706,5 +707,24 @@ mod tests {
             [48, 48, 0],
             "a pale fill turns dark, still yellow"
         );
+    }
+
+    #[test]
+    fn pictures_are_kept_when_the_clear_page_is_a_pixel_smaller() {
+        // 595 pt drawn 1623 px wide: the clear page comes out truncated, 1622 × 3
+        let (w, h) = (1623u32, 4u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let mut clear = Pixmap::new(w - 1, h - 1).unwrap();
+        clear.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        // a picture over the whole page, reaching its last column and row
+        let all = hayro::kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h));
+        keep_pictures(&mut px, w, &clear, &[all], [0, 0, 0]);
+        let at = |x: u32, y: u32| &px[((y * w + x) * 4) as usize..][..3];
+        // each row of the clear page lands on its own row, not sheared
+        assert_eq!(at(0, 1), [255, 0, 0]);
+        assert_eq!(at(w - 2, 2), [255, 0, 0]);
+        // what the clear page does not reach is left as it was
+        assert_eq!(at(w - 1, 0), [0, 0, 0]);
+        assert_eq!(at(0, h - 1), [0, 0, 0]);
     }
 }

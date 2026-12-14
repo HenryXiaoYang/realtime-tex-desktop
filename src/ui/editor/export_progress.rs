@@ -16,7 +16,7 @@ static TAKEN: LazyLock<Mutex<HashMap<PathBuf, Duration>>> = LazyLock::new(Defaul
 
 /// An export under way.
 pub(super) struct Exporting {
-    out: PathBuf,
+    pub(super) out: PathBuf,
     /// The document's main file, its export timed under it.
     main: PathBuf,
     since: Instant,
@@ -160,6 +160,42 @@ mod tests {
             (Some(0.95), "almost done".into())
         );
         assert_eq!(progress(s(0.0), Some(s(130.0))).1, "about 2 min 10 s left");
+    }
+
+    #[gpui_kit::test]
+    fn an_earlier_exports_answer_leaves_the_bar_of_the_one_under_way(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::Doc;
+        use crate::ui::settings::AppSettings;
+        let dir = std::env::temp_dir().join(format!("rtd-export-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "words\n").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(dir.clone(), "a.txt".into(), Default::default(), window, cx)
+        });
+        let (one, two) = (dir.join("one.pdf"), dir.join("two.pdf"));
+        doc.update(cx, |d, cx| {
+            d.export_started(&one, cx);
+            d.export_started(&two, cx);
+        });
+        let exported = |p: &std::path::Path| crate::engine::Msg::Exported {
+            path: Some(p.to_string_lossy().to_string()),
+            ok: true,
+        };
+        doc.update_in(cx, |d, window, cx| d.on_msg(exported(&one), window, cx));
+        let bar = cx.read(|cx| doc.read(cx).export_progress());
+        assert!(
+            bar.is_some_and(|b| b.1.contains("two.pdf")),
+            "still exporting two.pdf"
+        );
+        doc.update_in(cx, |d, window, cx| d.on_msg(exported(&two), window, cx));
+        assert!(cx.read(|cx| doc.read(cx).export_progress()).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

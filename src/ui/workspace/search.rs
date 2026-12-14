@@ -24,6 +24,8 @@ pub(super) struct Found {
     pub total: usize,
     /// How many files could not be read.
     pub unreadable: usize,
+    /// Whether the folder had too many entries to look through them all.
+    pub stopped: bool,
 }
 
 pub(super) struct ProjectSearch {
@@ -45,11 +47,11 @@ fn is_tex(name: &str) -> bool {
 }
 
 /// The project's TeX files, in the project panel's order: what it hides and build folders left
-/// out.
-pub(super) fn tex_files(root: &Path, s: &AppSettings) -> Vec<String> {
-    let mut out = vec![];
-    walk(root, root, s, &mut vec![], &mut 0, &mut out);
-    out
+/// out; and whether there were too many entries to look through them all.
+pub(super) fn tex_files(root: &Path, s: &AppSettings) -> (Vec<String>, bool) {
+    let (mut out, mut seen) = (vec![], 0);
+    walk(root, root, s, &mut vec![], &mut seen, &mut out);
+    (out, seen > MOST_ENTRIES)
 }
 
 /// `inside` are the folders `dir` is in, for links that lead back; `seen` counts the entries.
@@ -152,6 +154,9 @@ fn summary(found: &Found) -> String {
             n(found.unreadable, "file", "files")
         );
     }
+    if found.stopped {
+        said += " · the search stopped early: the folder has too many files";
+    }
     said
 }
 
@@ -225,8 +230,11 @@ impl Workspace {
                     if query.trim().is_empty() {
                         return Found::default();
                     }
-                    let files = tex_files(&root, &settings);
-                    search_files(&root, &files, &open, &query, case)
+                    let (files, stopped) = tex_files(&root, &settings);
+                    Found {
+                        stopped,
+                        ..search_files(&root, &files, &open, &query, case)
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -491,10 +499,12 @@ mod tests {
         // a link back to the project does not go round and round
         #[cfg(unix)]
         std::os::unix::fs::symlink(&dir, dir.join("parts/again")).unwrap();
+        let (files, stopped) = tex_files(&dir, &AppSettings::default());
         assert_eq!(
-            tex_files(&dir, &AppSettings::default()),
+            files,
             ["parts/one.tex", "parts/two.tex", "a.LTX", "main.tex"]
         );
+        assert!(!stopped);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -545,6 +555,15 @@ mod tests {
         assert_eq!(listed, [MOST - 1, 1]);
         assert_eq!(found.total, MOST + 3);
         assert_eq!(summary(&found), "The first 500 of 503 matches");
+        // a folder too big to look through all of says so
+        let found = super::Found {
+            stopped: true,
+            ..found
+        };
+        assert_eq!(
+            summary(&found),
+            "The first 500 of 503 matches · the search stopped early: the folder has too many files"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -145,10 +145,17 @@ impl Doc {
                         .file_name()
                         .map_or(p.to_string(), |n| n.to_string_lossy().to_string())
                 };
+                // an earlier export's answer (rtex echoes the path asked for) leaves the bar
+                // of the one under way
+                let earlier = matches!((&path, &self.exporting),
+                    (Some(p), Some(e)) if Path::new(p) != e.out);
+                if !earlier {
+                    self.export_ended(path.is_some());
+                }
                 // the export a quit asked for is no time to open a viewer
-                self.export_ended(path.is_some());
-                let quitting =
-                    std::mem::replace(&mut self.quit_export, QuitExport::No) == QuitExport::Asked;
+                let quitting = !earlier
+                    && std::mem::replace(&mut self.quit_export, QuitExport::No)
+                        == QuitExport::Asked;
                 if let Some(p) = path
                     .as_ref()
                     .filter(|_| !quitting && AppSettings::get(cx).open_after_export)
