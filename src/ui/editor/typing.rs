@@ -70,6 +70,7 @@ impl Doc {
         let mut m = caret::char_map(&gt, src, b.range.start);
         self.add_empty_items(bi, page, &mut m);
         self.add_empty_heading(bi, page, &mut m);
+        self.add_empty_cells(bi, page, &mut m);
         let m = Rc::new(m);
         self.maps.borrow_mut().insert(key, m.clone());
         Some(m)
@@ -366,6 +367,37 @@ impl Doc {
             y: r.bbox[3] - r.row.dl.lines[r.row.line].d,
             size,
         });
+    }
+
+    /// Stops in the empty cells of block `bi`'s table, which print nothing: where each cell's
+    /// text goes.
+    fn add_empty_cells(&self, bi: usize, page: u32, m: &mut CharMap) {
+        let b = &self.blocks[bi];
+        let Some(t) = document::table::find(&self.source, b.range.clone()) else {
+            return;
+        };
+        let rules: Vec<[f64; 4]> = b
+            .rows
+            .iter()
+            .filter(|r| r.page == page)
+            .flat_map(|r| &r.row.dl.lines[r.row.line].items)
+            .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
+            .map(|a| [1, 2, 3, 4].map(|i| a[i].as_f64().unwrap_or(0.0)))
+            .collect();
+        for (off, x, y) in document::table_lines::empty_cells(&t, &self.source, m, &rules) {
+            let size = m
+                .stops
+                .iter()
+                .min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
+                .map_or(10.0 * 65536.0, |s| s.size);
+            let at = m
+                .stops
+                .iter()
+                .position(|s| s.off > off)
+                .unwrap_or(m.stops.len());
+            let k = m.stops.get(at).map_or(m.chars.len(), |s| s.k);
+            m.stops.insert(at, caret::Stop { k, off, x, y, size });
+        }
     }
 
     /// Stops on the lines of block `bi` that have no text of their own (empty list items,
@@ -789,6 +821,17 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
+        // an empty cell's spot borrows the next cell's place in the map: the chars beside it are
+        // its neighbours', so nothing goes
+        if let Some(bi) = self.block_of(off)
+            && let Some(t) = document::table::find(&self.source, self.blocks[bi].range.clone())
+            && t.rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .any(|c| c.is_empty() && c.start == off)
+        {
+            return;
+        }
         // an empty heading goes whole, with the blank line after it
         if let Some(bi) = self.block_of(off)
             && let Some(range) =

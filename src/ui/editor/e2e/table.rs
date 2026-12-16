@@ -352,3 +352,124 @@ fn double_click_beside_a_cells_text(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// `tex` opened, a click (a real mouse event) at the spot `at` picks on its table's page from the
+/// header's glyph `ch` (x and baseline, sp), `typed` typed, then each of `deletes` (Backspace if
+/// true, else Delete) pressed: the table's cells after.
+fn click_and_type(
+    cx: &mut TestAppContext,
+    name: &str,
+    tex: &str,
+    ch: char,
+    at: impl Fn(f64, f64) -> (f64, f64),
+    typed: &str,
+    deletes: &[bool],
+) -> Vec<Vec<String>> {
+    use gpui_kit::{Modifiers, point, px};
+    let (doc, cx) = open(cx, scratch(name, tex), "main.tex", 2);
+    calm(cx, &doc);
+    let spot = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        let bounds = d.page_bounds.take();
+        d.page_bounds.set(bounds.clone());
+        let (page, pb) = bounds[0];
+        let m = d.map_of(bi, page).unwrap();
+        let g = m
+            .chars
+            .iter()
+            .find(|c| c.ch == ch && c.src.is_some())
+            .unwrap();
+        let (x, y) = at(g.bbox[0], g.bbox[1]);
+        let p = |v: f64| px(super::super::page_px(v, d.zoom));
+        point(pb.origin.x + p(x), pb.origin.y + p(y))
+    });
+    cx.simulate_click(spot, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_input(typed);
+    calm(cx, &doc);
+    for &back in deletes {
+        doc.update(cx, |d, cx| d.delete(back, cx));
+        calm(cx, &doc);
+    }
+    let s = cx.read(|cx| doc.read(cx).source.clone());
+    let t = table::find(&s, 0..s.len()).unwrap();
+    t.rows
+        .iter()
+        .map(|r| r.cells.iter().map(|c| s[c.clone()].to_string()).collect())
+        .collect()
+}
+
+const PT: f64 = 65536.0;
+
+/// A click in an empty cell of a ruled table, under its bold header, and typing: the text goes
+/// into that cell. `cargo test --release typing_into_an_empty_cell -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn typing_into_an_empty_cell(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\begin{table}[h]\n\
+\\centering\n\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\n & \\\\\n\\hline\n & \\\\\n\
+\\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\nAfter.\n\\end{document}\n";
+    // in the second column, in the row under the header (12.4 pt down, with its rule)
+    let cells = click_and_type(
+        cx,
+        "table-empty-cell",
+        tex,
+        'H',
+        |x, y| (x + 10.0 * PT, y + 10.0 * PT),
+        "zz",
+        &[],
+    );
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+    assert_eq!(cells, [&header[..], &["", "zz"], &["", ""]], "{cells:?}");
+}
+
+/// The same in an unruled table, in a row that has text in its other cell. `cargo test --release
+/// typing_into_an_empty_cell_of_an_unruled_table -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn typing_into_an_empty_cell_of_an_unruled_table(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\begin{tabular}{ll}\n\
+\\hline\nName & Value \\\\\n\\hline\nalpha & \\\\\nbeta & 2 \\\\\n\\hline\n\\end{tabular}\n\n\
+After.\n\\end{document}\n";
+    // in the column of "Value", on the baseline of "alpha"
+    let cells = click_and_type(
+        cx,
+        "table-empty-cell-unruled",
+        tex,
+        'V',
+        |x, y| (x + 3.0 * PT, y + 12.0 * PT),
+        "zz",
+        &[],
+    );
+    assert_eq!(
+        cells,
+        [["Name", "Value"], ["alpha", "zz"], ["beta", "2"]],
+        "{cells:?}"
+    );
+}
+
+/// Delete, then Backspace, in an empty cell between two full ones: no cell changes. `cargo test
+/// --release deleting_in_an_empty_cell -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn deleting_in_an_empty_cell(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\begin{tabular}{lll}\n\
+A & & C \\\\\nD & E & F \\\\\n\\end{tabular}\n\nAfter.\n\\end{document}\n";
+    // in the middle column, a row above "E"
+    let cells = click_and_type(
+        cx,
+        "table-empty-cell-delete",
+        tex,
+        'E',
+        |x, y| (x + PT, y - 12.0 * PT),
+        "",
+        &[false, true],
+    );
+    assert_eq!(cells, [["A", "", "C"], ["D", "E", "F"]], "{cells:?}");
+}
