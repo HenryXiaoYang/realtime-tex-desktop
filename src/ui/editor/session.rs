@@ -341,7 +341,8 @@ impl Doc {
         }
     }
 
-    /// Rasterize pages near the viewport whose image is missing, outdated or at another zoom.
+    /// Rasterize pages near the viewport whose image is missing, outdated or at another zoom;
+    /// let go of those further out (a page each is megabytes).
     pub(super) fn ensure_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settle = Duration::from_millis(150);
         let since = self.zoomed_at.elapsed();
@@ -363,14 +364,15 @@ impl Doc {
             }
             self.render_live(window, cx);
         }
-        let view_h = f32::from(self.scroll.bounds().size.height).max(1000.0);
-        let view_top = -f32::from(self.scroll.offset().y);
         let mut y = PAGES_TOP;
         let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
         for (n, height) in self.page_heights() {
             let h = page_px(height, self.zoom);
-            let near = y + h > view_top - view_h && y < view_top + 2.0 * view_h;
+            let (near, kept) = self.near_view(y, h);
             y += h + PAGE_GAP;
+            if !kept && let Some(old) = self.images.remove(&n) {
+                let _ = window.drop_image(old.img);
+            }
             let v = self.versions.get(&n).copied().unwrap_or(0);
             if !near
                 || self.images.get(&n).is_some_and(|im| im.key == (v, zkey))
@@ -411,6 +413,16 @@ impl Doc {
             })
             .detach();
         }
+    }
+
+    /// For a page `h` px tall at `y` in the scrolled pages: whether it is near enough to the
+    /// view to be drawn (a viewport above, two below where reading goes), and to be kept once
+    /// drawn (a viewport further, so a little scrolling back does not draw it again).
+    pub(super) fn near_view(&self, y: f32, h: f32) -> (bool, bool) {
+        let view_h = f32::from(self.scroll.bounds().size.height).max(1000.0);
+        let view_top = -f32::from(self.scroll.offset().y);
+        let within = |n: f32| y + h > view_top - n * view_h && y < view_top + (n + 1.0) * view_h;
+        (within(1.0), within(2.0))
     }
 
     /// What draws live page `n`.
