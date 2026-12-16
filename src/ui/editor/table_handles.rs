@@ -318,11 +318,20 @@ impl Doc {
         let Some((x, y, _)) = self.hit(page, pos) else {
             return;
         };
+        let moved = match edge {
+            Edge::Col(_) => x - from,
+            Edge::Row(_) => y - from,
+        };
+        // a click on a line, the pointer's jitter in it, is no drag: the size, rounded, would
+        // still be written (4cm as 113.8pt)
+        if !began && page_px(moved.abs(), self.zoom) < image_move::SLACK {
+            return;
+        }
         let want = match edge {
             Edge::Col(_) => {
-                (((size + (x - from) / PT).clamp(COL_LEAST, COL_MOST)) * 10.0).round() / 10.0
+                (((size + moved / PT).clamp(COL_LEAST, COL_MOST)) * 10.0).round() / 10.0
             }
-            Edge::Row(_) => (((size + (y - from) / PT).clamp(0.0, ROW_MOST)) * 2.0).round() / 2.0,
+            Edge::Row(_) => (((size + moved / PT).clamp(0.0, ROW_MOST)) * 2.0).round() / 2.0,
         };
         if want == now {
             return;
