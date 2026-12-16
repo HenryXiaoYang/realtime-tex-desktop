@@ -145,10 +145,10 @@ impl Doc {
         // a format that would leave the source crossing its own \begin{..}/\end{..} (the text
         // runs into a list's start, say) is not done: better nothing than a document that no
         // longer typesets
-        if document::caret::balanced(&self.source) {
+        if document::scan::balanced(&self.source) {
             let mut after = self.source.clone();
             after.replace_range(fmt.range.clone(), &fmt.text);
-            if !document::caret::balanced(&after) {
+            if !document::scan::balanced(&after) {
                 self.status = "That text cannot be formatted this way".into();
                 cx.notify();
                 return;

@@ -248,7 +248,7 @@ impl Doc {
                     return;
                 };
                 // the picture's text, with this label's changed (a `}` of its own would end it)
-                if value.contains(['{', '}']) && !document::caret::balanced(&value) {
+                if value.contains(['{', '}']) && !document::scan::balanced(&value) {
                     return;
                 }
                 if let Some(new) = tikz::set_label(&text, ix, &value)

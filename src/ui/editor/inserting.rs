@@ -5,6 +5,7 @@
 use super::*;
 use document::caret::{self, Edit, MARK};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
+use document::scan;
 
 /// A document's files: the one open here (its text as it is, unsaved edits too) and the others
 /// as they are on disk.
@@ -29,7 +30,7 @@ impl Files {
 
     /// Each file's text, and whether it is the one open here.
     fn each(&self) -> Vec<(bool, String)> {
-        let main = crate::engine::main_for(&self.root, &self.path);
+        let main = crate::document::main_for(&self.root, &self.path);
         let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
         let own = own.canonicalize().unwrap_or(own);
         let main_text = if main == self.path {
@@ -37,7 +38,7 @@ impl Files {
         } else {
             std::fs::read_to_string(&main_path).unwrap_or_default()
         };
-        let dir = crate::engine::main_dir(&self.root, &self.path);
+        let dir = crate::document::main_dir(&self.root, &self.path);
         let mut files = insert::tex_tree(&main_path, &main_text, &dir);
         if !files.iter().any(|(p, _)| *p == own) {
             files.push((own.clone(), self.source.clone()));
@@ -67,14 +68,14 @@ impl Files {
     /// The entries of the .bib files the document cites from.
     pub fn bib_entries(&self) -> Vec<BibEntry> {
         // a chapter has its bibliography named in the document it is part of
-        let main = crate::engine::main_for(&self.root, &self.path);
+        let main = crate::document::main_for(&self.root, &self.path);
         let named = if main == self.path {
             self.source.clone()
         } else {
             let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
             format!("{text}\n{}", self.source)
         };
-        insert::bib_files(&named, &crate::engine::main_dir(&self.root, &self.path))
+        insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
             .iter()
             .filter_map(|p| std::fs::read_to_string(p).ok())
             .flat_map(|t| insert::bib_entries(&t))
@@ -86,7 +87,7 @@ impl Doc {
     /// The folder paths in the document are relative to: the main document's (a chapter in
     /// chapters/ names its pictures from where the main file is, not from chapters/).
     pub fn dir(&self) -> PathBuf {
-        crate::engine::main_dir(&self.root, &self.path)
+        crate::document::main_dir(&self.root, &self.path)
     }
 
     /// `tex` (its caret at MARK, else after it) as a block of its own at the caret, or after
@@ -247,7 +248,7 @@ impl Doc {
         // the selection becomes the link's text when it is still what the text field holds
         let wrap = sel.clone().filter(|r| {
             let t = &self.source[r.clone()];
-            caret::balanced(t)
+            scan::balanced(t)
                 && !t.contains("\n\n")
                 && !t.contains("\\href")
                 && !t.contains("\\url")
@@ -275,7 +276,7 @@ impl Doc {
                 }
                 self.add_packages(&["hyperref"], cx);
             }
-            _ => self.insert_inline(&insert::link(url, &caret::escape(text)), &["hyperref"], cx),
+            _ => self.insert_inline(&insert::link(url, &scan::escape(text)), &["hyperref"], cx),
         }
     }
 
@@ -405,7 +406,7 @@ impl Doc {
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().to_string());
         let label = insert::new_label(&self.document_texts().join("\n"), "fig", &stem);
-        let caption = caret::escape(&stem.replace(['-', '_'], " "));
+        let caption = scan::escape(&stem.replace(['-', '_'], " "));
         // `rel` has no TeX specials (picture_path saw to it)
         let tex = insert::figure(rel, &label, &caption);
         debug_assert!(tex.contains(MARK));

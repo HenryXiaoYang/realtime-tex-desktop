@@ -1,8 +1,9 @@
 // Find and replace over the text a document prints, apart from any UI: matches are found in
 // the printed characters (markup between them does not count, formulas and pictures are
 // skipped) and come back as source ranges; a replacement keeps markup a match runs through.
-use super::caret::{self, atom_regions, delete_range, display_math_regions};
+use super::caret::{self, delete_range};
 use super::glyphmap::visible_chars;
+use super::scan::{self, atom_regions, display_math_regions};
 use std::ops::Range;
 
 /// What of `text` is not looked into: formulas, in the line or displayed, and pictures.
@@ -80,14 +81,14 @@ fn replaced(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String) {
     if m.is_empty() {
         return (m, String::new());
     }
-    let esc = caret::escape(with);
+    let esc = scan::escape(with);
     // the comments the match runs over stay, after what replaces it
     let notes: Vec<&str> = {
         let mut lines: Vec<&str> = src[m.clone()].split('\n').collect();
         lines.pop();
         lines
             .iter()
-            .filter_map(|l| Some(&l[caret::comment_start(l)?..]))
+            .filter_map(|l| Some(&l[scan::comment_start(l)?..]))
             .collect()
     };
     let printed: String = visible_chars(&src[m.clone()]).iter().map(|c| c.0).collect();
@@ -182,11 +183,11 @@ mod tests {
             } else {
                 line
             };
-            match caret::comment_start(line) {
+            match scan::comment_start(line) {
                 Some(i) => out.push_str(&line[..i]),
                 None => out.push_str(line),
             }
-            after_comment = caret::comment_start(line).is_some();
+            after_comment = scan::comment_start(line).is_some();
         }
         let blank = |l: &&str| l.trim().is_empty();
         let lines: Vec<&str> = src.trim_end().split('\n').collect();

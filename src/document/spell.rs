@@ -2,8 +2,8 @@
 // (markup, formulas and pictures left out), each with the source range it comes from. Words a
 // checker would only flag wrongly are left out: capitals only (NASA), a capital inside (LaTeX),
 // digits against them (3rd), a single letter.
-use super::caret::{atom_regions, display_math_regions, group_close, verbatim_regions};
 use super::glyphmap::visible_chars;
+use super::scan::{atom_regions, display_math_regions, group_close, verbatim_regions};
 use std::ops::Range;
 
 /// Whether `c` is written one character to a word: Chinese characters and Japanese kana, which

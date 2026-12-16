@@ -1,9 +1,10 @@
 // Line spacing, the space between paragraphs, and the page header and footer, as the Document
 // panel sets them: each is a few lines of the preamble (`\onehalfspacing`, `\setlength{\parskip}{…}`,
 // `fancyhdr`'s `\fancyhead`), found by the line they begin with and rewritten as a whole.
-use super::caret::{defines, group_close, looked_past, opts_close, verbatim_regions};
+use super::caret::{defines, looked_past};
 use super::element::{Change, change};
 use super::format::add_package;
+use super::scan::{group_close, opts_close, verbatim_regions};
 use std::ops::Range;
 
 /// The preamble: what comes before `\begin{document}`.
@@ -227,7 +228,7 @@ pub fn meta(src: &str, key: &str) -> String {
 pub fn set_meta(src: &str, key: &str, v: &str) -> Option<Change> {
     // a value must be one balanced group, or the rest of the preamble is swallowed
     let v = v.trim();
-    if v.contains('\n') || super::caret::group_close(&format!("{{{v}}}"), 0) != Some(v.len() + 1) {
+    if v.contains('\n') || super::scan::group_close(&format!("{{{v}}}"), 0) != Some(v.len() + 1) {
         return None;
     }
     let prefix = format!("\\{key}");

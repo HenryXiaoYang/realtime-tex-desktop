@@ -2,6 +2,10 @@
 // glyphs (and the source offset each spot is), and the source edits that typing, Enter, Tab and
 // Backspace make: escaped text, list items, paragraph breaks that close and reopen formatting.
 use super::glyphmap::{self, GlyphText};
+use super::scan::{
+    Tok, atom_regions, comment_start, depth, envs_at, group_close, is_cmd, min_depth,
+    picture_regions, tokens,
+};
 use crate::engine::FontDesc;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -423,87 +427,6 @@ pub fn unfinished(tex: &str, at: usize) -> bool {
     slashes % 2 == 1 || depth(tex) > 0
 }
 
-/// The brace depth `s` ends at (escaped braces aside).
-fn depth(s: &str) -> i64 {
-    brace_depths(s).last().copied().unwrap_or(0)
-}
-
-/// The lowest brace depth `s` reaches.
-fn min_depth(s: &str) -> i64 {
-    brace_depths(s).into_iter().min().unwrap_or(0)
-}
-
-fn brace_depths(s: &str) -> Vec<i64> {
-    let b = s.as_bytes();
-    let (mut d, mut out, mut i) = (0, vec![], 0);
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 1,
-            b'{' => d += 1,
-            b'}' => d -= 1,
-            _ => {}
-        }
-        out.push(d);
-        i += 1;
-    }
-    out
-}
-
-/// What the caret does not go into, as it is edited as source: inline math, TikZ pictures
-/// (`\begin{tikzpicture}…`, `\tikz…;`), delimiters included.
-pub fn atom_regions(src: &str) -> Vec<Range<usize>> {
-    let mut out = math_regions(src);
-    out.extend(picture_regions(src));
-    out
-}
-
-/// TikZ and other pictures in `src`: `\begin{tikzpicture}…`, `\tikz…;`.
-fn picture_regions(src: &str) -> Vec<Range<usize>> {
-    let mut out = vec![];
-    let toks = tokens(src);
-    for (k, (a, _, t)) in toks.iter().enumerate() {
-        if let Tok::Begin(n) = t
-            && PICTURES.contains(&n.as_str())
-            && let Some((_, b, _)) = toks[k..].iter().find(|(_, _, e)| *e == Tok::End(n.clone()))
-        {
-            out.push(*a..*b);
-        }
-    }
-    // \tikz… up to its ; outside braces
-    let mut from = 0;
-    while let Some(i) = src[from..].find("\\tikz").map(|i| i + from) {
-        let rest = &src[i + 5..];
-        if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            from = i + 5;
-            continue;
-        }
-        let mut depth = 0i64;
-        let mut end = src.len();
-        for (j, c) in rest.char_indices() {
-            match c {
-                '{' | '[' => depth += 1,
-                '}' | ']' => depth -= 1,
-                ';' if depth <= 0 => {
-                    end = i + 5 + j + 1;
-                    break;
-                }
-                _ => {}
-            }
-        }
-        out.push(i..end);
-        from = end;
-    }
-    out
-}
-
-const PICTURES: &[&str] = &[
-    "tikzpicture",
-    "pgfpicture",
-    "picture",
-    "circuitikz",
-    "forest",
-];
-
 /// The stop of `stops` nearest (`x`, `y`) sp: on the nearest line, then the nearest across.
 pub fn nearest_stop(stops: &[Stop], x: f64, y: f64) -> Option<usize> {
     let dist = |s: &Stop| {
@@ -526,117 +449,6 @@ pub fn nearest_stop(stops: &[Stop], x: f64, y: f64) -> Option<usize> {
                 .unwrap_or(std::cmp::Ordering::Equal)
         })
         .map(|(i, _)| i)
-}
-
-/// `$…$` and `\(…\)` in `src`, delimiters included.
-pub fn math_regions(src: &str) -> Vec<Range<usize>> {
-    let s = src.as_bytes();
-    let mut out = vec![];
-    let mut open: Option<(usize, &str)> = None;
-    let mut i = 0;
-    while i < s.len() {
-        match s[i] {
-            b'\\' if s.get(i + 1) == Some(&b'(') && open.is_none() => {
-                open = Some((i, "\\)"));
-                i += 2;
-            }
-            b'\\' if s.get(i + 1) == Some(&b')') && open.is_some_and(|o| o.1 == "\\)") => {
-                out.push(open.take().unwrap().0..i + 2);
-                i += 2;
-            }
-            b'\\' => i += 2,
-            b'%' => {
-                while i < s.len() && s[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'$' if s.get(i + 1) == Some(&b'$') => i += 2,
-            b'$' => {
-                match open {
-                    Some((a, "$")) => {
-                        out.push(a..i + 1);
-                        open = None;
-                    }
-                    None => open = Some((i, "$")),
-                    _ => {}
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    out
-}
-
-/// Environments that are display formulas.
-const DISPLAYS: &[&str] = &[
-    "equation",
-    "align",
-    "gather",
-    "multline",
-    "eqnarray",
-    "displaymath",
-    "flalign",
-    "alignat",
-    "math",
-];
-
-/// Display formulas in `src` (`\[…\]`, `$$…$$`, `\begin{align}…`), delimiters included.
-pub fn display_math_regions(src: &str) -> Vec<Range<usize>> {
-    let toks = tokens(src);
-    let mut out = vec![];
-    for (k, (a, _, t)) in toks.iter().enumerate() {
-        if let Tok::Begin(n) = t
-            && DISPLAYS.contains(&n.trim_end_matches('*'))
-            && let Some((_, b, _)) = toks[k..].iter().find(|(_, _, e)| *e == Tok::End(n.clone()))
-        {
-            out.push(*a..*b);
-        }
-    }
-    let s = src.as_bytes();
-    let mut i = 0;
-    while i < s.len() {
-        let close = match (s[i], s.get(i + 1)) {
-            (b'%', _) => {
-                i += src[i..].find('\n').unwrap_or(src.len() - i);
-                continue;
-            }
-            (b'\\', Some(b'[')) => "\\]",
-            (b'$', Some(b'$')) => "$$",
-            (b'\\', _) => {
-                i += 2;
-                continue;
-            }
-            _ => {
-                i += 1;
-                continue;
-            }
-        };
-        let end = src[i + 2..]
-            .find(close)
-            .map_or(src.len(), |e| i + 2 + e + 2);
-        out.push(i..end);
-        i = end;
-    }
-    out
-}
-
-/// Text as TeX source that prints it: the special characters escaped.
-pub fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\textbackslash{}"),
-            '~' => out.push_str("\\textasciitilde{}"),
-            '^' => out.push_str("\\textasciicircum{}"),
-            '{' | '}' | '$' | '&' | '#' | '%' | '_' => {
-                out.push('\\');
-                out.push(c);
-            }
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 /// Scripts written without spaces between words: each input-method commit is a word.
@@ -678,11 +490,6 @@ pub fn new_step(before: &str, new: &str) -> bool {
     wordy(words[ix].1) && (ix == 0 || !wordy(words[ix - 1].1))
 }
 
-/// Byte at `i` starts a command `\x` (not an escaped backslash `\\x`).
-fn is_cmd(s: &[u8], i: usize) -> bool {
-    s[i] == b'\\' && s[..i].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0
-}
-
 const LISTS: &[&str] = &["itemize", "enumerate", "description"];
 
 /// Inline formatting a paragraph break closes and reopens.
@@ -704,56 +511,6 @@ const FORMAT: &[&str] = &[
     "sout",
     "hl",
 ];
-
-#[derive(Debug, PartialEq)]
-enum Tok {
-    Begin(String),
-    End(String),
-    Item,
-}
-
-/// `\begin{x}`, `\end{x}` and `\item` in `src`, outside comments: (start, end, token).
-fn tokens(src: &str) -> Vec<(usize, usize, Tok)> {
-    let s = src.as_bytes();
-    let mut out = vec![];
-    let mut i = 0;
-    while i < s.len() {
-        if s[i] == b'%' && (i == 0 || !is_cmd(s, i - 1)) {
-            while i < s.len() && s[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if !is_cmd(s, i) {
-            i += 1;
-            continue;
-        }
-        let rest = &src[i..];
-        let env = |p: &str| {
-            let name = rest[p.len()..].split('}').next()?;
-            Some((name.to_string(), p.len() + name.len() + 1))
-        };
-        if rest.starts_with("\\begin{")
-            && let Some((name, len)) = env("\\begin{")
-        {
-            out.push((i, i + len, Tok::Begin(name)));
-            i += len;
-        } else if rest.starts_with("\\end{")
-            && let Some((name, len)) = env("\\end{")
-        {
-            out.push((i, i + len, Tok::End(name)));
-            i += len;
-        } else if rest.starts_with("\\item")
-            && !rest[5..].starts_with(|c: char| c.is_ascii_alphabetic())
-        {
-            out.push((i, i + 5, Tok::Item));
-            i += 5;
-        } else {
-            i += 2;
-        }
-    }
-    out
-}
 
 /// The list item the caret at `off` is in.
 #[derive(Clone, Debug, PartialEq)]
@@ -1272,41 +1029,6 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
     }
 }
 
-/// Whether `tex` stands on its own: its groups and environments all close in it.
-pub fn balanced(tex: &str) -> bool {
-    if depth(tex) != 0 || min_depth(tex) < 0 {
-        return false;
-    }
-    let mut envs: Vec<String> = vec![];
-    for (_, _, t) in tokens(tex) {
-        match t {
-            Tok::Begin(n) => envs.push(n),
-            Tok::End(n) if envs.last() == Some(&n) => {
-                envs.pop();
-            }
-            Tok::End(_) => return false,
-            Tok::Item => {}
-        }
-    }
-    envs.is_empty()
-}
-
-/// Where the comment in `line` starts: its first `%` that is not escaped (`\\%` is a percent sign,
-/// `\\\\%` a line break and a comment).
-pub fn comment_start(line: &str) -> Option<usize> {
-    let mut chars = line.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '%' => return Some(i),
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Headings: Enter inside one splits it in two, as it splits formatting.
 const HEADINGS: &[&str] = &[
     "part",
@@ -1328,26 +1050,6 @@ const TABLES: &[&str] = &[
     "array",
     "tabu",
 ];
-
-/// The environments open at `off`, outermost first.
-pub fn envs_at(src: &str, off: usize) -> Vec<String> {
-    let mut open: Vec<String> = vec![];
-    for (a, _, t) in tokens(src) {
-        if a >= off {
-            break;
-        }
-        match t {
-            Tok::Begin(n) => open.push(n),
-            Tok::End(n) => {
-                if let Some(i) = open.iter().rposition(|o| *o == n) {
-                    open.truncate(i);
-                }
-            }
-            Tok::Item => {}
-        }
-    }
-    open
-}
 
 /// Whether `off` is in a table's cells.
 pub fn in_table(src: &str, off: usize) -> bool {
@@ -1465,48 +1167,6 @@ fn shows_text(src: &str, r: Range<usize>) -> bool {
     }
     t.push_str(&src[at..r.end]);
     glyphmap::has_visible(&t)
-}
-
-/// Where the group opening at `open` closes.
-pub fn group_close(src: &str, open: usize) -> Option<usize> {
-    let s = src.as_bytes();
-    let mut depth = 0;
-    let mut i = open;
-    while i < s.len() {
-        match s[i] {
-            b'\\' => i += 1,
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Where the `[options]` opening at `open` close: at the first `]` outside braces, as LaTeX
-/// reads it (`[comment={see [3]}]`).
-pub fn opts_close(src: &str, open: usize) -> Option<usize> {
-    let s = src.as_bytes();
-    let mut depth = 0;
-    let mut i = open + 1;
-    while i < s.len() {
-        match s[i] {
-            b'\\' => i += 1,
-            b'{' => depth += 1,
-            b'}' if depth == 0 => return None,
-            b'}' => depth -= 1,
-            b']' if depth == 0 => return Some(i),
-            _ => {}
-        }
-        i += 1;
-    }
-    None
 }
 
 /// Commands that print nothing where they stand: the space after one was never to be seen.
@@ -1775,207 +1435,6 @@ pub fn defines(word: &str) -> Option<usize> {
     DEFINE.iter().find(|d| d.0 == word).map(|d| d.1)
 }
 
-/// Where the groups of a text close, worked out in one reading of it.
-pub struct Groups {
-    braces: Vec<u32>,
-    brackets: Vec<u32>,
-}
-
-impl Groups {
-    pub fn new(src: &str) -> Self {
-        const NONE: u32 = u32::MAX;
-        let s = src.as_bytes();
-        let (mut braces, mut brackets) = (vec![NONE; s.len()], vec![NONE; s.len()]);
-        // the brackets and braces that are not escaped
-        let (mut marks, mut open) = (vec![], vec![]);
-        let mut i = 0;
-        while i < s.len() {
-            match s[i] {
-                b'\\' => {
-                    i += 2;
-                    continue;
-                }
-                b'{' => open.push(i),
-                b'}' => {
-                    if let Some(o) = open.pop() {
-                        braces[o] = i as u32;
-                    }
-                }
-                b'[' | b']' => {}
-                _ => {
-                    i += 1;
-                    continue;
-                }
-            }
-            marks.push(i);
-            i += 1;
-        }
-        // from the end: the next `]` in each group open there
-        let mut next = vec![NONE];
-        for &i in marks.iter().rev() {
-            let Some(top) = next.last_mut() else { break };
-            match s.get(i) {
-                Some(b']') => *top = i as u32,
-                Some(b'[') => brackets[i] = *top,
-                Some(b'}') => next.push(NONE),
-                // (one that does not close holds all that follows)
-                Some(b'{') if braces[i] == NONE => *top = NONE,
-                Some(b'{') if next.len() > 1 => {
-                    next.pop();
-                }
-                _ => {}
-            }
-        }
-        Self { braces, brackets }
-    }
-
-    /// Where the `{` at `at` closes (as `group_close`).
-    pub fn brace(&self, at: usize) -> Option<usize> {
-        let close = *self.braces.get(at)?;
-        (close != u32::MAX).then_some(close as usize)
-    }
-
-    /// Where the `[` at `at` closes (as `opts_close`).
-    pub fn bracket(&self, at: usize) -> Option<usize> {
-        let close = *self.brackets.get(at)?;
-        (close != u32::MAX).then_some(close as usize)
-    }
-}
-
-/// Environments whose text is taken as it is, markup and all (with and without a star).
-const VERBATIM: &[&str] = &[
-    "verbatim",
-    "Verbatim",
-    "BVerbatim",
-    "LVerbatim",
-    "SaveVerbatim",
-    "VerbatimOut",
-    "spverbatim",
-    "lstlisting",
-    "minted",
-    "tcblisting",
-    "luacode",
-    "comment",
-    "filecontents",
-];
-
-/// Where `src` is taken as it is: verbatim environments (from `\begin` to `\end`) and
-/// `\verb|…|`, outside comments.
-pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
-    let s = src.as_bytes();
-    let mut out = vec![];
-    let mut inline = Inline::new(src);
-    let mut i = 0;
-    while i < s.len() {
-        match s[i] {
-            b'%' => i += src[i..].find('\n').unwrap_or(src.len() - i),
-            b'\\' => {
-                let rest = &src[i..];
-                // (a name that is none of them may be as long as it likes)
-                let env = rest
-                    .strip_prefix("\\begin{")
-                    .and_then(|r| r[..r.floor_char_boundary(40)].split_once('}'))
-                    .map(|(n, _)| n)
-                    .filter(|n| VERBATIM.contains(&n.strip_suffix('*').unwrap_or(n)));
-                let end = match env {
-                    Some(n) => {
-                        let end = format!("\\end{{{n}}}");
-                        Some(rest.find(&end).map_or(src.len(), |e| i + e + end.len()))
-                    }
-                    None => inline.end(i),
-                };
-                let Some(end) = end else {
-                    i += 2;
-                    continue;
-                };
-                out.push(i..end);
-                i = end;
-            }
-            _ => i += 1,
-        }
-    }
-    out
-}
-
-/// Finds the ends of a text's `\verb|…|`s and the like, each without looking through it again.
-struct Inline<'a> {
-    src: &'a str,
-    /// Worked out when the first one needs it.
-    groups: Option<Groups>,
-    /// Where each character is on one line, and where that line is.
-    line: Range<usize>,
-    chars: std::collections::HashMap<char, Vec<usize>>,
-}
-
-impl<'a> Inline<'a> {
-    fn new(src: &'a str) -> Self {
-        Self {
-            src,
-            groups: None,
-            line: 0..0,
-            chars: Default::default(),
-        }
-    }
-
-    /// Where the `\verb|…|`, `\Verb|…|`, `\lstinline[…]|…|`, `\mintinline[…]{…}|…|` or `\path|…|`
-    /// at `at` ends.
-    fn end(&mut self, at: usize) -> Option<usize> {
-        let src = self.src;
-        let name = ["\\verb", "\\Verb", "\\lstinline", "\\mintinline", "\\path"]
-            .into_iter()
-            .find(|c| src[at..].starts_with(c))?;
-        let mut at = at + name.len();
-        at += usize::from(src[at..].starts_with('*'));
-        let spaces =
-            |at: usize| at + src[at..].len() - src[at..].trim_start_matches([' ', '\t']).len();
-        at = spaces(at);
-        if src[at..].starts_with(|c: char| c.is_ascii_alphabetic()) {
-            return None;
-        }
-        if name != "\\verb" && src[at..].starts_with('[') {
-            at = spaces(self.groups().bracket(at)? + 1);
-        }
-        if name == "\\mintinline" {
-            src[at..].starts_with('{').then_some(())?;
-            at = spaces(self.groups().brace(at)? + 1);
-        }
-        let open = src[at..]
-            .chars()
-            .next()
-            .filter(|d| !d.is_ascii_alphabetic() && !d.is_whitespace())?;
-        // (TikZ's `\path (0,0)`, `\path[draw]` and `\path+(1,0)` are another command)
-        if name == "\\path" && !"|!".contains(open) {
-            return None;
-        }
-        if open == '{' && name != "\\verb" {
-            return Some(self.groups().brace(at)? + 1);
-        }
-        let from = at + open.len_utf8();
-        Some(self.next_on_line(open, from)? + open.len_utf8())
-    }
-
-    fn groups(&mut self) -> &Groups {
-        self.groups.get_or_insert_with(|| Groups::new(self.src))
-    }
-
-    /// Where `c` next is from `from` on, on the same line.
-    fn next_on_line(&mut self, c: char, from: usize) -> Option<usize> {
-        if !self.line.contains(&from) {
-            let start = self.src[..from].rfind('\n').map_or(0, |i| i + 1);
-            let end = self.src[from..]
-                .find('\n')
-                .map_or(self.src.len(), |i| from + i);
-            self.line = start..end + 1;
-            self.chars.clear();
-            for (i, c) in self.src[start..end].char_indices() {
-                self.chars.entry(c).or_default().push(start + i);
-            }
-        }
-        let at = self.chars.get(&c)?;
-        at.get(at.partition_point(|i| *i < from)).copied()
-    }
-}
-
 /// Enter at `off` in a paragraph, `block` its range: before its text, a new paragraph above
 /// it (the caret in it); after its text, one below; between, a paragraph break that closes the
 /// formatting or heading open there and reopens it after. None where a break cannot go.
@@ -2176,35 +1635,7 @@ mod tests {
     }
 
     use super::*;
-
-    /// The groups worked out at once are those found one by one, whatever the text is.
-    #[test]
-    fn groups_close_where_each_one_does() {
-        let pieces = [
-            "\\\\", "\\{", "\\}", "\\[", "\\]", "\\", "{", "}", "[", "]", "a", "é", "%", "\n",
-        ];
-        let mut seed = 7u64;
-        for _ in 0..20_000 {
-            let mut src = String::new();
-            for _ in 0..10 {
-                seed = seed
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                src.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
-            }
-            let groups = Groups::new(&src);
-            let mut escaped = false;
-            for (i, c) in src.char_indices() {
-                match c {
-                    _ if escaped => {}
-                    '{' => assert_eq!(groups.brace(i), group_close(&src, i), "{src:?} {i}"),
-                    '[' => assert_eq!(groups.bracket(i), opts_close(&src, i), "{src:?} {i}"),
-                    _ => {}
-                }
-                escaped = c == '\\' && !escaped;
-            }
-        }
-    }
+    use crate::document::scan::balanced;
 
     #[test]
     fn a_kept_item_is_not_joined_to_the_text_after_it() {
@@ -2263,33 +1694,11 @@ mod tests {
         assert_eq!(group_command(src, 15), (0, "section".to_string()));
     }
 
-    #[test]
-    fn a_comment_starts_at_the_first_percent_that_is_not_escaped() {
-        assert_eq!(comment_start("50\\% off % note"), Some(9));
-        assert_eq!(comment_start("a \\\\% b"), Some(4));
-        assert_eq!(comment_start("no comment"), None);
-        assert_eq!(comment_start("é日 % x"), Some("é日 ".len()));
-    }
-
     fn apply(src: &str, e: &Edit) -> String {
         let mut s = src.to_string();
         s.replace_range(e.range.clone(), &e.text);
         s.insert(e.caret, '|');
         s
-    }
-
-    #[test]
-    fn escapes_specials() {
-        assert_eq!(
-            escape("50% & $5 #1 a_b {x}"),
-            "50\\% \\& \\$5 \\#1 a\\_b \\{x\\}"
-        );
-        assert_eq!(
-            escape("\\~^"),
-            "\\textbackslash{}\\textasciitilde{}\\textasciicircum{}"
-        );
-        assert!(!glyphmap::has_visible("\\label{x} % c\n"));
-        assert!(glyphmap::has_visible(&escape("%")));
     }
 
     #[test]
@@ -2306,13 +1715,6 @@ mod tests {
         // Cyrillic and Greek words follow spaces like Latin ones
         assert!(!new_step("приве", "т"));
         assert!(new_step("привет ", "м"));
-    }
-
-    #[test]
-    fn finds_inline_math() {
-        let s = "a $x^2$ b \\(y\\) c \\$ d $$z$$";
-        let m: Vec<&str> = math_regions(s).into_iter().map(|r| &s[r]).collect();
-        assert_eq!(m, vec!["$x^2$", "\\(y\\)"]);
     }
 
     const LIST: &str = "\\begin{itemize}\n  \\item one\n  \\item two\n\\end{itemize}";
@@ -2580,19 +1982,6 @@ mod tests {
         assert_eq!(
             apply(src, &enter_in_item(src, &it, off).unwrap()),
             "\\begin{itemize}\n  \\item \\textbf{Speed:} \n  \\item |fast\n\\end{itemize}"
-        );
-    }
-
-    #[test]
-    fn tikz_is_an_atom() {
-        let s = "a \\tikz\\node[x]{Start}; b \\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture} c";
-        let r: Vec<&str> = atom_regions(s).into_iter().map(|r| &s[r]).collect();
-        assert_eq!(
-            r,
-            vec![
-                "\\begin{tikzpicture}\\draw (0,0)--(1,1);\\end{tikzpicture}",
-                "\\tikz\\node[x]{Start};"
-            ]
         );
     }
 

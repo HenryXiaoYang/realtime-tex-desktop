@@ -680,7 +680,7 @@ impl CompletionProvider for Latex {
             .unwrap_or_else(|| (text.to_string(), String::new()));
         let root = self.root.clone();
         cx.background_spawn(async move {
-            let base = crate::engine::main_dir(&root, &path);
+            let base = crate::document::main_dir(&root, &path);
             let mut items = candidates(&ctx, &root, &base, &source, &before, &indent);
             // environment items close their own brace; put back the one swallowed for the rest
             let close = end > offset && !matches!(ctx, Ctx::Env { .. });

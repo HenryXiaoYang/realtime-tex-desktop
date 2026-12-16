@@ -12,46 +12,101 @@ src/
   engine/              the realtime-tex engine, run as `rtex serve`
     protocol.rs        events and replies (display lists, placements, spans)
     process.rs         the child process; finding rtex, TeX and the build folder
+    download.rs        rtex fetched from its GitHub release, checked and unpacked
+    tex_install.rs     TeX Live installed by the app when no LuaLaTeX is found
   document/            the document model, no UI
     preview.rs         pages from the background layout plus live paragraph overlays
     blocks.rs          editable blocks: spans, with display math split out
     outline.rs         the section outline
     glyphmap.rs        click-to-source: glyph text aligned with the visible source
+    scan.rs            reading TeX without typesetting it: verbatim, formulas, pictures,
+                       comments, groups, environments; text escaped as TeX
     caret.rs           where a caret stands among glyphs; typing, Enter, Tab, Backspace as edits
+    main_file.rs       which file of a project LaTeX runs: main.tex, \documentclass, % !TEX root
     find.rs            find and replace over the printed text
+    search.rs          what Find would match in a file, with no pages, for Search Project
     html.rs            rich text pasted from other apps (their HTML) as TeX
     math.rs            which formula a spot is in, and the TeX inside its delimiters
     table.rs           a tabular's cells, and the edits that change a cell, a row or a column
+    table_lines.rs     where a typeset table's column and row lines are, from its glyphs
     format.rs          formatting as source edits: inline commands, sizes, colours, fonts, lists,
                        alignment, styles, packages
+    styles.rs          named text styles: one-argument macros in the preamble
+    insert.rs          what the Insert tab puts in, and the labels and citations it offers
+    element.rs         the element the sidebar edits (figure, table, heading…) and its fields
+    preamble.rs        the preamble as page setup shows it: packages, paper, margins
+    pagelayout.rs      line spacing, paragraph spacing, header and footer as preamble lines
+    review.rs          tracked changes (the `changes` package): accept and reject
+    spell.rs           the words a document prints, with their source ranges
+    tikz.rs            a TikZ picture's `(x,y)` points in its source
+    fuzz.rs            randomised tests of the source editors
   render/              rasterizing (skrifa, tiny-skia, hayro)
     mod.rs             display lists to pixels, dark paper
     resources.rs       fonts (OpenType, Type1 via pdftex.map) and images (PNG, JPG, PDF)
     viewer.rs          PDF and image files opened as tabs
   ui/
-    settings.rs        settings and the Settings window
+    mod.rs             the window: the workspace, the editors and the settings
+    settings/          settings and the Settings window
+      model.rs         the settings, their defaults and settings.json; applying them
+      fields.rs        the controls: switch, number, dropdown, text, path, font, colour, accent
+      pages.rs         the pages and the settings each lists
+      window.rs        the Settings window
     setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)
                        so a group can hold groups
     keymap.rs          the shortcuts you can change: commands, defaults, overrides, recording
-    workspace/         the window: title bar, tabs, status bar (chrome.rs), the ribbon
-                       (ribbon.rs), project panel,
-                       files and file commands (files.rs)
+    palette.rs         the editor's colours: marks on the pages, dark paper and ink
+    themes.rs          the themes (theme.json, themes/, the themes folder) and changed colours
+    projects.rs        the projects opened before, kept in projects.json
+    welcome.rs         the welcome window: recent projects, new, open
+    about.rs           the About window
+    app_icon.rs        the icon the system shows for the app
+    tex_setup.rs       setting up LaTeX: TeX Live installed by the app, or found
+    terminal.rs        a terminal under the pages (alacritty's model)
+    unsaved.rs         closing or quitting with edits not saved: Save, Don't Save, Cancel
+    workspace/         the window around the documents
+      mod.rs           title bar, project panel and status bar, laid out like Zed
+      chrome.rs        the title bar (tabs, view switches, Export) and the status bar
+      layout.rs        which panels step aside as the window narrows
+      project_panel.rs   the file tree and the section outline
+      files.rs         the project's files: the tree, opening in tabs, file commands
+      search.rs        Search Project (⌘⇧F)
+      ribbon.rs        the ribbon's Home tab
+      insert_tab.rs    the ribbon's Insert tab
+      widgets.rs       swatches, the table-size grid, a segmented choice
+      inspector.rs     the sidebar: the element at the caret or selected, and its settings
+      page_setup.rs    the sidebar's page setup: paper, margins, packages
+      notices.rs       notifications that must not be missed, each with its action
+      tour.rs          the tour: a scratch project (tour/) and a card per step
+      insets.rs        layout checks: no control touches its bar's edge (tests)
     editor/            one open file (Doc)
       session.rs       keeping in step with rtex: layouts, live paragraphs, page images
+      saved_pages.rs   the last typeset pages, shown while a document reopens
+      disk.rs          the file on disk changed by something else while open
       pages.rs         drawing a page, split around the source box, with the compile spinner
       typing.rs        Visual mode's caret: moving, typing, input methods, the typed-text overlay
       text_selection.rs  selecting text on the pages; deleting, typing over, copying, pasting it
       formatting.rs    the ribbon's side: the state at the caret, formatting operations
+      inserting.rs     the Insert tab's edits at the caret
+      element_edit.rs  the sidebar's side: the element's fields, set as undo steps
+      preamble_panel.rs  the preamble's source in the sidebar's Document panel
       find_bar.rs      the Find and Replace bar and its highlights
       source_box.rs    the inline source box
       formula.rs       the formula editor and the TikZ source panel: under the page, which stays typeset
+      tikz_points.rs   a TikZ picture's points as dots to drag
       table_panel.rs   the table editor: one input per cell, written into the tabular
+      table_handles.rs   sizing a table by dragging its lines on the page
+      image_move.rs    moving a figure by dragging its picture
+      image_resize.rs  resizing and turning a figure's picture by its handles
+      autoscroll.rs    the pages scroll while a drag nears their top or bottom
       editing.rs       opening, typing in and leaving the box; insert spots; undo
       selection.rs     block selection and block commands
       navigation.rs    hit-testing, clicks, scrolling, zoom
       menu.rs          the right-click menu and Insert templates
+      spell.rs         spell checking with the system's checker
+      export_progress.rs  how far a PDF export has got
       file_view.rs     non-TeX files: PDFs and images
       complete.rs      LaTeX autocomplete
+      e2e/             end-to-end tests with a real rtex (ignored; run by hand)
   dev/inspect.rs       a headless look at blocks and pages (see below)
 ```
 

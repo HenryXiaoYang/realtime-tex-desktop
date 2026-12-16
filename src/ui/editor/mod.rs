@@ -832,7 +832,8 @@ impl Doc {
     /// rtex started on the file (as saved) and listened to.
     fn start_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        match engine::Rtex::start(&self.root, &self.path, tx) {
+        let main = document::main_for(&self.root, &self.path);
+        match engine::Rtex::start(&self.root, &main, &self.path, tx) {
             Ok(mut r) => {
                 // rtex read the file itself: its offsets must be those of the text here
                 // (which has Unix line endings whatever the file has)
@@ -985,7 +986,7 @@ impl Doc {
             return;
         };
         // the PDF is of the whole document, named after its main file (a chapter's too)
-        let main = engine::main_for(&self.root, &self.path);
+        let main = document::main_for(&self.root, &self.path);
         let out = self.root.join(main).with_extension("pdf");
         r.export_pdf(&out);
         self.quit_export = QuitExport::Asked;
@@ -1049,7 +1050,7 @@ impl Doc {
             return;
         }
         // the PDF is of the whole document, so named after its main file (from a chapter too)
-        let main = self.root.join(engine::main_for(&self.root, &self.path));
+        let main = self.root.join(document::main_for(&self.root, &self.path));
         let stem = main
             .file_stem()
             .map_or("document".into(), |s| s.to_string_lossy().to_string());

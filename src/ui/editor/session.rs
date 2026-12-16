@@ -281,7 +281,7 @@ impl Doc {
         let (root, path) = (self.root.clone(), self.path.clone());
         let edits = self.edits_sent;
         let read = cx.background_executor().spawn(async move {
-            let main = engine::main_for(&root, &path);
+            let main = document::main_for(&root, &path);
             let whole = main == path;
             let name = Path::new(&main).with_extension("toc");
             let name = name.file_name()?;

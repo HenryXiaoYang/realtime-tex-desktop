@@ -4,6 +4,7 @@
 use super::*;
 use document::caret::{self, CharMap, Edit};
 use document::format::{Align, Style};
+use document::scan;
 
 /// The caret: a source offset, kept on its text across edits.
 pub(super) struct Caret {
@@ -696,7 +697,7 @@ impl Doc {
         let esc = match text {
             " " if blank => "~".to_string(),
             _ if blank => return,
-            _ => caret::escape(text),
+            _ => scan::escape(text),
         };
         let at = self.caret_at();
         let font = self.caret_font();
@@ -1371,7 +1372,7 @@ impl EntityInputHandler for Doc {
             let (a, b) = (byte_of(&self.source, r.start), byte_of(&self.source, r.end));
             if a < b && b <= self.source.len() {
                 self.step(text, false, true);
-                let esc = caret::escape(text);
+                let esc = scan::escape(text);
                 self.replace(a..b, &esc, cx);
                 if let Some(c) = self.caret.as_mut() {
                     c.off = a + esc.len();

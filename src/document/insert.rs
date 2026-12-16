@@ -1,7 +1,8 @@
 // What the Insert tab puts in: a figure for a picture, a table, a cross-reference, a
 // citation, a link; and what it offers to point at — the labels in the document and the
 // entries of its .bib files.
-use super::caret::{MARK, group_close};
+use super::caret::MARK;
+use super::scan::group_close;
 use std::path::Path;
 
 /// TikZ pictures to start from, for the Insert tab: a name and the TeX, its caret at MARK. Plain
@@ -542,7 +543,7 @@ mod tests {
     fn the_tikz_templates_are_whole_pictures_with_a_caret() {
         for (name, tex) in super::TIKZ {
             assert_eq!(tex.matches(super::MARK).count(), 1, "{name}");
-            assert!(crate::document::caret::balanced(tex), "{name}");
+            assert!(crate::document::scan::balanced(tex), "{name}");
             assert!(tex.contains("\\begin{tikzpicture}") && tex.contains("\\end{tikzpicture}"));
         }
     }

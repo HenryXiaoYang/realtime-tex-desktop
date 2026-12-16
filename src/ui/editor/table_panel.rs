@@ -86,7 +86,7 @@ fn cell_ok(tex: &str) -> bool {
         }
         prev = c;
     }
-    !escaped && prev != '\\' && document::caret::balanced(tex)
+    !escaped && prev != '\\' && document::scan::balanced(tex)
 }
 
 impl Doc {

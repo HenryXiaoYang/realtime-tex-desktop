@@ -7,8 +7,8 @@
 // `cargo test --release stress_editing -- --ignored --nocapture`; `FUZZ_N` steps, `FUZZ_SEED`.
 use super::super::FormatOp;
 use super::*;
-use crate::document::caret::balanced;
 use crate::document::format::{Align, Font, Size, Style};
+use crate::document::scan::balanced;
 use gpui_kit::EntityInputHandler;
 
 struct Rng(u64);

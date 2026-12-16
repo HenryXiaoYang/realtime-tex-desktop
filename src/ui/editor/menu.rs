@@ -122,7 +122,7 @@ impl Doc {
                                 // not if the text has moved on since the menu opened
                                 if d.source.get(range.clone()) == Some(was.as_str()) {
                                     d.checkpoint();
-                                    d.replace(range.clone(), &document::caret::escape(&g), cx);
+                                    d.replace(range.clone(), &document::scan::escape(&g), cx);
                                 }
                             });
                         }));

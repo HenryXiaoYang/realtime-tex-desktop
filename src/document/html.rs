@@ -2,7 +2,7 @@
 // bold, italic, underline, links, headings, paragraphs, line breaks, lists, code, super- and
 // subscripts, and the inline styles editors write them with — and everything else becomes
 // plain text. No HTML library: the clipboard's HTML is small and only these tags matter.
-use super::caret::escape;
+use super::scan::escape;
 
 /// `html` as TeX, with the packages it needs (hyperref for links).
 pub fn html_to_tex(html: &str) -> (String, Vec<&'static str>) {
@@ -326,7 +326,7 @@ mod tests {
         // not inside another command's argument, where verbatim does not typeset
         let t = tex("<b><pre>a_b</pre></b><h1><pre>c</pre></h1>");
         assert!(!t.contains("verbatim"), "{t}");
-        assert!(crate::document::caret::balanced(&t), "{t}");
+        assert!(crate::document::scan::balanced(&t), "{t}");
     }
 
     #[test]

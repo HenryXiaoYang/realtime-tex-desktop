@@ -3,7 +3,7 @@
 // as highlights over the glyphs; deleted, typed over, copied (plain text, and the TeX for a
 // paste back here), cut and pasted.
 use super::*;
-use document::caret;
+use document::{caret, scan};
 use inserting::is_picture;
 
 /// What a copy puts beside the plain text: the TeX, for a paste back into a document.
@@ -299,7 +299,7 @@ impl Doc {
         };
         let tex = &self.source[r];
         let plain = glyphmap::plain_text(tex);
-        cx.write_to_clipboard(if caret::balanced(tex) {
+        cx.write_to_clipboard(if scan::balanced(tex) {
             ClipboardItem::new_string_with_metadata(plain, format!("{TEX_TAG}{tex}"))
         } else {
             ClipboardItem::new_string(plain)
@@ -352,16 +352,16 @@ impl Doc {
         } else {
             item.metadata()
                 .and_then(|m| m.strip_prefix(TEX_TAG))
-                .filter(|t| caret::balanced(t))
+                .filter(|t| scan::balanced(t))
                 .map(str::to_string)
                 .or_else(|| {
                     let (tex, p) = document::html::html_to_tex(&clipboard_html()?);
                     packages = p;
                     // a converter that kept only the text adds nothing over the plain paste
-                    (!tex.is_empty() && caret::balanced(&tex)).then_some(tex)
+                    (!tex.is_empty() && scan::balanced(&tex)).then_some(tex)
                 })
         };
-        let ins = tex.unwrap_or_else(|| caret::escape(&text));
+        let ins = tex.unwrap_or_else(|| scan::escape(&text));
         self.insert_inline(&ins, &packages, cx);
     }
 }
