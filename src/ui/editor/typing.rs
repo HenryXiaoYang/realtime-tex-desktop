@@ -273,7 +273,8 @@ impl Doc {
     }
 
     /// Show the caret and blink it from now, at the theme's rate: each move or edit restarts
-    /// the blink, as in any editor. It stops when the caret goes.
+    /// the blink, as in any editor. It stops, shown, when the caret goes or its pages (in
+    /// Source mode, the code editor) lose focus in the active window; focus restarts it.
     pub(super) fn restart_blink(&mut self, cx: &mut Context<Self>) {
         self.caret_on = true;
         let Some(interval) = cx.theme().cursor_blink.interval() else {
@@ -283,12 +284,32 @@ impl Doc {
         self.blink = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(interval).await;
-                let on = this.update(cx, |d, cx| {
-                    d.caret_on = !d.caret_on;
-                    cx.notify();
-                    d.caret.is_some()
+                let on = cx.update(|cx| {
+                    // a doc in an inactive window is checked against the active one, so counts as unfocused
+                    let window = cx.active_window()?;
+                    window
+                        .update(cx, |_, window, cx| {
+                            this.update(cx, |d, cx| {
+                                let focused = d.focus.is_focused(window)
+                                    || (d.source_mode
+                                        && d.code.focus_handle(cx).is_focused(window));
+                                if d.caret.is_none() || !focused {
+                                    return false;
+                                }
+                                d.caret_on = !d.caret_on;
+                                cx.notify();
+                                true
+                            })
+                        })
+                        .ok()?
+                        .ok()
                 });
-                if !matches!(on, Ok(true)) {
+                if on != Some(true) {
+                    // stopped: leave the caret shown, however the loop ended
+                    let _ = this.update(cx, |d, cx| {
+                        d.caret_on = true;
+                        cx.notify();
+                    });
                     break;
                 }
             }
@@ -1512,4 +1533,105 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
             cx.propagate()
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Doc;
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
+    use std::time::Duration;
+
+    /// How often the caret turns on or off over ten blinks.
+    fn flips(doc: &Entity<Doc>, cx: &mut VisualTestContext) -> usize {
+        let mut on = cx.read(|cx| doc.read(cx).caret_on);
+        let mut n = 0;
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+            let now = cx.read(|cx| doc.read(cx).caret_on);
+            n += usize::from(now != on);
+            on = now;
+        }
+        n
+    }
+
+    /// Blink until the caret is off, so the next step stops the blinking mid-blink.
+    fn blink_off(doc: &Entity<Doc>, cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            if !cx.read(|cx| doc.read(cx).caret_on) {
+                return;
+            }
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+        }
+        assert!(!cx.read(|cx| doc.read(cx).caret_on), "the caret blinks off");
+    }
+
+    #[gpui_kit::test]
+    fn the_caret_blinks_only_on_focused_pages_in_the_active_window(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-blink-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\nWords\n\\end{document}\n",
+        )
+        .unwrap();
+        // no rtex: the file alone
+        crate::engine::configure("/nonexistent/rtex", "");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(
+                dir.clone(),
+                "main.tex".into(),
+                Default::default(),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, _| window.activate_window());
+        doc.update(cx, |d, cx| d.set_caret(d.source.find("Words").unwrap(), cx));
+        cx.run_until_parked();
+        assert_eq!(flips(&doc, cx), 0, "unfocused pages: no blinking");
+        doc.update_in(cx, |d, window, cx| d.focus.focus(window, cx));
+        assert!(flips(&doc, cx) >= 9, "focused pages blink");
+        blink_off(&doc, cx);
+        cx.deactivate_window();
+        assert!(
+            flips(&doc, cx) <= 1,
+            "window in the background: no blinking"
+        );
+        assert!(
+            cx.read(|cx| doc.read(cx).caret_on),
+            "stopped in the background: caret shown"
+        );
+        cx.update(|window, _| window.activate_window());
+        assert!(flips(&doc, cx) >= 9, "blinking again in the active window");
+        blink_off(&doc, cx);
+        cx.update(|window, cx| window.blur(cx));
+        assert!(flips(&doc, cx) <= 1, "focus elsewhere: no blinking");
+        assert!(
+            cx.read(|cx| doc.read(cx).caret_on),
+            "stopped on blur: caret shown"
+        );
+        doc.update_in(cx, |d, window, cx| d.focus.focus(window, cx));
+        assert!(flips(&doc, cx) >= 9, "blinking again on focus");
+        // Source mode: the caret on the pages is the code editor's, and blinks with its focus
+        doc.update_in(cx, |d, window, cx| d.set_source_mode(true, window, cx));
+        assert!(flips(&doc, cx) >= 9, "Source mode: blinking");
+        cx.update(|window, cx| window.blur(cx));
+        assert_eq!(
+            flips(&doc, cx),
+            0,
+            "Source mode, focus elsewhere: no blinking"
+        );
+        doc.update_in(cx, |d, window, cx| {
+            d.code.focus_handle(cx).focus(window, cx)
+        });
+        assert!(flips(&doc, cx) >= 9, "Source mode: blinking again on focus");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

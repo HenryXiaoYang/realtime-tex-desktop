@@ -45,6 +45,7 @@ fn type_on_pages(cx: &mut TestAppContext) {
         d.set_caret(off, cx);
     });
     // the caret is drawn, with what was typed until the page catches up
+    cx.update(|window, _| window.activate_window());
     doc.update_in(cx, |d, window, cx| d.focus.focus(window, cx));
     let t0 = Instant::now();
     doc.update_in(cx, |d, window, cx| {
