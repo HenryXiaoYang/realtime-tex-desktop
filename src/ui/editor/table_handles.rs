@@ -1,6 +1,7 @@
 // Sizing a table by dragging its lines on the page, and adding rows and columns: with a table
-// selected or the caret in it, each column's right line and each row's bottom line is a handle,
-// with a button at its end. A column's line sets its width (`p{…}`), a row's the room under it
+// selected or the caret in it, each column's right line and each row's bottom line is a handle
+// (unseen, a resize pointer over it, a guide drawn while it is dragged), with a button at its
+// end. A column's line sets its width (`p{…}`), a row's the room under it
 // (`\\[…pt]`). The source follows the pointer as it moves, so the table is typeset as it is
 // sized; the drag is one undo step, made at its first change. A row's button adds a row under
 // it, a column's a column after it.
@@ -118,17 +119,16 @@ impl Doc {
                     .w(px(GRAB))
                     .h(px(height))
                     .cursor_ew_resize()
-                    .hover(|s| s.bg(accent.alpha(0.25)))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(GRAB / 2.0 - 1.0))
-                            .w(px(2.0))
-                            .h_full()
-                            .bg(accent.alpha(if on { 1.0 } else { 0.45 })),
-                    )
                     .when(on, |d| {
                         d.child(
+                            div()
+                                .absolute()
+                                .left(px(GRAB / 2.0 - 1.0))
+                                .w(px(2.0))
+                                .h_full()
+                                .bg(accent),
+                        )
+                        .child(
                             div()
                                 .absolute()
                                 .left(px(GRAB + 2.0))
@@ -170,17 +170,16 @@ impl Doc {
                     .w(px(width))
                     .h(px(GRAB))
                     .cursor_ns_resize()
-                    .hover(|s| s.bg(accent.alpha(0.25)))
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(GRAB / 2.0 - 1.0))
-                            .h(px(2.0))
-                            .w_full()
-                            .bg(accent.alpha(if on { 1.0 } else { 0.45 })),
-                    )
                     .when(on, |d| {
                         d.child(
+                            div()
+                                .absolute()
+                                .top(px(GRAB / 2.0 - 1.0))
+                                .h(px(2.0))
+                                .w_full()
+                                .bg(accent),
+                        )
+                        .child(
                             div()
                                 .absolute()
                                 .right_0()

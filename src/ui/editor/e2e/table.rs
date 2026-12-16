@@ -51,16 +51,24 @@ fn the_table_lines(cx: &mut TestAppContext) {
     let (page, first) = lines(cx);
     assert_eq!(first.cols.len(), 2, "{first:?}");
     assert_eq!(first.rows.len(), 2, "{first:?}");
-    // the first column's line 40 pt to the right
-    let (x, y) = (first.cols[0].x, (first.bbox[1] + first.bbox[3]) / 2.0);
+    // the first column's line 40 pt to the right, with the mouse: its strip draws nothing until
+    // it is held, and takes the drag
+    // in the first row, clear of the strip on its bottom line
+    let (x, y) = (first.cols[0].x, (first.bbox[1] + first.rows[0].y) / 2.0);
     let grab = at(cx, page, x, y);
     let to = at(cx, page, x + 40.0 * 65536.0, y);
-    doc.update(cx, |d, cx| {
-        let from = d.hit(page, grab).unwrap().0;
-        d.hold_line(page, Edge::Col(0), from, first.cols[0].width, cx);
-        d.line_drag_to(page, to, cx);
-        d.line_drag_end(cx);
-    });
+    let left = gpui_kit::MouseButton::Left;
+    let none = gpui_kit::Modifiers::default();
+    cx.run_until_parked();
+    cx.simulate_mouse_down(grab, left, none);
+    assert!(
+        cx.read(|cx| doc.read(cx).line_drag.is_some()),
+        "the line held"
+    );
+    cx.simulate_mouse_move(to, left, none);
+    cx.simulate_mouse_up(to, left, none);
+    cx.run_until_parked();
+    assert!(cx.read(|cx| doc.read(cx).line_drag.is_none()), "and let go");
     let s = src(cx);
     assert!(
         s.contains("{|>{\\raggedright\\arraybackslash}p{") && s.contains("\\usepackage{array}"),
