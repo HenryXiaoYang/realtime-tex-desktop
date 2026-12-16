@@ -1,10 +1,10 @@
 // Sizing a table by dragging its lines on the page, and adding rows and columns: with a table
 // selected or the caret in it, each column's right line and each row's bottom line is a handle
 // (unseen, a resize pointer over it, a guide drawn while it is dragged), with a button at its
-// end. A column's line sets its width (`p{…}`), a row's the room under it
-// (`\\[…pt]`). The source follows the pointer as it moves, so the table is typeset as it is
-// sized; the drag is one undo step, made at its first change. A row's button adds a row under
-// it, a column's a column after it.
+// end, drawn while the pointer is over it. A column's line sets its width (`p{…}`), a row's the
+// room under it (`\\[…pt]`). The source follows the pointer as it moves, so the table is typeset
+// as it is sized; the drag is one undo step, made at its first change. A row's button adds a row
+// under it, a column's a column after it.
 use super::*;
 use crate::document::table;
 use crate::document::table_lines::{self, Lines};
@@ -17,8 +17,10 @@ const COL_MOST: f64 = 500.0;
 const ROW_MOST: f64 = 60.0;
 /// How wide a handle is to grab, in pixels.
 const GRAB: f32 = 9.0;
-/// How big an add button is, and how far it stands from the table, in pixels.
+/// How big an add button is, the spot around it that shows and takes it, and how far it stands
+/// from the table, in pixels.
 const BUTTON: f32 = 11.0;
+const HIT: f32 = 20.0;
 const BUTTON_GAP: f32 = 8.0;
 
 /// The line held.
@@ -228,18 +230,27 @@ impl Doc {
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
                         })
+                        .group("table-add")
                         .absolute()
-                        .left(px(x - BUTTON / 2.0))
-                        .top(px(y - BUTTON / 2.0))
-                        .size(px(BUTTON))
+                        .left(px(x - HIT / 2.0))
+                        .top(px(y - HIT / 2.0))
+                        .size(px(HIT))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(marks.accent)
-                        .text_color(marks.on_accent)
                         .cursor_pointer()
-                        .hover(|s| s.bg(marks.accent.opacity(0.85)))
-                        .child(Icon::default().path(icon).size(px(8.0)))
+                        .child(
+                            div()
+                                .size(px(BUTTON))
+                                .opacity(0.0)
+                                .group_hover("table-add", |s| s.opacity(1.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(marks.accent)
+                                .text_color(marks.on_accent)
+                                .child(Icon::default().path(icon).size(px(8.0))),
+                        )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
