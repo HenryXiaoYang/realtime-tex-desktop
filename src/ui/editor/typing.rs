@@ -284,6 +284,7 @@ impl Doc {
             loop {
                 cx.background_executor().timer(interval).await;
                 let on = cx.update(|cx| {
+                    // a doc in an inactive window is checked against the active one, so counts as unfocused
                     let window = cx.active_window()?;
                     window
                         .update(cx, |_, window, cx| {
@@ -292,7 +293,6 @@ impl Doc {
                                     || (d.source_mode
                                         && d.code.focus_handle(cx).is_focused(window));
                                 if d.caret.is_none() || !focused {
-                                    d.caret_on = true;
                                     return false;
                                 }
                                 d.caret_on = !d.caret_on;
@@ -304,6 +304,11 @@ impl Doc {
                         .ok()
                 });
                 if on != Some(true) {
+                    // stopped: leave the caret shown, however the loop ended
+                    let _ = this.update(cx, |d, cx| {
+                        d.caret_on = true;
+                        cx.notify();
+                    });
                     break;
                 }
             }
@@ -1550,6 +1555,18 @@ mod tests {
         n
     }
 
+    /// Blink until the caret is off, so the next step stops the blinking mid-blink.
+    fn blink_off(doc: &Entity<Doc>, cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            if !cx.read(|cx| doc.read(cx).caret_on) {
+                return;
+            }
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+        }
+        assert!(!cx.read(|cx| doc.read(cx).caret_on), "the caret blinks off");
+    }
+
     #[gpui_kit::test]
     fn the_caret_blinks_only_on_focused_pages_in_the_active_window(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-blink-{}", std::process::id()));
@@ -1580,12 +1597,25 @@ mod tests {
         assert_eq!(flips(&doc, cx), 0, "unfocused pages: no blinking");
         doc.update_in(cx, |d, window, cx| d.focus.focus(window, cx));
         assert!(flips(&doc, cx) >= 9, "focused pages blink");
+        blink_off(&doc, cx);
         cx.deactivate_window();
-        assert_eq!(flips(&doc, cx), 0, "window in the background: no blinking");
+        assert!(
+            flips(&doc, cx) <= 1,
+            "window in the background: no blinking"
+        );
+        assert!(
+            cx.read(|cx| doc.read(cx).caret_on),
+            "stopped in the background: caret shown"
+        );
         cx.update(|window, _| window.activate_window());
         assert!(flips(&doc, cx) >= 9, "blinking again in the active window");
+        blink_off(&doc, cx);
         cx.update(|window, cx| window.blur(cx));
-        assert_eq!(flips(&doc, cx), 0, "focus elsewhere: no blinking");
+        assert!(flips(&doc, cx) <= 1, "focus elsewhere: no blinking");
+        assert!(
+            cx.read(|cx| doc.read(cx).caret_on),
+            "stopped on blur: caret shown"
+        );
         doc.update_in(cx, |d, window, cx| d.focus.focus(window, cx));
         assert!(flips(&doc, cx) >= 9, "blinking again on focus");
         // Source mode: the caret on the pages is the code editor's, and blinks with its focus
