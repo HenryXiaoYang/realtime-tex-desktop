@@ -771,3 +771,132 @@ fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
         "{cells:?}"
     );
 }
+
+/// Henry's demo: in a ruled table in a float, at 175%, text typed into the last empty row, then
+/// that row's add button clicked and more typed, through real mouse events: the new row is in
+/// the source and on the page, under the rows there were (the table does not move up), the text
+/// goes into its first cell, and each row's button is on the rule drawn under it. `cargo test
+/// --release adding_a_row_after_typing_in_a_float -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn adding_a_row_after_typing_in_a_float(cx: &mut TestAppContext) {
+    use crate::ui::editor::table_handles::{Edge, add_spot};
+    use gpui_kit::{Modifiers, point, px};
+    let tex = "\\documentclass{article}\n\\begin{document}\n\\section{Factors}\n\
+Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
+\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\nClimate & Population \\\\\n\
+\\hline\n & \\\\\n\\hline\n & \\\\\n\\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\n\
+\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("table-float-add-row", tex), "main.tex", 2);
+    doc.update(cx, |d, cx| {
+        d.zoom = 1.75;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let table = |d: &crate::ui::editor::Doc| {
+        d.blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap()
+    };
+    // the rules across the table, drawn on page 1 (px from its top)
+    let drawn = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            d.rules_of(table(d), 1)
+                .iter()
+                .filter(|[_, _, w, h]| w > h)
+                .map(|[_, top, _, h]| super::super::page_px(top + h / 2.0, d.zoom))
+                .collect::<Vec<f32>>()
+        })
+    };
+    // the window point (x, y) sp from the left and baseline of "Climate"'s C
+    let from_c = |cx: &mut gpui_kit::VisualTestContext, x: f64, y: f64| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bounds = d.page_bounds.take();
+            d.page_bounds.set(bounds.clone());
+            let (page, pb) = bounds[0];
+            let m = d.map_of(table(d), page).unwrap();
+            let c = m
+                .chars
+                .iter()
+                .find(|c| c.ch == 'C' && c.src.is_some())
+                .unwrap();
+            let p = |v: f64| px(super::super::page_px(v, d.zoom));
+            point(
+                pb.origin.x + p(c.bbox[0] + x),
+                pb.origin.y + p(c.bbox[1] + y),
+            )
+        })
+    };
+    let before = drawn(cx);
+    assert_eq!(before.len(), 5, "{before:?}");
+    // in the first column, two rows under "Climate"
+    let at = from_c(cx, 10.0 * PT, 22.0 * PT);
+    cx.simulate_click(at, Modifiers::default());
+    cx.simulate_input("Rainfall");
+    wait(cx, &doc, "the table from the fast path", |d| {
+        d.blocks[table(d)].rows.iter().any(|r| r.row.dy != 0.0)
+    });
+    calm(cx, &doc);
+    let at = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        d.page_bounds.set(bounds.clone());
+        let (page, lines) = d.table_lines().expect("the table's lines");
+        let pb = bounds.iter().find(|(n, _)| *n == page).unwrap().1;
+        let (x, y) = add_spot(&lines, Edge::Row(3), d.zoom).expect("a button");
+        point(pb.origin.x + px(x), pb.origin.y + px(y))
+    });
+    cx.simulate_click(at, Modifiers::default());
+    calm(cx, &doc);
+    cx.simulate_input("Wind");
+    calm(cx, &doc);
+    let cells = cx.read(|cx| {
+        let s = &doc.read(cx).source;
+        let t = table::find(s, 0..s.len()).unwrap();
+        t.rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| s[c.clone()].to_string()).collect())
+            .collect::<Vec<Vec<String>>>()
+    });
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+    assert_eq!(
+        cells,
+        [
+            &header[..],
+            &["Climate", "Population"],
+            &["", ""],
+            &["Rainfall", ""],
+            &["Wind", ""]
+        ],
+        "the new row, with what was typed"
+    );
+    let after = drawn(cx);
+    assert_eq!(
+        after.len(),
+        6,
+        "a rule over each of 5 rows and one under: {after:?}"
+    );
+    for (was, now) in before.iter().zip(&after) {
+        assert!(
+            (was - now).abs() <= 1.0,
+            "the rows there were stay put: {before:?} then {after:?}"
+        );
+    }
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        let (_, lines) = d.table_lines().expect("the table's lines");
+        assert_eq!(lines.rows.len(), 5, "{lines:?}");
+        for l in &lines.rows {
+            let (_, y) = add_spot(&lines, Edge::Row(l.row), d.zoom).unwrap();
+            assert!(
+                after.iter().any(|r| (r - y).abs() <= 1.0),
+                "row {}: {y} px, rules at {after:?}",
+                l.row
+            );
+        }
+    });
+}
