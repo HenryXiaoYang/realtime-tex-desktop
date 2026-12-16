@@ -331,7 +331,6 @@ impl Doc {
         let after = self.end_formula(cx);
         self.active = None;
         self.new_comment = None;
-        self.table = None;
         self.pointing = None;
         self.tikz_ui = Default::default();
         // a hidden box keeps focus otherwise and takes ⌘Z; the pages take it (and its actions)
@@ -360,14 +359,6 @@ impl Doc {
     /// The box's text into the source, unless (`!force`) a command is still being typed in it:
     /// that waits until it is whole (or the box closes), so LaTeX never sees `\\ti` or `\\`.
     pub(super) fn sync_box(&mut self, force: bool, cx: &mut Context<Self>) {
-        // the table editor writes its cells as they change; the box holds nothing of it
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|a| a.panel == Some(Panel::Table))
-        {
-            return;
-        }
         let (mut new, at) = self
             .input
             .read_with(cx, |s, _| (s.value().to_string(), s.cursor()));
@@ -611,9 +602,6 @@ impl Doc {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.table.is_some() {
-            return self.on_table_key(ks, window, cx);
-        }
         if self.active.is_none() || !self.input.focus_handle(cx).is_focused(window) {
             return;
         }

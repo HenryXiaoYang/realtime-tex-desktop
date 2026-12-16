@@ -36,7 +36,7 @@ impl Doc {
         type Act = Rc<dyn Fn(&mut Doc, usize, &mut Window, &mut Context<Doc>)>;
         let (weak, target) = (cx.entity().downgrade(), self.menu_target.clone());
         move |menu, window, cx| {
-            let Some((page, y, off, word)) = target.get() else {
+            let Some((page, x, y, off, word)) = target.get() else {
                 return menu;
             };
             // `f` gets the block's index; in empty space, usize::MAX
@@ -156,13 +156,23 @@ impl Doc {
                             |_, _, cx| AppSettings::set(cx, |s| s.inspector_closed = false),
                         ),
                     )
-                    .when(k == document::element::Kind::Table, |m| {
-                        m.item(item(
-                            "Edit Table",
-                            Rc::new(|d, ix, w, cx| {
-                                d.open_table(ix, w, cx);
-                            }),
-                        ))
+                    .when(k == document::element::Kind::Table, |mut m| {
+                        for (label, op) in [
+                            ("Insert Row Below", table_handles::Op::RowBelow),
+                            ("Insert Column Right", table_handles::Op::ColRight),
+                            ("Delete Row", table_handles::Op::DelRow),
+                            ("Delete Column", table_handles::Op::DelCol),
+                        ] {
+                            m = m.item(item(
+                                label,
+                                Rc::new(move |d, ix, _, cx| {
+                                    if let Some(cell) = d.table_cell_at(ix, page, x, y) {
+                                        d.table_op(ix, op, cell, cx)
+                                    }
+                                }),
+                            ));
+                        }
+                        m
                     })
                     .separator(),
                 None => menu,

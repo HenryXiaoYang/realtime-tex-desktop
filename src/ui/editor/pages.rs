@@ -248,7 +248,8 @@ impl Doc {
                         .and_then(|(_, _, bi)| bi)
                         .map(|i| this.blocks[i].range.start);
                     let word = hit.and_then(|(x, y, _)| this.misspelled_under(n, x, y));
-                    this.menu_target.set(hit.map(|(_, y, _)| (n, y, off, word)));
+                    this.menu_target
+                        .set(hit.map(|(x, y, _)| (n, x, y, off, word)));
                     if this.active.is_none() {
                         this.caret = None;
                         let ix = off.and_then(|o| this.block_at(o));
@@ -337,7 +338,6 @@ impl Doc {
                 .children(self.render_selection(n, cx))
                 .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
-                .children(self.render_table(n, dl, cx))
                 .children(spinner)
                 .into_any_element();
         };

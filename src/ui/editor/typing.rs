@@ -481,7 +481,7 @@ impl Doc {
             d(a).total_cmp(&d(b))
         });
         // a table's rules are not text, so its nearest char is always a cell's: only a click on
-        // a glyph is on text (a space spans the gap to the next cell), one beside it opens the table
+        // a glyph is on text (a space spans the gap to the next cell)
         let in_table = self
             .blocks
             .get(bi)

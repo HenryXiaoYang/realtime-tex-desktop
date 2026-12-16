@@ -22,6 +22,15 @@ pub(super) enum Edge {
     Row(usize),
 }
 
+/// What the table's buttons and its menu do to its grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Op {
+    RowBelow,
+    ColRight,
+    DelRow,
+    DelCol,
+}
+
 /// A line of the selected table held, being dragged.
 pub(super) struct LineDrag {
     page: u32,
@@ -263,5 +272,72 @@ impl Doc {
         if self.line_drag.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// The cell of block `bi`'s table holding source offset `off`: its row and column.
+    fn table_cell(&self, bi: usize, off: usize) -> Option<(usize, usize)> {
+        let src = &self.source;
+        let t = table::find(src, self.blocks.get(bi)?.range.clone())?;
+        if !t.body.contains(&off) {
+            return None;
+        }
+        let r = t.rows.iter().rposition(|r| r.start <= off)?;
+        let c = t.rows[r].cells.iter().rposition(|c| c.start <= off);
+        Some((r, t.col_of(src, r, c.unwrap_or(0))))
+    }
+
+    /// The cell of block `bi`'s table nearest (`x`, `y`) on `page` (sp): its row and column.
+    pub(super) fn table_cell_at(
+        &self,
+        bi: usize,
+        page: u32,
+        x: f64,
+        y: f64,
+    ) -> Option<(usize, usize)> {
+        let m = self.map_of(bi, page)?;
+        let off = m.stops[m.stop_near(x, y)?].off;
+        self.table_cell(bi, off)
+    }
+
+    /// `op` on block `bi`'s table at its cell (`row`, `col`), as one undo step. A row or column
+    /// added, the caret goes into its cell in `row` or `col`, for typing.
+    pub(super) fn table_op(
+        &mut self,
+        bi: usize,
+        op: Op,
+        (row, col): (usize, usize),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(range) = self.blocks.get(bi).map(|b| b.range.clone()) else {
+            return;
+        };
+        let Some(t) = table::find(&self.source, range.clone()) else {
+            return;
+        };
+        let src = &self.source;
+        let (changes, new_cell) = match op {
+            Op::RowBelow => (t.add_row(src, row).map(|c| vec![c]), Some((row + 1, 0))),
+            Op::ColRight => (t.add_col(src, col), Some((row, col + 1))),
+            Op::DelRow => (t.del_row(src, row).map(|c| vec![c]), None),
+            Op::DelCol => (t.del_col(src, col), None),
+        };
+        let Some(changes) = changes else {
+            return;
+        };
+        self.checkpoint();
+        let new = table::apply(&self.source, changes);
+        self.replace(0..self.source.len(), &new, cx);
+        // the edit is after the block's start, so its table is still the first from there
+        let src = &self.source;
+        let at = new_cell.and_then(|(r, c)| {
+            let t = table::find(src, range.start..src.len())?;
+            let cells = &t.rows.get(r)?.cells;
+            let ci = (0..cells.len()).find(|&ci| t.col_of(src, r, ci) == c)?;
+            Some(cells[ci].start)
+        });
+        if let Some(at) = at {
+            self.set_caret(at, cx);
+        }
+        cx.notify();
     }
 }
