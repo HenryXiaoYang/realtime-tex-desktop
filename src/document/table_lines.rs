@@ -134,6 +134,17 @@ pub fn lines(table: &Table, src: &str, map: &CharMap) -> Option<Lines> {
     Some(out)
 }
 
+/// Where text typed into each empty cell of `table` goes on this page (`map` its caret map,
+/// `rules` its rules: x, top, width, height, sp): the cell's offset, x and baseline (sp).
+pub fn empty_cells(
+    _table: &Table,
+    _src: &str,
+    _map: &CharMap,
+    _rules: &[[f64; 4]],
+) -> Vec<(usize, f64, f64)> {
+    vec![]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +211,57 @@ mod tests {
         let l = lines(&t, src, &m).unwrap();
         assert!((l.cols[0].width - 50.0).abs() < 1e-6);
         assert!((l.cols[0].x / PT - (10.0 + 50.0 + 6.0)).abs() < 1e-6);
+    }
+
+    fn near(got: &[(usize, f64, f64)], want: &[(usize, f64, f64)]) -> bool {
+        got.len() == want.len()
+            && got.iter().zip(want).all(|(g, w)| {
+                g.0 == w.0 && (g.1 / PT - w.1).abs() < 1e-6 && (g.2 / PT - w.2).abs() < 1e-6
+            })
+    }
+
+    #[test]
+    fn an_empty_cell_of_a_ruled_table_is_inside_its_bars_on_its_rows_strut() {
+        let src = "\\begin{tabular}{|p{4cm}|c|}\n\\hline\na & b \\\\\n\\hline\n & \\\\\n\\hline\n\\end{tabular}";
+        let t = table::find(src, 0..src.len()).unwrap();
+        let m = map(
+            src,
+            &t,
+            &[(0, 0, 10.0, 5.0, 20.0), (0, 1, 140.0, 5.0, 20.0)],
+        );
+        // a bar at each column edge for each row (12 pt tall, its baseline 8.4 pt down), and the
+        // \hline under the first
+        let bar = |x: f64, top: f64| [x * PT, top * PT, 0.4 * PT, 12.0 * PT];
+        let mut rules = vec![[0.0, 23.6 * PT, 240.0 * PT, 0.4 * PT]];
+        for top in [11.6, 24.0] {
+            rules.extend([bar(0.0, top), bar(120.0, top), bar(240.0, top)]);
+        }
+        let (a, b) = (t.rows[1].cells[0].start, t.rows[1].cells[1].start);
+        let got = empty_cells(&t, src, &m, &rules);
+        // the p column's text starts a column gap inside its bar; the c column's is centred
+        let want = [(a, 6.4, 32.4), (b, (126.4 + 234.0) / 2.0, 32.4)];
+        assert!(near(&got, &want), "{got:?}");
+    }
+
+    #[test]
+    fn an_empty_cell_of_an_unruled_table_is_under_its_columns_text() {
+        let src = "\\begin{tabular}{ll}\n\\hline\na & bb \\\\\ncc & \\\\\n & \\\\\n\\end{tabular}";
+        let t = table::find(src, 0..src.len()).unwrap();
+        let m = map(
+            src,
+            &t,
+            &[
+                (0, 0, 10.0, 5.0, 20.0),
+                (0, 1, 40.0, 10.0, 20.0),
+                (1, 0, 10.0, 10.0, 40.0),
+            ],
+        );
+        let got = empty_cells(&t, src, &m, &[[0.0, 8.0 * PT, 60.0 * PT, 0.4 * PT]]);
+        // the last row has no text and no bars: nowhere to put its cells
+        assert!(
+            near(&got, &[(t.rows[1].cells[1].start, 40.0, 40.0)]),
+            "{got:?}"
+        );
     }
 
     #[test]
