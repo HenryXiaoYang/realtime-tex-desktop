@@ -19,7 +19,7 @@ fn inspect() {
     let source = std::fs::read_to_string(path).unwrap();
     engine::configure("", "/Library/TeX/texbin");
     let (tx, mut rx) = futures::channel::mpsc::unbounded();
-    let mut r = engine::Rtex::start(root, main, tx).unwrap();
+    let mut r = engine::Rtex::start(root, &document::main_for(root, main), main, tx).unwrap();
     let (mut preview, mut spans) = (document::Preview::default(), None);
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut laid_out = false;

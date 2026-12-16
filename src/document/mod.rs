@@ -10,6 +10,7 @@ mod fuzz;
 pub mod glyphmap;
 pub mod html;
 pub mod insert;
+mod main_file;
 pub mod math;
 mod outline;
 pub mod pagelayout;
@@ -24,5 +25,6 @@ pub mod table_lines;
 pub mod tikz;
 
 pub use blocks::*;
+pub use main_file::*;
 pub use outline::*;
 pub use preview::*;

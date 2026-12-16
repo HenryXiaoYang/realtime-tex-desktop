@@ -64,7 +64,7 @@ pub(super) fn record(root: &Path, file: &str, source: &str) -> Record {
 fn inputs(root: &Path, file: &str) -> Option<Vec<Input>> {
     let edited = root.join(file);
     let export = root
-        .join(engine::main_for(root, file))
+        .join(document::main_for(root, file))
         .with_extension("pdf");
     let (mut found, mut folders, mut seen) = (vec![], vec![root.to_path_buf()], 0);
     while let Some(folder) = folders.pop() {

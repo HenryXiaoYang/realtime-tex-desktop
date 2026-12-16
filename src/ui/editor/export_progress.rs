@@ -57,7 +57,7 @@ fn seconds(s: u64) -> String {
 impl Doc {
     /// rtex was asked for a PDF at `out`: the bar starts.
     pub(super) fn export_started(&mut self, out: &Path, cx: &mut Context<Self>) {
-        let main = self.root.join(engine::main_for(&self.root, &self.path));
+        let main = self.root.join(document::main_for(&self.root, &self.path));
         let estimate = TAKEN
             .lock()
             .ok()

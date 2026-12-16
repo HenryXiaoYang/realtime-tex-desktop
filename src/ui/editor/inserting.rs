@@ -29,7 +29,7 @@ impl Files {
 
     /// Each file's text, and whether it is the one open here.
     fn each(&self) -> Vec<(bool, String)> {
-        let main = crate::engine::main_for(&self.root, &self.path);
+        let main = crate::document::main_for(&self.root, &self.path);
         let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
         let own = own.canonicalize().unwrap_or(own);
         let main_text = if main == self.path {
@@ -37,7 +37,7 @@ impl Files {
         } else {
             std::fs::read_to_string(&main_path).unwrap_or_default()
         };
-        let dir = crate::engine::main_dir(&self.root, &self.path);
+        let dir = crate::document::main_dir(&self.root, &self.path);
         let mut files = insert::tex_tree(&main_path, &main_text, &dir);
         if !files.iter().any(|(p, _)| *p == own) {
             files.push((own.clone(), self.source.clone()));
@@ -67,14 +67,14 @@ impl Files {
     /// The entries of the .bib files the document cites from.
     pub fn bib_entries(&self) -> Vec<BibEntry> {
         // a chapter has its bibliography named in the document it is part of
-        let main = crate::engine::main_for(&self.root, &self.path);
+        let main = crate::document::main_for(&self.root, &self.path);
         let named = if main == self.path {
             self.source.clone()
         } else {
             let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
             format!("{text}\n{}", self.source)
         };
-        insert::bib_files(&named, &crate::engine::main_dir(&self.root, &self.path))
+        insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
             .iter()
             .filter_map(|p| std::fs::read_to_string(p).ok())
             .flat_map(|t| insert::bib_entries(&t))
@@ -86,7 +86,7 @@ impl Doc {
     /// The folder paths in the document are relative to: the main document's (a chapter in
     /// chapters/ names its pictures from where the main file is, not from chapters/).
     pub fn dir(&self) -> PathBuf {
-        crate::engine::main_dir(&self.root, &self.path)
+        crate::document::main_dir(&self.root, &self.path)
     }
 
     /// `tex` (its caret at MARK, else after it) as a block of its own at the caret, or after

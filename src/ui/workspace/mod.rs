@@ -234,7 +234,7 @@ impl Workspace {
                 }
             }));
         this.refresh_tree(cx);
-        match main.or_else(|| crate::engine::find_main(&this.root)) {
+        match main.or_else(|| crate::document::find_main(&this.root)) {
             Some(m) => this.open(m, window, cx),
             None => {
                 this.status =
