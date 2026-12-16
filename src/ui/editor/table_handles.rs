@@ -421,8 +421,11 @@ impl Doc {
         };
         let src = &self.source;
         let (changes, new_cell) = match op {
-            Op::RowBelow => (t.add_row(src, row).map(|c| vec![c]), Some((row + 1, 0))),
-            Op::ColRight => (t.add_col(src, col), Some((row, col + 1))),
+            Op::RowBelow => (
+                t.insert_row(src, row + 1).map(|c| vec![c]),
+                Some((row + 1, 0)),
+            ),
+            Op::ColRight => (t.insert_col(src, col + 1), Some((row, col + 1))),
             Op::DelRow => (t.del_row(src, row).map(|c| vec![c]), None),
             Op::DelCol => (t.del_col(src, col), None),
         };

@@ -251,11 +251,30 @@ impl Table {
         })
     }
 
-    /// A row of empty cells after row `row`, after the rules under it.
-    pub fn add_row(&self, src: &str, row: usize) -> Option<Change> {
-        let r = self.rows.get(row)?;
+    /// A row of empty cells at line `at` of the grid: before row `at`, past the last for the
+    /// count. Past a row it goes after the rules under it, with a copy of them under it; before
+    /// the first, after the rules over it, with a copy of them under it when the same are under
+    /// the first (a grid of `\hline`s, not booktabs' `\toprule` and `\midrule`).
+    pub fn insert_row(&self, src: &str, at: usize) -> Option<Change> {
         let cols = self.cols();
         let empty = vec![""; cols].join(" & ");
+        let Some(row) = at.checked_sub(1) else {
+            let r = self.rows.first()?;
+            let indent = indent_of(src, r.start);
+            let over = src[self.body.start..r.start].trim();
+            let under = r.end.as_ref().map_or("", |e| {
+                src[e.end..e.end + rules_len(&src[e.end..self.body.end])].trim()
+            });
+            let mut text = format!("{empty} \\\\\n{indent}");
+            if !over.is_empty() && over == under {
+                text.push_str(&format!("{over}\n{indent}"));
+            }
+            return Some(Change {
+                range: r.start..r.start,
+                text,
+            });
+        };
+        let r = self.rows.get(row)?;
         let indent = indent_of(src, r.start);
         match &r.end {
             Some(end) => {
@@ -290,7 +309,7 @@ impl Table {
         let r = self.rows.get(row)?;
         let last = r.cells.last()?.end;
         let to = match &r.end {
-            // the rules under it too when the same are over it, as add_row copies them
+            // the rules under it too when the same are over it, as insert_row copies them
             Some(e) => {
                 let under = e.end + rules_len(&src[e.end..self.body.end]);
                 let over = match row.checked_sub(1) {
@@ -379,8 +398,31 @@ impl Table {
         out
     }
 
-    /// A column after column `col`, in the spec and every row.
-    pub fn add_col(&self, src: &str, col: usize) -> Option<Vec<Change>> {
+    /// An empty column at line `at` of the grid: before column `at`, past the last for the
+    /// count; in the spec and every row.
+    pub fn insert_col(&self, src: &str, at: usize) -> Option<Vec<Change>> {
+        let Some(col) = at.checked_sub(1) else {
+            // a cell first in every row, and a column first in the spec, with a bar after it when
+            // the old first has one
+            let mut out: Vec<Change> = self
+                .rows
+                .iter()
+                .map(|r| Change {
+                    range: r.start..r.start,
+                    text: "& ".into(),
+                })
+                .collect();
+            out.extend(self.clines(src, |a, b| Some((a + 1, b + 1))));
+            let s = &src[self.spec.clone()];
+            let (prefix, first) = spec_cols(s).into_iter().next()?;
+            let at = self.spec.start + prefix.map_or(first.start, |p| p.start);
+            let bar = s[first.end..].starts_with('|');
+            out.push(Change {
+                range: at..at,
+                text: if bar { "l|" } else { "l" }.into(),
+            });
+            return Some(out);
+        };
         if col >= self.width(src) {
             return None;
         }
@@ -773,11 +815,11 @@ mod tests {
         let t = table(COMMENTED);
         let n = t.rows.len();
         // a column: its `&` goes after the line break, not into the comment
-        let out = apply(COMMENTED, t.add_col(COMMENTED, 1).unwrap());
+        let out = apply(COMMENTED, t.insert_col(COMMENTED, 2).unwrap());
         let t2 = table(&out);
         assert_eq!((t2.cols(), t2.rows.len()), (3, n), "{out}");
         // a row after the last, which has no `\\`
-        let out = apply(COMMENTED, vec![t.add_row(COMMENTED, 1).unwrap()]);
+        let out = apply(COMMENTED, vec![t.insert_row(COMMENTED, 2).unwrap()]);
         assert_eq!(table(&out).rows.len(), n + 1, "{out}");
         // the last column out: the `\\` after the comment stays out of it
         let out = apply(COMMENTED, t.del_col(COMMENTED, 1).unwrap());
@@ -792,7 +834,7 @@ mod tests {
     fn a_column_or_row_that_is_not_there_is_left_alone() {
         let t = table(T);
         assert!(t.del_col(T, 2).is_none() && t.del_col(T, 9).is_none());
-        assert!(t.add_col(T, 9).is_none() && t.del_row(T, 9).is_none());
+        assert!(t.insert_col(T, 10).is_none() && t.del_row(T, 9).is_none());
     }
 
     const T: &str = "\\begin{tabular}{|l|c|}\n  \\hline\n  A & B \\\\\n  \\hline\n  c & {d \\& e} \\\\\n  \\hline\n\\end{tabular}";
@@ -834,7 +876,7 @@ mod tests {
     #[test]
     fn adds_and_removes_rows() {
         let t = table(T);
-        let more = apply(T, vec![t.add_row(T, 0).unwrap()]);
+        let more = apply(T, vec![t.insert_row(T, 1).unwrap()]);
         let t2 = table(&more);
         assert_eq!(
             cells(&more, &t2),
@@ -851,7 +893,7 @@ mod tests {
         // the last row without `\\` gives one up, the one before becomes the last
         let s = "\\begin{tabular}{l}\na \\\\\nb\n\\end{tabular}";
         let t = table(s);
-        let more = apply(s, vec![t.add_row(s, 1).unwrap()]);
+        let more = apply(s, vec![t.insert_row(s, 2).unwrap()]);
         assert_eq!(
             cells(&more, &table(&more)),
             vec![vec!["a"], vec!["b"], vec![""]]
@@ -865,9 +907,67 @@ mod tests {
     }
 
     #[test]
+    fn inserts_a_row_over_the_first() {
+        let t = table(T);
+        let more = apply(T, vec![t.insert_row(T, 0).unwrap()]);
+        assert_eq!(
+            cells(&more, &table(&more)),
+            vec![vec!["", ""], vec!["A", "B"], vec!["c", "{d \\& e}"]]
+        );
+        assert_eq!(
+            more.matches("\\hline").count(),
+            4,
+            "a rule under it: {more}"
+        );
+        assert!(
+            more.contains("  \\hline\n   &  \\\\\n  \\hline\n  A & B"),
+            "{more}"
+        );
+        // booktabs: the top rule stays the only one over the table, none is copied
+        let s = "\\begin{tabular}{ll}\n\\toprule\nA & B \\\\\n\\midrule\nc & d \\\\\n\\bottomrule\n\\end{tabular}";
+        let more = apply(s, vec![table(s).insert_row(s, 0).unwrap()]);
+        assert_eq!(
+            cells(&more, &table(&more)),
+            vec![vec!["", ""], vec!["A", "B"], vec!["c", "d"]]
+        );
+        assert_eq!(more.matches("rule").count(), 3, "{more}");
+        // past the last is after the last row
+        let more = apply(T, vec![t.insert_row(T, 2).unwrap()]);
+        assert_eq!(cells(&more, &table(&more))[2], vec!["", ""]);
+        assert!(t.insert_row(T, 3).is_none());
+    }
+
+    #[test]
+    fn inserts_a_column_before_the_first() {
+        let t = table(T);
+        let wide = apply(T, t.insert_col(T, 0).unwrap());
+        let t2 = table(&wide);
+        assert_eq!(&wide[t2.spec.clone()], "|l|l|c|");
+        assert_eq!(
+            cells(&wide, &t2),
+            vec![vec!["", "A", "B"], vec!["", "c", "{d \\& e}"]]
+        );
+        // a `>{…}` stays with the column it was on; a column with no bar after it gets none;
+        // the rules under some columns move with them
+        let s = "\\begin{tabular}{>{\\bfseries}ll}\nA & B \\\\\n\\cline{2-2}\n\
+\\multicolumn{2}{c}{C} \\\\\n\\end{tabular}";
+        let wide = apply(s, table(s).insert_col(s, 0).unwrap());
+        let t2 = table(&wide);
+        assert_eq!(&wide[t2.spec.clone()], "l>{\\bfseries}ll");
+        assert_eq!(
+            cells(&wide, &t2),
+            vec![vec!["", "A", "B"], vec!["", "\\multicolumn{2}{c}{C}"]]
+        );
+        assert!(wide.contains("\\cline{3-3}"), "{wide}");
+        // past the last is after the last column
+        let wide = apply(T, t.insert_col(T, 2).unwrap());
+        assert_eq!(&wide[table(&wide).spec.clone()], "|l|c|l|");
+    }
+
+    #[test]
     fn adds_and_removes_columns() {
         let t = table(T);
-        let wide = apply(T, t.add_col(T, 0).unwrap());
+        let wide = apply(T, t.insert_col(T, 1).unwrap());
         let t2 = table(&wide);
         assert_eq!(&wide[t2.spec.clone()], "|l|l|c|");
         assert_eq!(
@@ -950,7 +1050,7 @@ mod tests {
         assert_eq!(del(0), "\\cline{1-1} \\cmidrule(lr){1-2}\\cline{2-2}");
         assert_eq!(del(1), "\\cline{1-1} \\cmidrule(lr){2-2}\\cline{2-2}");
         assert_eq!(del(2), "\\cline{1-2} \\cmidrule(lr){2-2}");
-        let add = |c| rules(&apply(src, table(src).add_col(src, c).unwrap()));
+        let add = |c: usize| rules(&apply(src, table(src).insert_col(src, c + 1).unwrap()));
         assert_eq!(add(0), "\\cline{1-3} \\cmidrule(lr){3-4}\\cline{4-4}");
         assert_eq!(add(2), "\\cline{1-2} \\cmidrule(lr){2-3}\\cline{3-3}");
     }
@@ -971,7 +1071,7 @@ mod tests {
             out.contains("{lr}\nab & c \\\\\nd & f \\\\\ng \\\\"),
             "{out}"
         );
-        let out = apply(src, tb.add_col(src, 0).unwrap());
+        let out = apply(src, tb.insert_col(src, 1).unwrap());
         assert!(
             out.contains("{llcr}\n\\multicolumn{3}{l}{ab} & c \\\\\nd & & e & f"),
             "{out}"
