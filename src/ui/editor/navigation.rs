@@ -140,11 +140,13 @@ impl Doc {
         };
         let caret = glyphmap::char_at(&gt, x, y)
             .and_then(|(i, after)| glyphmap::source_offset(&gt, i, after, src));
-        // a formula opens in the formula editor, anything else as source
+        // a formula opens in the formula editor, anything else as source; beside a table cell's
+        // text the caret the first click put there stays
         let at = self.blocks[bi].range.start + caret.unwrap_or(0);
+        let in_table = document::table::find(&self.source, self.blocks[bi].range.clone()).is_some();
         self.checkpoint();
         if !self.open_formula(at, at, false, window, cx)
-            && !self.open_table(bi, window, cx)
+            && !in_table
             && !self.open_source_panel(bi, window, cx)
         {
             self.activate(bi, caret.unwrap_or(0), window, cx);

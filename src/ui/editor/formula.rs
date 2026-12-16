@@ -351,10 +351,7 @@ impl Doc {
         dl: &engine::DisplayList,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let a = self
-            .active
-            .as_ref()
-            .filter(|a| a.in_panel() && a.panel != Some(Panel::Table))?;
+        let a = self.active.as_ref().filter(|a| a.in_panel())?;
         let (start, panel) = (a.range.start, a.panel);
         let (page, bottom) = self.formula_anchor(start, panel)?;
         if page != n {

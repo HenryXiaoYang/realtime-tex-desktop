@@ -5,7 +5,7 @@
 // page are the words that were there. The generator is seeded, so a failure replays.
 use super::format::{self, Align, Font, Size, Style as Para};
 use super::scan::balanced;
-use super::table::{self, Borders, Change};
+use super::table::{self, Change};
 use super::tikz::{self, Shape, Style as Draw};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -332,7 +332,6 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
         for i in 0..rows + 2 {
             let _ = t.row_space(src, i);
         }
-        let _ = (t.borders(src), t.header(src));
     });
 
     for row in 0..rows + 2 {
@@ -346,13 +345,6 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 "del_row",
                 f.guard("del_row", src, || t.del_row(src, row).map(|c| vec![c]))
                     .flatten(),
-            ),
-            (
-                "set_cell",
-                f.guard("set_cell", src, || {
-                    t.set_cell(src, row, 0, "Q").map(|c| vec![c])
-                })
-                .flatten(),
             ),
             (
                 "set_row_space",
@@ -385,12 +377,6 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 }
                 "del_row" if t2.rows.len() + 1 != rows => {
                     f.note("del_row: rows != before - 1", src)
-                }
-                "set_cell" => {
-                    let got = cell_texts(&out, &t2);
-                    if got.get(row).and_then(|r| r.first()).map(String::as_str) != Some("Q") {
-                        f.note("set_cell: the cell does not read what was set", src);
-                    }
                 }
                 "set_row_space" if (t2.row_space(&out, row) - 7.0).abs() > 0.11 => {
                     f.note("set_row_space: the room is not what was set", src)
@@ -428,23 +414,11 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 f.guard("del_col", src, || t.del_col(src, col)).flatten(),
             ),
             (
-                "set_align",
-                f.guard("set_align", src, || {
-                    t.set_align(src, col, 'r').map(|c| vec![c])
-                })
-                .flatten(),
-            ),
-            (
                 "set_col_width",
                 f.guard("set_col_width", src, || {
                     t.set_col_width(src, col, 72.0).map(|(c, _)| vec![c])
                 })
                 .flatten(),
-            ),
-            (
-                "auto_col",
-                f.guard("auto_col", src, || t.auto_col(src, col).map(|c| vec![c]))
-                    .flatten(),
             ),
         ];
         for (what, res) in ops {
@@ -472,9 +446,6 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 "del_col" if t2.width(&out) + 1 != t.width(src) => {
                     f.note("del_col: cols != before - 1", src)
                 }
-                "set_align" if t2.align(&out, col) != Some('r') => {
-                    f.note("set_align: the column is not right-aligned after", src)
-                }
                 "set_col_width"
                     if t2
                         .col_width(&out, col)
@@ -484,9 +455,7 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 }
                 _ => {}
             }
-            if matches!(what, "set_align" | "set_col_width" | "auto_col")
-                && cell_texts(&out, &t2) != before
-            {
+            if what == "set_col_width" && cell_texts(&out, &t2) != before {
                 f.note(format!("{what}: a cell changed"), src);
             }
             if what == "set_col_width" {
@@ -496,110 +465,6 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 {
                     f.note("set_col_width: the alignment was lost", src);
                 }
-            }
-        }
-    }
-
-    // borders and header, on the whole table
-    for style in [
-        Borders::None,
-        Borders::Lines,
-        Borders::Grid,
-        Borders::Booktabs,
-    ] {
-        let Some(ch) = f
-            .guard("set_borders", src, || t.set_borders(src, style))
-            .flatten()
-        else {
-            continue;
-        };
-        if !changes_fit(f, "set_borders", src, &ch) {
-            continue;
-        }
-        let out = after(src, ch);
-        let Some(t2) = f
-            .guard("find after borders", &out, || {
-                table::find(&out, 0..out.len())
-            })
-            .flatten()
-        else {
-            if sound {
-                f.note(
-                    format!("set_borders {style:?}: the table is gone after"),
-                    src,
-                );
-            }
-            continue;
-        };
-        if sound {
-            if t2.borders(&out) != style {
-                f.note(
-                    format!(
-                        "set_borders {style:?}: reads back as {:?}",
-                        t2.borders(&out)
-                    ),
-                    src,
-                );
-            }
-            if cell_texts(&out, &t2) != before {
-                f.note(format!("set_borders {style:?}: a cell changed"), src);
-            }
-        }
-    }
-    for on in [true, false] {
-        let Some(ch) = f
-            .guard("set_header", src, || t.set_header(src, on))
-            .flatten()
-        else {
-            continue;
-        };
-        if !changes_fit(f, "set_header", src, &ch) {
-            continue;
-        }
-        let out = after(src, ch);
-        if let Some(t2) = table::find(&out, 0..out.len())
-            && sound
-            && !src[t.rows[0].cells[0].clone()].contains("multicolumn")
-            && t2.header(&out) != on
-            && t.rows[0]
-                .cells
-                .iter()
-                .any(|c| !src[c.clone()].trim().is_empty())
-        {
-            f.note(format!("set_header {on}: reads back as {}", !on), src);
-        }
-    }
-
-    // a cell's look: each tool twice returns the cell, and none loses its words
-    for cell in CELLS.iter().map(|c| c.trim()) {
-        for cmd in ["textbf", "textit"] {
-            let once = table::toggle_cell(cell, cmd);
-            f.guard("toggle_cell", cell, || table::toggle_cell(&once, cmd));
-            if !balanced(cell) {
-                continue;
-            }
-            if words(&once) != words(cell) {
-                f.note(format!("toggle_cell {cmd}: the words changed"), cell);
-            }
-            let twice = table::toggle_cell(&once, cmd);
-            if twice.trim() != cell.trim()
-                && !cell.starts_with("\\cellcolor")
-                && !cell.starts_with("\\textbf")
-                && !cell.starts_with("\\textit")
-            {
-                f.note(
-                    format!("toggle_cell {cmd}: twice is not the cell again ({twice:?})"),
-                    cell,
-                );
-            }
-        }
-        for c in [Some("yellow!30"), None] {
-            let a = table::shade_cell(cell, c);
-            let b = table::colour_cell(&a, Some("red"));
-            let d = table::colour_cell(&b, None);
-            f.guard("cell_look", &b, || table::cell_look(&b));
-            if balanced(cell) && words(&d) != words(cell) {
-                f.note("shade/colour: the words changed", cell);
             }
         }
     }

@@ -1,182 +1,11 @@
-// The table editor on a real document: `cargo test --release the_table_editor -- --ignored
-// --nocapture`.
-use super::{calm, open, scratch, wait};
-use crate::document::table::{self, Borders};
+// Tables on a real document: `cargo test --release table -- --ignored --nocapture`.
+use super::{calm, open, scratch};
+use crate::document::table;
 use crate::document::table_lines;
-use crate::ui::editor::table_panel::Op;
-use gpui_kit::{EntityInputHandler, Keystroke, TestAppContext};
+use gpui_kit::TestAppContext;
 
 const DOC: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\
 \\begin{tabular}{|l|l|}\n\\hline\na & b \\\\\n\\hline\nc & d \\\\\n\\hline\n\\end{tabular}\n\nAfter.\n\\end{document}\n";
-
-#[gpui_kit::test]
-#[ignore]
-fn the_table_editor(cx: &mut TestAppContext) {
-    let (doc, cx) = open(cx, scratch("table", DOC), "main.tex", 2);
-    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
-    let cells = |cx: &mut gpui_kit::VisualTestContext| {
-        let s = src(cx);
-        let t = table::find(&s, 0..s.len()).unwrap();
-        t.rows
-            .iter()
-            .map(|r| {
-                r.cells
-                    .iter()
-                    .map(|c| s[c.clone()].to_string())
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-    };
-    let bi = cx.read(|cx| {
-        let d = doc.read(cx);
-        d.blocks
-            .iter()
-            .position(|b| d.source[b.range.clone()].contains("tabular"))
-            .unwrap()
-    });
-    doc.update_in(cx, |d, window, cx| assert!(d.open_table(bi, window, cx)));
-    cx.run_until_parked();
-    cx.read(|cx| {
-        let d = doc.read(cx);
-        assert!(
-            d.active
-                .as_ref()
-                .is_some_and(|a| a.panel == Some(crate::ui::editor::Panel::Table))
-                && d.box_place().is_none()
-        );
-        assert_eq!(d.table.as_ref().map(|t| t.cell_count()), Some(4));
-    });
-    // a cell typed in goes into the source; one holding an `&` waits
-    let set = |cx: &mut gpui_kit::VisualTestContext, r: usize, c: usize, v: &str| {
-        let v = v.to_string();
-        doc.update_in(cx, |d, window, cx| {
-            let cell = d.table.as_ref().unwrap().cell(r, c);
-            cell.update(cx, |s, cx| {
-                s.set_value(String::new(), window, cx);
-                s.replace_text_in_range(None, &v, window, cx);
-            });
-        });
-        cx.run_until_parked();
-    };
-    set(cx, 1, 1, "x & y");
-    assert_eq!(cells(cx)[1], vec!["c", "d"]);
-    set(cx, 1, 1, "dee");
-    assert_eq!(cells(cx)[1], vec!["c", "dee"]);
-    // rows and columns next to the focused cell (the first)
-    doc.update_in(cx, |d, window, cx| d.table_op(Op::RowBelow, window, cx));
-    assert_eq!(cells(cx).len(), 3);
-    assert_eq!(cells(cx)[1], vec!["", ""]);
-    doc.update_in(cx, |d, window, cx| d.table_op(Op::ColRight, window, cx));
-    assert!(src(cx).contains("{|l|l|l|}"), "{}", src(cx));
-    assert_eq!(cells(cx)[0].len(), 3);
-    wait(cx, &doc, "the table typeset", |d| d.spans_pending == 0);
-    // the focused column's alignment, a bold header, and each way of ruling: all typeset
-    doc.update_in(cx, |d, window, cx| d.table_align('r', window, cx));
-    assert!(src(cx).contains("{|l|r|l|}"), "{}", src(cx));
-    doc.update(cx, |d, cx| d.table_header(cx));
-    assert!(
-        src(cx).contains("\\textbf{a} & & \\textbf{b}"),
-        "{}",
-        src(cx)
-    );
-    for style in [
-        Borders::Booktabs,
-        Borders::None,
-        Borders::Lines,
-        Borders::Grid,
-    ] {
-        doc.update(cx, |d, cx| d.table_borders(style, cx));
-        wait(cx, &doc, "the table typeset", |d| d.spans_pending == 0);
-        calm(cx, &doc);
-        let status = cx.read(|cx| doc.read(cx).status.clone());
-        assert!(!status.contains("LaTeX"), "{style:?}: {status}");
-        let s = src(cx);
-        let t = table::find(&s, 0..s.len()).unwrap();
-        assert_eq!(t.borders(&s), style, "{s}");
-        if style == Borders::Booktabs {
-            assert!(s.contains("\\usepackage{booktabs}"), "{s}");
-        }
-    }
-    // Escape closes it; one undo takes every change back
-    doc.update_in(cx, |d, window, cx| {
-        d.on_table_key(&Keystroke::parse("escape").unwrap(), window, cx)
-    });
-    cx.read(|cx| {
-        let d = doc.read(cx);
-        assert!(d.active.is_none() && d.table.is_none());
-    });
-    doc.update_in(cx, |d, window, cx| d.undo(window, cx));
-    assert_eq!(src(cx), DOC);
-}
-
-/// A column's width and a row's room are dragged by their edges, a cell is made bold and shaded;
-/// the table typesets each time, and the whole drag is one undo step. `cargo test --release
-/// the_table_sizes -- --ignored --nocapture`.
-#[gpui_kit::test]
-#[ignore]
-fn the_table_sizes(cx: &mut TestAppContext) {
-    use gpui_kit::{point, px};
-    let (doc, cx) = open(cx, scratch("table-sizes", DOC), "main.tex", 2);
-    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
-    let before = src(cx);
-    let bi = cx.read(|cx| {
-        let d = doc.read(cx);
-        d.blocks
-            .iter()
-            .position(|b| d.source[b.range.clone()].contains("tabular"))
-            .unwrap()
-    });
-    doc.update_in(cx, |d, window, cx| assert!(d.open_table(bi, window, cx)));
-    cx.run_until_parked();
-    // the second column's edge pulled 60 px to the right of where it starts (112 px)
-    doc.update_in(cx, |d, _, cx| {
-        d.table_drag_start(Some(1), None, point(px(300.0), px(50.0)), cx);
-        d.table_drag_to(point(px(360.0), px(50.0)), cx);
-        d.table_drag_end(cx);
-    });
-    cx.run_until_parked();
-    let s = src(cx);
-    assert!(
-        s.contains("{|l|>{\\raggedright\\arraybackslash}p{") && s.contains("\\usepackage{array}"),
-        "{s}"
-    );
-    calm(cx, &doc);
-    // the first row given room under it
-    doc.update_in(cx, |d, _, cx| {
-        d.table_drag_start(None, Some(0), point(px(300.0), px(100.0)), cx);
-        d.table_drag_to(point(px(300.0), px(112.0)), cx);
-        d.table_drag_end(cx);
-    });
-    cx.run_until_parked();
-    assert!(
-        src(cx).contains("a & b \\\\[") || src(cx).contains("pt]"),
-        "{}",
-        src(cx)
-    );
-    calm(cx, &doc);
-    // a cell bold and shaded
-    doc.update_in(cx, |d, window, cx| {
-        d.focus_cell((1, 0), window, cx);
-        d.table_cell_format(|t| table::toggle_cell(t, "textbf"), &[], window, cx);
-        d.table_cell_format(
-            |t| table::shade_cell(t, Some("yellow!35")),
-            &["colortbl", "xcolor"],
-            window,
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    let s = src(cx);
-    assert!(s.contains("\\cellcolor{yellow!35}\\textbf{c}"), "{s}");
-    assert!(
-        s.contains("\\usepackage{colortbl}") && s.contains("\\usepackage{xcolor}"),
-        "{s}"
-    );
-    calm(cx, &doc);
-    let status = cx.read(|cx| doc.read(cx).status.clone());
-    assert!(!status.contains("LaTeX"), "{status}");
-    let _ = before;
-}
 
 /// A selected table's lines are dragged on the page: a column's line sets its width, a row's the
 /// room under it; the table typesets each time and each drag is one undo step. `cargo test
@@ -263,7 +92,7 @@ fn the_table_lines(cx: &mut TestAppContext) {
     // the second row's baseline is 10 pt further from the first's (a table in a line is centred
     // on it, so both rows move)
     let gap = |l: &table_lines::Lines| {
-        (l.rows[1].y - (l.rows[0].y - l.rows[0].space * 65536.0)) / 65536.0
+        (l.rows[1].y - (l.rows[0].y - l.rows[0].space.unwrap() * 65536.0)) / 65536.0
     };
     let grew = gap(&taller) - gap(&first);
     assert!((grew - 10.0).abs() < 2.0, "{grew} pt: {taller:?}");
@@ -280,8 +109,8 @@ fn the_table_lines(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| doc.read(cx).undo.len()), steps);
 }
 
-/// A double-click on a cell's text selects the word; one in the cell beside its text opens the
-/// table editor, through real mouse events. `cargo test --release double_click_beside_a_cells_text
+/// A double-click on a cell's text selects the word; one in the cell beside its text leaves the
+/// caret there, as one click does, through real mouse events. `cargo test --release double_click_beside_a_cells_text
 /// -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
@@ -344,11 +173,14 @@ fn double_click_beside_a_cells_text(cx: &mut TestAppContext) {
     dclick(cx, beside);
     cx.read(|cx| {
         let d = doc.read(cx);
+        assert!(d.active.is_none(), "beside the text: no editor");
+        let s = &d.source;
+        let t = table::find(s, 0..s.len()).unwrap();
+        let a = t.rows[0].cells[0].clone();
+        let off = d.caret.as_ref().map(|c| c.off);
         assert!(
-            d.active
-                .as_ref()
-                .is_some_and(|a| a.panel == Some(crate::ui::editor::Panel::Table)),
-            "beside the text: the table editor"
+            off.is_some_and(|o| a.contains(&o) || o == a.end),
+            "beside the text: the caret in its cell, at {off:?}"
         );
     });
 }
@@ -472,4 +304,363 @@ A & & C \\\\\nD & E & F \\\\\n\\end{tabular}\n\nAfter.\n\\end{document}\n";
         &[false, true],
     );
     assert_eq!(cells, [["A", "", "C"], ["D", "E", "F"]], "{cells:?}");
+}
+
+/// Henry's table: a ruled one with a bold header and empty rows under it.
+const RULED: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\begin{table}[h]\n\
+\\centering\n\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\n & \\\\\n\\hline\n & \\\\\n\
+\\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\nAfter.\n\\end{document}\n";
+
+/// With the caret in a table, the button at the end of a row adds a row under it and the one
+/// under a column adds a column after it, each one undo step, and what is typed next goes into
+/// the new cell; through real mouse events. `cargo test --release table_buttons -- --ignored
+/// --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
+    use crate::ui::editor::table_handles::{Edge, Op, add_spot};
+    use gpui_kit::{Modifiers, point, px};
+    let (doc, cx) = open(cx, scratch("table-buttons", RULED), "main.tex", 2);
+    calm(cx, &doc);
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    let cells = |cx: &mut gpui_kit::VisualTestContext| {
+        let s = src(cx);
+        let t = table::find(&s, 0..s.len()).unwrap();
+        t.rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| s[c.clone()].to_string()).collect())
+            .collect::<Vec<Vec<String>>>()
+    };
+    // a window point on the table's page, from page px or a char's x and baseline (sp)
+    let window_at = |cx: &mut gpui_kit::VisualTestContext,
+                     f: &dyn Fn(&crate::ui::editor::Doc, u32) -> (f32, f32)| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bounds = d.page_bounds.take();
+            d.page_bounds.set(bounds.clone());
+            let (page, pb) = bounds[0];
+            let (x, y) = f(d, page);
+            point(pb.origin.x + px(x), pb.origin.y + px(y))
+        })
+    };
+    let click = |cx: &mut gpui_kit::VisualTestContext, at| {
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let button = |cx: &mut gpui_kit::VisualTestContext, edge: Edge| {
+        window_at(cx, &|d, page| {
+            let (p, lines) = d.table_lines().expect("the table's lines");
+            assert_eq!(p, page);
+            add_spot(&lines, edge, d.zoom).expect("a button")
+        })
+    };
+    let cell = window_at(cx, &|d, page| {
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        let m = d.map_of(bi, page).unwrap();
+        let h = m
+            .chars
+            .iter()
+            .find(|c| c.ch == 'H' && c.src.is_some())
+            .unwrap();
+        let (x, y) = (h.bbox[0] + 10.0 * PT, h.bbox[1] + 10.0 * PT);
+        assert_eq!(d.table_cell_at(bi, page, x, y), Some((1, 1)));
+        let p = |v: f64| crate::ui::editor::page_px(v, d.zoom);
+        (p(x), p(y))
+    });
+    click(cx, cell);
+    let (_, lines) = cx
+        .read(|cx| doc.read(cx).table_lines())
+        .expect("the table's lines");
+    assert_eq!(lines.rows.len(), 3, "{lines:?}");
+    assert_eq!(lines.cols.len(), 2, "{lines:?}");
+
+    let before = src(cx);
+    let at = button(cx, Edge::Row(1));
+    click(cx, at);
+    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
+    assert_eq!(cells(cx).len(), 4, "{}", src(cx));
+    cx.simulate_input("zz");
+    calm(cx, &doc);
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+    assert_eq!(
+        cells(cx),
+        [&header[..], &["", ""], &["zz", ""], &["", ""]],
+        "{}",
+        src(cx)
+    );
+
+    let before = src(cx);
+    let at = button(cx, Edge::Col(0));
+    click(cx, at);
+    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
+    assert!(src(cx).contains("{|p{4cm}|l|p{4cm}|}"), "{}", src(cx));
+    cx.simulate_input("yy");
+    calm(cx, &doc);
+    let got = cells(cx);
+    assert_eq!(got[2], ["zz", "yy", ""], "{}", src(cx));
+    assert!(got.iter().all(|r| r.len() == 3), "{got:?}");
+    let status = cx.read(|cx| doc.read(cx).status.clone());
+    assert!(!status.contains("LaTeX"), "{status}");
+
+    doc.update(cx, |d, cx| {
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        d.table_op(bi, Op::DelCol, (2, 1), cx);
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        d.table_op(bi, Op::DelRow, (2, 0), cx);
+    });
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+    assert_eq!(
+        cells(cx),
+        [&header[..], &["", ""], &["", ""]],
+        "{}",
+        src(cx)
+    );
+    assert!(src(cx).contains("{|p{4cm}|p{4cm}|}"), "{}", src(cx));
+    let rules = |s: &str| s.matches("\\hline").count();
+    assert_eq!(rules(&src(cx)), rules(RULED), "{}", src(cx));
+}
+
+/// A table with no bars, ruled with booktabs.
+const BOOKTABS: &str = "\\documentclass{article}\n\\usepackage{booktabs}\n\\begin{document}\n\
+Before.\n\n\\begin{tabular}{ll}\n\\toprule\nName & Value \\\\\n\\midrule\nalpha & one \\\\\n\
+beta & two \\\\\n\\bottomrule\n\\end{tabular}\n\nAfter.\n\\end{document}\n";
+
+/// The same with no rules at all.
+const UNRULED: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\
+\\begin{tabular}{ll}\nName & Value \\\\\nalpha & one \\\\\nbeta & two \\\\\n\\end{tabular}\n\n\
+After.\n\\end{document}\n";
+
+/// `cargo test --release table_buttons_without_bars -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn table_buttons_without_bars_booktabs(cx: &mut TestAppContext) {
+    buttons_without_bars(cx, "table-buttons-booktabs", BOOKTABS);
+}
+
+#[gpui_kit::test]
+#[ignore]
+fn table_buttons_without_bars_unruled(cx: &mut TestAppContext) {
+    buttons_without_bars(cx, "table-buttons-unruled", UNRULED);
+}
+
+/// In a table with no bars (`tex`), through real mouse events: a row added with its button, the
+/// caret taken elsewhere, a click back into the new row, where it is on the page (a baseline
+/// under the row before), and typing: the text is in that row; the same for a column added (a
+/// column gap past the one before). The new row and column have lines and buttons of their own.
+/// Then a right-click on a new empty row and Delete Row deletes that row; and a click on a
+/// column's line (its sizing strip) that does not move places the caret.
+fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
+    use crate::ui::editor::table_handles::{Edge, Op, add_spot};
+    use gpui_kit::{Modifiers, MouseButton, point, px};
+    let (doc, cx) = open(cx, scratch(name, tex), "main.tex", 2);
+    calm(cx, &doc);
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    let cells = |cx: &mut gpui_kit::VisualTestContext| {
+        let s = src(cx);
+        let t = table::find(&s, 0..s.len()).unwrap();
+        t.rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| s[c.clone()].to_string()).collect())
+            .collect::<Vec<Vec<String>>>()
+    };
+    // the caret's row and column, by its offset in the source
+    let caret_cell = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let off = d.caret.as_ref()?.off;
+            let t = table::find(&d.source, 0..d.source.len())?;
+            let r = t.rows.iter().rposition(|r| r.start <= off)?;
+            let c = t.rows[r].cells.iter().rposition(|c| c.start <= off)?;
+            Some((r, c))
+        })
+    };
+    // a window point from a spot on the table's page (sp), worked out from the doc
+    let window_at =
+        |cx: &mut gpui_kit::VisualTestContext,
+         f: &dyn Fn(&crate::ui::editor::Doc, usize, u32) -> (f64, f64)| {
+            cx.read(|cx| {
+                let d = doc.read(cx);
+                let bounds = d.page_bounds.take();
+                d.page_bounds.set(bounds.clone());
+                let (page, pb) = bounds[0];
+                let bi = d
+                    .blocks
+                    .iter()
+                    .position(|b| d.source[b.range.clone()].contains("tabular"))
+                    .unwrap();
+                let (x, y) = f(d, bi, page);
+                let p = |v: f64| px(crate::ui::editor::page_px(v, d.zoom));
+                point(pb.origin.x + p(x), pb.origin.y + p(y))
+            })
+        };
+    // glyph `ch`'s x and baseline (sp)
+    let glyph = |d: &crate::ui::editor::Doc, bi: usize, page: u32, ch: char| {
+        let m = d.map_of(bi, page).unwrap();
+        let g = m
+            .chars
+            .iter()
+            .find(|c| c.ch == ch && c.src.is_some())
+            .unwrap_or_else(|| panic!("no {ch} on the page"))
+            .bbox;
+        (g[0], g[1])
+    };
+    let on =
+        |ch: char| move |d: &crate::ui::editor::Doc, bi: usize, page: u32| glyph(d, bi, page, ch);
+    // one click each, wherever the last was
+    let click = |cx: &mut gpui_kit::VisualTestContext, at| {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: 1,
+        });
+        cx.run_until_parked();
+    };
+    let lines = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| doc.read(cx).table_lines())
+            .expect("the table's lines")
+            .1
+    };
+    let button = |cx: &mut gpui_kit::VisualTestContext, edge: Edge| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bounds = d.page_bounds.take();
+            d.page_bounds.set(bounds.clone());
+            let (page, pb) = bounds[0];
+            let (p, lines) = d.table_lines().expect("the table's lines");
+            assert_eq!(p, page);
+            let (x, y) = add_spot(&lines, edge, d.zoom).expect("a button");
+            point(pb.origin.x + px(x), pb.origin.y + px(y))
+        })
+    };
+
+    // into "alpha", then a row under the last
+    let at = window_at(cx, &on('p'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((1, 0)));
+    assert_eq!(lines(cx).rows.len(), 3, "{:?}", lines(cx));
+    let at = button(cx, Edge::Row(2));
+    click(cx, at);
+    calm(cx, &doc);
+    assert_eq!(cells(cx).len(), 4, "{}", src(cx));
+    let l = lines(cx);
+    assert_eq!(l.rows.len(), 4, "the new row has a line: {l:?}");
+    assert!(add_spot(&l, Edge::Row(3), 1.0).is_some(), "and a button");
+    // away, to "two", and back: a baseline (12 pt) under "beta", at its left
+    let at = window_at(cx, &on('w'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((2, 1)));
+    let at = window_at(cx, &|d, bi, page| {
+        let (x, y) = glyph(d, bi, page, 'b');
+        (x + PT, y + 12.0 * PT)
+    });
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((3, 0)), "{}", src(cx));
+    cx.simulate_input("zz");
+    calm(cx, &doc);
+    assert_eq!(cells(cx)[3], ["zz", ""], "{}", src(cx));
+
+    // a column after the last, then away to "Name" and back: a column gap (12 pt) past the
+    // widest text of the column before, on the header's baseline
+    let at = button(cx, Edge::Col(1));
+    click(cx, at);
+    calm(cx, &doc);
+    assert!(cells(cx).iter().all(|r| r.len() == 3), "{}", src(cx));
+    let l = lines(cx);
+    assert_eq!(l.cols.len(), 3, "the new column has a line: {l:?}");
+    assert!(add_spot(&l, Edge::Col(2), 1.0).is_some(), "and a button");
+    let at = window_at(cx, &on('N'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((0, 0)));
+    let at = window_at(cx, &|d, bi, page| {
+        let t = table::find(&d.source, d.blocks[bi].range.clone()).unwrap();
+        let m = d.map_of(bi, page).unwrap();
+        let right = m
+            .chars
+            .iter()
+            .filter(|c| c.glyph)
+            .filter(|c| {
+                c.src.as_ref().is_some_and(|s| {
+                    t.rows
+                        .iter()
+                        .any(|r| r.cells[1].start <= s.start && s.end <= r.cells[1].end)
+                })
+            })
+            .map(|c| c.bbox[0] + c.bbox[2])
+            .fold(f64::MIN, f64::max);
+        (right + 13.0 * PT, glyph(d, bi, page, 'V').1)
+    });
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((0, 2)), "{}", src(cx));
+    cx.simulate_input("yy");
+    calm(cx, &doc);
+    assert_eq!(cells(cx)[0], ["Name", "Value", "yy"], "{}", src(cx));
+
+    // a row under the header, then a right-click on it, midway from "Name" to "alpha" (the new
+    // row has no text: nothing of its own to hit), and Delete Row as the menu does it
+    let before = cells(cx);
+    let at = button(cx, Edge::Row(0));
+    click(cx, at);
+    calm(cx, &doc);
+    assert_eq!(cells(cx)[1], ["", "", ""], "{}", src(cx));
+    let at = window_at(cx, &|d, bi, page| {
+        let (x, top) = glyph(d, bi, page, 'N');
+        let (_, bottom) = glyph(d, bi, page, 'p');
+        (x + PT, (top + bottom) / 2.0)
+    });
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    doc.update(cx, |d, cx| {
+        let (page, x, y, off, _) = d.menu_target.take().expect("the right-click's spot");
+        let bi = d.block_at(off.unwrap()).unwrap();
+        let cell = d.table_cell_at(bi, page, x, y);
+        assert_eq!(cell, Some((1, 0)));
+        d.table_op(bi, Op::DelRow, cell.unwrap(), cx);
+    });
+    calm(cx, &doc);
+    assert_eq!(cells(cx), before, "{}", src(cx));
+
+    // the menu shut, into "alpha", then a click on the first column's line at the header: no
+    // drag, the caret goes to the header
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.read(|cx| doc.read(cx).active.is_none()));
+    let at = window_at(cx, &on('p'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((1, 0)));
+    let before = src(cx);
+    let at = window_at(cx, &|d, bi, page| (lines_x(d), glyph(d, bi, page, 'N').1));
+    click(cx, at);
+    assert_eq!(src(cx), before);
+    assert!(cx.read(|cx| doc.read(cx).line_drag.is_none()));
+    assert_eq!(caret_cell(cx).map(|c| c.0), Some(0), "{}", src(cx));
+}
+
+/// The first column's line of the table with its handles out (sp).
+fn lines_x(d: &crate::ui::editor::Doc) -> f64 {
+    d.table_lines().expect("the table's lines").1.cols[0].x
 }

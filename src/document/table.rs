@@ -1,5 +1,5 @@
-// A `tabular` in its source: where each cell's TeX is, and the edits that change a cell or add and
-// remove rows and columns. Cells are kept as the TeX they are (a `\multicolumn`, a nested
+// A `tabular` in its source: where each cell's TeX is, and the edits that add and remove rows and
+// columns and size them. Cells are kept as the TeX they are (a `\multicolumn`, a nested
 // environment), so nothing is lost by editing the one beside it.
 use super::scan::comment_start;
 use std::ops::Range;
@@ -199,85 +199,6 @@ impl Table {
         self.rows.iter().map(|r| r.cells.len()).max().unwrap_or(0)
     }
 
-    /// Cell (`row`, `col`) read `text`.
-    pub fn set_cell(&self, src: &str, row: usize, col: usize, text: &str) -> Option<Change> {
-        let r = self.rows.get(row)?.cells.get(col)?.clone();
-        let mut text = text.trim().to_string();
-        // into an empty cell, with the space the cell had room for
-        if r.is_empty() {
-            let space_before = src[..r.start].ends_with(char::is_whitespace);
-            let space_after = src[r.end..].starts_with(char::is_whitespace);
-            if !space_before {
-                text.insert(0, ' ');
-            }
-            if !space_after {
-                text.push(' ');
-            }
-        }
-        // a comment ending the text would hide the rest of its line (the row's `\\`, the next
-        // `&`): that goes on the next line
-        let last = &text[text.rfind('\n').map_or(0, |i| i + 1)..];
-        let rest = &src[r.end..src[r.end..].find('\n').map_or(src.len(), |i| r.end + i)];
-        if comment_start(last).is_some() && !rest.trim().is_empty() {
-            text.push('\n');
-        }
-        Some(Change { range: r, text })
-    }
-
-    /// Cell (`row`, `col`) and the one to its right made one, as `\multicolumn{2}{c}{…}` (the
-    /// column's alignment) holding both texts. None for the last column, or when either cell is a
-    /// `\multicolumn` already.
-    pub fn merge_right(&self, src: &str, row: usize, col: usize) -> Option<Change> {
-        let cells = &self.rows.get(row)?.cells;
-        let (a, b) = (cells.get(col)?, cells.get(col + 1)?);
-        let (left, left_note) = split_comment(&src[a.clone()]);
-        let (right, right_note) = split_comment(&src[b.clone()]);
-        if left.contains("\\multicolumn") || right.contains("\\multicolumn") {
-            return None;
-        }
-        let some = |parts: [&str; 2]| {
-            let parts: Vec<&str> = parts.iter().map(|t| t.trim()).collect();
-            parts.join(" ").trim().to_string()
-        };
-        let both = some([left, right]);
-        let at = self.col_of(src, row, col);
-        let align = self.align(src, at).unwrap_or('c');
-        let (before, after) = self.bars(src, at, at + 1);
-        let merged = format!("\\multicolumn{{2}}{{{before}{align}{after}}}{{{both}}}");
-        let mut text = with_comment(merged, &some([left_note, right_note]));
-        // a comment would hide the rest of its line
-        let rest = src[b.end..].split('\n').next().unwrap_or("");
-        if text.ends_with(left_note) && !left_note.is_empty() && !rest.trim().is_empty() {
-            text.push('\n');
-        }
-        Some(Change {
-            range: a.start..b.end,
-            text,
-        })
-    }
-
-    /// The bars of the spec a cell over columns `from` to `to` has of its own: before the first
-    /// column of the table, and after its last.
-    fn bars(&self, src: &str, from: usize, to: usize) -> (String, String) {
-        let spec = &src[self.spec.clone()];
-        let cols = spec_cols(spec);
-        let start = |i: usize| {
-            cols.get(i).map_or(spec.len(), |(prefix, t)| {
-                prefix.as_ref().map_or(t.start, |p| p.start)
-            })
-        };
-        let bars = |s: &str| s.chars().filter(|c| *c == '|').collect::<String>();
-        let before = if from == 0 {
-            bars(&spec[..start(0)])
-        } else {
-            String::new()
-        };
-        let after = cols
-            .get(to)
-            .map_or(String::new(), |(_, t)| bars(&spec[t.end..start(to + 1)]));
-        (before, after)
-    }
-
     /// The columns each cell of row `row` is over (a `\multicolumn` more than one).
     fn spans(&self, src: &str, row: usize) -> Vec<Range<usize>> {
         let mut at = 0;
@@ -330,22 +251,6 @@ impl Table {
         })
     }
 
-    /// The `\multicolumn{n}{…}{text}` in cell (`row`, `col`) made `text` and `n - 1` empty cells.
-    /// None for a cell that is not one (or is one with something around it).
-    pub fn split(&self, src: &str, row: usize, col: usize) -> Option<Change> {
-        let r = self.rows.get(row)?.cells.get(col)?.clone();
-        let (cell, note) = split_comment(&src[r.clone()]);
-        let (n, text) = multicolumn(cell.trim())?;
-        let mut out = text;
-        for _ in 1..n {
-            out.push_str(" &");
-        }
-        Some(Change {
-            range: r,
-            text: with_comment(out, note),
-        })
-    }
-
     /// A row of empty cells after row `row`, after the rules under it.
     pub fn add_row(&self, src: &str, row: usize) -> Option<Change> {
         let r = self.rows.get(row)?;
@@ -385,7 +290,19 @@ impl Table {
         let r = self.rows.get(row)?;
         let last = r.cells.last()?.end;
         let to = match &r.end {
-            Some(e) => e.end,
+            // the rules under it too when the same are over it, as add_row copies them
+            Some(e) => {
+                let under = e.end + rules_len(&src[e.end..self.body.end]);
+                let over = match row.checked_sub(1) {
+                    Some(p) => self.rows[p].end.as_ref().map_or(r.start, |e| e.end),
+                    None => self.body.start,
+                };
+                if src[over..r.start].trim() == src[e.end..under].trim() {
+                    under
+                } else {
+                    e.end
+                }
+            }
             None => last,
         };
         // the row and the line break after it; the last row takes the `\\` before it
@@ -555,19 +472,6 @@ impl Table {
     }
 }
 
-/// How a table is ruled.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Borders {
-    /// No rules and no bars.
-    None,
-    /// A rule above and below every row (`\hline`).
-    Lines,
-    /// Those, and a bar between the columns and at both sides.
-    Grid,
-    /// `booktabs`: above the table, under the first row, below the table.
-    Booktabs,
-}
-
 impl Table {
     /// Column `col`'s alignment: `l`, `c` or `r` (a plain `p{3cm}` column has none; one set in
     /// `>{\\centering\\arraybackslash}p{3cm}` has it).
@@ -579,60 +483,6 @@ impl Table {
         }
         let prefix = prefix?;
         prefix_align(&src[self.spec.start + prefix.start..self.spec.start + prefix.end])
-    }
-
-    /// Where a `\multicolumn` cell has its own `l`, `c` or `r`.
-    fn own_align(&self, src: &str, row: usize, cell: usize) -> Option<Range<usize>> {
-        let c = self.rows.get(row)?.cells.get(cell)?.clone();
-        let text = &src[c.clone()];
-        let (_, n) = span(text)?;
-        let open = n.end + 1 + text[n.end + 1..].find('{')?;
-        let spec = open + 1..group_end(text, open)?;
-        let (_, t) = spec_cols(&text[spec.clone()]).into_iter().next()?;
-        let at = c.start + spec.start + t.start..c.start + spec.start + t.end;
-        ["l", "c", "r"].contains(&&src[at.clone()]).then_some(at)
-    }
-
-    /// Cell `cell` of row `row`'s alignment: its own, when it is a `\multicolumn`, else its column's.
-    pub fn cell_align(&self, src: &str, row: usize, cell: usize) -> Option<char> {
-        match self.own_align(src, row, cell) {
-            Some(at) => src[at].chars().next(),
-            None => self.align(src, self.col_of(src, row, cell)),
-        }
-    }
-
-    /// That alignment made `to`.
-    pub fn set_cell_align(&self, src: &str, row: usize, cell: usize, to: char) -> Option<Change> {
-        match self.own_align(src, row, cell) {
-            Some(range) => Some(Change {
-                range,
-                text: to.to_string(),
-            }),
-            None => self.set_align(src, self.col_of(src, row, cell), to),
-        }
-    }
-
-    /// Column `col` made `l`, `c` or `r`; none for a column that is not one of those.
-    pub fn set_align(&self, src: &str, col: usize, to: char) -> Option<Change> {
-        let (prefix, t) = spec_cols(&src[self.spec.clone()]).into_iter().nth(col)?;
-        let at = |r: &Range<usize>| self.spec.start + r.start..self.spec.start + r.end;
-        let text = &src[at(&t)];
-        if text.len() == 1 {
-            self.align(src, col)?;
-            return Some(Change {
-                range: at(&t),
-                text: to.to_string(),
-            });
-        }
-        // a fixed width keeps it: only the prefix changes
-        if !text.starts_with(['p', 'm', 'b']) {
-            return None;
-        }
-        let start = prefix.as_ref().map_or(t.start, |p| p.start);
-        Some(Change {
-            range: self.spec.start + start..self.spec.start + t.start,
-            text: align_prefix(to).to_string(),
-        })
     }
 
     /// Column `col`'s fixed width in points, when it has one in a unit TeX counts in.
@@ -676,20 +526,6 @@ impl Table {
         ))
     }
 
-    /// Column `col` back to the width its text asks for, its alignment kept.
-    pub fn auto_col(&self, src: &str, col: usize) -> Option<Change> {
-        let letter = self.align(src, col)?;
-        let (prefix, t) = spec_cols(&src[self.spec.clone()]).into_iter().nth(col)?;
-        if src[self.spec.start + t.start..self.spec.start + t.end].len() == 1 {
-            return None;
-        }
-        let from = prefix.as_ref().map_or(t.start, |p| p.start);
-        Some(Change {
-            range: self.spec.start + from..self.spec.start + t.end,
-            text: letter.to_string(),
-        })
-    }
-
     /// Room kept under row `row` beyond its text, in points (`\\[6pt]`).
     pub fn row_space(&self, src: &str, row: usize) -> f64 {
         let Some(e) = self.rows.get(row).and_then(|r| r.end.clone()) else {
@@ -717,25 +553,6 @@ impl Table {
         Some(Change { range: e, text })
     }
 
-    /// The ruling the table has now, as near as the four styles tell it.
-    pub fn borders(&self, src: &str) -> Borders {
-        let rules: String = self.rule_slots(src).into_iter().map(|r| &src[r]).collect();
-        if ["\\toprule", "\\midrule", "\\bottomrule"]
-            .iter()
-            .any(|r| rules.contains(r))
-        {
-            Borders::Booktabs
-        } else if rules.contains("\\hline") {
-            if src[self.spec.clone()].contains('|') {
-                Borders::Grid
-            } else {
-                Borders::Lines
-            }
-        } else {
-            Borders::None
-        }
-    }
-
     /// Where the rules go: above each row, then under the last (when it has a `\\`).
     fn rule_slots(&self, src: &str) -> Vec<Range<usize>> {
         let mut out = vec![];
@@ -749,96 +566,6 @@ impl Table {
         }
         out.push(from..self.body.end.max(from).min(src.len()));
         out
-    }
-
-    /// The table ruled as `style`: its rules and the bars of its spec rewritten.
-    pub fn set_borders(&self, src: &str, style: Borders) -> Option<Vec<Change>> {
-        let n = self.rows.len();
-        let rule = |slot: usize| match style {
-            Borders::None => None,
-            Borders::Lines | Borders::Grid => Some("\\hline"),
-            Borders::Booktabs if slot == 0 => Some("\\toprule"),
-            Borders::Booktabs if slot == n => Some("\\bottomrule"),
-            Borders::Booktabs if slot == 1 => Some("\\midrule"),
-            Borders::Booktabs => None,
-        };
-        let mut out = vec![];
-        for (slot, range) in self.rule_slots(src).into_iter().enumerate() {
-            let indent = match self.rows.get(slot) {
-                Some(r) => indent_of(src, r.start),
-                None => indent_of(src, self.rows.last()?.start),
-            };
-            let text = if slot == n {
-                // before `\end{tabular}`, at its own indent
-                let close = indent_of(src, self.body.end);
-                match rule(slot) {
-                    Some(r) => format!("\n{indent}{r}\n{close}"),
-                    None => format!("\n{close}"),
-                }
-            } else {
-                match rule(slot) {
-                    Some(r) => format!("\n{indent}{r}\n{indent}"),
-                    None => format!("\n{indent}"),
-                }
-            };
-            out.push(Change { range, text });
-        }
-        // the last row has no `\\` to put a rule under: it gets one
-        if out.len() == n
-            && let Some(r) = rule(n)
-        {
-            let last = self.rows.last()?;
-            let at = past_comment(src, last.cells.last()?.end);
-            out.push(Change {
-                range: at..at,
-                text: format!(" \\\\\n{}{r}", indent_of(src, last.start)),
-            });
-        }
-        out.push(Change {
-            range: self.spec.clone(),
-            text: ruled_spec(&src[self.spec.clone()], style == Borders::Grid),
-        });
-        Some(out)
-    }
-
-    /// Whether the first row is all bold (`\textbf`).
-    pub fn header(&self, src: &str) -> bool {
-        let cells: Vec<&str> = self.rows.first().map_or(vec![], |r| {
-            r.cells
-                .iter()
-                .map(|c| split_comment(&src[c.clone()]).0)
-                .filter(|c| !c.trim().is_empty())
-                .collect()
-        });
-        !cells.is_empty() && cells.iter().all(|c| bold_inner(c).is_some())
-    }
-
-    /// The first row made bold (each cell in `\textbf`), or plain again; none when a cell of it is
-    /// a `\multicolumn`, which is left as it is.
-    pub fn set_header(&self, src: &str, on: bool) -> Option<Vec<Change>> {
-        let row = self.rows.first()?;
-        let mut out = vec![];
-        for c in &row.cells {
-            let (text, comment) = split_comment(&src[c.clone()]);
-            if text.contains("\\multicolumn") {
-                return None;
-            }
-            if text.trim().is_empty() {
-                continue;
-            }
-            match (on, bold_inner(text)) {
-                (true, None) => out.push(Change {
-                    range: c.clone(),
-                    text: with_comment(format!("\\textbf{{{text}}}"), comment),
-                }),
-                (false, Some(inner)) => out.push(Change {
-                    range: c.clone(),
-                    text: with_comment(inner.to_string(), comment),
-                }),
-                _ => {}
-            }
-        }
-        Some(out)
     }
 }
 
@@ -896,122 +623,6 @@ pub fn multicolumn(cell: &str) -> Option<(usize, String)> {
     }
     let n: usize = groups[0].trim().parse().ok().filter(|n| *n >= 2)?;
     Some((n, groups[2].trim().to_string()))
-}
-
-/// `cell` with its whole text in `\cmd{…}` (a bold or italic cell), or out of it again.
-pub fn toggle_cell(cell: &str, cmd: &str) -> String {
-    let (cell, comment) = split_comment(cell);
-    let (shade, text) = split_shade(cell);
-    let open = format!("\\{cmd}{{");
-    let text = text.trim();
-    let inner = text
-        .strip_prefix(&open)
-        .and_then(|t| t.strip_suffix('}'))
-        .filter(|i| crate::document::scan::balanced(i));
-    let body = match inner {
-        Some(i) => i.to_string(),
-        None => format!("{open}{text}}}"),
-    };
-    with_comment(format!("{shade}{body}"), comment)
-}
-
-/// `cell` shaded `color` (`yellow!30`), or not shaded with none.
-pub fn shade_cell(cell: &str, color: Option<&str>) -> String {
-    let (_, text) = split_shade(cell);
-    match color {
-        Some(c) => format!("\\cellcolor{{{c}}}{}", text.trim_start()),
-        None => text.trim_start().to_string(),
-    }
-}
-
-/// `cell`'s text in `\\textcolor{color}{…}`, or plain again with none.
-pub fn colour_cell(cell: &str, color: Option<&str>) -> String {
-    let (cell, comment) = split_comment(cell);
-    let (shade, text) = split_shade(cell);
-    let text = text.trim();
-    let plain = text
-        .strip_prefix("\\textcolor{")
-        .and_then(|t| t.split_once("}{").map(|(_, r)| r))
-        .and_then(|r| r.strip_suffix('}'))
-        .filter(|i| crate::document::scan::balanced(i))
-        .unwrap_or(text);
-    let out = match color {
-        Some(c) => format!("{shade}\\textcolor{{{c}}}{{{plain}}}"),
-        None => format!("{shade}{plain}"),
-    };
-    with_comment(out, comment)
-}
-
-/// A cell's `\\cellcolor{…}` (with the space after it) and the rest.
-fn split_shade(cell: &str) -> (&str, &str) {
-    if let Some(rest) = cell.strip_prefix("\\cellcolor{")
-        && let Some(close) = rest.find('}')
-    {
-        let at = "\\cellcolor{".len() + close + 1;
-        let tail = &cell[at..];
-        return (
-            &cell[..at + (tail.len() - tail.trim_start().len())],
-            tail.trim_start(),
-        );
-    }
-    ("", cell)
-}
-
-/// What a cell is shaded, and whether its text is bold, italic or coloured.
-pub fn cell_look(cell: &str) -> (Option<String>, bool, bool, Option<String>) {
-    let cell = split_comment(cell).0;
-    let shade = cell
-        .strip_prefix("\\cellcolor{")
-        .and_then(|r| r.split_once('}'))
-        .map(|(c, _)| c.to_string());
-    let (_, text) = split_shade(cell);
-    let text = text.trim();
-    let is = |cmd: &str| {
-        text.strip_prefix(&format!("\\{cmd}{{"))
-            .is_some_and(|t| t.ends_with('}'))
-    };
-    let colour = text
-        .strip_prefix("\\textcolor{")
-        .and_then(|r| r.split_once('}'))
-        .map(|(c, _)| c.to_string());
-    (shade, is("textbf"), is("textit"), colour)
-}
-
-/// `x` of `\textbf{x}` when the whole cell is that.
-fn bold_inner(cell: &str) -> Option<&str> {
-    let inner = cell.strip_prefix("\\textbf{")?.strip_suffix('}')?;
-    crate::document::scan::balanced(inner).then_some(inner)
-}
-
-/// A column spec without its bars, or with one between every column and at both sides.
-fn ruled_spec(spec: &str, bars: bool) -> String {
-    let (mut plain, mut depth) = (String::new(), 0i32);
-    for c in spec.chars() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ => {}
-        }
-        if !(c == '|' && depth == 0) {
-            plain.push(c);
-        }
-    }
-    if !bars {
-        return plain;
-    }
-    let mut out = String::new();
-    let mut from = 0;
-    for (i, t) in spec_tokens(&plain).into_iter().enumerate() {
-        out.push_str(&plain[from..t.start]);
-        if i == 0 {
-            out.push('|');
-        }
-        out.push_str(&plain[t.clone()]);
-        out.push('|');
-        from = t.end;
-    }
-    out.push_str(&plain[from..]);
-    out
 }
 
 /// The column letters of a spec (`|l|p{3cm}|c|`: three), each with its arguments.
@@ -1155,17 +766,6 @@ mod tests {
         let t = table(src);
         let c = t.rows[0].cells[1].clone();
         assert!(c.is_empty() && src.is_char_boundary(c.start), "{c:?}");
-        assert!(t.set_cell(src, 0, 1, "x").is_some());
-    }
-
-    #[test]
-    fn a_percent_typed_in_a_cell_does_not_hide_the_row_end() {
-        let src = "\\begin{tabular}{ll}\nA & B \\\\\nC & D\n\\end{tabular}";
-        let t = table(src);
-        let out = apply(src, vec![t.set_cell(src, 0, 1, "50%").unwrap()]);
-        let t2 = table(&out);
-        assert_eq!((t2.rows.len(), t2.cols()), (2, 2), "{out}");
-        assert_eq!(&out[t2.rows[1].cells[0].clone()], "C", "{out}");
     }
 
     #[test]
@@ -1186,18 +786,6 @@ mod tests {
             (1, n),
             "{out}"
         );
-        // the header wraps the text, not the comment
-        let out = apply(COMMENTED, t.set_header(COMMENTED, true).unwrap());
-        assert!(out.contains("\\textbf{A} % one"), "{out}");
-        assert!(table(&out).header(&out));
-        // and so do the cell tools
-        assert_eq!(toggle_cell("A % note", "textbf"), "\\textbf{A} % note");
-        assert_eq!(toggle_cell("\\textbf{A} % note", "textbf"), "A % note");
-        assert_eq!(
-            colour_cell("A % note", Some("red")),
-            "\\textcolor{red}{A} % note"
-        );
-        assert!(cell_look("\\textbf{A} % note").1);
     }
 
     #[test]
@@ -1244,16 +832,6 @@ mod tests {
     }
 
     #[test]
-    fn sets_a_cell_and_fills_an_empty_one() {
-        let s = "\\begin{tabular}{ll}\na & \\\\\n&b\n\\end{tabular}";
-        let t = table(s);
-        let at = |row, col, text: &str| apply(s, vec![t.set_cell(s, row, col, text).unwrap()]);
-        assert!(at(0, 0, "x y").contains("\nx y & \\\\"));
-        assert!(at(0, 1, "new").contains("a & new \\\\"));
-        assert!(at(1, 0, "z").contains("\nz &b"));
-    }
-
-    #[test]
     fn adds_and_removes_rows() {
         let t = table(T);
         let more = apply(T, vec![t.add_row(T, 0).unwrap()]);
@@ -1263,6 +841,11 @@ mod tests {
             vec![vec!["A", "B"], vec!["", ""], vec!["c", "{d \\& e}"]]
         );
         assert_eq!(more.matches("\\hline").count(), 4, "{more}");
+        assert_eq!(
+            apply(&more, vec![t2.del_row(&more, 1).unwrap()]),
+            T,
+            "the rule copied goes"
+        );
         let fewer = apply(T, vec![t.del_row(T, 0).unwrap()]);
         assert_eq!(cells(&fewer, &table(&fewer)), vec![vec!["c", "{d \\& e}"]]);
         // the last row without `\\` gives one up, the one before becomes the last
@@ -1304,77 +887,13 @@ mod tests {
     }
 
     #[test]
-    fn aligns_a_column_that_has_a_letter() {
+    fn reads_a_columns_alignment_letter() {
         let s = "\\begin{tabular}{|l|p{3cm}|c|}\na & b & c\n\\end{tabular}";
         let t = table(s);
         assert_eq!(
             (t.align(s, 0), t.align(s, 1), t.align(s, 2)),
             (Some('l'), None, Some('c'))
         );
-        let r = apply(s, vec![t.set_align(s, 2, 'r').unwrap()]);
-        assert!(r.contains("{|l|p{3cm}|r|}"), "{r}");
-        // a fixed width keeps it, the alignment goes in front of it
-        let c = apply(s, vec![t.set_align(s, 1, 'c').unwrap()]);
-        assert!(
-            c.contains("{|l|>{\\centering\\arraybackslash}p{3cm}|c|}"),
-            "{c}"
-        );
-    }
-
-    #[test]
-    fn rules_a_table_in_each_style_and_reads_it_back() {
-        let ruled = |src: &str, style| {
-            let t = table(src);
-            let out = apply(src, t.set_borders(src, style).unwrap());
-            assert_eq!(table(&out).borders(&out), style, "{out}");
-            assert_eq!(
-                cells(&out, &table(&out)),
-                cells(src, &t),
-                "the cells stay: {out}"
-            );
-            out
-        };
-        assert_eq!(table(T).borders(T), Borders::Grid);
-        let none = ruled(T, Borders::None);
-        assert_eq!(
-            none.matches("\\hline").count() + none.matches('|').count(),
-            0,
-            "{none}"
-        );
-        let lines = ruled(&none, Borders::Lines);
-        assert_eq!(lines.matches("\\hline").count(), 3, "{lines}");
-        assert!(lines.contains("{lc}"));
-        let grid = ruled(&lines, Borders::Grid);
-        assert!(grid.contains("{|l|c|}"), "{grid}");
-        let book = ruled(&grid, Borders::Booktabs);
-        assert!(
-            book.contains("\\toprule")
-                && book.contains("\\midrule")
-                && book.contains("\\bottomrule"),
-            "{book}"
-        );
-        assert!(book.contains("{lc}") && !book.contains("hline"));
-        // a last row without `\\` gets one for the rule under it
-        let open = "\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\end{tabular}";
-        let out = ruled(open, Borders::Lines);
-        assert_eq!(out.matches("\\hline").count(), 3, "{out}");
-    }
-
-    #[test]
-    fn makes_the_first_row_a_header_and_back() {
-        let t = table(T);
-        assert!(!t.header(T));
-        let bold = apply(T, t.set_header(T, true).unwrap());
-        assert!(bold.contains("\\textbf{A} & \\textbf{B}"), "{bold}");
-        assert!(table(&bold).header(&bold));
-        assert!(
-            table(&bold).set_header(&bold, true).unwrap().is_empty(),
-            "already"
-        );
-        let plain = apply(&bold, table(&bold).set_header(&bold, false).unwrap());
-        assert_eq!(plain, T);
-        let m = "\\begin{tabular}{ll}\n\\multicolumn{2}{c}{H} \\\\\n\\end{tabular}";
-        assert!(table(m).set_header(m, true).is_none());
     }
 
     #[test]
@@ -1398,20 +917,10 @@ mod tests {
         let t = table(&w);
         assert_eq!(t.col_width(&w, 1), Some(72.0));
         assert_eq!(t.align(&w, 1), Some('c'));
-        // narrower, then right aligned, then back to automatic
         let (c, pk) = t.set_col_width(&w, 1, 40.5).unwrap();
         assert!(pk.is_empty());
         let w = apply(&w, vec![c]);
         assert!(w.contains("p{40.5pt}"), "{w}");
-        let t = table(&w);
-        let w = apply(&w, vec![t.set_align(&w, 1, 'r').unwrap()]);
-        assert!(
-            w.contains(">{\\raggedleft\\arraybackslash}p{40.5pt}"),
-            "{w}"
-        );
-        let t = table(&w);
-        let w = apply(&w, vec![t.auto_col(&w, 1).unwrap()]);
-        assert!(w.contains("{|l|r|}"), "{w}");
     }
 
     #[test]
@@ -1426,70 +935,6 @@ mod tests {
         assert_eq!(w, T);
         // the last row has no `\\` to carry it
         assert!(table(T).set_row_space(T, 5, 3.0).is_none());
-    }
-
-    #[test]
-    fn cells_are_bold_shaded_and_coloured_in_any_order() {
-        let c = toggle_cell("Total", "textbf");
-        assert_eq!(c, "\\textbf{Total}");
-        let c = shade_cell(&c, Some("yellow!30"));
-        assert_eq!(c, "\\cellcolor{yellow!30}\\textbf{Total}");
-        let c = colour_cell(&c, Some("red"));
-        assert_eq!(c, "\\cellcolor{yellow!30}\\textcolor{red}{\\textbf{Total}}");
-        assert_eq!(
-            cell_look(&c),
-            (Some("yellow!30".into()), false, false, Some("red".into()))
-        );
-        let c = colour_cell(&c, None);
-        let c = toggle_cell(&c, "textbf");
-        assert_eq!(c, "\\cellcolor{yellow!30}Total");
-        assert_eq!(shade_cell(&c, None), "Total");
-    }
-
-    #[test]
-    fn merges_two_cells_and_splits_them_again() {
-        let src = "\\begin{tabular}{lr}\na & b \\\\\nc & d\n\\end{tabular}";
-        let tb = find(src, 0..src.len()).unwrap();
-        let ch = tb.merge_right(src, 0, 0).unwrap();
-        let merged = apply(src, vec![ch]);
-        assert!(merged.contains("\\multicolumn{2}{l}{a b} \\\\"), "{merged}");
-        // the merged cell is one cell of its row, and splits into the text and an empty cell
-        let tb = find(&merged, 0..merged.len()).unwrap();
-        assert_eq!(tb.rows[0].cells.len(), 1);
-        let ch = tb.split(&merged, 0, 0).unwrap();
-        let back = apply(&merged, vec![ch]);
-        assert!(back.contains("a b & \\\\"), "{back}");
-        // nothing to merge at the last column, nothing to split in a plain cell
-        let tb = find(src, 0..src.len()).unwrap();
-        assert!(tb.merge_right(src, 0, 1).is_none());
-        assert!(tb.split(src, 0, 0).is_none());
-    }
-
-    #[test]
-    fn a_merge_keeps_comments_out_of_its_braces() {
-        for (src, want) in [
-            (
-                "\\begin{tabular}{lr}\na % one\n& b \\\\\nc & d\n\\end{tabular}",
-                "\\multicolumn{2}{l}{a b} % one\n \\\\\nc",
-            ),
-            (
-                "\\begin{tabular}{lr}\na % one\n& b % two\n\\\\\nc & d\n\\end{tabular}",
-                "\\multicolumn{2}{l}{a b} % one % two\n\\\\\nc",
-            ),
-        ] {
-            let out = apply(src, vec![table(src).merge_right(src, 0, 0).unwrap()]);
-            assert!(out.contains(want), "{out}");
-            assert_eq!(table(&out).rows.len(), 2, "{out}");
-        }
-    }
-
-    #[test]
-    fn a_merge_with_a_comment_splits_again() {
-        let src = "\\begin{tabular}{lr}\na % one\n& b \\\\\nc & d\n\\end{tabular}";
-        let m = apply(src, vec![table(src).merge_right(src, 0, 0).unwrap()]);
-        let out = apply(&m, vec![table(&m).split(&m, 0, 0).unwrap()]);
-        assert!(out.contains("a b & % one\n \\\\\nc & d"), "{out}");
-        assert_eq!(table(&out).rows[0].cells.len(), 2, "{out}");
     }
 
     #[test]
@@ -1508,30 +953,6 @@ mod tests {
         let add = |c| rules(&apply(src, table(src).add_col(src, c).unwrap()));
         assert_eq!(add(0), "\\cline{1-3} \\cmidrule(lr){3-4}\\cline{4-4}");
         assert_eq!(add(2), "\\cline{1-2} \\cmidrule(lr){2-3}\\cline{3-3}");
-    }
-
-    #[test]
-    fn alignment_is_the_cells_column_or_its_own() {
-        let src = "\\begin{tabular}{lcr}\n\\multicolumn{2}{|c|}{ab} & c \\\\\nd & e & f \\\\\n\\end{tabular}";
-        let t = table(src);
-        assert_eq!(t.cell_align(src, 0, 0), Some('c'));
-        assert_eq!(t.cell_align(src, 0, 1), Some('r'));
-        assert_eq!(t.cell_align(src, 1, 1), Some('c'));
-        let out = apply(src, vec![t.set_cell_align(src, 0, 0, 'l').unwrap()]);
-        assert_eq!(out, src.replace("{|c|}", "{|l|}"));
-        let out = apply(src, vec![t.set_cell_align(src, 0, 1, 'l').unwrap()]);
-        assert_eq!(out, src.replace("{lcr}", "{lcl}"));
-    }
-
-    #[test]
-    fn a_merge_keeps_the_bars() {
-        let merged = |spec: &str, col: usize| {
-            let src = format!("\\begin{{tabular}}{{{spec}}}\na & b & c \\\\\n\\end{{tabular}}");
-            apply(&src, vec![table(&src).merge_right(&src, 0, col).unwrap()])
-        };
-        assert!(merged("|l|c|r|", 0).contains("\\multicolumn{2}{|l|}{a b}"));
-        assert!(merged("|l|c|r|", 1).contains("\\multicolumn{2}{c|}{b c}"));
-        assert!(merged("l|c||>{\\x}r", 0).contains("\\multicolumn{2}{l||}{a b}"));
     }
 
     #[test]

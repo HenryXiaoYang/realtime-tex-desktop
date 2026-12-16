@@ -26,7 +26,6 @@ mod session;
 mod source_box;
 mod spell;
 mod table_handles;
-mod table_panel;
 mod text_selection;
 mod tikz_points;
 mod typing;
@@ -334,17 +333,15 @@ type BoxSpot = (u32, [f64; 4], Option<engine::FontDesc>);
 type CaretSpot = (u32, f64, f64, f64, Option<engine::FontDesc>);
 /// A page and where it was last drawn (window coordinates).
 type PageBounds = (u32, Bounds<Pixels>);
-/// A right-click: page, y (sp) and the start of the block there.
-/// (page, y in sp, the start of the block clicked, that of the misspelled word clicked)
-type MenuTarget = (u32, f64, Option<usize>, Option<usize>);
+/// A right-click: (page, x and y in sp, the start of the block clicked, that of the misspelled
+/// word clicked)
+type MenuTarget = (u32, f64, f64, Option<usize>, Option<usize>);
 
 /// What a panel under the page edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Panel {
     /// A formula's TeX, with symbols to click (`range` is inside its delimiters).
     Formula,
-    /// A table's cells, in their own inputs.
-    Table,
     /// A block's TeX (a TikZ picture) in an editor, the picture above it.
     Source,
 }
@@ -518,8 +515,6 @@ pub struct Doc {
     box_fit: Rc<Cell<BoxFit>>,
     /// The formula editor's symbol tab.
     formula_tab: usize,
-    /// The table editor's cells, while it is open.
-    table: Option<table_panel::TableEdit>,
     /// Document fonts registered for the source box: file to family (None: unusable).
     doc_fonts: std::cell::RefCell<HashMap<String, Option<Font>>>,
     /// The insert line under the pointer: its page, height (sp) and where a new block goes.
@@ -755,7 +750,6 @@ impl Doc {
             edits_sent: 0,
             first_revision: None,
             edited_at: Instant::now(),
-            table: None,
             menu_target: Default::default(),
             selected: None,
             undo: vec![],

@@ -168,7 +168,12 @@ impl Doc {
                     this.move_end(cx);
                     this.resize_end(cx);
                     this.turn_end(cx);
+                    // a table's line taken and let go unmoved was a click on the text under it
+                    let unmoved = this.line_drag.as_ref().is_some_and(|d| !d.began);
                     this.line_drag_end(cx);
+                    if unmoved && ev.click_count < 2 {
+                        this.on_page_click(n, ev.position, 1, ev.modifiers.shift, window, cx);
+                    }
                     this.dragging = false;
                     if ev.click_count >= 2 && this.active.is_none() {
                         let clicks = ev.click_count;
@@ -248,7 +253,8 @@ impl Doc {
                         .and_then(|(_, _, bi)| bi)
                         .map(|i| this.blocks[i].range.start);
                     let word = hit.and_then(|(x, y, _)| this.misspelled_under(n, x, y));
-                    this.menu_target.set(hit.map(|(_, y, _)| (n, y, off, word)));
+                    this.menu_target
+                        .set(hit.map(|(x, y, _)| (n, x, y, off, word)));
                     if this.active.is_none() {
                         this.caret = None;
                         let ix = off.and_then(|o| this.block_at(o));
@@ -337,7 +343,6 @@ impl Doc {
                 .children(self.render_selection(n, cx))
                 .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
-                .children(self.render_table(n, dl, cx))
                 .children(spinner)
                 .into_any_element();
         };
