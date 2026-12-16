@@ -543,3 +543,131 @@ fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
         "{cells:?}"
     );
 }
+
+/// Henry's demo at 150%, with real clicks (each with the move at the same spot a real one
+/// carries): with the table selected, a click on the line between two empty cells, then a
+/// double-click into the first empty row's left cell, select nothing and leave the source alone; "Rainfall" typed then goes
+/// into that cell, and a double-click on the caption selects its word. `cargo test --release
+/// clicks_into_an_empty_cell -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn clicks_into_an_empty_cell(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point, px};
+    let tex = "\\documentclass{article}\n\\begin{document}\n\\section{Factors}\n\
+Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
+\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\nClimate & Population \\\\\n\
+\\hline\n & \\\\\n\\hline\n & \\\\\n\\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\n\
+\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("table-clicks", tex), "main.tex", 2);
+    doc.update(cx, |d, cx| {
+        d.zoom = 1.5;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // the window point (x, y) sp from the left and baseline of glyph `ch`, or from x = 0 with
+    // `ch` None
+    let from = |cx: &mut gpui_kit::VisualTestContext, ch: Option<char>, x: f64, y: f64| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bounds = d.page_bounds.take();
+            d.page_bounds.set(bounds.clone());
+            let (page, pb) = bounds[0];
+            let bi = d
+                .blocks
+                .iter()
+                .position(|b| d.source[b.range.clone()].contains("tabular"))
+                .unwrap();
+            let m = d.map_of(bi, page).unwrap();
+            let c = m
+                .chars
+                .iter()
+                .find(|c| c.ch == 'C' && c.src.is_some())
+                .unwrap()
+                .bbox;
+            let g = ch.map_or([0.0, c[1]], |ch| {
+                let g = m.chars.iter().find(|c| c.ch == ch && c.src.is_some());
+                let g = g.unwrap().bbox;
+                [g[0], g[1]]
+            });
+            let p = |v: f64| px(super::super::page_px(v, d.zoom));
+            point(pb.origin.x + p(g[0] + x), pb.origin.y + p(g[1] + y))
+        })
+    };
+    let click = |cx: &mut gpui_kit::VisualTestContext, at, clicks: usize| {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        for n in 1..=clicks {
+            cx.simulate_event(gpui_kit::MouseDownEvent {
+                position: at,
+                button,
+                modifiers,
+                click_count: n,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: Some(button),
+                modifiers,
+            });
+            cx.simulate_event(gpui_kit::MouseUpEvent {
+                position: at,
+                button,
+                modifiers,
+                click_count: n,
+            });
+            cx.run_until_parked();
+        }
+    };
+    let caret = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| doc.read(cx).caret.as_ref().map(|c| (c.off, c.anchor)))
+    };
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    // the table selected: its lines are handles
+    doc.update(cx, |d, cx| {
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        d.set_selection(bi, bi, cx);
+    });
+    cx.run_until_parked();
+    // the first empty row: under "Climate", its cells' text 12.4 pt lower
+    let row = 10.0 * PT;
+    let line = cx.read(|cx| {
+        doc.read(cx)
+            .table_lines()
+            .expect("the table's lines")
+            .1
+            .cols[0]
+            .x
+    });
+    let at = from(cx, None, line, row);
+    click(cx, at, 1);
+    assert_eq!(src(cx), tex, "a click on a column's line");
+    let cell = tex.find("\\hline\n & ").unwrap() + "\\hline\n ".len();
+    let at = from(cx, Some('C'), 10.0 * PT, row);
+    click(cx, at, 2);
+    assert_eq!(
+        caret(cx),
+        Some((cell, None)),
+        "a double-click in an empty cell"
+    );
+    cx.simulate_input("Rainfall");
+    calm(cx, &doc);
+    assert_eq!(
+        src(cx),
+        tex.replacen("\\hline\n & ", "\\hline\n Rainfall& ", 1)
+    );
+    let at = from(cx, Some('T'), PT, -2.0 * PT);
+    click(cx, at, 2);
+    let sel = cx.read(|cx| {
+        let d = doc.read(cx);
+        d.selection_range().map(|r| d.source[r].to_string())
+    });
+    assert_eq!(
+        sel.as_deref(),
+        Some("Table"),
+        "a double-click on the caption"
+    );
+}
