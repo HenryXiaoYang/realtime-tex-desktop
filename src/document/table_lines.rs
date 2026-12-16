@@ -166,14 +166,24 @@ pub fn empty_cells(
     let bar_w = bars.first().map_or(0.0, |r| r[2]);
     // a row with more lines or room under it (`\\[4pt]`) is taller: the shortest is just a strut
     let strut = STRUT * bars.iter().map(|r| r[3]).fold(f64::MAX, f64::min);
-    // shortcut: a row with no text, in a table whose bars do not give each row's top (none, or a
-    // `\rule` in a cell), gets no stops; place it by the rows around it if that comes up
+    // shortcut: a row with no text, in a table whose bars do not give each row's top (none, a
+    // `\rule` in a cell, or a row with no bars such as a `\multicolumn{2}{c}{…}` header without
+    // `|`), gets no stops; place it by the rows around it if that comes up
     let baseline = |ri: usize| {
-        grid[ri]
+        // its first line: a cell wrapped over several lines (`p{}`) starts at the row's top
+        let cells = &table.rows[ri].cells;
+        map.chars
             .iter()
-            .flatten()
-            .map(|e| e[2])
-            .reduce(f64::max)
+            .filter(|c| c.glyph)
+            .filter(|c| {
+                c.src.as_ref().is_some_and(|s| {
+                    cells
+                        .iter()
+                        .any(|cell| s.start >= cell.start && s.end <= cell.end)
+                })
+            })
+            .map(|c| c.bbox[1])
+            .reduce(f64::min)
             .or_else(|| (tops.len() == table.rows.len()).then(|| tops[ri] + strut))
     };
     let col_x = |c: usize| {
@@ -314,6 +324,27 @@ mod tests {
         // the last row has no text and no bars: nowhere to put its cells
         assert!(
             near(&got, &[(t.rows[1].cells[1].start, 40.0, 40.0)]),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_cell_beside_a_wrapped_one_is_on_the_rows_first_line() {
+        let src = "\\begin{tabular}{p{2cm}l}\nlong text & \\\\\nc & d \\\\\n\\end{tabular}";
+        let t = table::find(src, 0..src.len()).unwrap();
+        let m = map(
+            src,
+            &t,
+            &[
+                (0, 0, 10.0, 5.0, 20.0),
+                (0, 0, 10.0, 5.0, 32.0),
+                (1, 0, 10.0, 5.0, 50.0),
+                (1, 1, 80.0, 5.0, 50.0),
+            ],
+        );
+        let got = empty_cells(&t, src, &m, &[]);
+        assert!(
+            near(&got, &[(t.rows[0].cells[1].start, 80.0, 20.0)]),
             "{got:?}"
         );
     }
