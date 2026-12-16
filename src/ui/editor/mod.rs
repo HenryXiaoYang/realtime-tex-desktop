@@ -519,6 +519,8 @@ pub struct Doc {
     doc_fonts: std::cell::RefCell<HashMap<String, Option<Font>>>,
     /// The insert line under the pointer: its page, height (sp) and where a new block goes.
     hover_gap: Option<(u32, f64, Spot)>,
+    /// The table grid line whose ⊕ is under the pointer: its block, page and line.
+    table_insert: Option<(usize, u32, table_handles::Insert)>,
     /// The last single click's page, point (sp) and block: the first half of a double-click.
     first_click: Option<(u32, f64, f64, Option<usize>)>,
     /// The source before each edit made on the pages (a source box, a menu action), for ⌘Z
@@ -744,6 +746,7 @@ impl Doc {
             box_cut: Cell::new(None),
             first_click: None,
             hover_gap: None,
+            table_insert: None,
             doc_fonts: Default::default(),
             box_fit: Default::default(),
             formula_tab: 0,

@@ -2,6 +2,7 @@
 use super::{calm, open, scratch, wait};
 use crate::document::table;
 use crate::document::table_lines;
+use crate::ui::editor::table_handles::{Insert, insert_spot};
 use gpui_kit::TestAppContext;
 
 const DOC: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\
@@ -320,14 +321,13 @@ const RULED: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\b
 \\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\n & \\\\\n\\hline\n & \\\\\n\
 \\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\nAfter.\n\\end{document}\n";
 
-/// With the caret in a table, the button at the end of a row adds a row under it and the one
-/// under a column adds a column after it, each one undo step, and what is typed next goes into
-/// the new cell; through real mouse events. `cargo test --release table_buttons -- --ignored
-/// --nocapture`.
+/// With the caret in a table, the ⊕ left of a row line adds a row there and the one over a column
+/// line adds a column there, each one undo step, and what is typed next goes into the new cell;
+/// through real mouse events. `cargo test --release table_buttons -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
 fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
-    use crate::ui::editor::table_handles::{Edge, Op, add_spot};
+    use crate::ui::editor::table_handles::Op;
     use gpui_kit::{Modifiers, point, px};
     let (doc, cx) = open(cx, scratch("table-buttons", RULED), "main.tex", 2);
     calm(cx, &doc);
@@ -356,13 +356,6 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
         cx.simulate_click(at, Modifiers::default());
         cx.run_until_parked();
     };
-    let button = |cx: &mut gpui_kit::VisualTestContext, edge: Edge| {
-        window_at(cx, &|d, page| {
-            let (p, lines) = d.table_lines().expect("the table's lines");
-            assert_eq!(p, page);
-            add_spot(&lines, edge, d.zoom).expect("a button")
-        })
-    };
     let cell = window_at(cx, &|d, page| {
         let bi = d
             .blocks
@@ -388,8 +381,7 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
     assert_eq!(lines.cols.len(), 2, "{lines:?}");
 
     let before = src(cx);
-    let at = button(cx, Edge::Row(1));
-    click(cx, at);
+    click_plus(cx, &doc, Insert::Row(2));
     let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
     assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
     assert_eq!(cells(cx).len(), 4, "{}", src(cx));
@@ -404,8 +396,7 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
     );
 
     let before = src(cx);
-    let at = button(cx, Edge::Col(0));
-    click(cx, at);
+    click_plus(cx, &doc, Insert::Col(1));
     let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
     assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
     assert!(src(cx).contains("{|p{4cm}|l|p{4cm}|}"), "{}", src(cx));
@@ -466,14 +457,14 @@ fn table_buttons_without_bars_unruled(cx: &mut TestAppContext) {
     buttons_without_bars(cx, "table-buttons-unruled", UNRULED);
 }
 
-/// In a table with no bars (`tex`), through real mouse events: a row added with its button, the
+/// In a table with no bars (`tex`), through real mouse events: a row added with its ⊕, the
 /// caret taken elsewhere, a click back into the new row, where it is on the page (a baseline
 /// under the row before), and typing: the text is in that row; the same for a column added (a
-/// column gap past the one before). The new row and column have lines and buttons of their own.
+/// column gap past the one before). The new row and column have lines and ⊕s of their own.
 /// Then a right-click on a new empty row and Delete Row deletes that row; and a click on a
 /// column's line (its sizing strip) that does not move places the caret.
 fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
-    use crate::ui::editor::table_handles::{Edge, Op, add_spot};
+    use crate::ui::editor::table_handles::Op;
     use gpui_kit::{Modifiers, MouseButton, point, px};
     let (doc, cx) = open(cx, scratch(name, tex), "main.tex", 2);
     calm(cx, &doc);
@@ -552,31 +543,21 @@ fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
             .expect("the table's lines")
             .1
     };
-    let button = |cx: &mut gpui_kit::VisualTestContext, edge: Edge| {
-        cx.read(|cx| {
-            let d = doc.read(cx);
-            let bounds = d.page_bounds.take();
-            d.page_bounds.set(bounds.clone());
-            let (page, pb) = bounds[0];
-            let (p, lines) = d.table_lines().expect("the table's lines");
-            assert_eq!(p, page);
-            let (x, y) = add_spot(&lines, edge, d.zoom).expect("a button");
-            point(pb.origin.x + px(x), pb.origin.y + px(y))
-        })
-    };
 
     // into "alpha", then a row under the last
     let at = window_at(cx, &on('p'));
     click(cx, at);
     assert_eq!(caret_cell(cx), Some((1, 0)));
     assert_eq!(lines(cx).rows.len(), 3, "{:?}", lines(cx));
-    let at = button(cx, Edge::Row(2));
-    click(cx, at);
+    click_plus(cx, &doc, Insert::Row(3));
     calm(cx, &doc);
     assert_eq!(cells(cx).len(), 4, "{}", src(cx));
     let l = lines(cx);
     assert_eq!(l.rows.len(), 4, "the new row has a line: {l:?}");
-    assert!(add_spot(&l, Edge::Row(3), 1.0).is_some(), "and a button");
+    assert!(
+        insert_spot(&l, Insert::Row(4), 1.0).is_some(),
+        "and a ⊕ under it"
+    );
     // away, to "two", and back: a baseline (12 pt) under "beta", at its left
     let at = window_at(cx, &on('w'));
     click(cx, at);
@@ -593,13 +574,15 @@ fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
 
     // a column after the last, then away to "Name" and back: a column gap (12 pt) past the
     // widest text of the column before, on the header's baseline
-    let at = button(cx, Edge::Col(1));
-    click(cx, at);
+    click_plus(cx, &doc, Insert::Col(2));
     calm(cx, &doc);
     assert!(cells(cx).iter().all(|r| r.len() == 3), "{}", src(cx));
     let l = lines(cx);
     assert_eq!(l.cols.len(), 3, "the new column has a line: {l:?}");
-    assert!(add_spot(&l, Edge::Col(2), 1.0).is_some(), "and a button");
+    assert!(
+        insert_spot(&l, Insert::Col(3), 1.0).is_some(),
+        "and a ⊕ past it"
+    );
     let at = window_at(cx, &on('N'));
     click(cx, at);
     assert_eq!(caret_cell(cx), Some((0, 0)));
@@ -630,8 +613,7 @@ fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
     // a row under the header, then a right-click on it, midway from "Name" to "alpha" (the new
     // row has no text: nothing of its own to hit), and Delete Row as the menu does it
     let before = cells(cx);
-    let at = button(cx, Edge::Row(0));
-    click(cx, at);
+    click_plus(cx, &doc, Insert::Row(1));
     calm(cx, &doc);
     assert_eq!(cells(cx)[1], ["", "", ""], "{}", src(cx));
     let at = window_at(cx, &|d, bi, page| {
@@ -674,13 +656,12 @@ fn lines_x(d: &crate::ui::editor::Doc) -> f64 {
 }
 
 /// Typing in a table draws it from the fast path, moved to where the table is on the page; its
-/// buttons stand at its lines, and a click in a cell of an empty row then, and typing: the text
+/// ⊕s stand at its lines, and a click in a cell of an empty row then, and typing: the text
 /// goes into that cell. `cargo test
 /// --release typing_into_an_empty_cell_after_an_edit -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
 fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
-    use crate::ui::editor::table_handles::{Edge, add_spot};
     use gpui_kit::{Modifiers, point, px};
     let tex = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\
 \\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
@@ -720,7 +701,7 @@ fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
     wait(cx, &doc, "the table from the fast path", |d| {
         d.blocks[table(d)].rows.iter().any(|r| r.row.dy != 0.0)
     });
-    // each row's button on the rule drawn under it, the columns' under the last
+    // the ⊕ of each row's line on the rule drawn there, the columns' over the first
     cx.read(|cx| {
         let d = doc.read(cx);
         let (page, lines) = d.table_lines().expect("the table's lines");
@@ -742,17 +723,17 @@ fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(lines.rows.len(), 4, "{lines:?}");
         for l in &lines.rows {
-            let (_, y) = add_spot(&lines, Edge::Row(l.row), d.zoom).unwrap();
+            let (_, y) = insert_spot(&lines, Insert::Row(l.row + 1), d.zoom).unwrap();
             assert!(
                 drawn.iter().any(|r| (r - y).abs() <= 1.0),
                 "row {}: {y} px, rules at {drawn:?}",
                 l.row
             );
         }
-        let last = drawn.iter().copied().fold(f32::MIN, f32::max);
+        let first = drawn.iter().copied().fold(f32::MAX, f32::min);
         for c in &lines.cols {
-            let (_, y) = add_spot(&lines, Edge::Col(c.col), d.zoom).unwrap();
-            assert!(y > last, "column {}: {y} px, last rule {last}", c.col);
+            let (_, y) = insert_spot(&lines, Insert::Col(c.col + 1), d.zoom).unwrap();
+            assert!(y < first, "column {}: {y} px, first rule {first}", c.col);
         }
     });
     // in the first column, in the row under "Climate"
@@ -781,14 +762,13 @@ fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
 }
 
 /// Henry's demo: in a ruled table in a float, at 175%, text typed into the last empty row, then
-/// that row's add button clicked and more typed, through real mouse events: the new row is in
+/// the ⊕ under that row clicked and more typed, through real mouse events: the new row is in
 /// the source and on the page, under the rows there were (the table does not move up), the text
-/// goes into its first cell, and each row's button is on the rule drawn under it. `cargo test
+/// goes into its first cell, and each row line's ⊕ is on the rule drawn there. `cargo test
 /// --release adding_a_row_after_typing_in_a_float -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
 fn adding_a_row_after_typing_in_a_float(cx: &mut TestAppContext) {
-    use crate::ui::editor::table_handles::{Edge, add_spot};
     use gpui_kit::{Modifiers, point, px};
     let tex = "\\documentclass{article}\n\\begin{document}\n\\section{Factors}\n\
 Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
@@ -849,16 +829,7 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
         d.blocks[table(d)].rows.iter().any(|r| r.row.dy != 0.0)
     });
     calm(cx, &doc);
-    let at = cx.read(|cx| {
-        let d = doc.read(cx);
-        let bounds = d.page_bounds.take();
-        d.page_bounds.set(bounds.clone());
-        let (page, lines) = d.table_lines().expect("the table's lines");
-        let pb = bounds.iter().find(|(n, _)| *n == page).unwrap().1;
-        let (x, y) = add_spot(&lines, Edge::Row(3), d.zoom).expect("a button");
-        point(pb.origin.x + px(x), pb.origin.y + px(y))
-    });
-    cx.simulate_click(at, Modifiers::default());
+    click_plus(cx, &doc, Insert::Row(4));
     calm(cx, &doc);
     cx.simulate_input("Wind");
     calm(cx, &doc);
@@ -899,7 +870,7 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
         let (_, lines) = d.table_lines().expect("the table's lines");
         assert_eq!(lines.rows.len(), 5, "{lines:?}");
         for l in &lines.rows {
-            let (_, y) = add_spot(&lines, Edge::Row(l.row), d.zoom).unwrap();
+            let (_, y) = insert_spot(&lines, Insert::Row(l.row + 1), d.zoom).unwrap();
             assert!(
                 after.iter().any(|r| (r - y).abs() <= 1.0),
                 "row {}: {y} px, rules at {after:?}",
@@ -907,6 +878,97 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
             );
         }
     });
+}
+
+/// Henry's demo, as he left it.
+const DEMO: &str = "\\documentclass{article}\n\\begin{document}\n\\section{Factors}\n\
+Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
+\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\nClimate & Population \\\\\n\
+\\hline\n & \\\\\n\\hline\n Rainfa& \\\\\n\\hline\n  Wind&  \\\\\n \\hline\n\\end{tabular}\n\
+\\caption{Table}\n\\end{table}\n\n\\end{document}";
+
+/// Henry's demo at 175%, nothing selected and no caret, through real mouse events: the pointer
+/// just left of the table beside the line between its second and third rows shows that line's
+/// ⊕ (nothing further out, inside the table or away from it), and a click on it puts an empty row
+/// there, one undo step, with what is typed next in it; the same over the table for a column
+/// between its two, and at the top and left edges for a row over the first and a column before
+/// the first. `cargo test --release word_like_insert_controls -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn word_like_insert_controls(cx: &mut TestAppContext) {
+    let (doc, cx) = open(cx, scratch("table-insert-controls", DEMO), "main.tex", 2);
+    doc.update(cx, |d, cx| {
+        d.zoom = 1.75;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    calm(cx, &doc);
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    let typed = |cx: &mut gpui_kit::VisualTestContext, text: &str| {
+        cx.simulate_input(text);
+        calm(cx, &doc);
+    };
+    assert!(cx.read(|cx| doc.read(cx).caret.is_none() && doc.read(cx).selection().is_none()));
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+
+    // the ⊕ is 12 px out from the left edge; beside the line, 4 px under it, then 20 px out
+    let near = near_plus(cx, &doc, Insert::Row(2), (0.0, 4.0));
+    assert_eq!(hover(cx, &doc, near), Some(Insert::Row(2)));
+    let out = near_plus(cx, &doc, Insert::Row(2), (-8.0, 0.0));
+    assert_eq!(hover(cx, &doc, out), Some(Insert::Row(2)));
+    for (dx, dy, place) in [
+        (-20.0, 0.0, "32 px out"),
+        (18.0, 0.0, "inside the table"),
+        (-300.0, 0.0, "away"),
+    ] {
+        let at = near_plus(cx, &doc, Insert::Row(2), (dx, dy));
+        assert_eq!(hover(cx, &doc, at), None, "{place}");
+    }
+    let before = src(cx);
+    click_plus(cx, &doc, Insert::Row(2));
+    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
+    typed(cx, "New");
+    assert_eq!(
+        cells_of(cx, &doc),
+        [
+            &header[..],
+            &["Climate", "Population"],
+            &["New", ""],
+            &["", ""],
+            &["Rainfa", ""],
+            &["Wind", ""]
+        ],
+        "{}",
+        src(cx)
+    );
+
+    // over the table, by the line between the columns: a column there, typed into on the
+    // caret's row
+    let near = near_plus(cx, &doc, Insert::Col(1), (5.0, -4.0));
+    assert_eq!(hover(cx, &doc, near), Some(Insert::Col(1)));
+    click_plus(cx, &doc, Insert::Col(1));
+    assert!(src(cx).contains("{|p{4cm}|l|p{4cm}|}"), "{}", src(cx));
+    typed(cx, "yy");
+    assert_eq!(cells_of(cx, &doc)[2], ["New", "yy", ""], "{}", src(cx));
+
+    // the top edge: a row over the first; the left edge: a column before the first
+    click_plus(cx, &doc, Insert::Row(0));
+    typed(cx, "T");
+    assert_eq!(cells_of(cx, &doc)[0], ["T", "", ""], "{}", src(cx));
+    assert_eq!(cells_of(cx, &doc)[1][0], header[0], "{}", src(cx));
+    click_plus(cx, &doc, Insert::Col(0));
+    assert!(src(cx).contains("{|l|p{4cm}|l|p{4cm}|}"), "{}", src(cx));
+    typed(cx, "L");
+    let cells = cells_of(cx, &doc);
+    assert_eq!(cells[0], ["L", "T", "", ""], "{}", src(cx));
+    assert!(cells.iter().all(|r| r.len() == 4), "{cells:?}");
+    // still a rule over and under every row
+    let s = src(cx);
+    assert_eq!(s.matches("\\hline").count(), cells.len() + 1, "{s}");
+    let status = cx.read(|cx| doc.read(cx).status.clone());
+    assert!(!status.contains("LaTeX"), "{status}");
 }
 
 /// Henry's demo as on screen: the untouched document in its project window at 175%, a click into
@@ -1120,4 +1182,73 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
         Some("Table"),
         "a double-click on the caption"
     );
+}
+
+/// The block of the first table in `d`.
+fn table_block(d: &crate::ui::editor::Doc) -> usize {
+    d.blocks
+        .iter()
+        .position(|b| d.source[b.range.clone()].contains("tabular"))
+        .expect("a table")
+}
+
+/// The window point (`dx`, `dy`) px from the ⊕ at grid line `at` of the first table, on the first
+/// page that has its lines.
+fn near_plus(
+    cx: &mut gpui_kit::VisualTestContext,
+    doc: &gpui_kit::Entity<crate::ui::editor::Doc>,
+    at: Insert,
+    (dx, dy): (f32, f32),
+) -> gpui_kit::Point<gpui_kit::Pixels> {
+    use gpui_kit::{point, px};
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        d.page_bounds.set(bounds.clone());
+        let bi = table_block(d);
+        let (lines, pb) = bounds
+            .iter()
+            .find_map(|(n, b)| Some((d.lines_of(bi, *n)?, *b)))
+            .expect("the table's lines");
+        let (x, y) = insert_spot(&lines, at, d.zoom).expect("a ⊕");
+        point(pb.origin.x + px(x + dx), pb.origin.y + px(y + dy))
+    })
+}
+
+/// The pointer moved to `to`, as a real move: the grid line whose ⊕ it shows.
+fn hover(
+    cx: &mut gpui_kit::VisualTestContext,
+    doc: &gpui_kit::Entity<crate::ui::editor::Doc>,
+    to: gpui_kit::Point<gpui_kit::Pixels>,
+) -> Option<Insert> {
+    cx.simulate_mouse_move(to, None, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.read(|cx| doc.read(cx).table_insert.map(|t| t.2))
+}
+
+/// The pointer to the ⊕ at grid line `at`, where it shows, and a click on it.
+fn click_plus(
+    cx: &mut gpui_kit::VisualTestContext,
+    doc: &gpui_kit::Entity<crate::ui::editor::Doc>,
+    at: Insert,
+) {
+    let to = near_plus(cx, doc, at, (0.0, 0.0));
+    assert_eq!(hover(cx, doc, to), Some(at), "the ⊕ shows");
+    cx.simulate_click(to, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The text of each cell of the first table in `doc`'s source.
+fn cells_of(
+    cx: &mut gpui_kit::VisualTestContext,
+    doc: &gpui_kit::Entity<crate::ui::editor::Doc>,
+) -> Vec<Vec<String>> {
+    cx.read(|cx| {
+        let s = &doc.read(cx).source;
+        let t = table::find(s, 0..s.len()).expect("a table");
+        t.rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| s[c.clone()].to_string()).collect())
+            .collect()
+    })
 }

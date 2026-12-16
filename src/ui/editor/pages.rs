@@ -243,6 +243,10 @@ impl Doc {
                     this.hover_gap = None;
                     cx.notify();
                 }
+                if !hovered && this.table_insert.is_some_and(|t| t.1 == n) {
+                    this.table_insert = None;
+                    cx.notify();
+                }
             }))
             // runs before the context menu (on the page column) builds its items
             .on_mouse_down(
@@ -337,6 +341,7 @@ impl Doc {
                 .children(self.render_image_move(n, cx))
                 .children(self.render_block_grip(n, cx))
                 .children(self.render_table_handles(n, cx))
+                .children(self.render_table_insert(n, cx))
                 .children(insert)
                 .children(self.render_spelling(n, cx))
                 .children(self.render_matches(n, cx))

@@ -157,9 +157,18 @@ impl Doc {
 
     /// The pointer moved over page `n`: show the insert line where it is, if anywhere.
     pub(super) fn on_page_hover(&mut self, page: u32, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        let gap = self
+        let insert = self
             .active
             .is_none()
+            .then(|| self.table_insert_at(page, pos))
+            .flatten()
+            .map(|(bi, at)| (bi, page, at));
+        if insert != self.table_insert {
+            self.table_insert = insert;
+            cx.notify();
+        }
+        // a table's ⊕ wins over the line for a paragraph between blocks
+        let gap = (self.active.is_none() && insert.is_none())
             .then(|| self.hit(page, pos))
             .flatten()
             .and_then(|(_, y, _)| self.gap_at(page, y))
