@@ -821,6 +821,17 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
+        // an empty cell's spot borrows the next cell's place in the map: the chars beside it are
+        // its neighbours', so nothing goes
+        if let Some(bi) = self.block_of(off)
+            && let Some(t) = document::table::find(&self.source, self.blocks[bi].range.clone())
+            && t.rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .any(|c| c.is_empty() && c.start == off)
+        {
+            return;
+        }
         // an empty heading goes whole, with the blank line after it
         if let Some(bi) = self.block_of(off)
             && let Some(range) =
