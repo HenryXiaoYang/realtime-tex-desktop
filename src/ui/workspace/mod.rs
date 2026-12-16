@@ -269,6 +269,11 @@ impl Workspace {
         self.tabs.get(self.active)
     }
 
+    #[cfg(test)]
+    pub(crate) fn active_doc(&self) -> Option<Entity<Doc>> {
+        self.doc().cloned()
+    }
+
     /// rtex started in the documents that could not start it (it was downloaded since).
     pub fn start_stopped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for d in &self.tabs {

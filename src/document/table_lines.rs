@@ -267,11 +267,12 @@ pub fn lines(table: &Table, src: &str, map: &CharMap, rules: &[[f64; 4]]) -> Opt
     let (mut top, mut bottom) = (f64::MAX, f64::MIN);
     for ri in 0..table.rows.len() {
         let space = table.row_space(src, ri);
+        // a ruled row's line is its rule; its text's descent stops short of it
         let (t, y) = match (text[ri], bar_rows, filled[ri]) {
-            (Some(b), _, _) | (None, None, Some(b)) => {
+            (_, Some(rows), _) => (rows[ri][0], rows[ri][1]),
+            (Some(b), None, _) | (None, None, Some(b)) => {
                 (b[1] - b[2] * 0.8, b[1] + b[2] * DESCENT + space * PT)
             }
-            (None, Some(rows), _) => (rows[ri][0], rows[ri][1]),
             (None, None, None) => continue,
         };
         top = top.min(t);

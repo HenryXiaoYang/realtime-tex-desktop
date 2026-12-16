@@ -338,7 +338,7 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
         for (what, res) in [
             (
                 "add_row",
-                f.guard("add_row", src, || t.add_row(src, row).map(|c| vec![c]))
+                f.guard("add_row", src, || t.insert_row(src, row).map(|c| vec![c]))
                     .flatten(),
             ),
             (
@@ -387,7 +387,7 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
             if what == "add_row" && sound {
                 let got = cell_texts(&out, &t2);
                 let mut want = before.clone();
-                want.insert(row + 1, vec![String::new(); cols]);
+                want.insert(row, vec![String::new(); cols]);
                 if got != want {
                     f.note("add_row: the other cells changed", src);
                 }
@@ -407,7 +407,7 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
         let ops: Vec<(&str, Option<Vec<Change>>)> = vec![
             (
                 "add_col",
-                f.guard("add_col", src, || t.add_col(src, col)).flatten(),
+                f.guard("add_col", src, || t.insert_col(src, col)).flatten(),
             ),
             (
                 "del_col",

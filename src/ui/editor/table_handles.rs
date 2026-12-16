@@ -1,9 +1,11 @@
-// Sizing a table by dragging its lines on the page, and adding rows and columns: with a table
-// selected or the caret in it, each column's right line and each row's bottom line is a handle,
-// with a button at its end. A column's line sets its width (`p{…}`), a row's the room under it
-// (`\\[…pt]`). The source follows the pointer as it moves, so the table is typeset as it is
-// sized; the drag is one undo step, made at its first change. A row's button adds a row under
-// it, a column's a column after it.
+// Sizing a table by dragging its lines on the page, and adding rows and columns as Word does:
+// with a table selected or the caret in it, each column's right line and each row's bottom line
+// is a handle (unseen, a resize pointer over it, a guide drawn while it is dragged). A column's
+// line sets its width (`p{…}`), a row's the room under it (`\\[…pt]`). The source follows the
+// pointer as it moves, so the table is typeset as it is sized; the drag is one undo step, made at
+// its first change. Any table's grid lines take a row or column: with the pointer just left of
+// the table near a row line, or just over it near a column line, a ⊕ there and an accent along
+// the line; a click on the ⊕ puts an empty row or column in at that line.
 use super::*;
 use crate::document::table;
 use crate::document::table_lines::{self, Lines};
@@ -16,9 +18,13 @@ const COL_MOST: f64 = 500.0;
 const ROW_MOST: f64 = 60.0;
 /// How wide a handle is to grab, in pixels.
 const GRAB: f32 = 9.0;
-/// How big an add button is, and how far it stands from the table, in pixels.
-const BUTTON: f32 = 11.0;
-const BUTTON_GAP: f32 = 8.0;
+/// How far out from a table's left (top) edge the pointer shows a row's (column's) ⊕, and how far
+/// past the ends of the edge, in pixels; the ⊕ is midway out.
+const ZONE: f32 = 24.0;
+const ZONE_PAST: f32 = 12.0;
+/// How big the ⊕ is, and the spot around it that takes a click, in pixels.
+const PLUS: f32 = 16.0;
+const PLUS_HIT: f32 = 22.0;
 
 /// The line held.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,10 +33,20 @@ pub(super) enum Edge {
     Row(usize),
 }
 
-/// What the table's buttons and its menu do to its grid.
+/// A line of a table's grid, where a row or column goes in: row line `n` is over row `n` and
+/// column line `n` before column `n`; the count is the bottom (right) edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Insert {
+    Row(usize),
+    Col(usize),
+}
+
+/// What the table's ⊕, Tab and its menu do to its grid, at a cell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Op {
+    RowAbove,
     RowBelow,
+    ColLeft,
     ColRight,
     DelRow,
     DelCol,
@@ -67,12 +83,15 @@ impl Doc {
     /// The page and lines of the table with its handles out.
     pub(super) fn table_lines(&self) -> Option<(u32, Lines)> {
         let bi = self.table_block()?;
-        let table = table::find(&self.source, self.blocks[bi].range.clone())?;
-        self.pages_of(bi).find_map(|page| {
-            let map = self.map_of(bi, page)?;
-            let lines = table_lines::lines(&table, &self.source, &map, &self.rules_of(bi, page))?;
-            Some((page, lines))
-        })
+        self.pages_of(bi)
+            .find_map(|page| Some((page, self.lines_of(bi, page)?)))
+    }
+
+    /// The lines of block `bi`'s table on `page`.
+    pub(super) fn lines_of(&self, bi: usize, page: u32) -> Option<Lines> {
+        let table = table::find(&self.source, self.blocks.get(bi)?.range.clone())?;
+        let map = self.map_of(bi, page)?;
+        table_lines::lines(&table, &self.source, &map, &self.rules_of(bi, page))
     }
 
     /// The handles on page `n`, and while one is dragged its ghost at the size it asks for.
@@ -118,23 +137,23 @@ impl Doc {
                     .w(px(GRAB))
                     .h(px(height))
                     .cursor_ew_resize()
-                    .hover(|s| s.bg(accent.alpha(0.25)))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(GRAB / 2.0 - 1.0))
-                            .w(px(2.0))
-                            .h_full()
-                            .bg(accent.alpha(if on { 1.0 } else { 0.45 })),
-                    )
                     .when(on, |d| {
                         d.child(
+                            div()
+                                .absolute()
+                                .left(px(GRAB / 2.0 - 1.0))
+                                .w(px(2.0))
+                                .h_full()
+                                .bg(accent),
+                        )
+                        .child(
                             div()
                                 .absolute()
                                 .left(px(GRAB + 2.0))
                                 .top_0()
                                 .text_xs()
                                 .text_color(accent)
+                                .whitespace_nowrap()
                                 .child(format!("{:.1} pt", held.map_or(size, |h| h.now))),
                         )
                     })
@@ -170,23 +189,23 @@ impl Doc {
                     .w(px(width))
                     .h(px(GRAB))
                     .cursor_ns_resize()
-                    .hover(|s| s.bg(accent.alpha(0.25)))
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(GRAB / 2.0 - 1.0))
-                            .h(px(2.0))
-                            .w_full()
-                            .bg(accent.alpha(if on { 1.0 } else { 0.45 })),
-                    )
                     .when(on, |d| {
                         d.child(
+                            div()
+                                .absolute()
+                                .top(px(GRAB / 2.0 - 1.0))
+                                .h(px(2.0))
+                                .w_full()
+                                .bg(accent),
+                        )
+                        .child(
                             div()
                                 .absolute()
                                 .right_0()
                                 .top(px(GRAB + 2.0))
                                 .text_xs()
                                 .text_color(accent)
+                                .whitespace_nowrap()
                                 .child(format!("{:.1} pt", held.map_or(size, |h| h.now))),
                         )
                     })
@@ -202,73 +221,7 @@ impl Doc {
                     ),
             );
         }
-        if held.is_none() {
-            let marks = palette::marks(self.dark_pages(cx), cx);
-            let edges = lines.rows.iter().map(|r| Edge::Row(r.row));
-            for edge in edges.chain(lines.cols.iter().map(|c| Edge::Col(c.col))) {
-                let Some((x, y)) = add_spot(&lines, edge, self.zoom) else {
-                    continue;
-                };
-                let (id, label, icon) = match edge {
-                    Edge::Row(r) => (
-                        ("table-add-row", r),
-                        "Add a row below",
-                        "icons/chevron-down.svg",
-                    ),
-                    Edge::Col(c) => (
-                        ("table-add-col", c),
-                        "Add a column to the right",
-                        "icons/chevron-right.svg",
-                    ),
-                };
-                out = out.child(
-                    div()
-                        .id(id)
-                        .role(Role::Button)
-                        .aria_label(label)
-                        .tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-                        })
-                        .absolute()
-                        .left(px(x - BUTTON / 2.0))
-                        .top(px(y - BUTTON / 2.0))
-                        .size(px(BUTTON))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(marks.accent)
-                        .text_color(marks.on_accent)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(marks.accent.opacity(0.85)))
-                        .child(Icon::default().path(icon).size(px(8.0)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.add_line(edge, cx);
-                            }),
-                        ),
-                );
-            }
-        }
         Some(out.into_any_element())
-    }
-
-    /// A row under the row `edge` ends, or a column after the column it ends, in the table with
-    /// its handles out; the caret goes into the new column on its own row (else the first).
-    fn add_line(&mut self, edge: Edge, cx: &mut Context<Self>) {
-        let Some(bi) = self.table_block() else {
-            return;
-        };
-        let row = self
-            .caret
-            .as_ref()
-            .and_then(|c| self.table_cell(bi, c.off))
-            .map_or(0, |(r, _)| r);
-        match edge {
-            Edge::Row(r) => self.table_op(bi, Op::RowBelow, (r, 0), cx),
-            Edge::Col(c) => self.table_op(bi, Op::ColRight, (row, c), cx),
-        }
     }
 
     /// A line taken at `from` (sp) when its size is `size` (pt).
@@ -308,11 +261,20 @@ impl Doc {
         let Some((x, y, _)) = self.hit(page, pos) else {
             return;
         };
+        let moved = match edge {
+            Edge::Col(_) => x - from,
+            Edge::Row(_) => y - from,
+        };
+        // a click on a line, the pointer's jitter in it, is no drag: the size, rounded, would
+        // still be written (4cm as 113.8pt)
+        if !began && page_px(moved.abs(), self.zoom) < image_move::SLACK {
+            return;
+        }
         let want = match edge {
             Edge::Col(_) => {
-                (((size + (x - from) / PT).clamp(COL_LEAST, COL_MOST)) * 10.0).round() / 10.0
+                (((size + moved / PT).clamp(COL_LEAST, COL_MOST)) * 10.0).round() / 10.0
             }
-            Edge::Row(_) => (((size + (y - from) / PT).clamp(0.0, ROW_MOST)) * 2.0).round() / 2.0,
+            Edge::Row(_) => (((size + moved / PT).clamp(0.0, ROW_MOST)) * 2.0).round() / 2.0,
         };
         if want == now {
             return;
@@ -345,9 +307,45 @@ impl Doc {
     }
 
     pub(super) fn line_drag_end(&mut self, cx: &mut Context<Self>) {
-        if self.line_drag.take().is_some() {
+        if let Some(d) = self.line_drag.take() {
+            if d.began {
+                // the live engine draws a resized table from where its baseline was: only a run
+                // puts it in place, and rtex starts none for an edit inside one unit
+                self.run_now();
+            }
             cx.notify();
         }
+    }
+
+    /// Tab (Shift-Tab: `back`) with the caret in a table's cell, as in Word: the caret to the end
+    /// of the next (previous) cell's text, row by row; Tab in the last cell adds a row and goes
+    /// into its first. False with the caret in no cell.
+    pub(super) fn table_tab(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
+        let Some(off) = self.caret.as_ref().map(|c| c.off) else {
+            return false;
+        };
+        let Some(bi) = self.block_of(off) else {
+            return false;
+        };
+        let Some(t) = table::find(&self.source, self.blocks[bi].range.clone()) else {
+            return false;
+        };
+        let cells: Vec<Range<usize>> = t.rows.iter().flat_map(|r| r.cells.clone()).collect();
+        let Some(i) = cells
+            .iter()
+            .rposition(|c| c.start <= off)
+            .filter(|_| t.body.contains(&off))
+        else {
+            return false;
+        };
+        let to = if back { i.checked_sub(1) } else { Some(i + 1) };
+        match to.map(|i| cells.get(i)) {
+            Some(Some(c)) => self.set_caret(c.end, cx),
+            Some(None) => self.table_op(bi, Op::RowBelow, (t.rows.len() - 1, 0), cx),
+            // Shift-Tab in the first cell stays
+            None => {}
+        }
+        true
     }
 
     /// The cell of block `bi`'s table holding source offset `off`: its row and column.
@@ -372,9 +370,7 @@ impl Doc {
         x: f64,
         y: f64,
     ) -> Option<(usize, usize)> {
-        let t = table::find(&self.source, self.blocks.get(bi)?.range.clone())?;
-        let map = self.map_of(bi, page)?;
-        let l = table_lines::lines(&t, &self.source, &map, &self.rules_of(bi, page))?;
+        let l = self.lines_of(bi, page)?;
         let row = l.rows.iter().find(|r| y <= r.y).or(l.rows.last())?.row;
         let col = l.cols.iter().find(|c| x <= c.x).or(l.cols.last())?.col;
         Some((row, col))
@@ -397,8 +393,14 @@ impl Doc {
         };
         let src = &self.source;
         let (changes, new_cell) = match op {
-            Op::RowBelow => (t.add_row(src, row).map(|c| vec![c]), Some((row + 1, 0))),
-            Op::ColRight => (t.add_col(src, col), Some((row, col + 1))),
+            Op::RowAbove | Op::RowBelow => {
+                let at = row + usize::from(op == Op::RowBelow);
+                (t.insert_row(src, at).map(|c| vec![c]), Some((at, 0)))
+            }
+            Op::ColLeft | Op::ColRight => {
+                let at = col + usize::from(op == Op::ColRight);
+                (t.insert_col(src, at), Some((row, at)))
+            }
             Op::DelRow => (t.del_row(src, row).map(|c| vec![c]), None),
             Op::DelCol => (t.del_col(src, col), None),
         };
@@ -408,6 +410,8 @@ impl Doc {
         self.checkpoint();
         let new = table::apply(&self.source, changes);
         self.replace(0..self.source.len(), &new, cx);
+        // as at the end of a line's drag
+        self.run_now();
         // the edit is after the block's start, so its table is still the first from there
         let src = &self.source;
         let at = new_cell.and_then(|(r, c)| {
@@ -423,19 +427,226 @@ impl Doc {
     }
 }
 
-/// The centre (px on the page) of the add button at the end of a row's or column's line: past
-/// the table's right edge on a row's line, under its bottom on a column's.
-pub(super) fn add_spot(lines: &Lines, edge: Edge, zoom: f32) -> Option<(f32, f32)> {
-    let px_of = |v: f64| page_px(v, zoom);
-    let out = BUTTON / 2.0 + BUTTON_GAP;
-    Some(match edge {
-        Edge::Row(r) => {
-            let y = lines.rows.iter().find(|l| l.row == r)?.y;
-            (px_of(lines.bbox[2]) + out, px_of(y))
+impl Doc {
+    /// The table and grid line whose ⊕ the pointer at `pos` on `page` shows.
+    pub(super) fn table_insert_at(&self, page: u32, pos: Point<Pixels>) -> Option<(usize, Insert)> {
+        let (x, y, _) = self.hit(page, pos)?;
+        let (x, y) = (page_px(x, self.zoom), page_px(y, self.zoom));
+        let reach = ZONE + ZONE_PAST;
+        let near = |r: &document::PlacedRow| {
+            let [l, t, rt, b] = r.bbox.map(|v| page_px(v, self.zoom));
+            r.page == page && x > l - reach && x < rt && y > t - reach && y < b + reach
+        };
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.rows.iter().any(near))
+            .find_map(|(bi, _)| {
+                let lines = self.lines_of(bi, page)?;
+                Some((bi, insert_near(&lines, x, y, self.zoom)?))
+            })
+    }
+
+    /// The ⊕ and the accent along its line on page `n`, while the pointer is at one.
+    pub(super) fn render_table_insert(&self, n: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (bi, page, at) = self
+            .table_insert
+            .filter(|t| t.1 == n && self.active.is_none() && self.line_drag.is_none())?;
+        let lines = self.lines_of(bi, page)?;
+        let (x, y) = insert_spot(&lines, at, self.zoom)?;
+        let marks = palette::marks(self.dark_pages(cx), cx);
+        let [left, top, right, bottom] = lines.bbox.map(|v| page_px(v, self.zoom));
+        let (line, label) = match at {
+            Insert::Row(_) => (
+                div()
+                    .left(px(left))
+                    .top(px(y - 1.0))
+                    .w(px(right - left))
+                    .h(px(2.0)),
+                "Insert a row here",
+            ),
+            Insert::Col(_) => (
+                div()
+                    .left(px(x - 1.0))
+                    .top(px(top))
+                    .w(px(2.0))
+                    .h(px(bottom - top)),
+                "Insert a column here",
+            ),
+        };
+        let plus = div()
+            .id("table-insert")
+            .role(Role::Button)
+            .aria_label(label)
+            .absolute()
+            .left(px(x - PLUS_HIT / 2.0))
+            .top(px(y - PLUS_HIT / 2.0))
+            .size(px(PLUS_HIT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(
+                div()
+                    .size(px(PLUS))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(marks.accent)
+                    .text_color(marks.on_accent)
+                    .child(Icon::default().path("icons/plus.svg").size(px(10.0))),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.focus.focus(window, cx);
+                    this.insert_line(bi, at, cx);
+                }),
+            );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(line.absolute().bg(marks.accent))
+                .child(plus)
+                .into_any_element(),
+        )
+    }
+
+    /// An empty row or column at grid line `at` of block `bi`'s table; the caret goes into the
+    /// new row's first cell, or the new column's cell in its own row (else the first).
+    pub(super) fn insert_line(&mut self, bi: usize, at: Insert, cx: &mut Context<Self>) {
+        match at {
+            Insert::Row(n) => self.table_op(bi, Op::RowAbove, (n, 0), cx),
+            Insert::Col(n) => {
+                let row = self
+                    .caret
+                    .as_ref()
+                    .and_then(|c| self.table_cell(bi, c.off))
+                    .map_or(0, |(r, _)| r);
+                self.table_op(bi, Op::ColLeft, (row, n), cx)
+            }
         }
-        Edge::Col(c) => {
-            let x = lines.cols.iter().find(|l| l.col == c)?.x;
-            (px_of(x), px_of(lines.bbox[3]) + out)
-        }
+    }
+}
+
+/// Where grid line `at` of a table with `lines` stands (sp): a row line's y, a column line's x.
+fn grid_line(lines: &Lines, at: Insert) -> Option<f64> {
+    let [left, top, _, _] = lines.bbox;
+    match at {
+        Insert::Row(0) => Some(top),
+        Insert::Row(n) => Some(lines.rows.iter().find(|l| l.row == n - 1)?.y),
+        Insert::Col(0) => Some(left),
+        Insert::Col(n) => Some(lines.cols.iter().find(|l| l.col == n - 1)?.x),
+    }
+}
+
+/// The grid line whose ⊕ the pointer at (`x`, `y`) on the page (px) shows, for a table with
+/// `lines`: a row line's when it is just left of the table, a column line's just over it; the
+/// nearest line, and in the corner the edge it is further out from.
+pub(super) fn insert_near(lines: &Lines, x: f32, y: f32, zoom: f32) -> Option<Insert> {
+    let [left, top, right, bottom] = lines.bbox.map(|v| page_px(v, zoom));
+    let nearest = |ats: &mut dyn Iterator<Item = Insert>, along: f32| {
+        ats.filter_map(|at| Some((at, page_px(grid_line(lines, at)?, zoom))))
+            .min_by(|a, b| (a.1 - along).abs().total_cmp(&(b.1 - along).abs()))
+            .map(|(at, _)| at)
+    };
+    let beside = |out: f32, along: f32, from: f32, to: f32| {
+        (0.0..ZONE).contains(&out) && (from - ZONE_PAST..=to + ZONE_PAST).contains(&along)
+    };
+    let (row_out, col_out) = (left - x, top - y);
+    let rows = lines.rows.iter().map(|r| r.row + 1).max()?;
+    let cols = lines.cols.iter().map(|c| c.col + 1).max()?;
+    match (
+        beside(row_out, y, top, bottom),
+        beside(col_out, x, left, right),
+    ) {
+        (true, true) if row_out >= col_out => nearest(&mut (0..=rows).map(Insert::Row), y),
+        (true, false) => nearest(&mut (0..=rows).map(Insert::Row), y),
+        (_, true) => nearest(&mut (0..=cols).map(Insert::Col), x),
+        (false, false) => None,
+    }
+}
+
+/// The centre (px on the page) of grid line `at`'s ⊕: left of the table on a row line, over it
+/// on a column line.
+pub(super) fn insert_spot(lines: &Lines, at: Insert, zoom: f32) -> Option<(f32, f32)> {
+    let line = page_px(grid_line(lines, at)?, zoom);
+    let [left, top, _, _] = lines.bbox.map(|v| page_px(v, zoom));
+    Some(match at {
+        Insert::Row(_) => (left - ZONE / 2.0, line),
+        Insert::Col(_) => (line, top - ZONE / 2.0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Insert, Lines, SP_PER_BP, insert_near, insert_spot};
+    use crate::document::table_lines::{ColLine, RowLine};
+
+    #[test]
+    fn the_pointer_just_outside_a_table_shows_the_nearest_lines_plus() {
+        // at zoom 1, a px is a bp: a table from (100, 100) to (300, 160) px, two rows and columns
+        let sp = |v: f32| v as f64 * SP_PER_BP;
+        let lines = Lines {
+            bbox: [sp(100.0), sp(100.0), sp(300.0), sp(160.0)],
+            cols: vec![
+                ColLine {
+                    col: 0,
+                    x: sp(200.0),
+                    width: 0.0,
+                },
+                ColLine {
+                    col: 1,
+                    x: sp(300.0),
+                    width: 0.0,
+                },
+            ],
+            rows: vec![
+                RowLine {
+                    row: 0,
+                    y: sp(130.0),
+                    space: None,
+                },
+                RowLine {
+                    row: 1,
+                    y: sp(160.0),
+                    space: None,
+                },
+            ],
+        };
+        let at = |x, y| insert_near(&lines, x, y, 1.0);
+        // left of the table: row lines, the top and bottom edges too
+        assert_eq!(at(90.0, 133.0), Some(Insert::Row(1)));
+        assert_eq!(at(80.0, 102.0), Some(Insert::Row(0)));
+        assert_eq!(at(99.0, 168.0), Some(Insert::Row(2)));
+        // over it: column lines, the left and right edges too
+        assert_eq!(at(195.0, 90.0), Some(Insert::Col(1)));
+        assert_eq!(at(104.0, 80.0), Some(Insert::Col(0)));
+        assert_eq!(at(310.0, 95.0), Some(Insert::Col(2)));
+        // in the corner, the edge it is further out from
+        assert_eq!(at(90.0, 95.0), Some(Insert::Row(0)));
+        assert_eq!(at(95.0, 90.0), Some(Insert::Col(0)));
+        // too far out, past an edge's ends, inside, right of it or under it: none
+        for (x, y) in [
+            (70.0, 130.0),
+            (90.0, 180.0),
+            (150.0, 130.0),
+            (310.0, 130.0),
+            (200.0, 170.0),
+        ] {
+            assert_eq!(at(x, y), None, "({x}, {y})");
+        }
+        // the ⊕ midway out from the edge, on its line
+        assert_eq!(
+            insert_spot(&lines, Insert::Row(1), 1.0),
+            Some((88.0, 130.0))
+        );
+        assert_eq!(
+            insert_spot(&lines, Insert::Col(1), 1.0),
+            Some((200.0, 88.0))
+        );
+    }
 }

@@ -156,23 +156,41 @@ impl Doc {
                             |_, _, cx| AppSettings::set(cx, |s| s.inspector_closed = false),
                         ),
                     )
-                    .when(k == document::element::Kind::Table, |mut m| {
-                        for (label, op) in [
-                            ("Insert Row Below", table_handles::Op::RowBelow),
-                            ("Insert Column Right", table_handles::Op::ColRight),
-                            ("Delete Row", table_handles::Op::DelRow),
-                            ("Delete Column", table_handles::Op::DelCol),
-                        ] {
-                            m = m.item(item(
-                                label,
-                                Rc::new(move |d, ix, _, cx| {
-                                    if let Some(cell) = d.table_cell_at(ix, page, x, y) {
-                                        d.table_op(ix, op, cell, cx)
-                                    }
-                                }),
-                            ));
-                        }
-                        m
+                    .when(k == document::element::Kind::Table, |m| {
+                        use table_handles::Op;
+                        let ops = |ops: &'static [(&'static str, Op)]| {
+                            let item = item.clone();
+                            move |mut m: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                                for &(label, op) in ops {
+                                    m = m.item(item(
+                                        label,
+                                        Rc::new(move |d, ix, _, cx| {
+                                            if let Some(cell) = d.table_cell_at(ix, page, x, y) {
+                                                d.table_op(ix, op, cell, cx)
+                                            }
+                                        }),
+                                    ));
+                                }
+                                m
+                            }
+                        };
+                        m.submenu(
+                            "Insert",
+                            window,
+                            cx,
+                            ops(&[
+                                ("Columns to the Left", Op::ColLeft),
+                                ("Columns to the Right", Op::ColRight),
+                                ("Rows Above", Op::RowAbove),
+                                ("Rows Below", Op::RowBelow),
+                            ]),
+                        )
+                        .submenu(
+                            "Delete",
+                            window,
+                            cx,
+                            ops(&[("Delete Columns", Op::DelCol), ("Delete Rows", Op::DelRow)]),
+                        )
                     })
                     .separator(),
                 None => menu,

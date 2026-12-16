@@ -375,9 +375,17 @@ impl Doc {
             .rows
             .iter()
             .filter(|r| r.page == page)
-            .flat_map(|r| &r.row.dl.lines[r.row.line].items)
-            .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
-            .map(|a| [1, 2, 3, 4].map(|i| a[i].as_f64().unwrap_or(0.0)))
+            .flat_map(|r| {
+                let (dx, dy) = (r.row.dx, r.row.dy);
+                r.row.dl.lines[r.row.line]
+                    .items
+                    .iter()
+                    .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
+                    .map(move |a| {
+                        let v = |i: usize| a[i].as_f64().unwrap_or(0.0);
+                        [v(1) + dx, v(2) + dy, v(3), v(4)]
+                    })
+            })
             .collect()
     }
 
@@ -403,6 +411,19 @@ impl Doc {
             let k = m.stops.get(at).map_or(m.chars.len(), |s| s.k);
             m.stops.insert(at, caret::Stop { k, off, x, y, size });
         }
+    }
+
+    /// Whether `off` is an empty table cell's spot, which borrows the next cell's place in the
+    /// map (`add_empty_cells`).
+    pub(super) fn in_empty_cell(&self, off: usize) -> bool {
+        self.block_of(off)
+            .and_then(|bi| document::table::find(&self.source, self.blocks[bi].range.clone()))
+            .is_some_and(|t| {
+                t.rows
+                    .iter()
+                    .flat_map(|r| &r.cells)
+                    .any(|c| c.is_empty() && c.start == off)
+            })
     }
 
     /// Stops on the lines of block `bi` that have no text of their own (empty list items,
@@ -826,15 +847,8 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
-        // an empty cell's spot borrows the next cell's place in the map: the chars beside it are
-        // its neighbours', so nothing goes
-        if let Some(bi) = self.block_of(off)
-            && let Some(t) = document::table::find(&self.source, self.blocks[bi].range.clone())
-            && t.rows
-                .iter()
-                .flat_map(|r| &r.cells)
-                .any(|c| c.is_empty() && c.start == off)
-        {
+        // the chars beside an empty cell's spot are its neighbours', so nothing goes
+        if self.in_empty_cell(off) {
             return;
         }
         // an empty heading goes whole, with the blank line after it
@@ -1079,11 +1093,15 @@ impl Doc {
         }
     }
 
-    /// Tab (Shift-Tab: `out`) in a list: the item one level in (out).
+    /// Tab (Shift-Tab: `out`) in a table: the next (previous) cell; in a list: the item one level
+    /// in (out).
     pub(super) fn tab(&mut self, out: bool, cx: &mut Context<Self>) {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
+        if self.table_tab(out, cx) {
+            return;
+        }
         let Some(it) = caret::item_at(&self.source, off) else {
             return;
         };

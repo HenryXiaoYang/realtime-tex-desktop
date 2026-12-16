@@ -42,7 +42,7 @@ pub(super) struct Drop {
 }
 
 /// How far the pointer must go before a press is a drag, in px.
-const SLACK: f32 = 5.0;
+pub(super) const SLACK: f32 = 5.0;
 
 /// Whether the pointer at `pos` is far enough from where the button went down to be dragging.
 pub(super) fn far(from: Point<Pixels>, pos: Point<Pixels>) -> bool {
