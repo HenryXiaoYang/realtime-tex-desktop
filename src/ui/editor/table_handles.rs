@@ -153,6 +153,7 @@ impl Doc {
                                 .top_0()
                                 .text_xs()
                                 .text_color(accent)
+                                .whitespace_nowrap()
                                 .child(format!("{:.1} pt", held.map_or(size, |h| h.now))),
                         )
                     })
@@ -204,6 +205,7 @@ impl Doc {
                                 .top(px(GRAB + 2.0))
                                 .text_xs()
                                 .text_color(accent)
+                                .whitespace_nowrap()
                                 .child(format!("{:.1} pt", held.map_or(size, |h| h.now))),
                         )
                     })
