@@ -315,6 +315,37 @@ impl Doc {
         }
     }
 
+    /// Tab (Shift-Tab: `back`) with the caret in a table's cell, as in Word: the caret to the end
+    /// of the next (previous) cell's text, row by row; Tab in the last cell adds a row and goes
+    /// into its first. False with the caret in no cell.
+    pub(super) fn table_tab(&mut self, back: bool, cx: &mut Context<Self>) -> bool {
+        let Some(off) = self.caret.as_ref().map(|c| c.off) else {
+            return false;
+        };
+        let Some(bi) = self.block_of(off) else {
+            return false;
+        };
+        let Some(t) = table::find(&self.source, self.blocks[bi].range.clone()) else {
+            return false;
+        };
+        let cells: Vec<Range<usize>> = t.rows.iter().flat_map(|r| r.cells.clone()).collect();
+        let Some(i) = cells
+            .iter()
+            .rposition(|c| c.start <= off)
+            .filter(|_| t.body.contains(&off))
+        else {
+            return false;
+        };
+        let to = if back { i.checked_sub(1) } else { Some(i + 1) };
+        match to.map(|i| cells.get(i)) {
+            Some(Some(c)) => self.set_caret(c.end, cx),
+            Some(None) => self.table_op(bi, Op::RowBelow, (t.rows.len() - 1, 0), cx),
+            // Shift-Tab in the first cell stays
+            None => {}
+        }
+        true
+    }
+
     /// The cell of block `bi`'s table holding source offset `off`: its row and column.
     fn table_cell(&self, bi: usize, off: usize) -> Option<(usize, usize)> {
         let src = &self.source;

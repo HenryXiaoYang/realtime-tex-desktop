@@ -1093,11 +1093,15 @@ impl Doc {
         }
     }
 
-    /// Tab (Shift-Tab: `out`) in a list: the item one level in (out).
+    /// Tab (Shift-Tab: `out`) in a table: the next (previous) cell; in a list: the item one level
+    /// in (out).
     pub(super) fn tab(&mut self, out: bool, cx: &mut Context<Self>) {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
+        if self.table_tab(out, cx) {
+            return;
+        }
         let Some(it) = caret::item_at(&self.source, off) else {
             return;
         };

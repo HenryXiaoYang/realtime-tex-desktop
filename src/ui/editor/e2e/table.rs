@@ -971,6 +971,77 @@ fn word_like_insert_controls(cx: &mut TestAppContext) {
     assert!(!status.contains("LaTeX"), "{status}");
 }
 
+/// Henry's demo at 175%, through real clicks and keys: from "Climate", Tab goes cell to cell, row
+/// by row, to the end of each cell's text, and Shift-Tab back; Tab in the last cell adds a row,
+/// one undo step, and goes into its first cell. `cargo test --release tab_goes_cell_to_cell --
+/// --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn tab_goes_cell_to_cell(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, point, px};
+    let (doc, cx) = open(cx, scratch("table-tab", DEMO), "main.tex", 2);
+    cx.update(|_, cx| crate::ui::editor::bind_keys(cx));
+    doc.update(cx, |d, cx| {
+        d.zoom = 1.75;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    calm(cx, &doc);
+    // the caret's row and cell, and whether it is at the end of the cell's text
+    let caret = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let off = d.caret.as_ref()?.off;
+            let t = table::find(&d.source, 0..d.source.len())?;
+            let r = t.rows.iter().rposition(|r| r.start <= off)?;
+            let c = t.rows[r].cells.iter().rposition(|c| c.start <= off)?;
+            Some((r, c, t.rows[r].cells[c].end == off))
+        })
+    };
+    let at = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        d.page_bounds.set(bounds.clone());
+        let (page, pb) = bounds[0];
+        let m = d.map_of(table_block(d), page).unwrap();
+        let c = m
+            .chars
+            .iter()
+            .find(|c| c.ch == 'C' && c.src.is_some())
+            .unwrap();
+        let p = |v: f64| px(crate::ui::editor::page_px(v, d.zoom));
+        point(pb.origin.x + p(c.bbox[0] + PT), pb.origin.y + p(c.bbox[1]))
+    });
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(caret(cx).map(|c| (c.0, c.1)), Some((1, 0)));
+    let key = |cx: &mut gpui_kit::VisualTestContext, k: &str| {
+        cx.simulate_keystrokes(k);
+        cx.run_until_parked();
+    };
+    key(cx, "tab");
+    assert_eq!(caret(cx), Some((1, 1, true)), "the end of \"Population\"");
+    key(cx, "tab");
+    assert_eq!(caret(cx), Some((2, 0, true)), "the next row's first cell");
+    key(cx, "shift-tab");
+    assert_eq!(caret(cx), Some((1, 1, true)), "back");
+    for _ in 0..6 {
+        key(cx, "tab");
+    }
+    assert_eq!(caret(cx), Some((4, 1, true)), "the last cell");
+    let before = cx.read(|cx| doc.read(cx).source.clone());
+    key(cx, "tab");
+    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
+    assert_eq!(caret(cx).map(|c| (c.0, c.1)), Some((5, 0)), "a new row");
+    cx.simulate_input("Sun");
+    calm(cx, &doc);
+    let cells = cells_of(cx, &doc);
+    assert_eq!(cells.len(), 6, "{cells:?}");
+    assert_eq!(cells[4], ["Wind", ""]);
+    assert_eq!(cells[5], ["Sun", ""]);
+}
+
 /// Henry's demo as on screen: the untouched document in its project window at 175%, a click into
 /// the last empty row's first cell and "Rainfall" typed a key at a time, rtex answering between
 /// keys: only that cell changes in the source, and the page shows it. `cargo test --release
