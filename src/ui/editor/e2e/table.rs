@@ -1,5 +1,5 @@
 // Tables on a real document: `cargo test --release table -- --ignored --nocapture`.
-use super::{calm, open, scratch};
+use super::{calm, open, scratch, wait};
 use crate::document::table;
 use crate::document::table_lines;
 use gpui_kit::TestAppContext;
@@ -433,4 +433,111 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
     assert!(src(cx).contains("{|p{4cm}|p{4cm}|}"), "{}", src(cx));
     let rules = |s: &str| s.matches("\\hline").count();
     assert_eq!(rules(&src(cx)), rules(RULED), "{}", src(cx));
+}
+
+/// Typing in a table draws it from the fast path, moved to where the table is on the page; its
+/// buttons stand at its lines, and a click in a cell of an empty row then, and typing: the text
+/// goes into that cell. `cargo test
+/// --release typing_into_an_empty_cell_after_an_edit -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
+    use crate::ui::editor::table_handles::{Edge, add_spot};
+    use gpui_kit::{Modifiers, point, px};
+    let tex = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\
+\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\nClimate & Population \\\\\n\
+\\hline\n & \\\\\n\\hline\n & \\\\\n\\hline\n\\end{tabular}\n\nAfter.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("table-empty-cell-moved", tex), "main.tex", 2);
+    calm(cx, &doc);
+    let table = |d: &crate::ui::editor::Doc| {
+        d.blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap()
+    };
+    // the window point (x, y) sp from the left and baseline of "Climate"'s C
+    let from_c = |cx: &mut gpui_kit::VisualTestContext, x: f64, y: f64| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bounds = d.page_bounds.take();
+            d.page_bounds.set(bounds.clone());
+            let (page, pb) = bounds[0];
+            let m = d.map_of(table(d), page).unwrap();
+            let c = m
+                .chars
+                .iter()
+                .find(|c| c.ch == 'C' && c.src.is_some())
+                .unwrap();
+            let p = |v: f64| px(super::super::page_px(v, d.zoom));
+            point(
+                pb.origin.x + p(c.bbox[0] + x),
+                pb.origin.y + p(c.bbox[1] + y),
+            )
+        })
+    };
+    let at = from_c(cx, 0.0, 0.0);
+    cx.simulate_click(at, Modifiers::default());
+    cx.simulate_input("x");
+    wait(cx, &doc, "the table from the fast path", |d| {
+        d.blocks[table(d)].rows.iter().any(|r| r.row.dy != 0.0)
+    });
+    // each row's button on the rule drawn under it, the columns' under the last
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        let (page, lines) = d.table_lines().expect("the table's lines");
+        let p = |v: f64| super::super::page_px(v, d.zoom);
+        let drawn: Vec<f32> = d.blocks[table(d)]
+            .rows
+            .iter()
+            .filter(|r| r.page == page)
+            .flat_map(|r| {
+                let dy = r.row.dy;
+                r.row.dl.lines[r.row.line]
+                    .items
+                    .iter()
+                    .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
+                    .map(|a| [2, 3, 4].map(|i| a[i].as_f64().unwrap_or(0.0)))
+                    .filter(|[_, w, h]| w > h)
+                    .map(move |[top, _, h]| p(top + dy + h / 2.0))
+            })
+            .collect();
+        assert_eq!(lines.rows.len(), 4, "{lines:?}");
+        for l in &lines.rows {
+            let (_, y) = add_spot(&lines, Edge::Row(l.row), d.zoom).unwrap();
+            assert!(
+                drawn.iter().any(|r| (r - y).abs() <= 1.0),
+                "row {}: {y} px, rules at {drawn:?}",
+                l.row
+            );
+        }
+        let last = drawn.iter().copied().fold(f32::MIN, f32::max);
+        for c in &lines.cols {
+            let (_, y) = add_spot(&lines, Edge::Col(c.col), d.zoom).unwrap();
+            assert!(y > last, "column {}: {y} px, last rule {last}", c.col);
+        }
+    });
+    // in the first column, in the row under "Climate"
+    let at = from_c(cx, 10.0 * PT, 10.0 * PT);
+    cx.simulate_click(at, Modifiers::default());
+    cx.simulate_input("zz");
+    calm(cx, &doc);
+    let s = cx.read(|cx| doc.read(cx).source.clone());
+    let t = table::find(&s, 0..s.len()).unwrap();
+    let cells: Vec<Vec<&str>> = t
+        .rows
+        .iter()
+        .map(|r| r.cells.iter().map(|c| &s[c.clone()]).collect())
+        .collect();
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+    assert_eq!(
+        cells,
+        [
+            &header[..],
+            &["xClimate", "Population"],
+            &["zz", ""],
+            &["", ""]
+        ],
+        "{cells:?}"
+    );
 }
