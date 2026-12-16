@@ -496,7 +496,7 @@ fn create(path: &Path) -> std::io::Result<()> {
 
 /// A new project's main.tex, titled `name`.
 fn template(name: &str) -> String {
-    let title = crate::document::caret::escape(name);
+    let title = crate::document::scan::escape(name);
     format!(
         "\\documentclass[12pt]{{article}}\n\\usepackage[margin=1in]{{geometry}}\n\n\\title{{{title}}}\n\\author{{}}\n\\date{{\\today}}\n\n\\begin{{document}}\n\\maketitle\n\n\\section{{Introduction}}\n\nStart writing here.\n\n\\end{{document}}\n"
     )

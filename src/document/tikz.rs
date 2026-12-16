@@ -1,7 +1,7 @@
 // The points of a TikZ picture: the plain `(x,y)` coordinates in its source, for dragging in the
 // TikZ panel. Only coordinates written out as two numbers count: a named node `(a)`, a polar
 // `(30:2)`, a relative `+(1,0)` or a computed `(\x,{..})` is not something a dot stands for.
-use super::caret::comment_start;
+use super::scan::comment_start;
 use std::ops::Range;
 
 /// One `(x,y)` in the source: where its two numbers are, and what they say.

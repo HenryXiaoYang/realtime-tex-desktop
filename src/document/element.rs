@@ -3,9 +3,10 @@
 // sidebar shows them (common first, then Advanced), their values read from the source, and the
 // edit that sets one. Edits touch only the part of the source a field lives in (an
 // \includegraphics option, the \caption, a [placement]), never the rest of what the user wrote.
-use super::caret::{group_close, item_at};
+use super::caret::item_at;
 use super::format::{add_package, heading_levels};
 use super::pagelayout;
+use super::scan::group_close;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,7 +155,7 @@ pub fn element_at(src: &str, block: Option<Range<usize>>, at: usize) -> Element 
 /// The figure, table or display formula `at` is in when it sits inside a list.
 fn inner_element(src: &str, at: usize) -> Option<Element> {
     let it = item_at(src, at)?;
-    let envs = super::caret::envs_at(src, at);
+    let envs = super::scan::envs_at(src, at);
     let env = envs.last()?;
     let kind = match env.trim_end_matches('*') {
         "figure" | "wrapfigure" => Kind::Figure,
@@ -302,7 +303,7 @@ fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
     };
     let k = ws(j);
     if src[k..].starts_with('[') {
-        let close = super::caret::opts_close(src, k)?;
+        let close = super::scan::opts_close(src, k)?;
         opts = Some(k + 1..close);
         j = close + 1;
     }
@@ -496,7 +497,7 @@ fn opt_value(src: &str, opts: Range<usize>, key: &str) -> Option<Range<usize>> {
         {
             let from = end - v.trim_start().len();
             let value = v.trim_start();
-            let value = &value[..super::caret::comment_start(value).unwrap_or(value.len())];
+            let value = &value[..super::scan::comment_start(value).unwrap_or(value.len())];
             return Some(from..from + value.trim_end().len());
         }
         start = end + 1;
@@ -1423,7 +1424,7 @@ fn is_length(s: &str) -> bool {
 fn tex_text(v: &str) -> Option<String> {
     // a backslash at the end would escape the brace that closes the argument
     let trailing = v.chars().rev().take_while(|&c| c == '\\').count();
-    if !super::caret::balanced(v) || trailing % 2 == 1 {
+    if !super::scan::balanced(v) || trailing % 2 == 1 {
         return None;
     }
     let chars: Vec<char> = v.chars().collect();

@@ -1,7 +1,7 @@
 // Formulas as the editor treats them: which one a spot in a block is in, and the TeX inside its
 // delimiters, which is all the formula editor shows.
 use super::blocks::split_display_math;
-use super::caret::math_regions;
+use super::scan::math_regions;
 use std::ops::Range;
 
 /// The formula (delimiters included) that `off` of `src` is in or at the edge of: `$…$`, `\(…\)`,

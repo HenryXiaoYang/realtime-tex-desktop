@@ -1,7 +1,8 @@
 // Marked changes, as the `changes` package has them: `\added{text}`, `\deleted{text}` and
 // `\replaced{new}{old}` (each with an optional `[id=…]`). Accepting every change keeps what was
 // added and drops what was deleted; rejecting does the reverse. Comments and highlights are left.
-use super::caret::{Groups, apart_from, defines, verbatim_regions, word_start};
+use super::caret::{apart_from, defines, word_start};
+use super::scan::{Groups, verbatim_regions};
 use std::ops::Range;
 
 /// Each mark, and how many texts it has.

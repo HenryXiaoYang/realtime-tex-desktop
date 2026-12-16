@@ -4,8 +4,9 @@
 // is in; sizes, colours and fonts rewrite a group that holds exactly the selection instead of
 // nesting another; lists, alignment and paragraph styles rewrite whole blocks. Each edit says
 // which packages it needs.
-use super::caret::{self, comment_start, group_close, group_command, item_at, open_groups};
+use super::caret::{self, group_command, item_at, open_groups};
 use super::glyphmap::has_visible;
+use super::scan::{comment_start, group_close};
 use std::ops::Range;
 
 /// A formatting edit: `range` becomes `text`; the selection after it, and the packages it needs.

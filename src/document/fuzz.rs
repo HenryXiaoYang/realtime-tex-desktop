@@ -3,8 +3,8 @@
 // edit tried at every place, and what must hold afterwards checked: no panic, every range lands
 // on a character boundary and edits do not overlap, braces stay balanced, and the words on the
 // page are the words that were there. The generator is seeded, so a failure replays.
-use super::caret::balanced;
 use super::format::{self, Align, Font, Size, Style as Para};
+use super::scan::balanced;
 use super::table::{self, Borders, Change};
 use super::tikz::{self, Shape, Style as Draw};
 use std::collections::BTreeMap;
@@ -1630,7 +1630,7 @@ fn fuzz_parsers() {
         f.guard("labels", &t, || insert::labels(&t));
         f.guard("bib_entries", &t, || insert::bib_entries(&t));
         f.guard("new_label", &t, || insert::new_label(&t, "fig", "a b"));
-        f.guard("escape", &t, || super::caret::escape(&t));
+        f.guard("escape", &t, || super::scan::escape(&t));
         f.guard("parse_opts", &t, || super::element::parse_opts(&t));
         f.guard("visible_chars", &t, || {
             (

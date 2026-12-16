@@ -5,6 +5,7 @@
 use super::*;
 use document::caret::{self, Edit, MARK};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
+use document::scan;
 
 /// A document's files: the one open here (its text as it is, unsaved edits too) and the others
 /// as they are on disk.
@@ -247,7 +248,7 @@ impl Doc {
         // the selection becomes the link's text when it is still what the text field holds
         let wrap = sel.clone().filter(|r| {
             let t = &self.source[r.clone()];
-            caret::balanced(t)
+            scan::balanced(t)
                 && !t.contains("\n\n")
                 && !t.contains("\\href")
                 && !t.contains("\\url")
@@ -275,7 +276,7 @@ impl Doc {
                 }
                 self.add_packages(&["hyperref"], cx);
             }
-            _ => self.insert_inline(&insert::link(url, &caret::escape(text)), &["hyperref"], cx),
+            _ => self.insert_inline(&insert::link(url, &scan::escape(text)), &["hyperref"], cx),
         }
     }
 
@@ -405,7 +406,7 @@ impl Doc {
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().to_string());
         let label = insert::new_label(&self.document_texts().join("\n"), "fig", &stem);
-        let caption = caret::escape(&stem.replace(['-', '_'], " "));
+        let caption = scan::escape(&stem.replace(['-', '_'], " "));
         // `rel` has no TeX specials (picture_path saw to it)
         let tex = insert::figure(rel, &label, &caption);
         debug_assert!(tex.contains(MARK));

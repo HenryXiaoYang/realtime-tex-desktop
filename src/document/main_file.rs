@@ -1,6 +1,6 @@
 // Which file of a project is the document LaTeX runs, read from the TeX of its files.
-use super::caret::verbatim_regions;
 use super::preamble::begin_document;
+use super::scan::verbatim_regions;
 use std::path::{Path, PathBuf};
 
 /// The project's main file: main.tex, else the first .tex at its top with \documentclass.

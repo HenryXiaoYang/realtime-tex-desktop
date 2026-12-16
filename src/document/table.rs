@@ -1,7 +1,7 @@
 // A `tabular` in its source: where each cell's TeX is, and the edits that change a cell or add and
 // remove rows and columns. Cells are kept as the TeX they are (a `\multicolumn`, a nested
 // environment), so nothing is lost by editing the one beside it.
-use super::caret::comment_start;
+use super::scan::comment_start;
 use std::ops::Range;
 
 pub struct Table {
@@ -907,7 +907,7 @@ pub fn toggle_cell(cell: &str, cmd: &str) -> String {
     let inner = text
         .strip_prefix(&open)
         .and_then(|t| t.strip_suffix('}'))
-        .filter(|i| crate::document::caret::balanced(i));
+        .filter(|i| crate::document::scan::balanced(i));
     let body = match inner {
         Some(i) => i.to_string(),
         None => format!("{open}{text}}}"),
@@ -933,7 +933,7 @@ pub fn colour_cell(cell: &str, color: Option<&str>) -> String {
         .strip_prefix("\\textcolor{")
         .and_then(|t| t.split_once("}{").map(|(_, r)| r))
         .and_then(|r| r.strip_suffix('}'))
-        .filter(|i| crate::document::caret::balanced(i))
+        .filter(|i| crate::document::scan::balanced(i))
         .unwrap_or(text);
     let out = match color {
         Some(c) => format!("{shade}\\textcolor{{{c}}}{{{plain}}}"),
@@ -980,7 +980,7 @@ pub fn cell_look(cell: &str) -> (Option<String>, bool, bool, Option<String>) {
 /// `x` of `\textbf{x}` when the whole cell is that.
 fn bold_inner(cell: &str) -> Option<&str> {
     let inner = cell.strip_prefix("\\textbf{")?.strip_suffix('}')?;
-    crate::document::caret::balanced(inner).then_some(inner)
+    crate::document::scan::balanced(inner).then_some(inner)
 }
 
 /// A column spec without its bars, or with one between every column and at both sides.
