@@ -168,7 +168,12 @@ impl Doc {
                     this.move_end(cx);
                     this.resize_end(cx);
                     this.turn_end(cx);
+                    // a table's line taken and let go unmoved was a click on the text under it
+                    let unmoved = this.line_drag.as_ref().is_some_and(|d| !d.began);
                     this.line_drag_end(cx);
+                    if unmoved && ev.click_count < 2 {
+                        this.on_page_click(n, ev.position, 1, ev.modifiers.shift, window, cx);
+                    }
                     this.dragging = false;
                     if ev.click_count >= 2 && this.active.is_none() {
                         let clicks = ev.click_count;

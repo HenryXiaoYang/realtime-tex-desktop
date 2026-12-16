@@ -435,6 +435,236 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
     assert_eq!(rules(&src(cx)), rules(RULED), "{}", src(cx));
 }
 
+/// A table with no bars, ruled with booktabs.
+const BOOKTABS: &str = "\\documentclass{article}\n\\usepackage{booktabs}\n\\begin{document}\n\
+Before.\n\n\\begin{tabular}{ll}\n\\toprule\nName & Value \\\\\n\\midrule\nalpha & one \\\\\n\
+beta & two \\\\\n\\bottomrule\n\\end{tabular}\n\nAfter.\n\\end{document}\n";
+
+/// The same with no rules at all.
+const UNRULED: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\
+\\begin{tabular}{ll}\nName & Value \\\\\nalpha & one \\\\\nbeta & two \\\\\n\\end{tabular}\n\n\
+After.\n\\end{document}\n";
+
+/// `cargo test --release table_buttons_without_bars -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn table_buttons_without_bars_booktabs(cx: &mut TestAppContext) {
+    buttons_without_bars(cx, "table-buttons-booktabs", BOOKTABS);
+}
+
+#[gpui_kit::test]
+#[ignore]
+fn table_buttons_without_bars_unruled(cx: &mut TestAppContext) {
+    buttons_without_bars(cx, "table-buttons-unruled", UNRULED);
+}
+
+/// In a table with no bars (`tex`), through real mouse events: a row added with its button, the
+/// caret taken elsewhere, a click back into the new row, where it is on the page (a baseline
+/// under the row before), and typing: the text is in that row; the same for a column added (a
+/// column gap past the one before). The new row and column have lines and buttons of their own.
+/// Then a right-click on a new empty row and Delete Row deletes that row; and a click on a
+/// column's line (its sizing strip) that does not move places the caret.
+fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
+    use crate::ui::editor::table_handles::{Edge, Op, add_spot};
+    use gpui_kit::{Modifiers, MouseButton, point, px};
+    let (doc, cx) = open(cx, scratch(name, tex), "main.tex", 2);
+    calm(cx, &doc);
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    let cells = |cx: &mut gpui_kit::VisualTestContext| {
+        let s = src(cx);
+        let t = table::find(&s, 0..s.len()).unwrap();
+        t.rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| s[c.clone()].to_string()).collect())
+            .collect::<Vec<Vec<String>>>()
+    };
+    // the caret's row and column, by its offset in the source
+    let caret_cell = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let off = d.caret.as_ref()?.off;
+            let t = table::find(&d.source, 0..d.source.len())?;
+            let r = t.rows.iter().rposition(|r| r.start <= off)?;
+            let c = t.rows[r].cells.iter().rposition(|c| c.start <= off)?;
+            Some((r, c))
+        })
+    };
+    // a window point from a spot on the table's page (sp), worked out from the doc
+    let window_at =
+        |cx: &mut gpui_kit::VisualTestContext,
+         f: &dyn Fn(&crate::ui::editor::Doc, usize, u32) -> (f64, f64)| {
+            cx.read(|cx| {
+                let d = doc.read(cx);
+                let bounds = d.page_bounds.take();
+                d.page_bounds.set(bounds.clone());
+                let (page, pb) = bounds[0];
+                let bi = d
+                    .blocks
+                    .iter()
+                    .position(|b| d.source[b.range.clone()].contains("tabular"))
+                    .unwrap();
+                let (x, y) = f(d, bi, page);
+                let p = |v: f64| px(crate::ui::editor::page_px(v, d.zoom));
+                point(pb.origin.x + p(x), pb.origin.y + p(y))
+            })
+        };
+    // glyph `ch`'s x and baseline (sp)
+    let glyph = |d: &crate::ui::editor::Doc, bi: usize, page: u32, ch: char| {
+        let m = d.map_of(bi, page).unwrap();
+        let g = m
+            .chars
+            .iter()
+            .find(|c| c.ch == ch && c.src.is_some())
+            .unwrap_or_else(|| panic!("no {ch} on the page"))
+            .bbox;
+        (g[0], g[1])
+    };
+    let on =
+        |ch: char| move |d: &crate::ui::editor::Doc, bi: usize, page: u32| glyph(d, bi, page, ch);
+    // one click each, wherever the last was
+    let click = |cx: &mut gpui_kit::VisualTestContext, at| {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent {
+            position: at,
+            button,
+            modifiers,
+            click_count: 1,
+        });
+        cx.run_until_parked();
+    };
+    let lines = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| doc.read(cx).table_lines())
+            .expect("the table's lines")
+            .1
+    };
+    let button = |cx: &mut gpui_kit::VisualTestContext, edge: Edge| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bounds = d.page_bounds.take();
+            d.page_bounds.set(bounds.clone());
+            let (page, pb) = bounds[0];
+            let (p, lines) = d.table_lines().expect("the table's lines");
+            assert_eq!(p, page);
+            let (x, y) = add_spot(&lines, edge, d.zoom).expect("a button");
+            point(pb.origin.x + px(x), pb.origin.y + px(y))
+        })
+    };
+
+    // into "alpha", then a row under the last
+    let at = window_at(cx, &on('p'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((1, 0)));
+    assert_eq!(lines(cx).rows.len(), 3, "{:?}", lines(cx));
+    let at = button(cx, Edge::Row(2));
+    click(cx, at);
+    calm(cx, &doc);
+    assert_eq!(cells(cx).len(), 4, "{}", src(cx));
+    let l = lines(cx);
+    assert_eq!(l.rows.len(), 4, "the new row has a line: {l:?}");
+    assert!(add_spot(&l, Edge::Row(3), 1.0).is_some(), "and a button");
+    // away, to "two", and back: a baseline (12 pt) under "beta", at its left
+    let at = window_at(cx, &on('w'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((2, 1)));
+    let at = window_at(cx, &|d, bi, page| {
+        let (x, y) = glyph(d, bi, page, 'b');
+        (x + PT, y + 12.0 * PT)
+    });
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((3, 0)), "{}", src(cx));
+    cx.simulate_input("zz");
+    calm(cx, &doc);
+    assert_eq!(cells(cx)[3], ["zz", ""], "{}", src(cx));
+
+    // a column after the last, then away to "Name" and back: a column gap (12 pt) past the
+    // widest text of the column before, on the header's baseline
+    let at = button(cx, Edge::Col(1));
+    click(cx, at);
+    calm(cx, &doc);
+    assert!(cells(cx).iter().all(|r| r.len() == 3), "{}", src(cx));
+    let l = lines(cx);
+    assert_eq!(l.cols.len(), 3, "the new column has a line: {l:?}");
+    assert!(add_spot(&l, Edge::Col(2), 1.0).is_some(), "and a button");
+    let at = window_at(cx, &on('N'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((0, 0)));
+    let at = window_at(cx, &|d, bi, page| {
+        let t = table::find(&d.source, d.blocks[bi].range.clone()).unwrap();
+        let m = d.map_of(bi, page).unwrap();
+        let right = m
+            .chars
+            .iter()
+            .filter(|c| c.glyph)
+            .filter(|c| {
+                c.src.as_ref().is_some_and(|s| {
+                    t.rows
+                        .iter()
+                        .any(|r| r.cells[1].start <= s.start && s.end <= r.cells[1].end)
+                })
+            })
+            .map(|c| c.bbox[0] + c.bbox[2])
+            .fold(f64::MIN, f64::max);
+        (right + 13.0 * PT, glyph(d, bi, page, 'V').1)
+    });
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((0, 2)), "{}", src(cx));
+    cx.simulate_input("yy");
+    calm(cx, &doc);
+    assert_eq!(cells(cx)[0], ["Name", "Value", "yy"], "{}", src(cx));
+
+    // a row under the header, then a right-click on it, midway from "Name" to "alpha" (the new
+    // row has no text: nothing of its own to hit), and Delete Row as the menu does it
+    let before = cells(cx);
+    let at = button(cx, Edge::Row(0));
+    click(cx, at);
+    calm(cx, &doc);
+    assert_eq!(cells(cx)[1], ["", "", ""], "{}", src(cx));
+    let at = window_at(cx, &|d, bi, page| {
+        let (x, top) = glyph(d, bi, page, 'N');
+        let (_, bottom) = glyph(d, bi, page, 'p');
+        (x + PT, (top + bottom) / 2.0)
+    });
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    doc.update(cx, |d, cx| {
+        let (page, x, y, off, _) = d.menu_target.take().expect("the right-click's spot");
+        let bi = d.block_at(off.unwrap()).unwrap();
+        let cell = d.table_cell_at(bi, page, x, y);
+        assert_eq!(cell, Some((1, 0)));
+        d.table_op(bi, Op::DelRow, cell.unwrap(), cx);
+    });
+    calm(cx, &doc);
+    assert_eq!(cells(cx), before, "{}", src(cx));
+
+    // the menu shut, into "alpha", then a click on the first column's line at the header: no
+    // drag, the caret goes to the header
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.read(|cx| doc.read(cx).active.is_none()));
+    let at = window_at(cx, &on('p'));
+    click(cx, at);
+    assert_eq!(caret_cell(cx), Some((1, 0)));
+    let before = src(cx);
+    let at = window_at(cx, &|d, bi, page| (lines_x(d), glyph(d, bi, page, 'N').1));
+    click(cx, at);
+    assert_eq!(src(cx), before);
+    assert!(cx.read(|cx| doc.read(cx).line_drag.is_none()));
+    assert_eq!(caret_cell(cx).map(|c| c.0), Some(0), "{}", src(cx));
+}
+
+/// The first column's line of the table with its handles out (sp).
+fn lines_x(d: &crate::ui::editor::Doc) -> f64 {
+    d.table_lines().expect("the table's lines").1.cols[0].x
+}
+
 /// Typing in a table draws it from the fast path, moved to where the table is on the page; its
 /// buttons stand at its lines, and a click in a cell of an empty row then, and typing: the text
 /// goes into that cell. `cargo test
