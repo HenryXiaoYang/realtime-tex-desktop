@@ -936,12 +936,8 @@ impl Doc {
     /// A full LaTeX run now (references, a changed .bib or included file); the typesetting
     /// engine started again (on the file, saved first) if it had stopped.
     pub fn recompile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.rtex.as_mut() {
-            Some(r) => {
-                r.request_layout();
-                self.compiling = true;
-                self.full_run_started();
-            }
+        match self.rtex {
+            Some(_) => self.run_now(),
             None if self.tex => {
                 self.save(cx);
                 self.start_engine(window, cx);
@@ -949,6 +945,15 @@ impl Doc {
             None => {}
         }
         cx.notify();
+    }
+
+    /// A full LaTeX run started now rather than when typing pauses.
+    pub(super) fn run_now(&mut self) {
+        if let Some(r) = self.rtex.as_mut() {
+            r.request_layout();
+            self.compiling = true;
+            self.full_run_started();
+        }
     }
 
     /// The app is quitting: the file saved, then `runs` full LaTeX runs made one after another

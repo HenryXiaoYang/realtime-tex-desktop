@@ -345,7 +345,12 @@ impl Doc {
     }
 
     pub(super) fn line_drag_end(&mut self, cx: &mut Context<Self>) {
-        if self.line_drag.take().is_some() {
+        if let Some(d) = self.line_drag.take() {
+            if d.began {
+                // the live engine draws a resized table from where its baseline was: only a run
+                // puts it in place, and rtex starts none for an edit inside one unit
+                self.run_now();
+            }
             cx.notify();
         }
     }
@@ -408,6 +413,8 @@ impl Doc {
         self.checkpoint();
         let new = table::apply(&self.source, changes);
         self.replace(0..self.source.len(), &new, cx);
+        // as at the end of a line's drag
+        self.run_now();
         // the edit is after the block's start, so its table is still the first from there
         let src = &self.source;
         let at = new_cell.and_then(|(r, c)| {
