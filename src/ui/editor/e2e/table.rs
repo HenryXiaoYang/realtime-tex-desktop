@@ -92,7 +92,7 @@ fn the_table_lines(cx: &mut TestAppContext) {
     // the second row's baseline is 10 pt further from the first's (a table in a line is centred
     // on it, so both rows move)
     let gap = |l: &table_lines::Lines| {
-        (l.rows[1].y - (l.rows[0].y - l.rows[0].space * 65536.0)) / 65536.0
+        (l.rows[1].y - (l.rows[0].y - l.rows[0].space.unwrap() * 65536.0)) / 65536.0
     };
     let grew = gap(&taller) - gap(&first);
     assert!((grew - 10.0).abs() < 2.0, "{grew} pt: {taller:?}");
@@ -304,4 +304,133 @@ A & & C \\\\\nD & E & F \\\\\n\\end{tabular}\n\nAfter.\n\\end{document}\n";
         &[false, true],
     );
     assert_eq!(cells, [["A", "", "C"], ["D", "E", "F"]], "{cells:?}");
+}
+
+/// Henry's table: a ruled one with a bold header and empty rows under it.
+const RULED: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\begin{table}[h]\n\
+\\centering\n\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\n & \\\\\n\\hline\n & \\\\\n\
+\\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\nAfter.\n\\end{document}\n";
+
+/// With the caret in a table, the button at the end of a row adds a row under it and the one
+/// under a column adds a column after it, each one undo step, and what is typed next goes into
+/// the new cell; through real mouse events. `cargo test --release table_buttons -- --ignored
+/// --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
+    use crate::ui::editor::table_handles::{Edge, Op, add_spot};
+    use gpui_kit::{Modifiers, point, px};
+    let (doc, cx) = open(cx, scratch("table-buttons", RULED), "main.tex", 2);
+    calm(cx, &doc);
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    let cells = |cx: &mut gpui_kit::VisualTestContext| {
+        let s = src(cx);
+        let t = table::find(&s, 0..s.len()).unwrap();
+        t.rows
+            .iter()
+            .map(|r| r.cells.iter().map(|c| s[c.clone()].to_string()).collect())
+            .collect::<Vec<Vec<String>>>()
+    };
+    // a window point on the table's page, from page px or a char's x and baseline (sp)
+    let window_at = |cx: &mut gpui_kit::VisualTestContext,
+                     f: &dyn Fn(&crate::ui::editor::Doc, u32) -> (f32, f32)| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bounds = d.page_bounds.take();
+            d.page_bounds.set(bounds.clone());
+            let (page, pb) = bounds[0];
+            let (x, y) = f(d, page);
+            point(pb.origin.x + px(x), pb.origin.y + px(y))
+        })
+    };
+    let click = |cx: &mut gpui_kit::VisualTestContext, at| {
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+    };
+    let button = |cx: &mut gpui_kit::VisualTestContext, edge: Edge| {
+        window_at(cx, &|d, page| {
+            let (p, lines) = d.table_lines().expect("the table's lines");
+            assert_eq!(p, page);
+            add_spot(&lines, edge, d.zoom).expect("a button")
+        })
+    };
+    let cell = window_at(cx, &|d, page| {
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        let m = d.map_of(bi, page).unwrap();
+        let h = m
+            .chars
+            .iter()
+            .find(|c| c.ch == 'H' && c.src.is_some())
+            .unwrap();
+        let (x, y) = (h.bbox[0] + 10.0 * PT, h.bbox[1] + 10.0 * PT);
+        assert_eq!(d.table_cell_at(bi, page, x, y), Some((1, 1)));
+        let p = |v: f64| crate::ui::editor::page_px(v, d.zoom);
+        (p(x), p(y))
+    });
+    click(cx, cell);
+    let (_, lines) = cx
+        .read(|cx| doc.read(cx).table_lines())
+        .expect("the table's lines");
+    assert_eq!(lines.rows.len(), 3, "{lines:?}");
+    assert_eq!(lines.cols.len(), 2, "{lines:?}");
+
+    let before = src(cx);
+    let at = button(cx, Edge::Row(1));
+    click(cx, at);
+    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
+    assert_eq!(cells(cx).len(), 4, "{}", src(cx));
+    cx.simulate_input("zz");
+    calm(cx, &doc);
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+    assert_eq!(
+        cells(cx),
+        [&header[..], &["", ""], &["zz", ""], &["", ""]],
+        "{}",
+        src(cx)
+    );
+
+    let before = src(cx);
+    let at = button(cx, Edge::Col(0));
+    click(cx, at);
+    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
+    assert!(src(cx).contains("{|p{4cm}|l|p{4cm}|}"), "{}", src(cx));
+    cx.simulate_input("yy");
+    calm(cx, &doc);
+    let got = cells(cx);
+    assert_eq!(got[2], ["zz", "yy", ""], "{}", src(cx));
+    assert!(got.iter().all(|r| r.len() == 3), "{got:?}");
+    let status = cx.read(|cx| doc.read(cx).status.clone());
+    assert!(!status.contains("LaTeX"), "{status}");
+
+    doc.update(cx, |d, cx| {
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        d.table_op(bi, Op::DelCol, (2, 1), cx);
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap();
+        d.table_op(bi, Op::DelRow, (2, 0), cx);
+    });
+    let header = ["\\textbf{Physical Factors}", "\\textbf{Human Factors}"];
+    assert_eq!(
+        cells(cx),
+        [&header[..], &["", ""], &["", ""]],
+        "{}",
+        src(cx)
+    );
+    assert!(src(cx).contains("{|p{4cm}|p{4cm}|}"), "{}", src(cx));
+    let rules = |s: &str| s.matches("\\hline").count();
+    assert_eq!(rules(&src(cx)), rules(RULED), "{}", src(cx));
 }

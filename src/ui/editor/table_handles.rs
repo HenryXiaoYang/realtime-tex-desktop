@@ -1,7 +1,9 @@
-// Sizing a table by dragging its lines on the page: with a table selected, each column's right
-// line and each row's bottom line is a handle. A column's line sets its width (`p{…}`), a row's
-// the room under it (`\\[…pt]`). The source follows the pointer as it moves, so the table is
-// typeset as it is sized; the drag is one undo step, made at its first change.
+// Sizing a table by dragging its lines on the page, and adding rows and columns: with a table
+// selected or the caret in it, each column's right line and each row's bottom line is a handle,
+// with a button at its end. A column's line sets its width (`p{…}`), a row's the room under it
+// (`\\[…pt]`). The source follows the pointer as it moves, so the table is typeset as it is
+// sized; the drag is one undo step, made at its first change. A row's button adds a row under
+// it, a column's a column after it.
 use super::*;
 use crate::document::table;
 use crate::document::table_lines::{self, Lines};
@@ -14,6 +16,9 @@ const COL_MOST: f64 = 500.0;
 const ROW_MOST: f64 = 60.0;
 /// How wide a handle is to grab, in pixels.
 const GRAB: f32 = 9.0;
+/// How big an add button is, and how far it stands from the table, in pixels.
+const BUTTON: f32 = 11.0;
+const BUTTON_GAP: f32 = 8.0;
 
 /// The line held.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,20 +52,25 @@ pub(super) struct LineDrag {
 }
 
 impl Doc {
-    /// The selected table's page and lines, when one block is selected and holds a table.
-    pub(super) fn table_lines(&self) -> Option<(u32, Lines)> {
+    /// The block whose table has its handles out: the one block selected, else the caret's.
+    fn table_block(&self) -> Option<usize> {
         if self.active.is_some() {
             return None;
         }
-        let (lo, hi) = self.selection()?;
-        if lo != hi {
-            return None;
+        match (self.selection(), &self.caret) {
+            (Some((lo, hi)), _) => (lo == hi).then_some(lo),
+            (None, Some(c)) => self.block_of(c.off),
+            (None, None) => None,
         }
-        let b = self.blocks.get(lo)?;
-        let table = table::find(&self.source, b.range.clone())?;
-        self.pages_of(lo).find_map(|page| {
-            let map = self.map_of(lo, page)?;
-            let lines = table_lines::lines(&table, &self.source, &map, &self.rules_of(lo, page))?;
+    }
+
+    /// The page and lines of the table with its handles out.
+    pub(super) fn table_lines(&self) -> Option<(u32, Lines)> {
+        let bi = self.table_block()?;
+        let table = table::find(&self.source, self.blocks[bi].range.clone())?;
+        self.pages_of(bi).find_map(|page| {
+            let map = self.map_of(bi, page)?;
+            let lines = table_lines::lines(&table, &self.source, &map, &self.rules_of(bi, page))?;
             Some((page, lines))
         })
     }
@@ -140,7 +150,7 @@ impl Doc {
                     ),
             );
         }
-        for r in &lines.rows {
+        for (r, space) in lines.rows.iter().filter_map(|r| Some((r, r.space?))) {
             let edge = Edge::Row(r.row);
             let y = match held {
                 Some(d) if d.edge == edge => r.y + (d.now - d.size) * PT,
@@ -148,7 +158,7 @@ impl Doc {
             };
             let y = px_of(y);
             let on = held.is_some_and(|d| d.edge == edge);
-            let size = r.space;
+            let size = space;
             out = out.child(
                 div()
                     .id(("table-row-line", r.row))
@@ -192,7 +202,73 @@ impl Doc {
                     ),
             );
         }
+        if held.is_none() {
+            let marks = palette::marks(self.dark_pages(cx), cx);
+            let edges = lines.rows.iter().map(|r| Edge::Row(r.row));
+            for edge in edges.chain(lines.cols.iter().map(|c| Edge::Col(c.col))) {
+                let Some((x, y)) = add_spot(&lines, edge, self.zoom) else {
+                    continue;
+                };
+                let (id, label, icon) = match edge {
+                    Edge::Row(r) => (
+                        ("table-add-row", r),
+                        "Add a row below",
+                        "icons/chevron-down.svg",
+                    ),
+                    Edge::Col(c) => (
+                        ("table-add-col", c),
+                        "Add a column to the right",
+                        "icons/chevron-right.svg",
+                    ),
+                };
+                out = out.child(
+                    div()
+                        .id(id)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                        })
+                        .absolute()
+                        .left(px(x - BUTTON / 2.0))
+                        .top(px(y - BUTTON / 2.0))
+                        .size(px(BUTTON))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(marks.accent)
+                        .text_color(marks.on_accent)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(marks.accent.opacity(0.85)))
+                        .child(Icon::default().path(icon).size(px(8.0)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.add_line(edge, cx);
+                            }),
+                        ),
+                );
+            }
+        }
         Some(out.into_any_element())
+    }
+
+    /// A row under the row `edge` ends, or a column after the column it ends, in the table with
+    /// its handles out; the caret goes into the new column on its own row (else the first).
+    fn add_line(&mut self, edge: Edge, cx: &mut Context<Self>) {
+        let Some(bi) = self.table_block() else {
+            return;
+        };
+        let row = self
+            .caret
+            .as_ref()
+            .and_then(|c| self.table_cell(bi, c.off))
+            .map_or(0, |(r, _)| r);
+        match edge {
+            Edge::Row(r) => self.table_op(bi, Op::RowBelow, (r, 0), cx),
+            Edge::Col(c) => self.table_op(bi, Op::ColRight, (row, c), cx),
+        }
     }
 
     /// A line taken at `from` (sp) when its size is `size` (pt).
@@ -241,7 +317,7 @@ impl Doc {
         if want == now {
             return;
         }
-        let Some(b) = self.selection().and_then(|(lo, _)| self.blocks.get(lo)) else {
+        let Some(b) = self.table_block().and_then(|bi| self.blocks.get(bi)) else {
             return;
         };
         let Some(t) = table::find(&self.source, b.range.clone()) else {
@@ -340,4 +416,21 @@ impl Doc {
         }
         cx.notify();
     }
+}
+
+/// The centre (px on the page) of the add button at the end of a row's or column's line: past
+/// the table's right edge on a row's line, under its bottom on a column's.
+pub(super) fn add_spot(lines: &Lines, edge: Edge, zoom: f32) -> Option<(f32, f32)> {
+    let px_of = |v: f64| page_px(v, zoom);
+    let out = BUTTON / 2.0 + BUTTON_GAP;
+    Some(match edge {
+        Edge::Row(r) => {
+            let y = lines.rows.iter().find(|l| l.row == r)?.y;
+            (px_of(lines.bbox[2]) + out, px_of(y))
+        }
+        Edge::Col(c) => {
+            let x = lines.cols.iter().find(|l| l.col == c)?.x;
+            (px_of(x), px_of(lines.bbox[3]) + out)
+        }
+    })
 }

@@ -30,8 +30,8 @@ pub struct RowLine {
     pub row: usize,
     /// Where it stands (sp): under the row's text and the room the source gives it.
     pub y: f64,
-    /// The room under the row now (pt).
-    pub space: f64,
+    /// The room under the row now (pt); None for a last row with no `\\` to keep any.
+    pub space: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,8 +121,7 @@ fn bars(rules: &[[f64; 4]]) -> Bars {
 /// The lines of `table` as `map` (its page's caret map) has it set, `src` the file's text and
 /// `rules` the page's rules (x, top, width, height, sp). A column or row with no text has its
 /// line where the bars put it, when there is a bar at each column edge; rows with a
-/// `\multicolumn` are left out of the columns, a row with no `\\` has no line under it; None
-/// when no cell has text on this page.
+/// `\multicolumn` are left out of the columns; None when no cell has text on this page.
 pub fn lines(table: &Table, src: &str, map: &CharMap, rules: &[[f64; 4]]) -> Option<Lines> {
     let grid = grid(table, map);
     let bbox = grid.iter().flatten().flatten().copied().reduce(|a, b| {
@@ -181,9 +180,11 @@ pub fn lines(table: &Table, src: &str, map: &CharMap, rules: &[[f64; 4]]) -> Opt
         };
         top = top.min(t);
         bottom = bottom.max(y);
-        if table.rows[ri].end.is_some() {
-            out.rows.push(RowLine { row: ri, y, space });
-        }
+        out.rows.push(RowLine {
+            row: ri,
+            y,
+            space: table.rows[ri].end.is_some().then_some(space),
+        });
     }
     let right = out.cols.iter().map(|c| c.x).fold(bbox[1], f64::max);
     out.bbox = [bbox[0] - TABCOLSEP, top, right, bottom];
@@ -307,7 +308,7 @@ mod tests {
         assert_eq!(l.rows.len(), 2);
         assert!((l.rows[0].y / PT - 23.0).abs() < 1e-6);
         assert!((l.rows[1].y / PT - (43.0 + 4.0)).abs() < 1e-6);
-        assert!((l.rows[1].space - 4.0).abs() < 1e-6);
+        assert_eq!(l.rows[1].space, Some(4.0));
     }
 
     #[test]
