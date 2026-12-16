@@ -125,7 +125,12 @@ impl Doc {
         let Some(m) = self.map_of(bi, page) else {
             return;
         };
-        let Some(i) = m.stop_near(x, y) else { return };
+        let Some(i) = m
+            .stop_near(x, y)
+            .filter(|&i| !self.in_empty_cell(m.stops[i].off))
+        else {
+            return;
+        };
         let wordy = |k: usize| m.chars.get(k).is_some_and(|c| c.ch.is_alphanumeric());
         let k = m.stops[i].k;
         // the word the click is in: from the char at the stop, else the one before it
@@ -143,8 +148,11 @@ impl Doc {
         while wordy(b) {
             b += 1;
         }
-        let stop = |k: usize| m.stops.iter().find(|s| s.k == k).map(|s| s.off);
-        if let (Some(lo), Some(hi)) = (stop(a), stop(b)) {
+        // the empty cells' and items' spots before a char share its place: the word starts at
+        // the last of them
+        let lo = m.stops.iter().rfind(|s| s.k == a).map(|s| s.off);
+        let hi = m.stops.iter().find(|s| s.k == b).map(|s| s.off);
+        if let (Some(lo), Some(hi)) = (lo, hi) {
             self.set_caret(lo, cx);
             self.extending(cx, |d, cx| d.set_caret(hi, cx));
         }
