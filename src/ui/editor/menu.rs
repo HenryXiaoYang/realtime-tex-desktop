@@ -157,11 +157,14 @@ impl Doc {
                         ),
                     )
                     .when(k == document::element::Kind::Table, |mut m| {
+                        use table_handles::Op;
                         for (label, op) in [
-                            ("Insert Row Below", table_handles::Op::RowBelow),
-                            ("Insert Column Right", table_handles::Op::ColRight),
-                            ("Delete Row", table_handles::Op::DelRow),
-                            ("Delete Column", table_handles::Op::DelCol),
+                            ("Insert Row Above", Op::RowAbove),
+                            ("Insert Row Below", Op::RowBelow),
+                            ("Insert Column Left", Op::ColLeft),
+                            ("Insert Column Right", Op::ColRight),
+                            ("Delete Row", Op::DelRow),
+                            ("Delete Column", Op::DelCol),
                         ] {
                             m = m.item(item(
                                 label,

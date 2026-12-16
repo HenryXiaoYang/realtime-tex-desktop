@@ -323,7 +323,8 @@ const RULED: &str = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\b
 
 /// With the caret in a table, the ⊕ left of a row line adds a row there and the one over a column
 /// line adds a column there, each one undo step, and what is typed next goes into the new cell;
-/// through real mouse events. `cargo test --release table_buttons -- --ignored --nocapture`.
+/// through real mouse events. The menu's row above and column left go in at the cell's row and
+/// column. `cargo test --release table_buttons -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
 fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
@@ -408,6 +409,25 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
     let status = cx.read(|cx| doc.read(cx).status.clone());
     assert!(!status.contains("LaTeX"), "{status}");
 
+    // the menu's Insert Row Above and Insert Column Left, at the cell of "zz" and then of "yy"
+    doc.update(cx, |d, cx| {
+        d.table_op(table_block(d), Op::RowAbove, (2, 0), cx)
+    });
+    cx.simulate_input("up");
+    calm(cx, &doc);
+    doc.update(cx, |d, cx| {
+        d.table_op(table_block(d), Op::ColLeft, (3, 1), cx)
+    });
+    cx.simulate_input("lf");
+    calm(cx, &doc);
+    let got = cells(cx);
+    assert_eq!(got[2], ["up", "", "", ""], "{}", src(cx));
+    assert_eq!(got[3], ["zz", "lf", "yy", ""], "{}", src(cx));
+    assert!(src(cx).contains("{|p{4cm}|l|l|p{4cm}|}"), "{}", src(cx));
+    doc.update(cx, |d, cx| {
+        d.table_op(table_block(d), Op::DelCol, (3, 1), cx);
+        d.table_op(table_block(d), Op::DelRow, (2, 0), cx);
+    });
     doc.update(cx, |d, cx| {
         let bi = d
             .blocks
