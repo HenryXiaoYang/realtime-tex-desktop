@@ -9,14 +9,7 @@ use std::time::Instant;
 #[ignore]
 fn frame_costs(cx: &mut TestAppContext) {
     let (root, main) = rtd_type();
-    let tex = std::fs::read_to_string(root.join(&main)).unwrap();
-    // ten times the body
-    let (head, rest) = tex.split_once("\\begin{document}").unwrap();
-    let (body, _) = rest.rsplit_once("\\end{document}").unwrap();
-    let big = format!(
-        "{head}\\begin{{document}}{}\\end{{document}}\n",
-        body.replace("\\label{", "\\label{x").repeat(10)
-    );
+    let big = ten_times(&root.join(&main));
     for (name, dir, file) in [
         ("document", root.clone(), main.clone()),
         (
@@ -80,6 +73,107 @@ fn frame_costs(cx: &mut TestAppContext) {
             "{name}: {pages} pages, {blocks} blocks, {bytes} bytes: ribbon + sidebar {state:?}, redraw {frame:?}"
         );
     }
+}
+
+/// The document `file` with its body ten times over.
+fn ten_times(file: &std::path::Path) -> String {
+    let tex = std::fs::read_to_string(file).unwrap();
+    let (head, rest) = tex.split_once("\\begin{document}").unwrap();
+    let (body, _) = rest.rsplit_once("\\end{document}").unwrap();
+    format!(
+        "{head}\\begin{{document}}{}\\end{{document}}\n",
+        body.replace("\\label{", "\\label{x").repeat(10)
+    )
+}
+
+/// The process's resident memory, as `ps` reports it.
+fn resident() -> String {
+    std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok()?.trim().parse::<f64>().ok())
+        .map_or("unknown".into(), |kib| format!("{:.0} MiB", kib / 1024.0))
+}
+
+/// Scrolled from the first page to the last, the pages keep only the images near the view.
+/// `RTD_TYPE=/abs/copy/main.tex cargo test --release page_images_stay_near_the_view --
+/// --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn page_images_stay_near_the_view(cx: &mut TestAppContext) {
+    use crate::ui::editor::{PAGE_GAP, PAGES_TOP, page_px};
+    let (root, main) = rtd_type();
+    let big = ten_times(&root.join(&main));
+    let (doc, cx) = open(cx, scratch("page-images", &big), "main.tex", 3);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.0), gpui_kit::px(900.0)));
+    cx.run_until_parked();
+    let (pages, bottom, step) = cx.read(|cx| {
+        let d = doc.read(cx);
+        let tall: f32 = d
+            .preview
+            .pages
+            .values()
+            .map(|p| page_px(p.page_height.unwrap_or(0.0), d.zoom) + PAGE_GAP)
+            .sum();
+        let view = f32::from(d.scroll.bounds().size.height);
+        (d.preview.pages.len(), PAGES_TOP + tall - view, view)
+    });
+    let held = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let bytes: usize = d
+                .images
+                .values()
+                .map(|im| {
+                    let s = im.img.size(0);
+                    (s.width.0 * s.height.0 * 4) as usize
+                })
+                .sum();
+            (d.images.len(), bytes)
+        })
+    };
+    let (mut most, mut most_bytes, mut y) = (0, 0, 0.0);
+    let t = Instant::now();
+    while y <= bottom + step {
+        doc.update(cx, |d, cx| {
+            d.scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-y)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let blank: Vec<u32> = cx.read(|cx| {
+            let d = doc.read(cx);
+            let mut top = PAGES_TOP;
+            d.preview
+                .pages
+                .iter()
+                .filter_map(|(&n, p)| {
+                    let h = page_px(p.page_height.unwrap_or(0.0), d.zoom);
+                    let shown = top < y + step && top + h > y;
+                    top += h + PAGE_GAP;
+                    (shown && !d.images.contains_key(&n)).then_some(n)
+                })
+                .collect()
+        });
+        assert!(blank.is_empty(), "pages in view with no image: {blank:?}");
+        let (n, bytes) = held(cx);
+        (most, most_bytes) = (most.max(n), most_bytes.max(bytes));
+        y += step;
+    }
+    let (end, end_bytes) = held(cx);
+    let mib = |b: usize| b as f64 / (1 << 20) as f64;
+    println!(
+        "{pages} pages, scrolled in {step}px steps in {:?}: images held at most {most} ({:.1} MiB), \
+         at the end {end} ({:.1} MiB); resident {}",
+        t.elapsed(),
+        mib(most_bytes),
+        mib(end_bytes),
+        resident(),
+    );
+    assert!(pages > 20, "a long document: {pages} pages");
+    assert!(end > 0, "the last pages are drawn");
+    assert!(most <= 8, "{most} of {pages} page images held");
 }
 
 /// Where the caret is drawn at each step after an edit, until rtex has answered: it stays on its
