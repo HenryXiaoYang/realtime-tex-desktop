@@ -290,7 +290,19 @@ impl Table {
         let r = self.rows.get(row)?;
         let last = r.cells.last()?.end;
         let to = match &r.end {
-            Some(e) => e.end,
+            // the rules under it too when the same are over it, as add_row copies them
+            Some(e) => {
+                let under = e.end + rules_len(&src[e.end..self.body.end]);
+                let over = match row.checked_sub(1) {
+                    Some(p) => self.rows[p].end.as_ref().map_or(r.start, |e| e.end),
+                    None => self.body.start,
+                };
+                if src[over..r.start].trim() == src[e.end..under].trim() {
+                    under
+                } else {
+                    e.end
+                }
+            }
             None => last,
         };
         // the row and the line break after it; the last row takes the `\\` before it
@@ -829,6 +841,11 @@ mod tests {
             vec![vec!["A", "B"], vec!["", ""], vec!["c", "{d \\& e}"]]
         );
         assert_eq!(more.matches("\\hline").count(), 4, "{more}");
+        assert_eq!(
+            apply(&more, vec![t2.del_row(&more, 1).unwrap()]),
+            T,
+            "the rule copied goes"
+        );
         let fewer = apply(T, vec![t.del_row(T, 0).unwrap()]);
         assert_eq!(cells(&fewer, &table(&fewer)), vec![vec!["c", "{d \\& e}"]]);
         // the last row without `\\` gives one up, the one before becomes the last
