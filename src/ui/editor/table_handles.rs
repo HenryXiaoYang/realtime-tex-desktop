@@ -48,7 +48,7 @@ pub(super) struct LineDrag {
     /// The size last written (pt): the source is changed when it differs.
     now: f64,
     /// A change has been made: the undo step is taken.
-    began: bool,
+    pub(super) began: bool,
 }
 
 impl Doc {
@@ -362,7 +362,9 @@ impl Doc {
         Some((r, t.col_of(src, r, c.unwrap_or(0))))
     }
 
-    /// The cell of block `bi`'s table nearest (`x`, `y`) on `page` (sp): its row and column.
+    /// The cell of block `bi`'s table at (`x`, `y`) on `page` (sp), by its lines: the row whose
+    /// bottom line is the first under it and the column whose right line is the first past it
+    /// (the last row or column past the table).
     pub(super) fn table_cell_at(
         &self,
         bi: usize,
@@ -370,9 +372,12 @@ impl Doc {
         x: f64,
         y: f64,
     ) -> Option<(usize, usize)> {
-        let m = self.map_of(bi, page)?;
-        let off = m.stops[m.stop_near(x, y)?].off;
-        self.table_cell(bi, off)
+        let t = table::find(&self.source, self.blocks.get(bi)?.range.clone())?;
+        let map = self.map_of(bi, page)?;
+        let l = table_lines::lines(&t, &self.source, &map, &self.rules_of(bi, page))?;
+        let row = l.rows.iter().find(|r| y <= r.y).or(l.rows.last())?.row;
+        let col = l.cols.iter().find(|c| x <= c.x).or(l.cols.last())?.col;
+        Some((row, col))
     }
 
     /// `op` on block `bi`'s table at its cell (`row`, `col`), as one undo step. A row or column
