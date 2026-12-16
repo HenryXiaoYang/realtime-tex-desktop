@@ -908,3 +908,88 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
         }
     });
 }
+
+/// Henry's demo as on screen: the untouched document in its project window at 175%, a click into
+/// the last empty row's first cell and "Rainfall" typed a key at a time, rtex answering between
+/// keys: only that cell changes in the source, and the page shows it. `cargo test --release
+/// typing_keys_into_the_last_empty_row -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn typing_keys_into_the_last_empty_row(cx: &mut TestAppContext) {
+    use crate::ui::settings::AppSettings;
+    use crate::ui::workspace::Workspace;
+    use gpui_kit::{Modifiers, Window, point, px, size};
+    let tex = "\\documentclass{article}\n\\begin{document}\n\\section{Factors}\n\
+Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
+\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
+\\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\nClimate & Population \\\\\n\
+\\hline\n & \\\\\n\\hline\n & \\\\\n\\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\n\
+\\end{document}\n";
+    let dir = scratch("table-keys-project", tex);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings {
+            tour_seen: true,
+            ..AppSettings::default()
+        });
+    });
+    crate::engine::configure("", "/Library/TeX/texbin");
+    let (ws, cx) = cx.add_window_view(|window: &mut Window, cx| {
+        Workspace::new(dir.clone(), Some("main.tex".into()), window, cx)
+    });
+    cx.simulate_resize(size(px(1460.0), px(900.0)));
+    let doc = cx
+        .read(|cx| ws.read(cx).active_doc())
+        .expect("main.tex open");
+    wait(cx, &doc, "the first layout", |d| {
+        d.spans_pending == 0 && d.blocks.iter().filter(|b| !b.rows.is_empty()).count() > 2
+    });
+    calm(cx, &doc);
+    doc.update_in(cx, |d, window, cx| d.set_zoom(1.75, None, window, cx));
+    cx.run_until_parked();
+    let table = |d: &crate::ui::editor::Doc| {
+        d.blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].contains("tabular"))
+            .unwrap()
+    };
+    let at = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        d.page_bounds.set(bounds.clone());
+        let (page, pb) = bounds[0];
+        let m = d.map_of(table(d), page).unwrap();
+        let c = m
+            .chars
+            .iter()
+            .find(|c| c.ch == 'C' && c.src.is_some())
+            .unwrap();
+        let p = |v: f64| px(super::super::page_px(v, d.zoom));
+        point(
+            pb.origin.x + p(c.bbox[0] + 10.0 * PT),
+            pb.origin.y + p(c.bbox[1] + 22.0 * PT),
+        )
+    });
+    cx.simulate_click(at, Modifiers::default());
+    for k in ["R", "a", "i", "n", "f", "a", "l", "l"] {
+        cx.simulate_keystrokes(k);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        cx.run_until_parked();
+    }
+    calm(cx, &doc);
+    let s = cx.read(|cx| doc.read(cx).source.clone());
+    assert_eq!(
+        s,
+        tex.replace(" & \\\\\n\\hline\n\\end", " Rainfall& \\\\\n\\hline\n\\end")
+    );
+    let shown = cx.read(|cx| {
+        let d = doc.read(cx);
+        let page = d.page_bounds.take();
+        d.page_bounds.set(page.clone());
+        let m = d.map_of(table(d), page[0].0).unwrap();
+        m.chars.iter().map(|c| c.ch).collect::<String>()
+    });
+    assert!(shown.contains("Rainfall"), "{shown}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
