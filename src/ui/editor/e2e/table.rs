@@ -546,9 +546,9 @@ fn typing_into_an_empty_cell_after_an_edit(cx: &mut TestAppContext) {
 
 /// Henry's demo at 150%, with real clicks (each with the move at the same spot a real one
 /// carries): with the table selected, a click on the line between two empty cells, then a
-/// double-click into the first empty row's left cell, select nothing and leave the source alone; "Rainfall" typed then goes
-/// into that cell, and a double-click on the caption selects its word. `cargo test --release
-/// clicks_into_an_empty_cell -- --ignored --nocapture`.
+/// double-click into the first empty row's left cell, select nothing and leave the source
+/// alone; "Rainfall" typed then goes into that cell, and a double-click on the caption selects
+/// its word. `cargo test --release clicks_into_an_empty_cell -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
 fn clicks_into_an_empty_cell(cx: &mut TestAppContext) {
