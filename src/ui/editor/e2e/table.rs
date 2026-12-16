@@ -409,7 +409,7 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
     let status = cx.read(|cx| doc.read(cx).status.clone());
     assert!(!status.contains("LaTeX"), "{status}");
 
-    // the menu's Insert Row Above and Insert Column Left, at the cell of "zz" and then of "yy"
+    // the menu's Insert > Rows Above and Insert > Columns to the Left, at the cell of "zz" and then of "yy"
     doc.update(cx, |d, cx| {
         d.table_op(table_block(d), Op::RowAbove, (2, 0), cx)
     });
@@ -481,7 +481,7 @@ fn table_buttons_without_bars_unruled(cx: &mut TestAppContext) {
 /// caret taken elsewhere, a click back into the new row, where it is on the page (a baseline
 /// under the row before), and typing: the text is in that row; the same for a column added (a
 /// column gap past the one before). The new row and column have lines and ⊕s of their own.
-/// Then a right-click on a new empty row and Delete Row deletes that row; and a click on a
+/// Then a right-click on a new empty row and Delete > Delete Rows deletes that row; and a click on a
 /// column's line (its sizing strip) that does not move places the caret.
 fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
     use crate::ui::editor::table_handles::Op;
@@ -631,7 +631,7 @@ fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
     assert_eq!(cells(cx)[0], ["Name", "Value", "yy"], "{}", src(cx));
 
     // a row under the header, then a right-click on it, midway from "Name" to "alpha" (the new
-    // row has no text: nothing of its own to hit), and Delete Row as the menu does it
+    // row has no text: nothing of its own to hit), and Delete Rows as the menu does it
     let before = cells(cx);
     click_plus(cx, &doc, Insert::Row(1));
     calm(cx, &doc);
