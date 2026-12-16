@@ -605,7 +605,7 @@ pub struct Doc {
     /// What the last edit made: the bytes it wrote.
     last_edit: Range<usize>,
     _tasks: Vec<Task<()>>,
-    _subs: [Subscription; 5],
+    _subs: [Subscription; 7],
 }
 
 impl Doc {
@@ -683,6 +683,13 @@ impl Doc {
         let keys = cx.intercept_keystrokes(move |ev, window, cx| {
             let _ = weak.update(cx, |this, cx| this.on_box_key(&ev.keystroke, window, cx));
         });
+        let focus = cx.focus_handle();
+        // the caret's blink stops while nothing shows it; focus (again on reactivating the window)
+        // starts it again
+        let pages_focused = cx.on_focus(&focus, window, |this, _, cx| this.restart_blink(cx));
+        let code_focused = cx.on_focus(&code.focus_handle(cx), window, |this, _, cx| {
+            this.restart_blink(cx)
+        });
         let mut this = Self {
             view: None,
             view_images: HashMap::new(),
@@ -753,7 +760,7 @@ impl Doc {
             selected: None,
             undo: vec![],
             redo: vec![],
-            focus: cx.focus_handle(),
+            focus,
             input,
             preamble,
             preamble_step: false,
@@ -787,7 +794,15 @@ impl Doc {
             reveal: None,
             last_edit: 0..0,
             _tasks: vec![],
-            _subs: [sub, keys, code_sub, code_moves, preamble_sub],
+            _subs: [
+                sub,
+                keys,
+                code_sub,
+                code_moves,
+                preamble_sub,
+                pages_focused,
+                code_focused,
+            ],
         };
         if viewer::can_view(&this.path) {
             match viewer::open(&this.root.join(&this.path)) {
