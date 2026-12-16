@@ -408,7 +408,7 @@ fn typing_into_an_empty_cell(cx: &mut TestAppContext) {
 \\centering\n\\begin{tabular}{|p{4cm}|p{4cm}|}\n\\hline\n\
 \\textbf{Physical Factors} & \\textbf{Human Factors} \\\\\n\\hline\n & \\\\\n\\hline\n & \\\\\n\
 \\hline\n\\end{tabular}\n\\caption{Table}\n\\end{table}\n\nAfter.\n\\end{document}\n";
-    // the second column, a row (12.4 pt with its rule) under the header's baseline
+    // in the second column, in the row under the header (12.4 pt down, with its rule)
     let cells = click_and_type(cx, "table-empty-cell", tex, 'H', |x, y| {
         (x + 10.0 * PT, y + 10.0 * PT)
     });

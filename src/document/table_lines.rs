@@ -11,6 +11,8 @@ const PT: f64 = 65536.0;
 const TABCOLSEP: f64 = 6.0 * PT;
 /// How far below its baseline a row's text reaches, in font sizes.
 const DESCENT: f64 = 0.3;
+/// LaTeX's array strut: the part of a row's height above its baseline.
+const STRUT: f64 = 0.7;
 
 /// A line between column `col` and the next (or the table's right edge).
 #[derive(Clone, Debug, PartialEq)]
@@ -61,17 +63,34 @@ fn cell_extent(map: &CharMap, cell: &Range<usize>) -> Option<[f64; 4]> {
         })
 }
 
+/// Each cell's extent: its row's baseline and the size of its text.
+fn grid(table: &Table, map: &CharMap) -> Vec<Vec<Option<[f64; 4]>>> {
+    table
+        .rows
+        .iter()
+        .map(|r| r.cells.iter().map(|c| cell_extent(map, c)).collect())
+        .collect()
+}
+
+/// Each column's text: where it starts and ends in any of its cells (rows with a `\multicolumn`
+/// left out).
+fn spans(table: &Table, grid: &[Vec<Option<[f64; 4]>>]) -> Vec<Option<(f64, f64)>> {
+    let cols = table.cols();
+    let span = |c: usize| {
+        (0..grid.len())
+            .filter(|ri| table.rows[*ri].cells.len() == cols)
+            .filter_map(|ri| grid[ri][c])
+            .map(|e| (e[0], e[1]))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    };
+    (0..cols).map(span).collect()
+}
+
 /// The lines of `table` as `map` (its page's caret map) has it set, `src` the file's text. Rows
 /// with a `\multicolumn` are left out of the columns, a row with no `\\` has no line under it;
 /// None when no cell has text on this page.
 pub fn lines(table: &Table, src: &str, map: &CharMap) -> Option<Lines> {
-    let cols = table.cols();
-    // each cell's extent, the row's baseline and the size of its text
-    let grid: Vec<Vec<Option<[f64; 4]>>> = table
-        .rows
-        .iter()
-        .map(|r| r.cells.iter().map(|c| cell_extent(map, c)).collect())
-        .collect();
+    let grid = grid(table, map);
     let bbox = grid.iter().flatten().flatten().copied().reduce(|a, b| {
         [
             a[0].min(b[0]),
@@ -80,16 +99,7 @@ pub fn lines(table: &Table, src: &str, map: &CharMap) -> Option<Lines> {
             a[3].max(b[3]),
         ]
     })?;
-    let full = |ri: usize| table.rows[ri].cells.len() == cols;
-    // a column's text: where it starts and ends in any of its cells
-    let span = |c: usize| {
-        (0..grid.len())
-            .filter(|ri| full(*ri))
-            .filter_map(|ri| grid[ri][c])
-            .map(|e| (e[0], e[1]))
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
-    };
-    let spans: Vec<_> = (0..cols).map(span).collect();
+    let spans = spans(table, &grid);
     let mut out = Lines {
         bbox: [0.0; 4],
         cols: vec![],
@@ -137,12 +147,56 @@ pub fn lines(table: &Table, src: &str, map: &CharMap) -> Option<Lines> {
 /// Where text typed into each empty cell of `table` goes on this page (`map` its caret map,
 /// `rules` its rules: x, top, width, height, sp): the cell's offset, x and baseline (sp).
 pub fn empty_cells(
-    _table: &Table,
-    _src: &str,
-    _map: &CharMap,
-    _rules: &[[f64; 4]],
+    table: &Table,
+    src: &str,
+    map: &CharMap,
+    rules: &[[f64; 4]],
 ) -> Vec<(usize, f64, f64)> {
-    vec![]
+    let grid = grid(table, map);
+    let spans = spans(table, &grid);
+    // the bars between columns: a piece of each for each row, from the row's top
+    let bars: Vec<&[f64; 4]> = rules.iter().filter(|r| r[3] > r[2]).collect();
+    let distinct = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < PT / 2.0);
+        v
+    };
+    let xs = distinct(bars.iter().map(|r| r[0]).collect());
+    let tops = distinct(bars.iter().map(|r| r[1]).collect());
+    let bar_w = bars.first().map_or(0.0, |r| r[2]);
+    // a row with more lines or room under it (`\\[4pt]`) is taller: the shortest is just a strut
+    let strut = STRUT * bars.iter().map(|r| r[3]).fold(f64::MAX, f64::min);
+    // shortcut: a row with no text, in a table whose bars do not give each row's top (none, or a
+    // `\rule` in a cell), gets no stops; place it by the rows around it if that comes up
+    let baseline = |ri: usize| {
+        grid[ri]
+            .iter()
+            .flatten()
+            .map(|e| e[2])
+            .reduce(f64::max)
+            .or_else(|| (tops.len() == table.rows.len()).then(|| tops[ri] + strut))
+    };
+    let col_x = |c: usize| {
+        let (left, right) = if xs.len() == table.cols() + 1 {
+            (xs[c] + bar_w + TABCOLSEP, xs[c + 1] - TABCOLSEP)
+        } else {
+            (*spans.get(c)?)?
+        };
+        Some(match table.align(src, c) {
+            Some('c') => (left + right) / 2.0,
+            Some('r') => right,
+            _ => left,
+        })
+    };
+    let mut out = vec![];
+    for (ri, row) in table.rows.iter().enumerate() {
+        for (ci, cell) in row.cells.iter().enumerate().filter(|(_, c)| c.is_empty()) {
+            if let (Some(y), Some(x)) = (baseline(ri), col_x(table.col_of(src, ri, ci))) {
+                out.push((cell.start, x, y));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
