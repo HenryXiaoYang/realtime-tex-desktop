@@ -60,7 +60,7 @@ impl Doc {
         let table = table::find(&self.source, b.range.clone())?;
         self.pages_of(lo).find_map(|page| {
             let map = self.map_of(lo, page)?;
-            let lines = table_lines::lines(&table, &self.source, &map)?;
+            let lines = table_lines::lines(&table, &self.source, &map, &self.rules_of(lo, page))?;
             Some((page, lines))
         })
     }

@@ -86,10 +86,44 @@ fn spans(table: &Table, grid: &[Vec<Option<[f64; 4]>>]) -> Vec<Option<(f64, f64)
     (0..cols).map(span).collect()
 }
 
-/// The lines of `table` as `map` (its page's caret map) has it set, `src` the file's text. Rows
-/// with a `\multicolumn` are left out of the columns, a row with no `\\` has no line under it;
-/// None when no cell has text on this page.
-pub fn lines(table: &Table, src: &str, map: &CharMap) -> Option<Lines> {
+/// The grid the tabular's vertical rules draw on its page (sp): each column edge's x, and each
+/// row's top and bottom, for the bars are set in a piece for each row.
+struct Bars {
+    xs: Vec<f64>,
+    rows: Vec<[f64; 2]>,
+    /// How wide a bar is.
+    w: f64,
+}
+
+/// The bars among `rules` (x, top, width, height, sp): the rules taller than wide.
+fn bars(rules: &[[f64; 4]]) -> Bars {
+    let bars: Vec<&[f64; 4]> = rules.iter().filter(|r| r[3] > r[2]).collect();
+    let distinct = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < PT / 2.0);
+        v
+    };
+    let xs = distinct(bars.iter().map(|r| r[0]).collect());
+    let rows = distinct(bars.iter().map(|r| r[1]).collect())
+        .into_iter()
+        .filter_map(|top| {
+            let piece = bars.iter().find(|r| (r[1] - top).abs() < PT / 2.0)?;
+            Some([top, top + piece[3]])
+        })
+        .collect();
+    Bars {
+        xs,
+        rows,
+        w: bars.first().map_or(0.0, |r| r[2]),
+    }
+}
+
+/// The lines of `table` as `map` (its page's caret map) has it set, `src` the file's text and
+/// `rules` the page's rules (x, top, width, height, sp). A column or row with no text has its
+/// line where the bars put it, when there is a bar at each column edge; rows with a
+/// `\multicolumn` are left out of the columns, a row with no `\\` has no line under it; None
+/// when no cell has text on this page.
+pub fn lines(table: &Table, src: &str, map: &CharMap, rules: &[[f64; 4]]) -> Option<Lines> {
     let grid = grid(table, map);
     let bbox = grid.iter().flatten().flatten().copied().reduce(|a, b| {
         [
@@ -100,16 +134,26 @@ pub fn lines(table: &Table, src: &str, map: &CharMap) -> Option<Lines> {
         ]
     })?;
     let spans = spans(table, &grid);
+    let bars = bars(rules);
+    let xs = (bars.xs.len() == table.cols() + 1).then_some(&bars.xs);
+    let bar_rows = (bars.rows.len() == table.rows.len()).then_some(&bars.rows);
     let mut out = Lines {
         bbox: [0.0; 4],
         cols: vec![],
         rows: vec![],
     };
     for (c, s) in spans.iter().enumerate() {
+        let fixed = table.col_width(src, c);
         let Some((left, right)) = *s else {
+            let Some(xs) = xs else { continue };
+            let text = (xs[c + 1] - xs[c] - bars.w) / PT - 2.0 * TABCOLSEP / PT;
+            out.cols.push(ColLine {
+                col: c,
+                x: xs[c + 1],
+                width: fixed.unwrap_or(text),
+            });
             continue;
         };
-        let fixed = table.col_width(src, c);
         let width = fixed.unwrap_or((right - left) / PT);
         // a fixed width is the column's, whatever its text fills; else the line is mid-gap
         let x = match (fixed, spans.get(c + 1).copied().flatten()) {
@@ -121,19 +165,21 @@ pub fn lines(table: &Table, src: &str, map: &CharMap) -> Option<Lines> {
     }
     let (mut top, mut bottom) = (f64::MAX, f64::MIN);
     for (ri, row) in grid.iter().enumerate() {
-        let Some(e) = row.iter().flatten().copied().reduce(|a, b| {
+        let space = table.row_space(src, ri);
+        let text = row.iter().flatten().copied().reduce(|a, b| {
             [
                 a[0].min(b[0]),
                 a[1].max(b[1]),
                 a[2].max(b[2]),
                 a[3].max(b[3]),
             ]
-        }) else {
-            continue;
+        });
+        let (t, y) = match (text, bar_rows) {
+            (Some(e), _) => (e[2] - e[3] * 0.8, e[2] + e[3] * DESCENT + space * PT),
+            (None, Some(rows)) => (rows[ri][0], rows[ri][1]),
+            (None, None) => continue,
         };
-        top = top.min(e[2] - e[3] * 0.8);
-        let space = table.row_space(src, ri);
-        let y = e[2] + e[3] * DESCENT + space * PT;
+        top = top.min(t);
         bottom = bottom.max(y);
         if table.rows[ri].end.is_some() {
             out.rows.push(RowLine { row: ri, y, space });
@@ -154,18 +200,14 @@ pub fn empty_cells(
 ) -> Vec<(usize, f64, f64)> {
     let grid = grid(table, map);
     let spans = spans(table, &grid);
-    // the bars between columns: a piece of each for each row, from the row's top
-    let bars: Vec<&[f64; 4]> = rules.iter().filter(|r| r[3] > r[2]).collect();
-    let distinct = |mut v: Vec<f64>| {
-        v.sort_by(f64::total_cmp);
-        v.dedup_by(|a, b| (*a - *b).abs() < PT / 2.0);
-        v
-    };
-    let xs = distinct(bars.iter().map(|r| r[0]).collect());
-    let tops = distinct(bars.iter().map(|r| r[1]).collect());
-    let bar_w = bars.first().map_or(0.0, |r| r[2]);
+    let bars = bars(rules);
     // a row with more lines or room under it (`\\[4pt]`) is taller: the shortest is just a strut
-    let strut = STRUT * bars.iter().map(|r| r[3]).fold(f64::MAX, f64::min);
+    let strut = STRUT
+        * bars
+            .rows
+            .iter()
+            .map(|r| r[1] - r[0])
+            .fold(f64::MAX, f64::min);
     // shortcut: a row with no text, in a table whose bars do not give each row's top (none, a
     // `\rule` in a cell, or a row with no bars such as a `\multicolumn{2}{c}{…}` header without
     // `|`), gets no stops; place it by the rows around it if that comes up
@@ -184,11 +226,12 @@ pub fn empty_cells(
             })
             .map(|c| c.bbox[1])
             .reduce(f64::min)
-            .or_else(|| (tops.len() == table.rows.len()).then(|| tops[ri] + strut))
+            .or_else(|| (bars.rows.len() == table.rows.len()).then(|| bars.rows[ri][0] + strut))
     };
     let col_x = |c: usize| {
+        let xs = &bars.xs;
         let (left, right) = if xs.len() == table.cols() + 1 {
-            (xs[c] + bar_w + TABCOLSEP, xs[c + 1] - TABCOLSEP)
+            (xs[c] + bars.w + TABCOLSEP, xs[c + 1] - TABCOLSEP)
         } else {
             (*spans.get(c)?)?
         };
@@ -253,7 +296,7 @@ mod tests {
                 (1, 1, 40.0, 5.0, 40.0),
             ],
         );
-        let l = lines(&t, SRC, &m).unwrap();
+        let l = lines(&t, SRC, &m, &[]).unwrap();
         // column 0's text ends at 20 pt and column 1's starts at 40: the line is between
         assert_eq!(l.cols[0].col, 0);
         assert!((l.cols[0].x / PT - 30.0).abs() < 1e-6);
@@ -272,9 +315,40 @@ mod tests {
         let src = "\\begin{tabular}{p{50pt}l}\na & b \\\\\n\\end{tabular}";
         let t = table::find(src, 0..src.len()).unwrap();
         let m = map(src, &t, &[(0, 0, 10.0, 5.0, 20.0), (0, 1, 80.0, 5.0, 20.0)]);
-        let l = lines(&t, src, &m).unwrap();
+        let l = lines(&t, src, &m, &[]).unwrap();
         assert!((l.cols[0].width - 50.0).abs() < 1e-6);
         assert!((l.cols[0].x / PT - (10.0 + 50.0 + 6.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_row_or_column_with_no_text_has_its_line_where_the_bars_put_it() {
+        let src = "\\begin{tabular}{|l|l|l|}\n\\hline\na & b & \\\\\n\\hline\n & & \\\\\n\\hline\n & & \\\\\n\\hline\n\\end{tabular}";
+        let t = table::find(src, 0..src.len()).unwrap();
+        let m = map(src, &t, &[(0, 0, 10.0, 5.0, 20.0), (0, 1, 40.0, 5.0, 20.0)]);
+        let bar = |x: f64, top: f64| [x * PT, top * PT, 0.4 * PT, 12.0 * PT];
+        let mut rules = vec![];
+        for top in [11.6, 24.0, 36.4] {
+            rules.extend([
+                bar(0.0, top),
+                bar(30.0, top),
+                bar(60.0, top),
+                bar(90.0, top),
+            ]);
+        }
+        let l = lines(&t, src, &m, &rules).unwrap();
+        // the empty rows' lines are their bars' bottoms
+        let ys: Vec<f64> = l.rows.iter().map(|r| r.y / PT).collect();
+        assert_eq!(l.rows.len(), 3, "{l:?}");
+        assert!(
+            (ys[1] - 36.0).abs() < 1e-6 && (ys[2] - 48.4).abs() < 1e-6,
+            "{ys:?}"
+        );
+        // the empty column's line is its right bar, its width what is inside less the gaps
+        let c = &l.cols[2];
+        assert_eq!(c.col, 2);
+        assert!((c.x / PT - 90.0).abs() < 1e-6, "{c:?}");
+        assert!((c.width - (30.0 - 0.4 - 12.0)).abs() < 1e-6, "{c:?}");
+        assert!((l.bbox[3] / PT - 48.4).abs() < 1e-6, "{l:?}");
     }
 
     fn near(got: &[(usize, f64, f64)], want: &[(usize, f64, f64)]) -> bool {
@@ -353,6 +427,6 @@ mod tests {
     fn a_table_with_no_text_has_no_lines() {
         let t = table::find(SRC, 0..SRC.len()).unwrap();
         let m = map(SRC, &t, &[]);
-        assert!(lines(&t, SRC, &m).is_none());
+        assert!(lines(&t, SRC, &m, &[]).is_none());
     }
 }

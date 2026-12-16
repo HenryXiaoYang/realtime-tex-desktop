@@ -369,6 +369,18 @@ impl Doc {
         });
     }
 
+    /// The rules block `bi` draws on `page`: x, top, width and height (sp).
+    pub(super) fn rules_of(&self, bi: usize, page: u32) -> Vec<[f64; 4]> {
+        self.blocks[bi]
+            .rows
+            .iter()
+            .filter(|r| r.page == page)
+            .flat_map(|r| &r.row.dl.lines[r.row.line].items)
+            .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
+            .map(|a| [1, 2, 3, 4].map(|i| a[i].as_f64().unwrap_or(0.0)))
+            .collect()
+    }
+
     /// Stops in the empty cells of block `bi`'s table, which print nothing: where each cell's
     /// text goes.
     fn add_empty_cells(&self, bi: usize, page: u32, m: &mut CharMap) {
@@ -376,14 +388,7 @@ impl Doc {
         let Some(t) = document::table::find(&self.source, b.range.clone()) else {
             return;
         };
-        let rules: Vec<[f64; 4]> = b
-            .rows
-            .iter()
-            .filter(|r| r.page == page)
-            .flat_map(|r| &r.row.dl.lines[r.row.line].items)
-            .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
-            .map(|a| [1, 2, 3, 4].map(|i| a[i].as_f64().unwrap_or(0.0)))
-            .collect();
+        let rules = self.rules_of(bi, page);
         for (off, x, y) in document::table_lines::empty_cells(&t, &self.source, m, &rules) {
             let size = m
                 .stops
