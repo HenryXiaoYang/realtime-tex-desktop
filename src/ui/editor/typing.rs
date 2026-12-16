@@ -380,9 +380,17 @@ impl Doc {
             .rows
             .iter()
             .filter(|r| r.page == page)
-            .flat_map(|r| &r.row.dl.lines[r.row.line].items)
-            .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
-            .map(|a| [1, 2, 3, 4].map(|i| a[i].as_f64().unwrap_or(0.0)))
+            .flat_map(|r| {
+                let (dx, dy) = (r.row.dx, r.row.dy);
+                r.row.dl.lines[r.row.line]
+                    .items
+                    .iter()
+                    .filter_map(|it| it.as_array().filter(|a| a.len() >= 5 && a[0] == "r"))
+                    .map(move |a| {
+                        let v = |i: usize| a[i].as_f64().unwrap_or(0.0);
+                        [v(1) + dx, v(2) + dy, v(3), v(4)]
+                    })
+            })
             .collect();
         for (off, x, y) in document::table_lines::empty_cells(&t, &self.source, m, &rules) {
             let size = m
