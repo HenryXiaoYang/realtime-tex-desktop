@@ -413,6 +413,19 @@ impl Doc {
         }
     }
 
+    /// Whether `off` is an empty table cell's spot, which borrows the next cell's place in the
+    /// map (`add_empty_cells`).
+    pub(super) fn in_empty_cell(&self, off: usize) -> bool {
+        self.block_of(off)
+            .and_then(|bi| document::table::find(&self.source, self.blocks[bi].range.clone()))
+            .is_some_and(|t| {
+                t.rows
+                    .iter()
+                    .flat_map(|r| &r.cells)
+                    .any(|c| c.is_empty() && c.start == off)
+            })
+    }
+
     /// Stops on the lines of block `bi` that have no text of their own (empty list items,
     /// just their label): where each item's text goes, at the start of its line.
     fn add_empty_items(&self, bi: usize, page: u32, m: &mut CharMap) {
@@ -834,15 +847,8 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
-        // an empty cell's spot borrows the next cell's place in the map: the chars beside it are
-        // its neighbours', so nothing goes
-        if let Some(bi) = self.block_of(off)
-            && let Some(t) = document::table::find(&self.source, self.blocks[bi].range.clone())
-            && t.rows
-                .iter()
-                .flat_map(|r| &r.cells)
-                .any(|c| c.is_empty() && c.start == off)
-        {
+        // the chars beside an empty cell's spot are its neighbours', so nothing goes
+        if self.in_empty_cell(off) {
             return;
         }
         // an empty heading goes whole, with the blank line after it
