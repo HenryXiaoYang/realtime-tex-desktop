@@ -1,9 +1,6 @@
 // Files that are not TeX source: a PDF or an image, shown page by page.
 use super::*;
 
-/// Above the first page.
-const VIEW_TOP: f32 = 24.0;
-
 impl Doc {
     /// A PDF's pages or an image, one under the other, at the zoom; each page near the view is
     /// rasterized in the background at the screen's resolution, the old image stretched
@@ -19,18 +16,25 @@ impl Doc {
         let (file, pdf, pages) = (v.file.clone(), v.pdf, v.pages.clone());
         let scale = self.zoom * window.scale_factor();
         let key = (scale * 1000.0) as u64;
-        // after a pinch has paused, like the typeset pages
-        let settled = self.settling.is_none();
-        let mut y = VIEW_TOP;
+        let settling = self.settling.is_some();
+        let mut y = PAGES_TOP;
         for (ix, &(w, h)) in pages.iter().enumerate() {
             let (near, kept) = self.near_view(y, h * self.zoom);
             y += h * self.zoom + PAGE_GAP;
+            // as `ensure_images` does for the typeset pages
+            if settling
+                && (!near
+                    || self.view_images.contains_key(&ix)
+                    || self.inflight.iter().any(|job| job.2.0 == ix as u32))
+            {
+                continue;
+            }
             if !kept && let Some((_, old)) = self.view_images.remove(&ix) {
                 let _ = window.drop_image(old);
             }
             let stale = self.view_images.get(&ix).is_none_or(|(k, _)| *k != key);
             let id = (u32::MAX, key, (ix as u32, None));
-            if !near || !stale || !settled || self.inflight.contains(&id) {
+            if !near || !stale || self.inflight.contains(&id) {
                 continue;
             }
             self.inflight.insert(id);
@@ -87,8 +91,9 @@ impl Doc {
                     .flex_col()
                     .items_center()
                     .gap(px(PAGE_GAP))
-                    .py(px(VIEW_TOP))
+                    .py(px(PAGES_TOP))
                     .px_8()
+                    .min_w(px(self.column_min_width()))
                     .children(pages),
             );
         div()
@@ -109,9 +114,9 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::{Doc, PAGE_GAP, VIEW_TOP};
+    use super::{Doc, PAGE_GAP, PAGES_TOP};
     use crate::ui::settings::AppSettings;
-    use gpui_kit::{TestAppContext, VisualTestContext, point, px, size};
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
     use std::time::Duration;
 
     /// A PDF of `n` blank letter pages.
@@ -145,11 +150,15 @@ mod tests {
         out
     }
 
-    #[gpui_kit::test]
-    fn a_long_pdf_keeps_only_the_pages_near_the_view(cx: &mut TestAppContext) {
-        let dir = std::env::temp_dir().join(format!("rtd-long-pdf-{}", std::process::id()));
+    /// A PDF of `n` blank pages, open in a 1000 × 800 window.
+    fn open_pdf<'a>(
+        cx: &'a mut TestAppContext,
+        name: &str,
+        n: usize,
+    ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("long.pdf"), blank_pdf(60)).unwrap();
+        std::fs::write(dir.join("long.pdf"), blank_pdf(n)).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             cx.set_global(AppSettings::default());
@@ -158,6 +167,76 @@ mod tests {
             Doc::new(dir, "long.pdf".into(), Default::default(), window, cx)
         });
         cx.simulate_resize(size(px(1000.0), px(800.0)));
+        (doc, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_pinch_on_an_opened_pdf_holds_the_spot_and_shows_no_blank_page(cx: &mut TestAppContext) {
+        let (doc, cx) = open_pdf(cx, "pinched-pdf", 40);
+        doc.update_in(cx, |d, window, cx| d.set_zoom(4.0, None, window, cx));
+        cx.run_until_parked();
+        doc.update(cx, |d, cx| {
+            let top = PAGES_TOP + 20.0 * (792.0 * d.zoom + PAGE_GAP);
+            d.scroll.set_offset(point(px(0.0), px(-(top + 1200.0))));
+            cx.notify();
+        });
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        let drawn = |cx: &mut VisualTestContext, ix: usize| {
+            cx.read(|cx| doc.read(cx).view_images.contains_key(&ix))
+        };
+        // the page above is out of sight until the pinch
+        assert!(drawn(cx, 20) && !drawn(cx, 19));
+        // where the middle of the 21st page is on screen, by the height the layout gave the column
+        let spot = |cx: &mut VisualTestContext| {
+            cx.read(|cx| {
+                let s = &doc.read(cx).scroll;
+                let column = f32::from(s.max_offset().y + s.bounds().size.height);
+                let page = (column - 2.0 * PAGES_TOP - 39.0 * PAGE_GAP) / 40.0;
+                let middle = PAGES_TOP + 20.0 * (page + PAGE_GAP) + page / 2.0;
+                f32::from(s.bounds().top() + s.offset().y) + middle
+            })
+        };
+        // the column is as wide as its pages and the space beside them
+        let sideways = cx.read(|cx| doc.read(cx).scroll.max_offset().x);
+        assert_eq!(sideways, px(4.0 * 612.0 + 64.0 - 1000.0));
+        let at = spot(cx);
+        for _ in 0..30 {
+            // two frames before any page is done
+            for _ in 0..2 {
+                doc.update_in(cx, |d, window, cx| {
+                    d.set_zoom(d.zoom * 0.962, Some(point(px(500.0), px(at))), window, cx)
+                });
+            }
+            let mut jobs: Vec<u32> =
+                cx.read(|cx| doc.read(cx).inflight.iter().map(|job| job.2.0).collect());
+            jobs.sort();
+            assert!(
+                jobs.is_sorted_by(|a, b| a < b),
+                "two jobs for a page: {jobs:?}"
+            );
+            cx.run_until_parked();
+            let off = spot(cx) - at;
+            assert!(off.abs() <= 1.0, "off by {off} px");
+        }
+        assert!(drawn(cx, 19), "blank during the pinch");
+    }
+
+    #[gpui_kit::test]
+    fn fit_width_fits_an_opened_pdf_when_asked(cx: &mut TestAppContext) {
+        let (doc, cx) = open_pdf(cx, "fitted-pdf", 3);
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| doc.read(cx).zoom), 1.0);
+        doc.update_in(cx, |d, window, cx| d.fit_width(window, cx));
+        assert_eq!(
+            cx.read(|cx| doc.read(cx).zoom),
+            (1000.0 - 2.0 * PAGE_GAP) / 612.0
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_long_pdf_keeps_only_the_pages_near_the_view(cx: &mut TestAppContext) {
+        let (doc, cx) = open_pdf(cx, "long-pdf", 60);
         // rasterizing waits as after a pinch
         std::thread::sleep(Duration::from_millis(200));
         let held = |cx: &mut VisualTestContext| {
@@ -172,7 +251,7 @@ mod tests {
         assert_eq!(top.first(), Some(&0), "{top:?}");
         assert!(top.len() < 10, "{top:?}");
         doc.update(cx, |d, _| {
-            let end = VIEW_TOP + 60.0 * (792.0 * d.zoom + PAGE_GAP);
+            let end = PAGES_TOP + 60.0 * (792.0 * d.zoom + PAGE_GAP);
             d.scroll.set_offset(point(px(0.0), px(-(end - 800.0))));
         });
         let bottom = held(cx);
