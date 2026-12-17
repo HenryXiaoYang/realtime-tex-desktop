@@ -342,11 +342,10 @@ impl Doc {
     }
 
     /// Rasterize pages near the viewport whose image is missing, outdated or at another zoom;
-    /// let go of those further out (a page each is megabytes).
+    /// let go of those further out (a page each is megabytes). While a zoom goes on, only pages
+    /// with no image at all are rasterized, and nothing is let go of.
     pub(super) fn ensure_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settling.is_some() {
-            return;
-        }
+        let settling = self.settling.is_some();
         let scale = self.zoom as f64 * window.scale_factor() as f64 / SP_PER_BP;
         let dark = self.dark_pages(cx).then(|| palette::dark_paper(cx));
         // the key holds the paper too, so a theme switch or a colour changed redraws every page
@@ -363,6 +362,14 @@ impl Doc {
             let h = page_px(height, self.zoom);
             let (near, kept) = self.near_view(y, h);
             y += h + PAGE_GAP;
+            // one job a page, whatever its zoom: the zoom is another on every frame
+            if settling
+                && (!near
+                    || self.images.contains_key(&n)
+                    || self.inflight.iter().any(|job| job.0 == n))
+            {
+                continue;
+            }
             if !kept && let Some(old) = self.images.remove(&n) {
                 let _ = window.drop_image(old.img);
             }

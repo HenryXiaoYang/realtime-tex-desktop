@@ -295,6 +295,9 @@ impl Doc {
 
     /// The pages' sizes at zoom 1 (px): width and height, in order.
     fn page_sizes(&self) -> Vec<(f32, f32)> {
+        if let Some(v) = &self.view {
+            return v.pages.clone();
+        }
         if let Some(saved) = self.saved_up() {
             let px = |sp| page_px(sp, 1.0);
             return saved.sizes().iter().map(|s| (px(s.0), px(s.1))).collect();
@@ -339,6 +342,7 @@ impl Doc {
             (self.zoom, z),
             (f32::from(p.x), f32::from(p.y)),
             (f32::from(off.x), f32::from(off.y)),
+            |v| f32::from(window.pixel_snap(px(v))),
         );
         self.zoom = z;
         let pause = cx.background_executor().timer(Duration::from_millis(150));
@@ -395,20 +399,24 @@ fn column_width(pages: &[(f32, f32)], z: f32) -> f32 {
 /// the view's corner) on the same spot of the page it is over. `pages` are the pages' sizes at
 /// zoom 1, `view` the view's size, `off` the offset now (zero or less). The pages scale, but the
 /// gaps between them do not, and a page is centred in a column no narrower than the view: the
-/// point is placed by the page it is over, not by scaling the whole column.
+/// point is placed by the page it is over, not by scaling the whole column. `snap` rounds a
+/// length as the layout does: unrounded, the error would add up page by page.
 pub(super) fn zoom_offset(
     pages: &[(f32, f32)],
     view: (f32, f32),
     zoom: (f32, f32),
     p: (f32, f32),
     off: (f32, f32),
+    snap: impl Fn(f32) -> f32,
 ) -> (f32, f32) {
     let (old, new) = zoom;
     let ratio = new / old;
     let (ax, ay) = (p.0 - off.0, p.1 - off.1);
-    let top =
-        |n: usize, z: f32| PAGES_TOP + pages[..n].iter().map(|p| p.1 * z + PAGE_GAP).sum::<f32>();
-    let wide = |z: f32| view.0.max(column_width(pages, z));
+    let top = |n: usize, z: f32| {
+        let above = pages[..n].iter().map(|p| snap(p.1 * z) + PAGE_GAP);
+        PAGES_TOP + above.sum::<f32>()
+    };
+    let wide = |z: f32| view.0.max(snap(column_width(pages, z)));
     // the page the point is over: the last one that starts above it
     let n = (0..pages.len())
         .rev()
@@ -421,11 +429,13 @@ pub(super) fn zoom_offset(
                 let inside = (v - start).clamp(0.0, len);
                 (inside, v - start - inside)
             };
-            let (ix, ex) = along(ax, (wide(old) - w * old) / 2.0, w * old);
-            let (iy, ey) = along(ay, top(n, old), h * old);
+            let [(w0, h0), (w1, h1)] = [old, new].map(|z| (snap(w * z), snap(h * z)));
+            let (ix, ex) = along(ax, (wide(old) - w0) / 2.0, w0);
+            let (iy, ey) = along(ay, top(n, old), h0);
+            // (a page rtex gave no height is 0 px tall: not divided by)
             (
-                (wide(new) - w * new) / 2.0 + ix * ratio + ex,
-                top(n, new) + iy * ratio + ey,
+                (wide(new) - w1) / 2.0 + ix * w1 / w0.max(1.0) + ex,
+                top(n, new) + iy * h1 / h0.max(1.0) + ey,
             )
         }
         None => (ax * ratio, (ay - PAGES_TOP) * ratio + PAGES_TOP),
@@ -502,7 +512,7 @@ mod zoom_tests {
         let top = PAGES_TOP + n as f32 * (792.0 * a + PAGE_GAP);
         let off = (0.0, (100.0 - top).min(0.0));
         let at = on_screen(n, fx, fy, a, off);
-        let now = zoom_offset(&PAGES, VIEW, (a, b), at, off);
+        let now = zoom_offset(&PAGES, VIEW, (a, b), at, off, |v| v);
         (at, on_screen(n, fx, fy, b, now))
     }
 
@@ -542,19 +552,50 @@ mod zoom_tests {
     }
 
     #[test]
+    fn it_holds_deep_in_a_long_document_laid_out_on_half_pixels() {
+        let snap = |v: f32| (v * 2.0).round() / 2.0;
+        let pages = [(612.0, 792.0); 40];
+        // where the middle of the 31st page is in the column
+        let middle = |z: f32| {
+            let h = snap(792.0 * z);
+            PAGES_TOP + 30.0 * (h + PAGE_GAP) + h / 2.0
+        };
+        let at = (960.0, 400.0);
+        let (mut z, mut off) = (1.0, (0.0, at.1 - middle(1.0)));
+        for i in 0..160 {
+            let to = if i / 40 % 2 == 0 {
+                z * 1.017
+            } else {
+                z / 1.017
+            };
+            off = zoom_offset(&pages, VIEW, (z, to), at, off, snap);
+            z = to;
+            let y = off.1 + middle(z);
+            assert!((y - at.1).abs() < 0.1, "step {i}, zoom {z}: {y}");
+        }
+    }
+
+    #[test]
     fn a_page_wider_than_the_view_scrolls_to_both_its_edges() {
         // at 400% the page is 2448 wide in a 1920 view: the offset may go 592 px to the left
-        let (x, _) = zoom_offset(&PAGES, VIEW, (1.0, 4.0), (1900.0, 500.0), (0.0, 0.0));
+        let (x, _) = zoom_offset(&PAGES, VIEW, (1.0, 4.0), (1900.0, 500.0), (0.0, 0.0), |v| v);
         assert!((-592.0..=0.0).contains(&x), "{x}");
         assert_eq!(x, -592.0);
         // and the view's left edge pinned at the page's left edge keeps the page there
-        let (x, _) = zoom_offset(&PAGES, VIEW, (1.0, 4.0), (0.0, 500.0), (0.0, 0.0));
+        let (x, _) = zoom_offset(&PAGES, VIEW, (1.0, 4.0), (0.0, 500.0), (0.0, 0.0), |v| v);
         assert_eq!(x, 0.0);
     }
 
     #[test]
     fn no_pages_scale_about_the_point() {
-        let (x, y) = zoom_offset(&[], VIEW, (1.0, 2.0), (100.0, PAGES_TOP + 50.0), (0.0, 0.0));
+        let (x, y) = zoom_offset(
+            &[],
+            VIEW,
+            (1.0, 2.0),
+            (100.0, PAGES_TOP + 50.0),
+            (0.0, 0.0),
+            |v| v,
+        );
         // (no pages: no room sideways)
         assert_eq!((x, y), (0.0, -50.0));
     }
