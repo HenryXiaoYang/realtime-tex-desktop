@@ -3,7 +3,7 @@ use super::{calm, open, rtd_type, scratch, wait};
 use crate::document::{self, caret, glyphmap};
 use crate::engine;
 use crate::ui::editor::Doc;
-use gpui_kit::{EntityInputHandler, TestAppContext};
+use gpui_kit::{App, EntityInputHandler, TestAppContext};
 use std::time::{Duration, Instant};
 
 fn typed(doc: &Doc, bi: usize) -> String {
@@ -795,6 +795,34 @@ fn format_on_pages(cx: &mut TestAppContext) {
         base,
         "Replace All: one undo step"
     );
+}
+
+/// Only the pages near the view have their matches drawn; a step to a match on a far page has
+/// that page's drawn in the very next frame. `cargo test --release
+/// find_marks_the_pages_in_view -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn find_marks_the_pages_in_view(cx: &mut TestAppContext) {
+    let filler = "Some words on a page.\n\n\\newpage\n".repeat(30);
+    let tex = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\nA zebra here.\n\n{filler}A zebra there, and a zebra.\n\\end{{document}}\n"
+    );
+    let (doc, cx) = open(cx, scratch("find-view", &tex), "main.tex", 30);
+    doc.update_in(cx, |d, window, cx| {
+        d.set_caret(d.source.find("A zebra").unwrap(), cx);
+        d.open_find(false, window, cx);
+        let q = d.find.as_ref().unwrap().query.clone();
+        q.update(cx, |s, cx| s.set_value("zebra", window, cx));
+        d.refind(cx);
+        let last = *d.preview.pages.keys().next_back().unwrap();
+        assert!(last > 30, "{last} pages");
+        // (no frame is drawn inside this update: what each call gives is what the next would)
+        let marked = |d: &Doc, n, cx: &App| d.render_matches(n, 800.0, cx).len();
+        d.find_step(1, window, cx);
+        assert_eq!((marked(d, 1, cx), marked(d, last, cx)), (1, 0));
+        d.find_step(1, window, cx);
+        assert_eq!((marked(d, 1, cx), marked(d, last, cx)), (0, 2));
+    });
 }
 
 #[gpui_kit::test]
