@@ -236,30 +236,30 @@ impl Doc {
         self.refind(cx);
     }
 
-    /// The matches on page `n`, the current one stronger.
-    pub(super) fn render_matches(&self, n: u32, cx: &App) -> Vec<AnyElement> {
+    /// The matches on page `n`, `h` px tall, when it is near the view, the current one stronger
+    /// (`matches` are in source order).
+    pub(super) fn render_matches(&self, n: u32, h: f32, cx: &App) -> Vec<AnyElement> {
         let Some(f) = self.find.as_ref() else {
             return vec![];
         };
+        if !self.near_view(self.page_y(n), h).0 {
+            return vec![];
+        }
         let marks = palette::marks(self.dark_pages(cx), cx);
-        let on_page = |m: &Range<usize>| {
-            self.blocks.iter().any(|b| {
-                b.range.start <= m.start
-                    && m.end <= b.range.end
-                    && b.rows.iter().any(|r| r.page == n)
-            })
-        };
-        f.matches
+        self.blocks
             .iter()
-            .enumerate()
-            .filter(|(_, m)| on_page(m))
-            .flat_map(|(i, m)| {
+            .filter(|b| b.rows.iter().any(|r| r.page == n))
+            .flat_map(|b| {
+                let from = f.matches.partition_point(|m| m.start < b.range.start);
+                (from..f.matches.len()).take_while(|&i| f.matches[i].end <= b.range.end)
+            })
+            .flat_map(|i| {
                 let color = if f.current == Some(i) {
                     marks.match_current
                 } else {
                     marks.match_other
                 };
-                self.highlights(n, m.clone(), color)
+                self.highlights(n, f.matches[i].clone(), color)
             })
             .collect()
     }

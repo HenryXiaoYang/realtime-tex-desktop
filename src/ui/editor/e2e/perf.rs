@@ -783,3 +783,74 @@ fn gesture(
         t.elapsed()
     );
 }
+
+/// What ⌘F costs on a long document, beside a redraw with no query: a query cleared and its last
+/// letter typed, a redraw with its matches shown, a step to the next match, then Replace All and
+/// one of the searches it makes after each replacement. `RTD_TYPE=/abs/copy/main.tex cargo test
+/// --release find_costs -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn find_costs(cx: &mut TestAppContext) {
+    let (root, main) = rtd_type();
+    let (doc, cx) = open(cx, root, &main, 3);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.0), gpui_kit::px(900.0)));
+    doc.update_in(cx, |d, window, cx| {
+        // pages full of text in view, not the title and the contents
+        let middle = d.blocks[d.blocks.len() / 2].range.start;
+        d.set_caret(middle, cx);
+        d.scroll_to(middle, false, cx);
+        d.open_find(true, window, cx);
+    });
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        println!(
+            "{} pages, {} blocks, {} bytes",
+            d.preview.pages_total,
+            d.blocks.len(),
+            d.source.len()
+        );
+    });
+    let query = cx.read(|cx| doc.read(cx).find.as_ref().unwrap().query.clone());
+    let timed = |cx: &mut gpui_kit::VisualTestContext,
+                 what: &str,
+                 act: &dyn Fn(&mut gpui_kit::VisualTestContext)| {
+        let mut took: Vec<_> = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                act(cx);
+                cx.run_until_parked();
+                t.elapsed()
+            })
+            .collect();
+        took.sort();
+        let n = cx.read(|cx| doc.read(cx).find.as_ref().unwrap().matches.len());
+        println!(
+            "{what}: {:?} ({:?} to {:?}), {n} matches",
+            took[2], took[0], took[4]
+        );
+    };
+    timed(cx, "redraw, no query", &|cx| {
+        doc.update(cx, |_, cx| cx.notify())
+    });
+    for q in ["e", "en", "enz", "enzyme"] {
+        timed(cx, &format!("type {q:?}"), &|cx| {
+            query.update_in(cx, |s, window, cx| s.set_value("", window, cx));
+            query.update_in(cx, |s, window, cx| {
+                s.set_value(q[..q.len() - 1].to_string(), window, cx);
+                s.insert(q[q.len() - 1..].to_string(), window, cx)
+            });
+        });
+        timed(cx, "  redraw", &|cx| doc.update(cx, |_, cx| cx.notify()));
+        timed(cx, "  next", &|cx| {
+            doc.update_in(cx, |d, window, cx| d.find_step(1, window, cx))
+        });
+    }
+    let t = Instant::now();
+    doc.update(cx, |d, cx| d.replace_all(cx));
+    let took = t.elapsed();
+    cx.read(|cx| println!("replace all: {took:?}, {}", doc.read(cx).status));
+    let t = Instant::now();
+    doc.update(cx, |d, cx| d.refind(cx));
+    println!("  one refind: {:?}", t.elapsed());
+}

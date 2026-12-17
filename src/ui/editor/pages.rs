@@ -345,7 +345,7 @@ impl Doc {
                 .children(self.render_table_insert(n, cx))
                 .children(insert)
                 .children(self.render_spelling(n, cx))
-                .children(self.render_matches(n, cx))
+                .children(self.render_matches(n, h, cx))
                 .children(self.render_selection(n, cx))
                 .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
