@@ -13,6 +13,7 @@ mod file_view;
 mod find_bar;
 mod formatting;
 mod formula;
+mod gutter;
 mod image_move;
 mod image_resize;
 mod inserting;
@@ -1124,6 +1125,7 @@ impl Render for Doc {
                 });
             }
             let code = div()
+                .relative()
                 .size_full()
                 .bg(theme.background)
                 .font_family(family.clone())
@@ -1134,7 +1136,12 @@ impl Render for Doc {
                         .bordered(false)
                         .font_family(family)
                         .text_size(px(fs)),
-                );
+                )
+                .child(gutter::gutter(
+                    self.code.clone(),
+                    theme.border,
+                    theme.muted_foreground,
+                ));
             if !self.tex {
                 return code.into_any_element();
             }
