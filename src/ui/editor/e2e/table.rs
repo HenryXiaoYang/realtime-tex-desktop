@@ -1084,6 +1084,7 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
         gpui_kit::init(cx);
         cx.set_global(AppSettings {
             tour_seen: true,
+            autosave: false,
             ..AppSettings::default()
         });
     });

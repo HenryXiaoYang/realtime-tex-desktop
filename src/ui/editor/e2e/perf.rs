@@ -280,7 +280,10 @@ fn heavy_costs(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(crate::ui::settings::AppSettings::default());
+        cx.set_global(crate::ui::settings::AppSettings {
+            autosave: false,
+            ..Default::default()
+        });
     });
     engine::configure("/nonexistent/rtex", "/Library/TeX/texbin");
     let (path, dir) = (main.clone(), root.clone());
@@ -603,6 +606,7 @@ fn zoom_frames(cx: &mut TestAppContext) {
         gpui_kit::init(cx);
         cx.set_global(AppSettings {
             open_tex_in: TexView::Source,
+            autosave: false,
             ..AppSettings::default()
         });
     });

@@ -175,7 +175,7 @@ impl Default for AppSettings {
             show_hidden_files: false,
             hide_files: String::new(),
             outline_depth: OutlineDepth::Subsubsections,
-            autosave: false,
+            autosave: true,
             autosave_delay: 1.0,
             compile_on_quit: false,
             compile_runs: 2,
