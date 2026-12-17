@@ -709,6 +709,14 @@ mod tests {
         (dir, made.unwrap(), cx)
     }
 
+    /// Auto-save off, so closing or quitting with edits asks.
+    fn asking() -> AppSettings {
+        AppSettings {
+            autosave: false,
+            ..AppSettings::default()
+        }
+    }
+
     /// Something typed in the open file, not saved.
     pub(crate) fn type_in(ws: &Entity<Workspace>, text: &str, cx: &mut VisualTestContext) {
         let doc = cx
@@ -721,7 +729,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn closing_a_tab_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
-        let (dir, ws, cx) = window_on("tab", "a.txt", "words\n", AppSettings::default(), cx);
+        let (dir, ws, cx) = window_on("tab", "a.txt", "words\n", asking(), cx);
         let file = dir.join("a.txt");
         let tabs = |cx: &mut VisualTestContext| cx.read(|cx| ws.read(cx).tabs.len());
         let close = |cx: &mut VisualTestContext| {
@@ -763,7 +771,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn closing_a_window_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
-        let (dir, ws, cx) = window_on("window", "a.txt", "words\n", AppSettings::default(), cx);
+        let (dir, ws, cx) = window_on("window", "a.txt", "words\n", asking(), cx);
         cx.update(|_, cx| cx.set_global(crate::ui::projects::Projects::default()));
         let this = cx.update(|window, _| window.window_handle());
         let file = dir.join("a.txt");
@@ -795,7 +803,7 @@ mod tests {
     #[gpui_kit::test]
     fn quitting_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
         use crate::ui::projects;
-        let (dir, ws, cx) = window_on("quit", "a.txt", "words\n", AppSettings::default(), cx);
+        let (dir, ws, cx) = window_on("quit", "a.txt", "words\n", asking(), cx);
         let file = dir.join("a.txt");
         cx.update(|window, cx| {
             cx.set_global(projects::Projects::default());
@@ -826,13 +834,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn saving_when_a_window_closes_keeps_the_edits(cx: &mut TestAppContext) {
-        let (dir, ws, cx) = window_on(
-            "window-save",
-            "a.txt",
-            "words\n",
-            AppSettings::default(),
-            cx,
-        );
+        let (dir, ws, cx) = window_on("window-save", "a.txt", "words\n", asking(), cx);
         cx.update(|_, cx| cx.set_global(crate::ui::projects::Projects::default()));
         let this = cx.update(|window, _| window.window_handle());
         type_in(&ws, "more ", cx);
@@ -854,7 +856,7 @@ mod tests {
     #[gpui_kit::test]
     fn saving_when_quitting_keeps_the_edits(cx: &mut TestAppContext) {
         use crate::ui::projects;
-        let (dir, ws, cx) = window_on("quit-save", "a.txt", "words\n", AppSettings::default(), cx);
+        let (dir, ws, cx) = window_on("quit-save", "a.txt", "words\n", asking(), cx);
         cx.update(|window, cx| {
             cx.set_global(projects::Projects::default());
             cx.on_action(|_: &crate::ui::workspace::Quit, cx| projects::quit(cx));
@@ -876,11 +878,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn with_auto_save_on_closing_saves_without_asking(cx: &mut TestAppContext) {
-        let settings = AppSettings {
-            autosave: true,
-            ..AppSettings::default()
-        };
-        let (dir, ws, cx) = window_on("auto", "a.txt", "words\n", settings, cx);
+        let (dir, ws, cx) = window_on("auto", "a.txt", "words\n", AppSettings::default(), cx);
         type_in(&ws, "more ", cx);
         ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
         cx.run_until_parked();
