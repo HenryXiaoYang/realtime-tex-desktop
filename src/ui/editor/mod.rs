@@ -44,7 +44,10 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, spinner::Spinner};
+use gpui_kit::component::{
+    ActiveTheme, Icon, ResizableState, Sizable, Size, h_resizable, resizable_panel,
+    spinner::Spinner,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use source_box::*;
@@ -549,6 +552,8 @@ pub struct Doc {
     pub source_mode: bool,
     /// Line numbers and soft wrap as last applied to `code`.
     code_opts: (bool, bool),
+    /// Source mode's split between the code and the pages, kept while Visual mode is shown.
+    source_split: Entity<ResizableState>,
     autosave: Option<Task<()>>,
     active: Option<Active>,
     /// Visual mode's text caret, while no source box is open.
@@ -765,6 +770,7 @@ impl Doc {
             code,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
             code_opts: (true, true),
+            source_split: cx.new(|_| ResizableState::default()),
             autosave: None,
             active: None,
             caret: None,
@@ -1133,16 +1139,16 @@ impl Render for Doc {
                 return code.into_any_element();
             }
             // Source mode: the source on the left, its pages beside it
-            return div()
-                .size_full()
-                .flex()
-                .child(code.flex_1().min_w_0())
+            return h_resizable("source-split")
+                .with_state(&self.source_split)
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .border_l_1()
-                        .border_color(theme.border)
+                    resizable_panel()
+                        .size_range(px(200.0)..Pixels::MAX)
+                        .child(code),
+                )
+                .child(
+                    resizable_panel()
+                        .size_range(px(200.0)..Pixels::MAX)
                         .child(self.render_pages(window, cx)),
                 )
                 .into_any_element();
@@ -1483,7 +1489,67 @@ fn to_image(w: u32, h: u32, bgra: Vec<u8>) -> Arc<RenderImage> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Below, below_pages};
+    use super::{Below, Doc, below_pages};
+    use crate::engine;
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+
+    #[gpui_kit::test]
+    fn source_modes_split_drags_and_stays_through_visual_mode(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-source-split-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tex = "\\documentclass{article}\n\\begin{document}\nOne\n\\end{document}\n";
+        std::fs::write(dir.join("main.tex"), tex).unwrap();
+        // no rtex: the split alone
+        engine::configure("/nonexistent/rtex", "");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(dir, "main.tex".into(), Default::default(), window, cx)
+        });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        doc.update_in(cx, |d, window, cx| d.set_source_mode(true, window, cx));
+        cx.run_until_parked();
+        let panes = |cx: &mut VisualTestContext| {
+            cx.read(|cx| {
+                let d = doc.read(cx);
+                (d.code.read(cx).input_bounds(), d.scroll.bounds())
+            })
+        };
+        let (code, pages) = panes(cx);
+        assert!(code.right() <= pages.left(), "{code:?} {pages:?}");
+
+        // the handle is on the pages' left edge
+        let (from, to) = (
+            point(pages.left(), px(400.0)),
+            point(pages.left() - px(200.0), px(400.0)),
+        );
+        let none = Modifiers::default();
+        cx.simulate_mouse_down(from, MouseButton::Left, none);
+        cx.simulate_mouse_move(from - point(px(5.0), px(0.0)), MouseButton::Left, none);
+        cx.simulate_mouse_move(to, MouseButton::Left, none);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        cx.run_until_parked();
+        let (narrow, wide) = panes(cx);
+        let moved = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| (a - b - px(200.0)).abs() < px(2.0);
+        assert!(
+            moved(code.size.width, narrow.size.width),
+            "{code:?} -> {narrow:?}"
+        );
+        assert!(
+            moved(wide.size.width, pages.size.width),
+            "{pages:?} -> {wide:?}"
+        );
+        assert!(moved(pages.left(), wide.left()), "{pages:?} -> {wide:?}");
+
+        doc.update_in(cx, |d, window, cx| d.set_source_mode(false, window, cx));
+        cx.run_until_parked();
+        doc.update_in(cx, |d, window, cx| d.set_source_mode(true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(panes(cx), (narrow, wide), "back from Visual mode");
+    }
 
     #[test]
     fn below_the_pages() {
