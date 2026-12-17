@@ -503,8 +503,9 @@ pub struct Doc {
     /// With the region it shows and the paper it is on.
     live: Option<(Arc<RenderImage>, [f64; 4], Option<render::DarkPaper>)>,
     pub zoom: f32,
-    /// Rasterizing waits until a pinch has paused; the stretched old images show meanwhile.
-    zoomed_at: Instant,
+    /// Running while a zoom has not paused for long enough to rasterize at: the stretched old
+    /// images show meanwhile, and its end redraws once.
+    settling: Option<Task<()>>,
     scroll: ScrollHandle,
     page_bounds: Rc<Cell<Vec<PageBounds>>>,
     /// The source box's bounds (window coordinates) and the page and height of the lines it
@@ -739,7 +740,7 @@ impl Doc {
                 Zoom::Percent(p) => (p / 100.0) as f32,
                 Zoom::FitWidth => 1.0,
             },
-            zoomed_at: Instant::now(),
+            settling: None,
             scroll: ScrollHandle::new(),
             page_bounds: Default::default(),
             box_bounds: Default::default(),

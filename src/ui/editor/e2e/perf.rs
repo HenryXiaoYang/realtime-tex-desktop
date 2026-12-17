@@ -559,3 +559,223 @@ fn heavy_costs(cx: &mut TestAppContext) {
     });
     let _ = std::fs::remove_dir_all(engine::build_dir(&root, &main));
 }
+
+/// What a frame of pinch zoom costs on a long document, in Source mode and on the pages alone,
+/// with the Mac's own text system so the code editor lays out real text; on a long made-up
+/// document, or a copy of the one RTD_TYPE names. `cargo test --release zoom_frame_costs --
+/// --ignored --nocapture`.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn zoom_frame_costs() {
+    gpui_kit::run_test(
+        1,
+        &[],
+        0,
+        &mut |dispatcher, _| {
+            let text = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+            let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text);
+            zoom_frames(&mut cx);
+            cx.update(|cx| cx.quit());
+        },
+        None,
+    );
+}
+
+fn zoom_frames(cx: &mut TestAppContext) {
+    use crate::ui::settings::{AppSettings, TexView};
+    use crate::ui::workspace::Workspace;
+    use gpui_kit::{AppContext, WindowBounds, WindowOptions, px, size};
+    let mut tex = String::from("\\documentclass{article}\n\\begin{document}\n");
+    for i in 0..400 {
+        tex.push_str(&format!(
+            "Paragraph {i}: the quick brown fox jumps over the lazy dog, $x^{{{i}}} + y = z$, \
+             and then it runs over the hill and far away into the woods.\n\n"
+        ));
+    }
+    tex.push_str("\\end{document}\n");
+    let (dir, main) = match std::env::var("RTD_TYPE") {
+        Ok(_) => rtd_type(),
+        Err(_) => (scratch("zoom-frames", &tex), "main.tex".into()),
+    };
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings {
+            open_tex_in: TexView::Source,
+            ..AppSettings::default()
+        });
+    });
+    crate::engine::configure("", "/Library/TeX/texbin");
+    let (window, ws) = cx
+        .update(|cx| {
+            let bounds = WindowBounds::centered(size(px(1600.0), px(1000.0)), cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(bounds),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| Workspace::new(dir, Some(main), window, cx)),
+            )
+        })
+        .unwrap();
+    let doc = cx.read(|cx| ws.read(cx).active_doc()).unwrap();
+    let until = Instant::now() + std::time::Duration::from_secs(60);
+    while cx.read(|cx| {
+        let d = doc.read(cx);
+        d.spans_pending > 0 || d.compiling || d.preview.pages.len() < 3
+    }) {
+        assert!(Instant::now() < until, "typeset in time");
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let pages = cx.read(|cx| doc.read(cx).preview.pages.len());
+    // what drawing one page costs on a background thread at each zoom, on a Retina screen
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        let dl = d.preview.pages[&2].clone();
+        let (rows, ..) = d.preview.page_parts(2);
+        for z in [0.5, 1.0, 2.0, 4.0] {
+            let job = crate::render::Job {
+                rows: rows.clone(),
+                other: Some(dl.clone()),
+                region: [0.0, 0.0, dl.page_width.unwrap(), dl.page_height.unwrap()],
+                scale: 2.0 * z / crate::ui::editor::SP_PER_BP,
+                clear: vec![],
+                pdf: None,
+                dark: None,
+            };
+            let mut times = vec![];
+            let mut px = (0, 0);
+            for _ in 0..5 {
+                let t = Instant::now();
+                let (w, h, _) = crate::render::render(&mut d.resources.lock().unwrap(), &job);
+                times.push(t.elapsed());
+                px = (w, h);
+            }
+            times.sort();
+            println!(
+                "draw a page at {z}x: {}x{} px, median of 5 {:?}",
+                px.0, px.1, times[2]
+            );
+        }
+    });
+    let zoom = |cx: &mut TestAppContext, f: &dyn Fn(f32) -> f32| {
+        cx.update_window(window, |_, window, cx| {
+            doc.update(cx, |d, cx| d.set_zoom(f(d.zoom), None, window, cx))
+        })
+        .unwrap();
+    };
+    for source in [true, false, true, false] {
+        cx.update_window(window, |_, window, cx| {
+            doc.update(cx, |d, cx| d.set_source_mode(source, window, cx))
+        })
+        .unwrap();
+        zoom(cx, &|_| 1.0);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        // a pinch: 60 small steps in, 60 out, each one frame
+        let mut frames = vec![];
+        for i in 0..120 {
+            let f = if i < 60 { 1.02f32 } else { 1.0 / 1.02 };
+            let t = Instant::now();
+            zoom(cx, &|z| z * f);
+            cx.run_until_parked();
+            frames.push(t.elapsed());
+        }
+        frames.sort();
+        println!(
+            "{}: {pages} pages: zoom frame median {:?}, p90 {:?}, max {:?}",
+            if source { "Source mode" } else { "pages" },
+            frames[60],
+            frames[108],
+            frames[119]
+        );
+    }
+    gesture(cx, window, &doc);
+}
+
+/// A pinch as fingers make it in Source mode: four bursts of steps 8 ms apart, each followed by a
+/// hesitation of 200 ms, from 100% to about 330%; then how long until every page near the view
+/// is drawn at the zoom it ended on. Background work runs on the test's thread here, so the time
+/// is all the drawing the gesture asked for, one page after another as the fonts' lock makes it.
+fn gesture(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    doc: &gpui_kit::Entity<crate::ui::editor::Doc>,
+) {
+    use crate::ui::editor::{PAGE_GAP, PAGES_TOP, SP_PER_BP, page_px};
+    use gpui_kit::AppContext;
+    use std::time::Duration;
+    let busy = std::cell::Cell::new(Duration::ZERO);
+    let tick = |cx: &mut TestAppContext| {
+        std::thread::sleep(Duration::from_millis(8));
+        let t = Instant::now();
+        cx.executor().advance_clock(Duration::from_millis(8));
+        cx.run_until_parked();
+        busy.set(busy.get() + t.elapsed());
+    };
+    // the pages near the view not yet drawn at the zoom now
+    let blurry = |cx: &mut TestAppContext| -> usize {
+        cx.update_window(window, |_, window, cx| {
+            let d = doc.read(cx);
+            let scale = d.zoom as f64 * window.scale_factor() as f64 / SP_PER_BP;
+            let mut y = PAGES_TOP;
+            let mut n = 0;
+            for (p, dl) in &d.preview.pages {
+                let h = page_px(dl.page_height.unwrap_or(0.0), d.zoom);
+                let near = d.near_view(y, h).0;
+                y += h + PAGE_GAP;
+                let sharp = d
+                    .images
+                    .get(p)
+                    .is_some_and(|im| im.key.1.0 == (scale * 1e6) as u32);
+                n += (near && !sharp) as usize;
+            }
+            n
+        })
+        .unwrap()
+    };
+    cx.update_window(window, |_, window, cx| {
+        doc.update(cx, |d, cx| {
+            d.set_source_mode(true, window, cx);
+            d.set_zoom(1.0, None, window, cx);
+        })
+    })
+    .unwrap();
+    let sharpen = |cx: &mut TestAppContext| {
+        for _ in 0..500 {
+            if blurry(cx) == 0 {
+                return;
+            }
+            tick(cx);
+        }
+        panic!("the pages near the view are drawn at the zoom");
+    };
+    sharpen(cx);
+    busy.set(Duration::ZERO);
+    let t = Instant::now();
+    for _ in 0..4 {
+        for _ in 0..10 {
+            cx.update_window(window, |_, window, cx| {
+                doc.update(cx, |d, cx| d.set_zoom(d.zoom * 1.03, None, window, cx))
+            })
+            .unwrap();
+            tick(cx);
+        }
+        for _ in 0..25 {
+            tick(cx);
+        }
+    }
+    let (pinch, worked) = (t.elapsed(), busy.get());
+    let t = Instant::now();
+    sharpen(cx);
+    let zoom = cx.read(|cx| doc.read(cx).zoom);
+    println!(
+        "pinch to {:.0}% over 140 frames 8 ms apart: {pinch:?}, {worked:?} of it redrawing and \
+         drawing pages between the pinch's steps; sharp {:?} after",
+        zoom * 100.0,
+        t.elapsed()
+    );
+}

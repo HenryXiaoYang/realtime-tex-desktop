@@ -20,7 +20,7 @@ impl Doc {
         let scale = self.zoom * window.scale_factor();
         let key = (scale * 1000.0) as u64;
         // after a pinch has paused, like the typeset pages
-        let settled = self.zoomed_at.elapsed() > Duration::from_millis(150);
+        let settled = self.settling.is_none();
         let mut y = VIEW_TOP;
         for (ix, &(w, h)) in pages.iter().enumerate() {
             let (near, kept) = self.near_view(y, h * self.zoom);
@@ -50,15 +50,6 @@ impl Doc {
                     }
                     cx.notify();
                 });
-            })
-            .detach();
-        }
-        if !settled {
-            // check again once the pinch pauses
-            let wait = cx.background_executor().timer(Duration::from_millis(160));
-            cx.spawn(async move |this, cx| {
-                wait.await;
-                let _ = this.update(cx, |_, cx| cx.notify());
             })
             .detach();
         }

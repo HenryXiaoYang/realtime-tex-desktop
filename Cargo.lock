@@ -6142,6 +6142,7 @@ dependencies = [
  "anyhow",
  "futures",
  "gpui-kit",
+ "gpui-pre-apple",
  "hayro",
  "image",
  "libc",
