@@ -40,7 +40,8 @@ pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
 use futures::StreamExt;
 use gpui_kit::component::input::{
-    Copy, Cut, Editor, EditorState, InputEvent, Paste, SelectAll, highlight_characters,
+    Copy, Cut, Editor, EditorState, InputEvent, Paste, RangeDecoration, RangeDecorationCollection,
+    RangeDecorationStyle, SelectAll, highlight_characters,
 };
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -547,6 +548,9 @@ pub struct Doc {
     code: Entity<EditorState>,
     /// A .tex file shown as its source instead of its pages.
     pub source_mode: bool,
+    flash: Option<editing::Flash>,
+    /// Where a flash in the code editor is drawn.
+    code_flash: RangeDecorationCollection,
     /// Line numbers and soft wrap as last applied to `code`.
     code_opts: (bool, bool),
     autosave: Option<Task<()>>,
@@ -653,7 +657,10 @@ impl Doc {
             }
         });
         // Source mode: the caret on the pages follows the code editor's cursor
-        let code_moves = cx.observe(&code, |this, _, cx| this.follow_code(cx));
+        let code_moves = cx.observe(&code, |this, _, cx| this.follow_code(false, cx));
+        let code_flash = code.update(cx, |s, cx| {
+            s.create_range_decorations_collection(vec![], cx)
+        });
         let preamble_sub = cx.subscribe_in(
             &preamble,
             window,
@@ -764,6 +771,8 @@ impl Doc {
             preamble_seen: None,
             code,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
+            flash: None,
+            code_flash,
             code_opts: (true, true),
             autosave: None,
             active: None,
@@ -1121,6 +1130,10 @@ impl Render for Doc {
                 .size_full()
                 .bg(theme.background)
                 .font_family(family.clone())
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.follow_code(true, cx)),
+                )
                 .child(
                     Editor::new(&self.code)
                         .h_full()
