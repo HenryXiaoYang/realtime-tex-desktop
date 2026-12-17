@@ -92,7 +92,7 @@ pub(super) fn gutter(code: Entity<EditorState>, rule: Hsla, chevron: Hsla) -> im
         },
     )
     .absolute()
-    .size_full()
+    .inset_0()
 }
 
 #[cfg(test)]
