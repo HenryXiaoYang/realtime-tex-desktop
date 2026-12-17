@@ -1,7 +1,7 @@
 // Switching to Source mode opens the code editor where the pages were being edited: `cargo test
 // --release source_mode_opens_where_you_were -- --ignored --nocapture`.
 use super::{open, scratch};
-use gpui_kit::{TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use std::time::Duration;
 
 #[gpui_kit::test]
@@ -267,6 +267,19 @@ fn code_click_scrolls_the_pages(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(1));
     settle(cx);
     assert_eq!(lit(cx), None, "the flash has faded");
+
+    // a drag that selects text is no click
+    let none = Modifiers::default();
+    let to = spot.center() + point(px(60.0), px(0.0));
+    cx.simulate_mouse_down(spot.center(), MouseButton::Left, none);
+    cx.simulate_mouse_move(to, MouseButton::Left, none);
+    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    settle(cx);
+    assert!(
+        cx.read(|cx| !doc.read(cx).code.read(cx).selected_range().is_empty()),
+        "the drag selected text"
+    );
+    assert_eq!(lit(cx), None, "a drag that selects text does not flash");
 }
 
 // A click on the pages scrolls the code editor to the source of what was clicked: `cargo test

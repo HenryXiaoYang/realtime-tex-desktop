@@ -554,6 +554,8 @@ pub struct Doc {
     /// A .tex file shown as its source instead of its pages.
     pub source_mode: bool,
     flash: Option<editing::Flash>,
+    /// A press reached the code editor's text: the scrollbar and fold chevrons keep theirs.
+    code_pressed: bool,
     /// Where a flash in the code editor is drawn.
     code_flash: RangeDecorationCollection,
     /// Line numbers and soft wrap as last applied to `code`.
@@ -779,6 +781,7 @@ impl Doc {
             code,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
             flash: None,
+            code_pressed: false,
             code_flash,
             code_opts: (true, true),
             source_split: cx.new(|_| ResizableState::default()),
@@ -1139,9 +1142,20 @@ impl Render for Doc {
                 .size_full()
                 .bg(theme.background)
                 .font_family(family.clone())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.code_pressed = true),
+                )
                 .on_mouse_up(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.follow_code(true, cx)),
+                    cx.listener(|this, _, _, cx| {
+                        // a click, not a drag that selected text
+                        if std::mem::take(&mut this.code_pressed)
+                            && this.code.read(cx).selected_range().is_empty()
+                        {
+                            this.follow_code(true, cx)
+                        }
+                    }),
                 )
                 .child(
                     Editor::new(&self.code)
