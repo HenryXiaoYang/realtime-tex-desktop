@@ -344,14 +344,7 @@ impl Doc {
     /// Rasterize pages near the viewport whose image is missing, outdated or at another zoom;
     /// let go of those further out (a page each is megabytes).
     pub(super) fn ensure_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settle = Duration::from_millis(150);
-        let since = self.zoomed_at.elapsed();
-        if since < settle {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(settle - since).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
+        if self.settling.is_some() {
             return;
         }
         let scale = self.zoom as f64 * window.scale_factor() as f64 / SP_PER_BP;

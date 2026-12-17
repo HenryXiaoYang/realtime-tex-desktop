@@ -117,6 +117,7 @@ impl Doc {
                     }),
                 )
                 .child(slice(0.0, h))
+                .children(self.render_flash(n, cx))
                 .children(self.render_caret(n, spot, window, cx))
                 .children(spinner)
                 .into_any_element();

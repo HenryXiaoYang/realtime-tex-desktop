@@ -401,12 +401,13 @@ impl Doc {
     pub(super) fn on_code(&mut self, cx: &mut Context<Self>) {
         let new = self.code.read(cx).value().to_string();
         self.replace(0..self.source.len(), &new, cx);
-        self.follow_code(cx);
+        self.follow_code(false, cx);
     }
 
     /// Source mode: the caret on the pages where the code editor's cursor is, the pages
-    /// scrolled to it if it is out of view.
-    pub(super) fn follow_code(&mut self, cx: &mut Context<Self>) {
+    /// scrolled to it if it is out of view. A click does so even where the cursor already was
+    /// (the pages may have been scrolled away since), and flashes what its line shows.
+    pub(super) fn follow_code(&mut self, clicked: bool, cx: &mut Context<Self>) {
         if !self.source_mode {
             return;
         }
@@ -416,9 +417,84 @@ impl Doc {
             return;
         }
         let off = code.cursor();
-        if self.caret.as_ref().is_none_or(|c| c.off != off) {
+        if clicked || self.caret.as_ref().is_none_or(|c| c.off != off) {
             self.set_caret(off, cx);
         }
+        if clicked && let Some((before, after)) = self.source.split_at_checked(off) {
+            let start = before.rfind('\n').map_or(0, |i| i + 1);
+            let end = after.find('\n').map_or(self.source.len(), |i| off + i);
+            self.flash(start..end, false, cx);
+        }
+    }
+
+    /// Source mode: light `range` up in the code editor (`in_code`) or on the pages, fading out.
+    fn flash(&mut self, range: Range<usize>, in_code: bool, cx: &mut Context<Self>) {
+        const STEPS: u32 = 8;
+        let fade = cx.spawn(async move |this, cx| {
+            for left in (0..STEPS).rev() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(90))
+                    .await;
+                let lit = this.update(cx, |d, cx| {
+                    match d.flash.as_mut() {
+                        Some(f) if left > 0 => f.lit = left as f32 / STEPS as f32,
+                        _ => d.flash = None,
+                    }
+                    d.paint_code_flash(cx);
+                });
+                if lit.is_err() {
+                    return;
+                }
+            }
+        });
+        self.flash = Some(Flash {
+            range,
+            in_code,
+            lit: 1.0,
+            _fade: fade,
+        });
+        self.paint_code_flash(cx);
+    }
+
+    fn paint_code_flash(&mut self, cx: &mut Context<Self>) {
+        let lit = match &self.flash {
+            Some(f) if f.in_code => vec![
+                RangeDecoration::new(f.range.clone())
+                    .with_style(RangeDecorationStyle::Fill)
+                    .with_color(cx.theme().selection.opacity(f.lit)),
+            ],
+            _ => vec![],
+        };
+        self.code_flash.set(lit, cx);
+        cx.notify();
+    }
+
+    /// Source mode: the flash on page `n`, over the lines of the blocks it lights.
+    pub(super) fn render_flash(&self, n: u32, cx: &App) -> Vec<AnyElement> {
+        let Some(f) = self.flash.as_ref().filter(|f| !f.in_code) else {
+            return vec![];
+        };
+        let color = palette::marks(self.dark_pages(cx), cx)
+            .match_current
+            .opacity(f.lit);
+        let r = &f.range;
+        self.blocks
+            .iter()
+            .filter(|b| b.range.start <= r.end && r.start < b.range.end)
+            .flat_map(|b| &b.rows)
+            .filter(|row| row.page == n)
+            .map(|row| {
+                let [x0, y0, x1, y1] = row.bbox;
+                div()
+                    .absolute()
+                    .left(px(page_px(x0, self.zoom)))
+                    .top(px(page_px(y0, self.zoom)))
+                    .w(px(page_px(x1 - x0, self.zoom)))
+                    .h(px(page_px(y1 - y0, self.zoom)))
+                    .bg(color)
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// Source mode: a click on the pages puts the code editor's cursor on the source of the
@@ -440,10 +516,24 @@ impl Doc {
             .and_then(|m| m.stop_near(x, y).map(|i| m.stops[i].off))
             .unwrap_or(self.blocks[bi].range.start);
         self.code.update(cx, |s, cx| {
+            let shown = s.visible_row_range();
             s.set_selected_range(off..off, cx);
             s.focus(window, cx);
+            // gpui-kit scrolls a line out of sight just to the editor's edge, where the jump reads
+            // as none: centre it instead
+            let line = s.cursor_position().line as usize;
+            if let Some(lh) = s.line_height()
+                && shown.is_none_or(|r| line <= r.start || line + 1 >= r.end)
+            {
+                let y = lh * s.display_map().buffer_line_to_display_row(line) as f32;
+                let mid = (s.input_bounds().size.height - lh) / 2.;
+                s.set_scroll_offset(point(s.scroll_offset().x, (mid - y).min(px(0.))), cx);
+            }
         });
         self.set_caret(off, cx);
+        let b = &self.blocks[bi].range;
+        let lines = b.start..b.start + self.source.get(b.clone()).map_or(0, |s| s.trim_end().len());
+        self.flash(lines, true, cx);
     }
 
     /// Make `source[region]` read `new`, telling rtex only the changed bytes so it keeps the span
@@ -690,6 +780,16 @@ impl Doc {
         }
         cx.stop_propagation();
     }
+}
+
+/// Source mode: the source a click on one side lights up on the other, fading out.
+pub(super) struct Flash {
+    pub(super) range: Range<usize>,
+    /// In the code editor, else on the pages.
+    pub(super) in_code: bool,
+    /// From 1, just lit, down to 0.
+    lit: f32,
+    _fade: Task<()>,
 }
 
 /// The insert line for `y` among blocks `(index, top, bottom)` on a page (sp): only in the

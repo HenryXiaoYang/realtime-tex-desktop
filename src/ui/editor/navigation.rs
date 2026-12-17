@@ -341,7 +341,14 @@ impl Doc {
             (f32::from(off.x), f32::from(off.y)),
         );
         self.zoom = z;
-        self.zoomed_at = Instant::now();
+        let pause = cx.background_executor().timer(Duration::from_millis(150));
+        self.settling = Some(cx.spawn(async move |this, cx| {
+            pause.await;
+            let _ = this.update(cx, |this, cx| {
+                this.settling = None;
+                cx.notify();
+            });
+        }));
         self.scroll.set_offset(point(px(x), px(y)));
         self.render_live(window, cx);
         cx.notify();
