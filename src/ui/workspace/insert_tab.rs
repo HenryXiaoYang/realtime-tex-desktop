@@ -270,15 +270,24 @@ impl Workspace {
             .child(self.contents_menu(enabled, cx))
             .into_any_element();
         let tables = self.table_menu(enabled, cx);
-        let pictures = self
-            .big_tool(
+        let pictures = div()
+            .flex()
+            .gap_1()
+            .child(self.big_tool(
                 "ins-picture",
                 "icons/image.svg",
                 "Picture",
                 enabled,
                 cx,
                 |this, _, cx| this.choose_picture(cx),
-            )
+            ))
+            .child(self.tikz_menu(enabled, cx))
+            .into_any_element();
+        let styles = div()
+            .flex()
+            .gap_1()
+            .child(self.styles_menu(enabled, cx))
+            .child(self.changes_menu(enabled, cx))
             .into_any_element();
         let formulas = div()
             .flex()
@@ -352,21 +361,10 @@ impl Workspace {
         vec![
             Self::group("Pages", vec![pages], cx),
             Self::group("Tables", vec![tables], cx),
-            Self::group(
-                "Illustrations",
-                vec![pictures, self.tikz_menu(enabled, cx)],
-                cx,
-            ),
+            Self::group("Illustrations", vec![pictures], cx),
             Self::group("Formulas", vec![formulas], cx),
             Self::group("Links", vec![links], cx),
-            Self::group(
-                "Styles",
-                vec![
-                    self.styles_menu(enabled, cx),
-                    self.changes_menu(enabled, cx),
-                ],
-                cx,
-            ),
+            Self::group("Styles", vec![styles], cx),
             Self::last_group("References", vec![refs], cx),
         ]
     }

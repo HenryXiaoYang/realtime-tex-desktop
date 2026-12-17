@@ -71,6 +71,9 @@ pub(super) fn tool_icon(path: &'static str, enabled: bool, cx: &App) -> Icon {
         .when_some(tint, |i, c| i.text_color(c))
 }
 
+/// Two of the Home tab's small-button rows and the gap between them, so both tabs stand as tall.
+const BIG_BUTTON_H: f32 = 52.0;
+
 /// A big ribbon button: its icon over its name, with a caret when it opens a menu. A real
 /// button (focusable, named for VoiceOver, Enter and Space press it).
 /// `compact` (a narrow ribbon): the icon alone, its name in the tooltip.
@@ -96,7 +99,7 @@ pub(super) fn big_button(
                 .items_center()
                 .gap_0p5()
                 .px_1()
-                .h(px(34.0))
+                .h(px(BIG_BUTTON_H))
                 .child(tool_icon(icon, enabled, cx).size(px(20.0)))
                 .when(caret, |d| {
                     d.child(
@@ -121,7 +124,7 @@ fn big_face(icon: &'static str, label: &'static str, caret: bool, enabled: bool,
         .px_1p5()
         .pt_1()
         // one height for all, menu or not, so their names line up
-        .h(px(50.0))
+        .h(px(BIG_BUTTON_H))
         .line_height(px(16.0))
         .min_w(px(48.0))
         .rounded_md()
