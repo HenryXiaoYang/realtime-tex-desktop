@@ -516,8 +516,19 @@ impl Doc {
             .and_then(|m| m.stop_near(x, y).map(|i| m.stops[i].off))
             .unwrap_or(self.blocks[bi].range.start);
         self.code.update(cx, |s, cx| {
+            let shown = s.visible_row_range();
             s.set_selected_range(off..off, cx);
             s.focus(window, cx);
+            // gpui-kit scrolls a line out of sight just to the editor's edge, where the jump reads
+            // as none: centre it instead
+            let line = s.cursor_position().line as usize;
+            if let Some(lh) = s.line_height()
+                && shown.is_none_or(|r| line <= r.start || line + 1 >= r.end)
+            {
+                let y = lh * s.display_map().buffer_line_to_display_row(line) as f32;
+                let mid = (s.input_bounds().size.height - lh) / 2.;
+                s.set_scroll_offset(point(s.scroll_offset().x, (mid - y).min(px(0.))), cx);
+            }
         });
         self.set_caret(off, cx);
         let b = &self.blocks[bi].range;

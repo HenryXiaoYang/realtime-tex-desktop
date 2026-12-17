@@ -316,15 +316,20 @@ fn page_click_scrolls_the_code(cx: &mut TestAppContext) {
     let (c, shown) = cx.read(|cx| {
         doc.read(cx).code.read_with(cx, |s, _| {
             let c = s.cursor();
-            let shown = s
-                .range_to_bounds(&(c..c))
-                .is_some_and(|b| s.input_bounds().contains(&b.center()));
+            let view = s.input_bounds();
+            let third = view.size.height / 3.;
+            let shown = s.range_to_bounds(&(c..c)).is_some_and(|b| {
+                view.top() + third < b.center().y && b.center().y < view.bottom() - third
+            });
             (c, shown)
         })
     });
     assert!(range.start < c && c < range.end, "cursor {c} in {range:?}");
     assert!(code_scroll(cx) < px(0.0), "the code editor scrolled");
-    assert!(shown, "the cursor's line is in the code editor's view");
+    assert!(
+        shown,
+        "the cursor's line is in the middle of the code editor, not at its edge"
+    );
     let lit = |cx: &mut VisualTestContext| cx.read(|cx| doc.read(cx).code_flash.get_ranges(cx));
     assert_eq!(
         lit(cx),
