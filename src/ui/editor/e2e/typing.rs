@@ -990,7 +990,10 @@ fn a_main_of_inputs_names_them(cx: &mut TestAppContext) {
     let (doc, cx) = {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings::default());
+            cx.set_global(crate::ui::settings::AppSettings {
+                autosave: false,
+                ..Default::default()
+            });
         });
         engine::configure("", "/Library/TeX/texbin");
         cx.add_window_view(|window, cx| {
@@ -1031,7 +1034,10 @@ fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
     let (doc, cx) = {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings::default());
+            cx.set_global(crate::ui::settings::AppSettings {
+                autosave: false,
+                ..Default::default()
+            });
         });
         engine::configure("", "/Library/TeX/texbin");
         cx.add_window_view(|window, cx| {

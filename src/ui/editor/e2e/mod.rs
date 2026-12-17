@@ -68,6 +68,7 @@ pub(super) fn open<'a>(
         gpui_kit::init(cx);
         cx.set_global(AppSettings {
             enter_no_indent: false,
+            autosave: false,
             ..AppSettings::default()
         });
     });
@@ -183,6 +184,7 @@ fn fit_width_waits_for_the_first_pages(cx: &mut TestAppContext) {
         gpui_kit::init(cx);
         cx.set_global(AppSettings {
             default_zoom: crate::ui::settings::Zoom::FitWidth,
+            autosave: false,
             ..AppSettings::default()
         });
     });
