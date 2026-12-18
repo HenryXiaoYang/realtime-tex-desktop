@@ -1,7 +1,7 @@
 // The project panel: the file tree and the section outline, one above the other.
 use super::*;
 use crate::ui::Tip;
-use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
+use gpui_kit::component::scroll::{ScrollableElement, Scrollbar, ScrollbarAxis};
 
 impl Workspace {
     /// Scroll the outline so row `i` is in view, moving it only as far as it must.
@@ -378,7 +378,15 @@ impl Workspace {
                                         .children(outline),
                                 ),
                         )
-                        .scrollbar(&self.outline_scroll, ScrollbarAxis::Both),
+                        // a clear track: the theme's is opaque and would cut off the headings
+                        .child(
+                            div().absolute().inset_0().child(
+                                Scrollbar::new(&self.outline_scroll)
+                                    .axis(ScrollbarAxis::Both)
+                                    .viewport_from_layout()
+                                    .styles(|s| s.track(|t| t.bg(transparent_black()))),
+                            ),
+                        ),
                 )
             });
         // files above, outline below, with a divider to drag between them; when one is folded
