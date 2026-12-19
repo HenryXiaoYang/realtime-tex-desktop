@@ -113,13 +113,12 @@ impl Doc {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Doc, PAGE_GAP, PAGES_TOP};
     use crate::ui::settings::AppSettings;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
     use std::time::Duration;
 
-    /// A PDF of `n` blank letter pages.
     #[test]
     fn validates_export_structure() {
         use crate::render::viewer::validate_export;
@@ -130,7 +129,8 @@ mod tests {
         assert!(validate_export(partial).is_err());
     }
 
-    fn blank_pdf(n: usize) -> Vec<u8> {
+    /// A PDF of `n` blank letter pages.
+    pub(crate) fn blank_pdf(n: usize) -> Vec<u8> {
         let kids: String = (0..n).map(|i| format!("{} 0 R ", i + 3)).collect();
         let mut objs = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),

@@ -782,6 +782,8 @@ pub fn styled(src: &str, st: &Stmt, edit: &Style) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
     Line,
+    Arrow,
+    Curve,
     Rectangle,
     Circle,
     Text,
@@ -792,6 +794,24 @@ pub fn added(src: &str, shape: Shape, x: f64, y: f64) -> Option<String> {
     let end = src.rfind("\\end{tikzpicture}")?;
     let (x2, y2) = (x + 1.0, y + 0.5);
     let line = match shape {
+        Shape::Arrow => format!(
+            "\\draw[->] ({},{}) -- ({},{});",
+            show(x),
+            show(y),
+            show(x2),
+            show(y)
+        ),
+        Shape::Curve => format!(
+            "\\draw ({},{}) .. controls ({},{}) and ({},{}) .. ({},{});",
+            show(x),
+            show(y),
+            show(x),
+            show(y2),
+            show(x2),
+            show(y2),
+            show(x2),
+            show(y)
+        ),
         Shape::Line => format!(
             "\\draw ({},{}) -- ({},{});",
             show(x),
@@ -958,6 +978,11 @@ mod tests {
     #[test]
     fn a_shape_is_added_above_the_end() {
         for (shape, want) in [
+            (Shape::Arrow, r"\draw[->] (1,1) -- (2,1);"),
+            (
+                Shape::Curve,
+                r"\draw (1,1) .. controls (1,1.5) and (2,1.5) .. (2,1);",
+            ),
             (Shape::Line, "  \\draw (1,1) -- (2,1);\n\\end{tikzpicture}"),
             (Shape::Rectangle, "  \\draw (1,1) rectangle (2,1.5);\n\\end"),
             (Shape::Circle, "  \\draw (1,1) circle (0.5);\n\\end"),

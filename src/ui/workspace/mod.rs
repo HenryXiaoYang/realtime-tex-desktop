@@ -12,11 +12,13 @@ mod notices;
 mod page_setup;
 pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
+mod library;
 mod navigate;
 mod project_panel;
 mod review;
 mod ribbon;
 mod search;
+mod thumbnails;
 pub mod tour;
 mod widgets;
 
@@ -79,6 +81,10 @@ actions!(
         GoForward,
         ToggleBookmark,
         ShowBookmarks,
+        PageThumbnails,
+        ContentLibrary,
+        SaveContent,
+        PasteSpreadsheet,
         DocumentHealth,
         VersionHistory,
         SaveCheckpoint,
@@ -97,6 +103,7 @@ pub struct Workspace {
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
     sidebar: bool,
+    thumbs: thumbnails::Panel,
     /// The sidebar on the right, for the element at the caret.
     inspector: inspector::Inspector,
     /// The ribbon's open tab.
@@ -166,6 +173,7 @@ impl Workspace {
             active: 0,
             resources,
             sidebar: true,
+            thumbs: Default::default(),
             inspector: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
@@ -469,6 +477,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoForward, w, cx| this.forward(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleBookmark, w, cx| this.bookmark(w, cx)))
             .on_action(cx.listener(|this, _: &ShowBookmarks, w, cx| this.bookmarks(w, cx)))
+            .on_action(cx.listener(|this, _: &PageThumbnails, w, cx| this.thumbnails(w, cx)))
+            .on_action(cx.listener(|this, _: &ContentLibrary, w, cx| this.library(w, cx)))
+            .on_action(cx.listener(|this, _: &SaveContent, w, cx| this.save_content(w, cx)))
+            .on_action(
+                cx.listener(|this, _: &PasteSpreadsheet, w, cx| this.paste_spreadsheet(w, cx)),
+            )
             .on_action(cx.listener(|this, _: &DocumentHealth, w, cx| this.health(w, cx)))
             .on_action(cx.listener(|this, _: &VersionHistory, w, cx| this.versions(w, cx)))
             .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
@@ -559,7 +573,7 @@ impl Render for Workspace {
                                         .relative()
                                         .size_full()
                                         .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                                        .child(self.render_sidebar(cx))
+                                        .child(self.render_sidebar(window, cx))
                                         .children(self.tour_mark("files"))
                                         .child(layout::measure(self.fit.left_w.clone())),
                                 ),

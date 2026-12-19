@@ -552,6 +552,17 @@ impl Doc {
         (self.page_at(heights), self.preview.pages_total)
     }
 
+    /// The PDF behind the pages on screen, including a saved preview.
+    pub fn thumbnail_pdf(&self) -> Option<PathBuf> {
+        if let Some(v) = &self.view {
+            return v.pdf.then(|| v.file.clone());
+        }
+        if let Some(saved) = self.saved_up() {
+            return Some(saved.pdf().to_owned());
+        }
+        self.tex.then(|| self.layout_pdf()).flatten()
+    }
+
     /// `page_position` for what is on screen, which may be the saved pages.
     pub fn status_position(&self) -> (u32, u32) {
         if let Some(v) = self.view.as_ref().filter(|v| v.pdf) {

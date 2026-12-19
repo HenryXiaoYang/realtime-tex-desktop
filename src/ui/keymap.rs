@@ -316,6 +316,38 @@ pub fn commands() -> Vec<Command> {
             "",
             DocumentHealth
         ),
+        cmd!(
+            "paste-spreadsheet",
+            "Insert",
+            "Paste Spreadsheet Cells",
+            ANY,
+            "",
+            PasteSpreadsheet
+        ),
+        cmd!(
+            "save-content",
+            "Insert",
+            "Save Content Block…",
+            ANY,
+            "",
+            SaveContent
+        ),
+        cmd!(
+            "library",
+            "Insert",
+            "Content Library…",
+            ANY,
+            "",
+            ContentLibrary
+        ),
+        cmd!(
+            "thumbnails",
+            "View",
+            "Page Thumbnails",
+            ANY,
+            "",
+            PageThumbnails
+        ),
         cmd!("forward", "Go", "Go Forward", ANY, "cmd-]", GoForward),
         cmd!(
             "bookmark",

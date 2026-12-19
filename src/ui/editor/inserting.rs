@@ -453,6 +453,27 @@ fn to_png(file: &Path) -> Result<Vec<u8>, String> {
     bytes.ok_or_else(|| "LaTeX cannot use this kind of picture; use PNG, JPEG or PDF".into())
 }
 
+impl Doc {
+    pub fn selected_tex(&self, cx: &App) -> String {
+        if self.source_mode {
+            return self
+                .source
+                .get(self.code.read(cx).selected_range())
+                .unwrap_or_default()
+                .to_string();
+        }
+        if let Some((lo, hi)) = self.selection()
+            && let Some((_, text)) = self.blocks_source(lo, hi)
+        {
+            return text;
+        }
+        self.selection_range()
+            .and_then(|r| self.source.get(r))
+            .unwrap_or_default()
+            .to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::to_png;

@@ -481,7 +481,7 @@ impl<'a> hayro::hayro_interpret::Device<'a> for Pictures {
     fn pop_transparency_group(&mut self) {}
 }
 
-fn draw_page(
+pub(crate) fn draw_page(
     pdf: &hayro::hayro_syntax::Pdf,
     page: usize,
     w: u32,

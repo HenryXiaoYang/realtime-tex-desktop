@@ -108,6 +108,9 @@ fn main() {
                 "Insert",
                 vec![
                     MenuItem::action("Picture…", InsertPicture),
+                    MenuItem::action("Paste Spreadsheet Cells", PasteSpreadsheet),
+                    MenuItem::action("Save Content Block…", SaveContent),
+                    MenuItem::action("Content Library…", ContentLibrary),
                     MenuItem::action("Table", InsertTable),
                     MenuItem::separator(),
                     MenuItem::action("Formula", InsertMath),
@@ -150,6 +153,7 @@ fn main() {
                     MenuItem::action("Actual Size", ZoomReset),
                     MenuItem::action("Fit Width", FitWidth),
                     MenuItem::separator(),
+                    MenuItem::action("Page Thumbnails", PageThumbnails),
                     MenuItem::action("Show or Hide Project Panel", ToggleSidebar),
                     MenuItem::action("Show or Hide Sidebar", ToggleInspector),
                     MenuItem::action("Show or Hide Terminal", ToggleTerminal),

@@ -38,6 +38,11 @@ Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move,
 - **Toggle Bookmark** (⌘⌥B) saves or removes your place. **Show Bookmarks** (⌘⌥⇧B) lists this project’s bookmarks. They are stored locally outside the project, with a short excerpt for finding the same text after edits. A bookmark without a text position remembers the page.
 - In Visual mode, pause over a printed reference such as `\ref{fig:setup}` or `\eqref{energy}` to see its label and, when the target block is laid out in this file, a crop of the typeset page. ⌘-click (Ctrl-click outside macOS) to follow it. Use Go Back to return. References with multiple keys or ambiguous printed text may have no preview.
 
+Choose **View → Page Thumbnails** to browse a typeset document or an open PDF. Select a
+page to jump to it. Previous and Next move between groups of six pages. Choose Files to
+return to the project tree. Thumbnails use the latest available PDF, so recent edits can
+take until the next full compile to appear.
+
 ## Type on the pages
 
 - Visual mode: click text on a page for a caret there and type, as in a word processor. What
@@ -127,7 +132,19 @@ Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move,
   as it is typed (one undo step for a visit), except a command still being typed (`\ti`), which
   waits until it is whole or the editor loses focus.
 
+Select text or whole blocks, then choose **Insert → Save Content Block**. Give the block a
+name, review the LaTeX and enter any required packages separated by commas. You can also
+write a block from scratch. In visual mode, choose **Insert → Content Library** to search
+your saved blocks and insert one. Blocks are shared across projects on this computer.
+Images and linked files still need to be available in the destination project.
+
 ## Edit formulas, tables and TikZ pictures
+
+- Copy a rectangular range from a spreadsheet and choose **Insert → Paste Spreadsheet Cells**
+  in visual mode. Click in an existing table first to fill cells starting at the caret.
+  The range must fit without overwriting merged cells. Elsewhere the command creates a
+  tabular environment. It reads tab-separated text, escapes LaTeX characters and converts
+  line breaks inside quoted cells to spaces. Undo reverses the paste in one step.
 
 - Formulas have their own editor: double-click one (`$…$`, `\(…\)`, `$$…$$`, `\[…\]` or an
   equation environment), or type `$` at the caret, and a panel opens under it with the formula's
@@ -162,9 +179,10 @@ Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move,
   a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
   (TikZ is not on the millisecond path, so after a moment). Escape closes it. Under the code, a
-  small canvas shows each point of the picture as a dot to drag, and offers a line, a rectangle,
-  a circle or a text label to place; a label's text is edited in place, a circle's radius is
-  dragged, and a shape's colour, line width, dashes and arrow are set from the panel. Before a change from the canvas is made,
+  canvas shows each point as a draggable dot. Choose a line, rectangle, circle, text label,
+  arrow or Bézier curve and click to place it. Snap sets the grid spacing. Turn on **Align points**
+  to match the horizontal or vertical coordinate of a nearby point as you drag. You can edit
+  labels in place, drag a circle's radius and set a shape's colour, line width, dashes and arrow. Before a change from the canvas is made,
   the picture's TeX is checked (brackets that do not match, a path without its `;`, a path that
   ends on `--`, an empty coordinate, a `\node` without its text): a change that would add a
   problem is not made, and the panel says which line and why. The panel also says when the
@@ -220,6 +238,26 @@ Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move,
 - A `.tex` file with Windows line endings (`\r\n`) is rewritten with Unix ones (`\n`) when it opens, and the status bar says so: paragraphs are told apart by a blank line, and the editor and rtex have to count the same bytes. Other files keep their endings.
 - A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
 - Chinese, Japanese and Korean need a document class or package that brings a font, as in any LaTeX document: `\documentclass[fontset=fandol]{ctexart}` typesets Chinese with the fonts TeX Live ships (`ctexart` alone asks for system fonts such as STSong and STKaiti, which current macOS no longer has, and fails with a fontspec error). Without one the characters are typed and kept in the source but LaTeX prints nothing for them.
+
+## Review changes and check the document
+
+- **File → Save Checkpoint** records the current editor text under a name. **File → Version
+  History** also keeps the last 30 automatic snapshots of the previous file contents on save.
+  Named checkpoints, recovered drafts and backups made before a restore survive that rotation.
+  Select a version to see excerpts of what changed. **Restore Entire File** replaces the full
+  editor text, follows your auto-save setting and can be undone.
+- During editing, the app writes a local draft after about a second of unsaved changes.
+  After an interruption, reopen the same file and look for **Recovered** in Version History.
+  Recovery leaves the project file untouched until you choose to restore. History is keyed
+  by file path. On macOS the plain-text copies are in the History folder under
+  ~/Library/Application Support/Realtime Tex Desktop. Saved blocks are in blocks.json there.
+- **File → Document Health** combines compiler diagnostics with checks for duplicate labels,
+  unresolved references and citations, and missing files. Choose a result in the scanned
+  source to jump to its line. The scanner looks for literal commands on a single line and
+  resolves file names relative to the main document. Custom macros, search paths and
+  generated files may need a full compile to verify.
+- After export, the app checks the PDF header, end marker, page tree and page dimensions
+  before opening it. Review the output for visual problems and check Problems for LaTeX errors.
 
 ## Keyboard shortcuts
 

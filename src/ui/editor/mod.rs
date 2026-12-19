@@ -10,6 +10,8 @@ mod editing;
 mod element_edit;
 mod export_progress;
 mod file_view;
+#[cfg(test)]
+pub(crate) use file_view::tests::blank_pdf;
 mod find_bar;
 mod formatting;
 mod formula;
@@ -1535,7 +1537,7 @@ fn union(boxes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
     })
 }
 
-fn to_image(w: u32, h: u32, bgra: Vec<u8>) -> Arc<RenderImage> {
+pub(crate) fn to_image(w: u32, h: u32, bgra: Vec<u8>) -> Arc<RenderImage> {
     let buf = image::RgbaImage::from_raw(w, h, bgra).expect("buffer size matches");
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
 }
