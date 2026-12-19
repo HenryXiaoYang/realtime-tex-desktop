@@ -14,6 +14,7 @@ pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
 mod navigate;
 mod project_panel;
+mod review;
 mod ribbon;
 mod search;
 pub mod tour;
@@ -78,6 +79,9 @@ actions!(
         GoForward,
         ToggleBookmark,
         ShowBookmarks,
+        DocumentHealth,
+        VersionHistory,
+        SaveCheckpoint,
     ]
 );
 
@@ -465,6 +469,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoForward, w, cx| this.forward(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleBookmark, w, cx| this.bookmark(w, cx)))
             .on_action(cx.listener(|this, _: &ShowBookmarks, w, cx| this.bookmarks(w, cx)))
+            .on_action(cx.listener(|this, _: &DocumentHealth, w, cx| this.health(w, cx)))
+            .on_action(cx.listener(|this, _: &VersionHistory, w, cx| this.versions(w, cx)))
+            .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 this.with_doc(cx, |d, cx| d.undo(window, cx))

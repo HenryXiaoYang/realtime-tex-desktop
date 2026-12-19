@@ -140,11 +140,6 @@ impl Doc {
                 self.full_run_started();
             }
             engine::Msg::Exported { path, ok } => {
-                let name = |p: &str| {
-                    Path::new(p)
-                        .file_name()
-                        .map_or(p.to_string(), |n| n.to_string_lossy().to_string())
-                };
                 // an earlier export's answer (rtex echoes the path asked for) leaves the bar
                 // of the one under way
                 let earlier = matches!((&path, &self.exporting),
@@ -156,25 +151,62 @@ impl Doc {
                 let quitting = !earlier
                     && std::mem::replace(&mut self.quit_export, QuitExport::No)
                         == QuitExport::Asked;
-                if let Some(p) = path
-                    .as_ref()
-                    .filter(|_| !quitting && AppSettings::get(cx).open_after_export)
-                {
-                    cx.open_with_system(Path::new(p));
-                }
-                self.notices.push(Notice::Exported {
-                    path: path.clone(),
-                    ok,
-                });
-                self.status = match (path, ok) {
-                    (Some(p), true) => format!("Exported {}", name(&p)),
-                    (Some(p), false) => format!(
-                        "Exported {}, with LaTeX errors: parts may be wrong (see Problems)",
-                        name(&p)
-                    ),
-                    (None, _) => {
-                        "Couldn’t export the PDF: LaTeX made none. Fix the errors in Problems, then export again".into()
+                if let Some(p) = path {
+                    let open = !earlier && !quitting && AppSettings::get(cx).open_after_export;
+                    if !earlier {
+                        self.status = "Validating PDF…".into();
                     }
+                    let generation = self.export_generation;
+                    let file = p.clone();
+                    let check = cx.background_executor().spawn(async move {
+                        std::fs::read(file)
+                            .map_err(|e| e.to_string())
+                            .and_then(viewer::validate_export)
+                    });
+                    cx.spawn(async move |this, cx| {
+                        let result = check.await;
+                        let _ = this.update(cx, |d, cx| {
+                            if d.export_generation != generation {
+                                return;
+                            }
+                            let name = Path::new(&p)
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy();
+                            let status = match result {
+                                Err(why) => {
+                                    let what = format!("Couldn’t validate {name}");
+                                    d.notices.push(Notice::Failed {
+                                        what: what.clone(),
+                                        why,
+                                    });
+                                    what
+                                }
+                                Ok(n) => {
+                                    if open && d.exporting.is_none() {
+                                        cx.open_with_system(Path::new(&p));
+                                    }
+                                    d.notices.push(Notice::Exported {
+                                        path: Some(p.clone()),
+                                        ok,
+                                    });
+                                    if ok {
+                                        format!("Exported {name} · {n} pages")
+                                    } else {
+                                        format!("Exported {name} with LaTeX errors (see Problems)")
+                                    }
+                                }
+                            };
+                            if !earlier && d.status == "Validating PDF…" {
+                                d.status = status;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                } else {
+                    self.notices.push(Notice::Exported { path: None, ok });
+                    self.status="Couldn’t export the PDF: LaTeX made none. Fix the errors in Problems, then export again".into();
                 }
             }
             engine::Msg::Exited(tail) => {

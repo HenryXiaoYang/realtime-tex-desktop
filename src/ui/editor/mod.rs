@@ -14,6 +14,7 @@ mod find_bar;
 mod formatting;
 mod formula;
 mod gutter;
+pub(crate) mod history;
 mod image_move;
 mod image_resize;
 mod inserting;
@@ -78,6 +79,7 @@ pub const MONO: &str = "Menlo";
 /// workspace shows each as a notification in the window's corner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
+    Recovery,
     /// Saving failed (why): the edits are only in the window; later, a save that worked again.
     SaveFailed(String),
     Saved,
@@ -445,6 +447,7 @@ pub struct Doc {
     pub tex: bool,
     pub source: String,
     pub dirty: bool,
+    recovery_due: Option<Instant>,
     /// The file as last read or written here, to tell a change someone else made.
     disk: disk::Disk,
     /// The file's text after a change made on disk while there were unsaved edits here: the
@@ -459,6 +462,7 @@ pub struct Doc {
     /// The PDF exported as the app quits (see `export_for_quit`).
     quit_export: QuitExport,
     /// A PDF export under way, for its progress bar.
+    export_generation: u64,
     exporting: Option<export_progress::Exporting>,
     /// When the full LaTeX run under way started, and how long the last one took: an
     /// export's estimate when there is none of its own.
@@ -716,6 +720,7 @@ impl Doc {
             tex,
             source: String::new(),
             dirty: false,
+            recovery_due: None,
             disk: Default::default(),
             conflict: None,
             _watch: Task::ready(()),
@@ -723,6 +728,7 @@ impl Doc {
             compiling: false,
             quit_runs: 0,
             quit_export: QuitExport::No,
+            export_generation: 0,
             exporting: None,
             full_since: None,
             last_full: None,
@@ -857,6 +863,7 @@ impl Doc {
         };
         this.refresh_outline();
         this.disk = disk::Disk::of(&this.source, crlf, &this.root, &this.path);
+        this.recover();
         this._watch = Self::watch_disk(window, cx);
         let text = this.source.clone();
         this.code.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -945,9 +952,11 @@ impl Doc {
             cx.notify();
             return;
         }
+        self.keep_previous();
         match std::fs::write(self.root.join(&self.path), self.to_write().as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
+                self.clear_draft();
                 self.written();
                 if std::mem::take(&mut self.save_failed) {
                     self.notices.push(Notice::Saved);

@@ -120,6 +120,16 @@ mod tests {
     use std::time::Duration;
 
     /// A PDF of `n` blank letter pages.
+    #[test]
+    fn validates_export_structure() {
+        use crate::render::viewer::validate_export;
+        assert_eq!(validate_export(blank_pdf(3)), Ok(3));
+        assert!(validate_export(blank_pdf(0)).is_err());
+        let mut partial = blank_pdf(1);
+        partial.truncate(partial.len() - 5);
+        assert!(validate_export(partial).is_err());
+    }
+
     fn blank_pdf(n: usize) -> Vec<u8> {
         let kids: String = (0..n).map(|i| format!("{} 0 R ", i + 3)).collect();
         let mut objs = vec![

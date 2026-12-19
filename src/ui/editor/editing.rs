@@ -626,6 +626,7 @@ impl Doc {
         }
         self.refresh_outline();
         self.dirty = true;
+        self.recovery_due.get_or_insert_with(Instant::now);
         let s = AppSettings::get(cx);
         if s.autosave {
             // restarted by each edit: saves once typing pauses for the delay

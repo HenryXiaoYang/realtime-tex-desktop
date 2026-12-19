@@ -56,7 +56,7 @@ pub struct Kept {
 }
 
 /// The app's folder (a test's own in a test).
-fn kept_dir() -> PathBuf {
+pub(super) fn kept_dir() -> PathBuf {
     if cfg!(test) {
         // (and each test's thread its own)
         let of = (std::process::id(), std::thread::current().id());
@@ -152,6 +152,7 @@ impl Doc {
 
     /// A look for the watch: a change is let settle for one look first.
     fn poll_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_draft(cx);
         let now = stamp(&self.root.join(&self.path));
         if now.is_some() && now != self.disk.stamp && self.disk.pending != now {
             self.disk.pending = now;
@@ -182,6 +183,7 @@ impl Doc {
         self.leave(window, cx);
         if text == self.source {
             self.dirty = false;
+            self.clear_draft();
             self.conflict = None;
             cx.notify();
             return;
@@ -211,6 +213,7 @@ impl Doc {
         }
         self.replace(0..self.source.len(), &text, cx);
         self.dirty = false;
+        self.clear_draft();
         self.conflict = None;
         cx.notify();
     }

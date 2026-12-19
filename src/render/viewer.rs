@@ -20,6 +20,24 @@ pub struct View {
     pub pages: Vec<(f32, f32)>,
 }
 
+pub fn validate_export(bytes: Vec<u8>) -> Result<usize, String> {
+    if !bytes.starts_with(b"%PDF-") || !bytes.trim_ascii_end().ends_with(b"%%EOF") {
+        return Err("Missing PDF header or end marker".into());
+    }
+    let doc = hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| "Unreadable PDF structure")?;
+    let pages = doc.pages();
+    if pages.is_empty() {
+        return Err("No pages".into());
+    }
+    for (i, p) in pages.iter().enumerate() {
+        let (w, h) = p.render_dimensions();
+        if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+            return Err(format!("Invalid size on page {}", i + 1));
+        }
+    }
+    Ok(pages.len())
+}
+
 pub fn open(file: &Path) -> Result<View, String> {
     let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
     let pdf = file

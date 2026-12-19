@@ -34,7 +34,7 @@ pub(super) struct Navigation {
     recent: Vec<String>,
 }
 
-fn row(group: &str, title: String, detail: String, value: String) -> PickItem {
+pub(super) fn row(group: &str, title: String, detail: String, value: String) -> PickItem {
     PickItem {
         group: group.to_owned().into(),
         title: title.into(),
@@ -62,7 +62,7 @@ pub(super) fn score(text: &str, q: &str) -> Option<usize> {
 impl Workspace {
     // Dispatch once the picker closes and focus has returned to the editor. In
     // particular, the selected command may itself open another dialog.
-    fn chosen(
+    pub(super) fn chosen(
         cx: &Context<Self>,
         f: impl Fn(&mut Self, &str, &mut Window, &mut Context<Self>) + 'static,
     ) -> OnPick {

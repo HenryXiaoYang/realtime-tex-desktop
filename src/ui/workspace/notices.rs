@@ -85,6 +85,8 @@ impl Workspace {
             }
         };
         let note = match n {
+            Notice::Recovery => Notification::warning("Open File → Version History to compare and restore the draft.")
+                .title(format!("Recovered edits for {file}")).id1::<NoticeId>(key("recovery")),
             Notice::SaveFailed(why) => {
                 // asked once per file; after that (autosave fails again at each pause) the
                 // corner says it, so a dialog never keeps coming back while typing

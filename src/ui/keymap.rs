@@ -292,6 +292,30 @@ pub fn commands() -> Vec<Command> {
         cmd!("quick-open", "Go", "Quick Open", ANY, "cmd-p", QuickOpen),
         cmd!("go-page", "Go", "Go to Page", ANY, "cmd-alt-g", GoToPage),
         cmd!("back", "Go", "Go Back", ANY, "cmd-[", GoBack),
+        cmd!(
+            "save-checkpoint",
+            "File",
+            "Save Checkpoint…",
+            ANY,
+            "",
+            SaveCheckpoint
+        ),
+        cmd!(
+            "versions",
+            "File",
+            "Version History…",
+            ANY,
+            "",
+            VersionHistory
+        ),
+        cmd!(
+            "health",
+            "File",
+            "Document Health…",
+            ANY,
+            "",
+            DocumentHealth
+        ),
         cmd!("forward", "Go", "Go Forward", ANY, "cmd-]", GoForward),
         cmd!(
             "bookmark",

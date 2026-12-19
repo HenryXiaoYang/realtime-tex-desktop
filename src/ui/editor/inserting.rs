@@ -38,7 +38,7 @@ impl Files {
             .collect()
     }
 
-    pub(super) fn tree(&self) -> Vec<(PathBuf, String)> {
+    pub(crate) fn tree(&self) -> Vec<(PathBuf, String)> {
         let main = crate::document::main_for(&self.root, &self.path);
         let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
         let own = own.canonicalize().unwrap_or(own);
