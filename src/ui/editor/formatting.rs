@@ -114,8 +114,41 @@ impl Doc {
     /// Apply `op` to the selection (or the caret's word, or the caret's blocks), as one undo
     /// step; the packages it needs go in the preamble, with a note in the status bar.
     pub fn format(&mut self, op: FormatOp, window: &mut Window, cx: &mut Context<Self>) {
+        self.format_with_author(op, "", window, cx);
+    }
+
+    pub fn format_with_author(
+        &mut self,
+        op: FormatOp,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.leave(window, cx);
         self.focus.focus(window, cx);
+        let attributed = !id.is_empty() && matches!(op, FormatOp::Inline("added" | "deleted"));
+        let define = if attributed {
+            let def = format!("\\definechangesauthor{{{id}}}");
+            let pre = document::preamble::begin_document(&self.source);
+            let declared = |s: &str| {
+                s.lines().any(|line| {
+                    let line = &line[..document::scan::comment_start(line).unwrap_or(line.len())];
+                    line.contains("\\definechangesauthor") && line.contains(&format!("{{{id}}}"))
+                })
+            };
+            if let Some(at) = pre {
+                (!declared(&self.source[..at])).then_some(def)
+            } else if self.files().others().iter().any(|s| declared(s)) {
+                None
+            } else {
+                self.status =
+                    format!("Declare {def} in the main preamble before marking this chapter");
+                cx.notify();
+                return;
+            }
+        } else {
+            None
+        };
         let Some(t) = self.format_target() else {
             self.status = "Click in the text, or select some, to format it".into();
             cx.notify();
@@ -125,6 +158,14 @@ impl Doc {
         let src = &self.source;
         let inline_block = blocks.clone().unwrap_or(t.clone());
         let fmt: Option<Fmt> = match &op {
+            FormatOp::Inline(cmd) if attributed => {
+                format::toggle_inline(src, inline_block, t.clone(), &format!("{cmd}[id={id}]")).map(
+                    |mut f| {
+                        f.packages.push("changes");
+                        f
+                    },
+                )
+            }
             FormatOp::Inline(cmd) => format::toggle_inline(src, inline_block, t.clone(), cmd),
             FormatOp::Size(s) => format::set_size(src, inline_block, t.clone(), *s),
             FormatOp::Grow(step) => format::step_size(src, inline_block, t.clone(), *step),
@@ -165,6 +206,11 @@ impl Doc {
             c.goal_x = None;
         }
         self.add_packages(&fmt.packages, cx);
+        if let Some(def) = define
+            && let Some(at) = document::preamble::begin_document(&self.source)
+        {
+            self.replace(at..at, &format!("{def}\n"), cx);
+        }
         cx.notify();
     }
 

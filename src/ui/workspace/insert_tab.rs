@@ -695,6 +695,8 @@ impl Workspace {
                     "Mark as Deleted",
                     "Accept All Changes",
                     "Reject All Changes",
+                    "Review Changes…",
+                    "Set Reviewer ID…",
                 ]
                 .into_iter()
                 .enumerate()
@@ -709,14 +711,22 @@ impl Workspace {
                             .label(label)
                             .on_click(move |_, window, cx| {
                                 let _ = weak.update(cx, |this, cx| {
+                                    if i == 4 {
+                                        return this.review_changes(window, cx);
+                                    }
+                                    if i == 5 {
+                                        return this.set_reviewer(window, cx);
+                                    }
                                     this.with_doc(cx, |d, cx| match i {
-                                        0 => d.format(
+                                        0 => d.format_with_author(
                                             crate::ui::editor::FormatOp::Inline("added"),
+                                            &this.reviewer,
                                             window,
                                             cx,
                                         ),
-                                        1 => d.format(
+                                        1 => d.format_with_author(
                                             crate::ui::editor::FormatOp::Inline("deleted"),
+                                            &this.reviewer,
                                             window,
                                             cx,
                                         ),

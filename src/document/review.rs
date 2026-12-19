@@ -13,7 +13,7 @@ const MARKS: [(&str, usize); 3] = [("added", 1), ("deleted", 1), ("replaced", 2)
 pub fn resolve(src: &str, accept: bool) -> Option<String> {
     let start = body_start(src);
     let (head, body) = src.split_at(start);
-    let out = settle(body, accept)?;
+    let out = settle(body, accept, None)?;
     Some(format!("{head}{out}"))
 }
 
@@ -234,7 +234,7 @@ impl Out {
 }
 
 /// `body` with its marks settled (those inside a kept text too), or None when it has none.
-fn settle(body: &str, accept: bool) -> Option<String> {
+fn settle(body: &str, accept: bool, only: Option<usize>) -> Option<String> {
     let mut text = Text::new(body);
     let mut out = Out::default();
     let mut any = false;
@@ -262,6 +262,12 @@ fn settle(body: &str, accept: bool) -> Option<String> {
                     }
                     joined &= same.is_empty();
                     i = end;
+                }
+                Piece::Mark(..) if only.is_some_and(|at| at != i) => {
+                    // Keep the wrapper but still visit any marks inside it.
+                    out.push("\\");
+                    i += 1;
+                    joined = false;
                 }
                 Piece::Mark(accepted, rejected, end) => {
                     let kept = if accept { accepted } else { rejected };
@@ -296,6 +302,52 @@ fn settle(body: &str, accept: bool) -> Option<String> {
         }
     }
     any.then_some(out.text)
+}
+
+pub struct Change {
+    pub at: usize,
+    pub author: String,
+    pub before: String,
+    pub after: String,
+}
+
+pub fn changes(src: &str) -> Vec<Change> {
+    let offset = body_start(src);
+    let body = &src[offset..];
+    let mut text = Text::new(body);
+    let mut out = vec![];
+    let mut i = 0;
+    while i < body.len() {
+        i = match text.piece(i, body.len()) {
+            Piece::Same(end) => end,
+            Piece::Mark(a, b, _) => {
+                let start = i + 1 + word(&body[i + 1..]).len();
+                let end = text.options(start).unwrap_or(start);
+                let author = body[start..end]
+                    .trim_matches(['[', ']'])
+                    .split(',')
+                    .filter_map(|opt| opt.split_once('='))
+                    .find(|(key, _)| key.trim() == "id")
+                    .map(|(_, id)| id.trim().trim_matches(['{', '}']))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Anonymous");
+                out.push(Change {
+                    at: offset + i,
+                    author: author.into(),
+                    before: body[b].into(),
+                    after: body[a].into(),
+                });
+                i + 1
+            }
+        };
+    }
+    out
+}
+
+pub fn resolve_one(src: &str, at: usize, accept: bool) -> Option<String> {
+    let offset = body_start(src);
+    let body = settle(&src[offset..], accept, Some(at.checked_sub(offset)?))?;
+    Some(format!("{}{body}", &src[..offset]))
 }
 
 /// How many marked changes the document has (a cut-short mark is not one).
@@ -339,6 +391,28 @@ mod tests {
     use super::*;
 
     const DOC: &str = "\\documentclass{article}\n\\usepackage{changes}\n\\begin{document}\nA \\added{new} word, \\deleted{old} text and \\replaced[id=1]{fresh}{stale} ones.\n\\end{document}\n";
+
+    #[test]
+    fn review_one_keeps_other_marks_and_ids() {
+        let src = "α \\added[id=Lin]{new \\deleted{old}} and \\replaced[id=B]{yes}{no} % \\deleted{ignored}";
+        let marks = changes(src);
+        assert_eq!(marks.len(), 3);
+        assert_eq!(marks[0].author, "Lin");
+        assert_eq!(marks[2].before, "no");
+        assert_eq!(
+            resolve_one(src, marks[1].at, true).unwrap(),
+            src.replace("\\deleted{old}", "")
+        );
+        assert_eq!(
+            resolve_one(src, marks[0].at, true).unwrap(),
+            src.replace("\\added[id=Lin]{new \\deleted{old}}", "new \\deleted{old}")
+        );
+        assert_eq!(
+            resolve_one(src, marks[2].at, false).unwrap(),
+            src.replace("\\replaced[id=B]{yes}{no}", "no")
+        );
+        assert!(resolve_one(src, 1, true).is_none());
+    }
 
     #[test]
     fn accepting_keeps_what_was_added() {

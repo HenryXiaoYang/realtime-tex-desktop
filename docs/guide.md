@@ -259,6 +259,40 @@ Images and linked files still need to be available in the destination project.
 - After export, the app checks the PDF header, end marker, page tree and page dimensions
   before opening it. Review the output for visual problems and check Problems for LaTeX errors.
 
+## Review a file with other authors
+
+In the **Review** menu, choose **Set Reviewer ID** to sign new changes and replies for this
+window. Use up to 32 ASCII letters or digits. A blank ID leaves new contributions anonymous.
+IDs are labels chosen by each reviewer. The app does not verify identity.
+
+- Select text on a page, then use **Insert → Changes → Mark as Added** or **Mark as Deleted**.
+  The editor adds the `changes` package and a declaration for a new ID in a standalone
+  document. When editing an included chapter, declare the ID in the main preamble first,
+  for example `\definechangesauthor{Ana}` after loading `changes`.
+- **Review Changes** lists additions, deletions and replacements in the current file body.
+  Search by author or text, choose a change to compare the two versions and select Accept
+  or Reject. Each decision is a separate undo step. Typing normally stays unmarked.
+- **New Comment Thread** anchors a discussion to the selected source or the caret.
+  **Comment Threads** lists discussions across the project. Select a thread to jump
+  to its passage, reply, resolve or reopen it. When a passage moves, the editor looks for
+  its wording and nearby text. A deleted passage can leave a thread without a location.
+- The project file `.rtex-review.json` holds comments, author IDs, timestamps and excerpts
+  of the source in plain text. Include it when sharing discussions. Check it for private
+  content before sharing a project. The app does not upload or sync threads automatically.
+
+### Git in the Review menu
+
+Git must be available on the application’s PATH. Open the project in a local working tree.
+**Git Diff** compares the active editor text, including unsaved changes, against HEAD.
+Green lines are additions and red lines are deletions. **Git File History** lists up to
+200 commits for the current path. Select a commit to see its patch.
+
+**Resolve Git Conflicts** lists textual conflict blocks in the open file. Choose the current
+(top) text, incoming (bottom) text or both, then review the result. For a custom resolution,
+edit the source directly. The editor recognises standard and diff3 markers. Once all conflicts
+are resolved, save the file and choose **Mark File Resolved**. Confirming stages the entire
+saved file, including other edits in that file. Git commits and pushes remain manual.
+
 ## Keyboard shortcuts
 
 | Shortcut | |

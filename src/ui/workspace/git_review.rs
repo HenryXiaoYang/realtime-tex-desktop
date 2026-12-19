@@ -1,0 +1,478 @@
+use super::{discussions::decision, insert_tab::MatchMode, navigate::row, *};
+use gpui_kit::component::WindowExt;
+use std::{ops::Range, process::Command};
+
+fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "--no-pager",
+            "--literal-pathspecs",
+            "-c",
+            "color.ui=false",
+            "-c",
+            "core.fsmonitor=false",
+        ])
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Cannot start Git · {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    }
+    String::from_utf8(out.stdout).map_err(|_| "Git output contains non-UTF-8 text".into())
+}
+
+fn diff(root: &Path, file: &str, source: &str) -> Result<String, String> {
+    let base = match git(root, &["show", "--no-textconv", &format!("HEAD:./{file}")]) {
+        Ok(s) => s,
+        Err(e) => {
+            git(root, &["rev-parse", "--show-toplevel"])?;
+            if git(root, &["rev-parse", "--verify", "HEAD"]).is_ok()
+                && !git(root, &["ls-tree", "HEAD", "--", file])?.is_empty()
+            {
+                return Err(e);
+            }
+            String::new()
+        }
+    };
+    let before = base.replace("\r\n", "\n");
+    let after = source.replace("\r\n", "\n");
+    let patch = similar::TextDiff::from_lines(&before, &after)
+        .unified_diff()
+        .context_radius(3)
+        .to_string();
+    Ok(if patch.is_empty() {
+        "No changes from HEAD".into()
+    } else {
+        patch
+    })
+}
+
+fn log(root: &Path, file: &str) -> Result<Vec<(String, String, String)>, String> {
+    let data = git(
+        root,
+        &[
+            "log",
+            "-n",
+            "200",
+            "--no-show-signature",
+            "--format=%H%x00%as · %an%x00%s",
+            "--",
+            file,
+        ],
+    )?;
+    Ok(data
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\0');
+            Some((
+                fields.next()?.into(),
+                fields.next()?.into(),
+                fields.next()?.into(),
+            ))
+        })
+        .collect())
+}
+
+fn patch(root: &Path, file: &str, hash: &str) -> Result<String, String> {
+    if hash.len() < 7 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid commit".into());
+    }
+    git(
+        root,
+        &[
+            "show",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-show-signature",
+            "--format=%h · %an · %as%n%s",
+            "--diff-merges=first-parent",
+            hash,
+            "--",
+            file,
+        ],
+    )
+}
+
+#[derive(Debug)]
+struct Conflict {
+    range: Range<usize>,
+    ours: String,
+    theirs: String,
+    line: usize,
+}
+fn marker(s: &str) -> Option<(char, usize)> {
+    let c = s.chars().next()?;
+    if !matches!(c, '<' | '>' | '=' | '|') {
+        return None;
+    }
+    let n = s.chars().take_while(|v| *v == c).count();
+    (n >= 7 && (s[n..].trim().is_empty() || (c != '=' && s[n..].starts_with(' '))))
+        .then_some((c, n))
+}
+fn conflicts(text: &str) -> Result<Vec<Conflict>, String> {
+    let mut result = vec![];
+    let mut lines = text.split_inclusive('\n').enumerate();
+    let mut offset = 0;
+    let malformed = "Incomplete conflict markers. Check the source before resolving.";
+    while let Some((number, line)) = lines.next() {
+        let start = offset;
+        offset += line.len();
+        let Some((c, width)) = marker(line) else {
+            continue;
+        };
+        if c != '<' {
+            return Err(malformed.into());
+        }
+        let a = offset;
+        let (mut base, mut b) = (None, None);
+        loop {
+            let (_, s) = lines.next().ok_or(malformed)?;
+            let at = offset;
+            offset += s.len();
+            match marker(s) {
+                None => continue,
+                Some((_, n)) if n != width => return Err(malformed.into()),
+                Some(('|', _)) if base.is_none() && b.is_none() => base = Some(at),
+                Some(('=', _)) if b.is_none() => {
+                    base.get_or_insert(at);
+                    b = Some(offset);
+                }
+                Some(('>', _)) => {
+                    result.push(Conflict {
+                        range: start..offset,
+                        ours: text[a..base.ok_or(malformed)?].into(),
+                        theirs: text[b.ok_or(malformed)?..at].into(),
+                        line: number + 1,
+                    });
+                    break;
+                }
+                _ => return Err(malformed.into()),
+            }
+        }
+    }
+    Ok(result)
+}
+fn stage(root: &Path, file: &str, source: &str) -> Result<String, String> {
+    if !conflicts(source)?.is_empty() {
+        return Err("Resolve all conflict markers first".into());
+    }
+    let path = root.join(file);
+    if !Path::new(file)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+        || !path.is_file()
+        || path.is_symlink()
+        || !path
+            .canonicalize()
+            .is_ok_and(|p| root.canonicalize().is_ok_and(|r| p.starts_with(r)))
+    {
+        return Err("Choose a regular project file".into());
+    }
+    if git(root, &["ls-files", "--unmerged", "--", file])?.is_empty() {
+        return Err("Git has no unresolved merge for this file".into());
+    }
+    let disk = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if disk.replace("\r\n", "\n") != source.replace("\r\n", "\n") {
+        return Err("File changed on disk. Review it again before staging.".into());
+    }
+    git(root, &["add", "--", file])?;
+    Ok(format!("Staged {file} as resolved"))
+}
+
+impl Workspace {
+    fn git_job<T: Send + 'static>(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        job: impl FnOnce() -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let task = cx.background_executor().spawn(async move { job() });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, w, cx| match result {
+                Ok(value) => done(this, value, w, cx),
+                Err(e) => {
+                    this.status = format!("Git · {e}");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn show_patch(title: String, text: String, w: &mut Window, cx: &mut App) {
+        w.open_dialog(cx, move |d, _, cx| {
+            let mut list = div()
+                .id("git-patch")
+                .max_h(px(430.))
+                .overflow_y_scroll()
+                .text_sm()
+                .font_family("Menlo");
+            for line in text.lines() {
+                let mut row = div().px_2().child(line.to_string());
+                if line.starts_with('+') {
+                    row = row.bg(rgb(0x21a365).opacity(0.16))
+                } else if line.starts_with('-') {
+                    row = row.bg(cx.theme().danger.opacity(0.14))
+                } else if line.starts_with("@@") {
+                    row = row.bg(cx.theme().secondary)
+                }
+                list = list.child(row);
+            }
+            d.title(title.clone()).w(px(740.)).child(list)
+        });
+    }
+    pub(super) fn git_diff(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.review_doc(w, cx) else {
+            return;
+        };
+        let (file, source) = doc.read(cx).open_text().unwrap();
+        let root = self.root.clone();
+        let title = format!("{file} · HEAD → editor");
+        self.git_job(
+            w,
+            cx,
+            move || diff(&root, &file, &source),
+            move |_, s, w, cx| Self::show_patch(title, s, w, cx),
+        );
+    }
+    pub(super) fn git_history(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.review_doc(w, cx) else {
+            return;
+        };
+        let file = doc.read(cx).path.clone();
+        let root = self.root.clone();
+        let path = file.clone();
+        self.git_job(
+            w,
+            cx,
+            move || log(&root, &path),
+            move |_, commits, w, cx| {
+                let pick = Self::chosen(cx, move |this, v, w, cx| {
+                    let (root, path, hash) = (this.root.clone(), file.clone(), v.to_string());
+                    let title = format!("Commit · {file}");
+                    this.git_job(
+                        w,
+                        cx,
+                        move || patch(&root, &path, &hash),
+                        move |_, text, w, cx| Self::show_patch(title, text, w, cx),
+                    );
+                });
+                Self::show_picker(
+                    ("Git File History", "No commits for this path"),
+                    MatchMode::Words,
+                    move || {
+                        commits
+                            .into_iter()
+                            .map(|(hash, who, subject)| {
+                                row("Commits", subject, format!("{who} · {:.8}", hash), hash)
+                            })
+                            .collect()
+                    },
+                    pick,
+                    w,
+                    cx,
+                );
+            },
+        );
+    }
+    pub(super) fn git_conflicts(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.review_doc(w, cx) else {
+            return;
+        };
+        let source = Rc::new(doc.read(cx).source.clone());
+        let blocks = match conflicts(&source) {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = e;
+                cx.notify();
+                return;
+            }
+        };
+        let items = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                row(
+                    "Conflicts",
+                    format!("Line {}", c.line),
+                    c.ours
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(90)
+                        .collect(),
+                    i.to_string(),
+                )
+            })
+            .collect();
+        let pick = Self::chosen(cx, move |_, v, w, cx| {
+            let Some(c) = v.parse::<usize>().ok().and_then(|i| blocks.get(i)) else {
+                return;
+            };
+            let replace = |value: &str| {
+                let mut s = source.as_ref().clone();
+                s.replace_range(c.range.clone(), value);
+                s
+            };
+            let opts = vec![
+                ("Keep Current", replace(&c.ours)),
+                ("Keep Incoming", replace(&c.theirs)),
+                ("Keep Both", replace(&format!("{}{}", c.ours, c.theirs))),
+            ];
+            doc.update(cx, |d, cx| d.visit_offset(c.range.start, w, cx));
+            decision(
+                doc.clone(),
+                source.clone(),
+                format!("Conflict · line {}", c.line),
+                format!("Current (top)\n{}\nIncoming (bottom)\n{}", c.ours, c.theirs),
+                opts,
+                w,
+                cx,
+            );
+        });
+        Self::show_picker(
+            ("Resolve Git Conflicts", "No conflict markers in this file"),
+            MatchMode::Words,
+            move || items,
+            pick,
+            w,
+            cx,
+        );
+    }
+    pub(super) fn git_stage(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.review_doc(w, cx) else {
+            return;
+        };
+        let d = doc.read(cx);
+        if d.dirty || d.conflict.is_some() {
+            self.status = "Save and resolve disk changes before staging".into();
+            cx.notify();
+            return;
+        }
+        let (file, text) = d.open_text().unwrap();
+        let ws = cx.entity().downgrade();
+        w.open_dialog(cx, move |dialog, _, _| {
+            let (ws, doc, file, text) = (ws.clone(), doc.clone(), file.clone(), text.clone());
+            let message = format!(
+                "Stage all saved edits in {file} with git add? Other files stay untouched."
+            );
+            dialog.title("Mark File Resolved").child(message).child(
+                Button::new("stage")
+                    .primary()
+                    .label("Stage File")
+                    .on_click(move |_, w, cx| {
+                        w.close_dialog(cx);
+                        let _ = ws.update(cx, |this, cx| {
+                            let d = doc.read(cx);
+                            if d.dirty || d.source != text || d.path != file || d.conflict.is_some()
+                            {
+                                this.status =
+                                    "File changed. Review it again before staging.".into();
+                                cx.notify();
+                                return;
+                            }
+                            let (root, file, text) =
+                                (this.root.clone(), file.clone(), text.clone());
+                            this.git_job(
+                                w,
+                                cx,
+                                move || stage(&root, &file, &text),
+                                |this, s, _, cx| {
+                                    this.status = s;
+                                    cx.notify()
+                                },
+                            );
+                        });
+                    }),
+            )
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::search::tests::project;
+    use super::{conflicts, diff, git, log, patch, stage};
+    use std::fs;
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn choosing_incoming_preserves_the_next_conflict(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::untouched;
+        let marker = "<<<<<<< HEAD\ncurrent\n=======\nincoming\n>>>>>>> other\n";
+        let source = format!("Intro\n{marker}Next\n{marker}");
+        let root = project("conflict-ui", &[("notes.txt", source.as_bytes())]);
+        let (ws, cx) = untouched(&root, Some("notes.txt"), cx);
+        ws.update_in(cx, |ws, w, cx| ws.git_conflicts(w, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let button = cx.debug_bounds("review-1").unwrap();
+        cx.simulate_click(button.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).source.clone()),
+            format!("Intro\nincoming\nNext\n{marker}")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn diff3_preserves_unicode_and_finds_separate_conflicts() {
+        let block =
+            "<<<<<<< HEAD\r\nα\r\n||||||| base\r\noriginal\r\n=======\r\nβ\r\n>>>>>>> incoming\r\n";
+        let text = format!("before\r\n{block}in between\r\n{block}");
+        let found = conflicts(&text).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].ours, "α\r\n");
+        assert_eq!(found[0].theirs, "β\r\n");
+        assert_eq!(&text[found[1].range.clone()], block);
+        assert!(conflicts("<<<<<<< HEAD\nkeep?\n=======\nmissing").is_err());
+        assert!(conflicts("a << b\nx = y").unwrap().is_empty());
+    }
+
+    #[test]
+    fn review_git_diff_history_and_stage_only_resolved_path() {
+        let file = "notes [1].tex";
+        let root = project("git-review", &[(file, b"base\n"), ("unrelated", b"old\n")]);
+        let run = |args: &[&str]| git(&root, args).unwrap();
+        run(&["init", "-b", "main"]);
+        run(&["config", "core.hooksPath", "/dev/null"]);
+        run(&["config", "commit.gpgSign", "false"]);
+        run(&["config", "user.name", "Test Reviewer"]);
+        run(&["config", "user.email", "test@example.invalid"]);
+        run(&["add", "--", file, "unrelated"]);
+        run(&["commit", "-m", "Initial"]);
+        assert!(diff(&root, file, "unsaved\n").unwrap().contains("+unsaved"));
+        let commits = log(&root, file).unwrap();
+        assert_eq!(commits[0].2, "Initial");
+        assert!(patch(&root, file, &commits[0].0).unwrap().contains("+base"));
+        assert!(stage(&root, file, "base\n").is_err());
+        run(&["checkout", "-b", "other"]);
+        fs::write(root.join(file), "other\n").unwrap();
+        run(&["commit", "-am", "Incoming"]);
+        run(&["checkout", "main"]);
+        fs::write(root.join(file), "current\n").unwrap();
+        run(&["commit", "-am", "Local"]);
+        assert!(git(&root, &["merge", "other"]).is_err());
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        assert!(stage(&root, file, &text).is_err());
+        let block = conflicts(&text).unwrap().pop().unwrap();
+        assert_eq!(block.theirs, "other\n");
+        fs::write(root.join(file), &block.theirs).unwrap();
+        fs::write(root.join("unrelated"), "leave alone\n").unwrap();
+        assert!(stage(&root, file, "stale\n").is_err());
+        stage(&root, file, &block.theirs).unwrap();
+        assert!(run(&["ls-files", "--unmerged"]).is_empty());
+        assert_eq!(run(&["diff", "--cached", "--name-only"]).trim(), file);
+        assert_eq!(run(&["diff", "--name-only"]).trim(), "unrelated");
+        fs::remove_dir_all(root).unwrap();
+    }
+}

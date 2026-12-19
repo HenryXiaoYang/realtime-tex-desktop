@@ -175,6 +175,21 @@ fn main() {
                 ],
             ),
             menu(
+                "Review",
+                vec![
+                    MenuItem::action("Review Changes…", ReviewChanges),
+                    MenuItem::action("Set Reviewer ID…", SetReviewer),
+                    MenuItem::separator(),
+                    MenuItem::action("New Comment Thread…", StartThread),
+                    MenuItem::action("Comment Threads…", ShowThreads),
+                    MenuItem::separator(),
+                    MenuItem::action("Git Diff…", GitDiff),
+                    MenuItem::action("Git File History…", GitHistory),
+                    MenuItem::action("Resolve Git Conflicts…", GitConflicts),
+                    MenuItem::action("Mark File Resolved…", GitStage),
+                ],
+            ),
+            menu(
                 "Window",
                 vec![
                     MenuItem::action("Minimize", MinimizeWindow),

@@ -12,6 +12,8 @@ mod notices;
 mod page_setup;
 pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
+mod discussions;
+mod git_review;
 mod library;
 mod navigate;
 mod project_panel;
@@ -81,6 +83,14 @@ actions!(
         GoForward,
         ToggleBookmark,
         ShowBookmarks,
+        GitStage,
+        GitConflicts,
+        GitHistory,
+        GitDiff,
+        ShowThreads,
+        StartThread,
+        SetReviewer,
+        ReviewChanges,
         PageThumbnails,
         ContentLibrary,
         SaveContent,
@@ -147,6 +157,7 @@ pub struct Workspace {
     /// The tour, in its scratch project's window.
     tour: Option<tour::Tour>,
     nav: navigate::Navigation,
+    reviewer: String,
     /// The project's search, while it shows in the project panel's place.
     search: Option<search::ProjectSearch>,
     /// Where the keys go while no file takes them: none open, or a picture or PDF in view.
@@ -193,6 +204,7 @@ impl Workspace {
             tour: None,
             search: None,
             nav: Default::default(),
+            reviewer: String::new(),
             focus: cx.focus_handle(),
             expanded: Default::default(),
             files_scroll: ScrollHandle::new(),
@@ -477,6 +489,14 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &GoForward, w, cx| this.forward(w, cx)))
             .on_action(cx.listener(|this, _: &ToggleBookmark, w, cx| this.bookmark(w, cx)))
             .on_action(cx.listener(|this, _: &ShowBookmarks, w, cx| this.bookmarks(w, cx)))
+            .on_action(cx.listener(|this, _: &GitStage, w, cx| this.git_stage(w, cx)))
+            .on_action(cx.listener(|this, _: &GitConflicts, w, cx| this.git_conflicts(w, cx)))
+            .on_action(cx.listener(|this, _: &GitHistory, w, cx| this.git_history(w, cx)))
+            .on_action(cx.listener(|this, _: &GitDiff, w, cx| this.git_diff(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowThreads, w, cx| this.show_threads(w, cx)))
+            .on_action(cx.listener(|this, _: &StartThread, w, cx| this.start_thread(w, cx)))
+            .on_action(cx.listener(|this, _: &SetReviewer, w, cx| this.set_reviewer(w, cx)))
+            .on_action(cx.listener(|this, _: &ReviewChanges, w, cx| this.review_changes(w, cx)))
             .on_action(cx.listener(|this, _: &PageThumbnails, w, cx| this.thumbnails(w, cx)))
             .on_action(cx.listener(|this, _: &ContentLibrary, w, cx| this.library(w, cx)))
             .on_action(cx.listener(|this, _: &SaveContent, w, cx| this.save_content(w, cx)))

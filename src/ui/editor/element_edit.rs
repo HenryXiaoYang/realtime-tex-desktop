@@ -122,29 +122,7 @@ impl Doc {
             return false;
         };
         let n = self.marked_changes();
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
-        // only the span that differs is replaced, so the caret and the view stay where they are
-        let old = self.source.clone();
-        let mut lo = old
-            .bytes()
-            .zip(new.bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
-        while !old.is_char_boundary(lo) || !new.is_char_boundary(lo) {
-            lo -= 1;
-        }
-        let mut tail = old[lo..]
-            .bytes()
-            .rev()
-            .zip(new[lo..].bytes().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        while !old.is_char_boundary(old.len() - tail) || !new.is_char_boundary(new.len() - tail) {
-            tail -= 1;
-        }
-        self.replace(lo..old.len() - tail, &new[lo..new.len() - tail], cx);
+        self.apply_review(&new, cx);
         self.status = format!(
             "{} {n} change{}{left}. Undo (⌘Z) puts {} back",
             if accept { "Accepted" } else { "Rejected" },
@@ -209,5 +187,76 @@ impl Doc {
         self.overlay = None;
         self.replace(change.range, &change.text, cx);
         cx.notify();
+    }
+}
+
+impl Doc {
+    fn apply_review(&mut self, new: &str, cx: &mut Context<Self>) {
+        self.checkpoint();
+        self.typing = None;
+        self.overlay = None;
+        // only the span that differs is replaced, so the caret and the view stay where they are
+        let old = self.source.clone();
+        let mut lo = old
+            .bytes()
+            .zip(new.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(lo) || !new.is_char_boundary(lo) {
+            lo -= 1;
+        }
+        let mut tail = old[lo..]
+            .bytes()
+            .rev()
+            .zip(new[lo..].bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !old.is_char_boundary(old.len() - tail) || !new.is_char_boundary(new.len() - tail) {
+            tail -= 1;
+        }
+        self.replace(lo..old.len() - tail, &new[lo..new.len() - tail], cx);
+    }
+
+    pub fn review_edit(
+        &mut self,
+        expected: &str,
+        new: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave(w, cx);
+        self.check_disk(w, cx);
+        if self.source != expected || self.conflict.is_some() {
+            self.status = "File changed. Reopen the review before applying this edit.".into();
+        } else {
+            self.apply_review(new, cx);
+            if !self.tex || self.source_mode {
+                self.code
+                    .update(cx, |s, cx| s.set_value(new.to_owned(), w, cx));
+            }
+            self.status = "Applied review edit".into();
+        }
+        cx.notify();
+    }
+
+    pub fn review_anchor(&self, cx: &App) -> Range<usize> {
+        if !self.tex || self.source_mode {
+            return self.code.read(cx).selected_range();
+        }
+        if let Some(r) = self.selection_range() {
+            return r;
+        }
+        if let Some((lo, hi)) = self.selection()
+            && let Some((r, _)) = self.blocks_source(lo, hi)
+        {
+            return r;
+        }
+        let at = self
+            .caret
+            .as_ref()
+            .map(|c| c.off)
+            .or_else(|| self.reading_offset())
+            .unwrap_or(0);
+        at..at
     }
 }

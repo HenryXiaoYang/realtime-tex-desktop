@@ -348,6 +348,63 @@ pub fn commands() -> Vec<Command> {
             "",
             PageThumbnails
         ),
+        cmd!(
+            "review-changes",
+            "Edit",
+            "Review Changes…",
+            ANY,
+            "",
+            ReviewChanges
+        ),
+        cmd!(
+            "set-reviewer",
+            "Edit",
+            "Set Reviewer ID…",
+            ANY,
+            "",
+            SetReviewer
+        ),
+        cmd!(
+            "start-thread",
+            "Edit",
+            "New Comment Thread…",
+            ANY,
+            "",
+            StartThread
+        ),
+        cmd!(
+            "show-threads",
+            "Edit",
+            "Comment Threads…",
+            ANY,
+            "",
+            ShowThreads
+        ),
+        cmd!("git-diff", "File", "Git Diff…", ANY, "", GitDiff),
+        cmd!(
+            "git-history",
+            "File",
+            "Git File History…",
+            ANY,
+            "",
+            GitHistory
+        ),
+        cmd!(
+            "git-conflicts",
+            "File",
+            "Resolve Git Conflicts…",
+            ANY,
+            "",
+            GitConflicts
+        ),
+        cmd!(
+            "git-stage",
+            "File",
+            "Mark File Resolved…",
+            ANY,
+            "",
+            GitStage
+        ),
         cmd!("forward", "Go", "Go Forward", ANY, "cmd-]", GoForward),
         cmd!(
             "bookmark",

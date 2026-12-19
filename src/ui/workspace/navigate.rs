@@ -291,6 +291,7 @@ impl Workspace {
     }
 
     pub(super) fn move_places(&mut self, old: &str, new: &str) {
+        self.move_threads(old, new);
         let rename = |p: &mut Place| {
             if let Some(rest) = p
                 .file
