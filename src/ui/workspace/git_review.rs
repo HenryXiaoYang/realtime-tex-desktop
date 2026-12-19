@@ -466,6 +466,7 @@ mod tests {
         assert!(stage(&root, file, &text).is_err());
         let block = conflicts(&text).unwrap().pop().unwrap();
         assert_eq!(block.theirs, "other\n");
+        assert!(stage(&root, "../notes.tex", &block.theirs).is_err());
         fs::write(root.join(file), &block.theirs).unwrap();
         fs::write(root.join("unrelated"), "leave alone\n").unwrap();
         assert!(stage(&root, file, "stale\n").is_err());
@@ -473,6 +474,8 @@ mod tests {
         assert!(run(&["ls-files", "--unmerged"]).is_empty());
         assert_eq!(run(&["diff", "--cached", "--name-only"]).trim(), file);
         assert_eq!(run(&["diff", "--name-only"]).trim(), "unrelated");
+        assert!(stage(&root, file, &block.theirs).is_err());
+        assert_eq!(run(&["diff", "--cached", "--name-only"]).trim(), file);
         fs::remove_dir_all(root).unwrap();
     }
 }

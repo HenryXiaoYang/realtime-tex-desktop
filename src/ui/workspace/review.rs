@@ -93,7 +93,9 @@ impl Workspace {
                 cx.notify();
                 return;
             };
-            let current = doc.read(cx).source.clone();
+            let current = std::rc::Rc::new(doc.read(cx).source.clone());
+            let old = std::rc::Rc::new(old);
+            let identical = current == old;
             let preview = comparison(&current, &old);
             let doc = doc.clone();
             w.open_dialog(cx, move |dialog, _, _| {
@@ -113,7 +115,7 @@ impl Workspace {
                         Button::new("restore-version")
                             .primary()
                             .label("Restore Entire File")
-                            .disabled(current == old)
+                            .disabled(identical)
                             .on_click(move |_, w, cx| {
                                 doc.update(cx, |d, cx| d.restore_version(&current, &old, w, cx));
                                 w.close_dialog(cx);

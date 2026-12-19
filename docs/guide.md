@@ -255,6 +255,10 @@ Images and linked files still need to be available in the destination project.
   Recovery leaves the project file untouched until you choose to restore. History is keyed
   by file path. On macOS the plain-text copies are in the History folder under
   ~/Library/Application Support/Realtime Tex Desktop. Saved blocks are in blocks.json there.
+- If a previously loaded file disappears or the editor cannot verify a change on disk,
+  saving stops. Keep the tab open, copy your edits somewhere safe and inspect the file
+  before retrying. If saving still fails at close, the editor tries to keep a separate
+  copy such as `notes.tex.mine`. Check the reported location.
 - **File → Document Health** combines compiler diagnostics with checks for duplicate labels,
   unresolved references and citations, and missing files. Choose a result in the scanned
   source to jump to its line. The scanner looks for literal commands on a single line and
@@ -356,3 +360,12 @@ Catppuccin (Latte, Frappé, Macchiato, Mocha); a theme file (gpui-component's fo
 `themes` next to the settings file is in the theme lists at once.
 `python3 scripts/themes/vscode_to_app.py` makes the VS Code ones again from their sources in
 `scripts/themes/sources/` (each with its license), raising any colour that reads too faintly.
+
+## Reopening large documents
+
+The official rtex 0.0.11 download supports normal editing. Engines with layout restoration
+can also show the previous layout before the first new pass finishes. Those pages may be
+out of date. Pending edits remain in the editor and export waits for fresh output.
+The engine may keep source text and PDF files under `bg/restore` in the build folder.
+Exclude that folder when sharing a project. Treat local history, discussion files and
+saved blocks as copies of potentially sensitive text.

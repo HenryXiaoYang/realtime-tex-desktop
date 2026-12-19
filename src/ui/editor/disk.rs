@@ -278,11 +278,29 @@ impl Doc {
     pub(super) fn disk_moved_on(&mut self) -> bool {
         let path = self.root.join(&self.path);
         let now = stamp(&path);
-        if now.is_none() || now == self.disk.stamp {
+        if now.is_some() && now == self.disk.stamp {
             return false;
         }
-        let Ok((text, crlf)) = read(&path, self.tex) else {
-            return false;
+        let (text, crlf) = match read(&path, self.tex) {
+            Ok(data) => data,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && self.disk.stamp.is_none()
+                    && !path.is_symlink() =>
+            {
+                return false;
+            }
+            Err(e) => {
+                self.status = format!(
+                    "Cannot verify {} on disk. Edits remain unsaved. {e}",
+                    self.path
+                );
+                if !self.save_failed {
+                    self.save_failed = true;
+                    self.notices.push(Notice::SaveFailed(self.status.clone()));
+                }
+                return true;
+            }
         };
         self.disk.stamp = now;
         self.disk.crlf = crlf;
@@ -439,6 +457,33 @@ mod tests {
             assert!(!d.dirty);
         });
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[gpui_kit::test]
+    fn saving_preserves_deleted_or_unreadable_external_changes(cx: &mut TestAppContext) {
+        let root = dir("external");
+        let path = root.join("notes.txt");
+        std::fs::write(&path, "original").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|w, cx| {
+            Doc::new(root.clone(), "notes.txt".into(), Default::default(), w, cx)
+        });
+        doc.update(cx, |d, cx| {
+            d.type_at_start("mine ", cx);
+            std::fs::write(&path, [0xff, 0xfe]).unwrap();
+            d.save(cx);
+            assert!(d.dirty);
+            assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
+            std::fs::remove_file(&path).unwrap();
+            d.save(cx);
+            assert!(d.dirty && !path.exists());
+            let saved = d.save_closing(cx).unwrap().path.unwrap();
+            assert_eq!(std::fs::read_to_string(saved).unwrap(), "mine original");
+        });
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     // unix: the test takes write permission away with a Unix mode
