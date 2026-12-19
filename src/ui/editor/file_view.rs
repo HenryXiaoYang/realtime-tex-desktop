@@ -113,14 +113,24 @@ impl Doc {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Doc, PAGE_GAP, PAGES_TOP};
     use crate::ui::settings::AppSettings;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
     use std::time::Duration;
 
+    #[test]
+    fn validates_export_structure() {
+        use crate::render::viewer::validate_export;
+        assert_eq!(validate_export(blank_pdf(3)), Ok(3));
+        assert!(validate_export(blank_pdf(0)).is_err());
+        let mut partial = blank_pdf(1);
+        partial.truncate(partial.len() - 5);
+        assert!(validate_export(partial).is_err());
+    }
+
     /// A PDF of `n` blank letter pages.
-    fn blank_pdf(n: usize) -> Vec<u8> {
+    pub(crate) fn blank_pdf(n: usize) -> Vec<u8> {
         let kids: String = (0..n).map(|i| format!("{} 0 R ", i + 3)).collect();
         let mut objs = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -248,6 +258,10 @@ mod tests {
             pages
         };
         let top = held(cx);
+        doc.update_in(cx, |d, w, cx| d.visit_page(23, w, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| doc.read(cx).status_position()), (23, 60));
+        doc.update_in(cx, |d, w, cx| d.visit_page(1, w, cx));
         assert_eq!(top.first(), Some(&0), "{top:?}");
         assert!(top.len() < 10, "{top:?}");
         doc.update(cx, |d, _| {

@@ -12,9 +12,16 @@ mod notices;
 mod page_setup;
 pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
+mod discussions;
+mod git_review;
+mod library;
+mod navigate;
 mod project_panel;
+mod review;
 mod ribbon;
+mod ribbon_tools;
 mod search;
+mod thumbnails;
 pub mod tour;
 mod widgets;
 
@@ -39,6 +46,9 @@ use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+
+#[cfg(target_os = "macos")]
+actions!(realtime_tex, [HideApp]);
 
 actions!(
     realtime_tex,
@@ -69,7 +79,29 @@ actions!(
         MinimizeWindow,
         ZoomWindow,
         ToggleFullScreen,
-        SearchProject
+        SearchProject,
+        CommandPalette,
+        QuickOpen,
+        GoToPage,
+        GoBack,
+        GoForward,
+        ToggleBookmark,
+        ShowBookmarks,
+        GitStage,
+        GitConflicts,
+        GitHistory,
+        GitDiff,
+        ShowThreads,
+        StartThread,
+        SetReviewer,
+        ReviewChanges,
+        PageThumbnails,
+        ContentLibrary,
+        SaveContent,
+        PasteSpreadsheet,
+        DocumentHealth,
+        VersionHistory,
+        SaveCheckpoint,
     ]
 );
 
@@ -85,6 +117,7 @@ pub struct Workspace {
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
     sidebar: bool,
+    thumbs: thumbnails::Panel,
     /// The sidebar on the right, for the element at the caret.
     inspector: inspector::Inspector,
     /// The ribbon's open tab.
@@ -127,6 +160,8 @@ pub struct Workspace {
     save_alerted: std::collections::HashSet<String>,
     /// The tour, in its scratch project's window.
     tour: Option<tour::Tour>,
+    nav: navigate::Navigation,
+    reviewer: String,
     /// The project's search, while it shows in the project panel's place.
     search: Option<search::ProjectSearch>,
     /// Where the keys go while no file takes them: none open, or a picture or PDF in view.
@@ -153,6 +188,7 @@ impl Workspace {
             active: 0,
             resources,
             sidebar: true,
+            thumbs: Default::default(),
             inspector: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
@@ -171,6 +207,8 @@ impl Workspace {
             save_alerted: Default::default(),
             tour: None,
             search: None,
+            nav: Default::default(),
+            reviewer: String::new(),
             focus: cx.focus_handle(),
             expanded: Default::default(),
             files_scroll: ScrollHandle::new(),
@@ -439,6 +477,7 @@ impl Render for Workspace {
             );
         div()
             .relative()
+            .key_context(crate::ui::keymap::WINDOW)
             .size_full()
             .flex()
             .flex_col()
@@ -448,6 +487,30 @@ impl Render for Workspace {
             // of no size, so that no click lands on it: it only gives the window's own focus a
             // place under these actions
             .child(div().absolute().size_0().track_focus(&self.focus))
+            .on_action(cx.listener(|this, _: &CommandPalette, w, cx| this.commands(w, cx)))
+            .on_action(cx.listener(|this, _: &QuickOpen, w, cx| this.quick_open(w, cx)))
+            .on_action(cx.listener(|this, _: &GoToPage, w, cx| this.go_page(w, cx)))
+            .on_action(cx.listener(|this, _: &GoBack, w, cx| this.back(w, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, w, cx| this.forward(w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleBookmark, w, cx| this.bookmark(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowBookmarks, w, cx| this.bookmarks(w, cx)))
+            .on_action(cx.listener(|this, _: &GitStage, w, cx| this.git_stage(w, cx)))
+            .on_action(cx.listener(|this, _: &GitConflicts, w, cx| this.git_conflicts(w, cx)))
+            .on_action(cx.listener(|this, _: &GitHistory, w, cx| this.git_history(w, cx)))
+            .on_action(cx.listener(|this, _: &GitDiff, w, cx| this.git_diff(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowThreads, w, cx| this.show_threads(w, cx)))
+            .on_action(cx.listener(|this, _: &StartThread, w, cx| this.start_thread(w, cx)))
+            .on_action(cx.listener(|this, _: &SetReviewer, w, cx| this.set_reviewer(w, cx)))
+            .on_action(cx.listener(|this, _: &ReviewChanges, w, cx| this.review_changes(w, cx)))
+            .on_action(cx.listener(|this, _: &PageThumbnails, w, cx| this.thumbnails(w, cx)))
+            .on_action(cx.listener(|this, _: &ContentLibrary, w, cx| this.library(w, cx)))
+            .on_action(cx.listener(|this, _: &SaveContent, w, cx| this.save_content(w, cx)))
+            .on_action(
+                cx.listener(|this, _: &PasteSpreadsheet, w, cx| this.paste_spreadsheet(w, cx)),
+            )
+            .on_action(cx.listener(|this, _: &DocumentHealth, w, cx| this.health(w, cx)))
+            .on_action(cx.listener(|this, _: &VersionHistory, w, cx| this.versions(w, cx)))
+            .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 this.with_doc(cx, |d, cx| d.undo(window, cx))
@@ -535,7 +598,7 @@ impl Render for Workspace {
                                         .relative()
                                         .size_full()
                                         .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                                        .child(self.render_sidebar(cx))
+                                        .child(self.render_sidebar(window, cx))
                                         .children(self.tour_mark("files"))
                                         .child(layout::measure(self.fit.left_w.clone())),
                                 ),

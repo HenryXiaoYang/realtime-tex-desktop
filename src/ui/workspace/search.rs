@@ -49,8 +49,16 @@ fn is_tex(name: &str) -> bool {
 /// The project's TeX files, in the project panel's order: what it hides and build folders left
 /// out; and whether there were too many entries to look through them all.
 pub(super) fn tex_files(root: &Path, s: &AppSettings) -> (Vec<String>, bool) {
+    project_files(root, s, is_tex)
+}
+
+pub(super) fn project_files(
+    root: &Path,
+    s: &AppSettings,
+    accept: fn(&str) -> bool,
+) -> (Vec<String>, bool) {
     let (mut out, mut seen) = (vec![], 0);
-    walk(root, root, s, &mut vec![], &mut seen, &mut out);
+    walk(root, root, s, &mut vec![], &mut seen, &mut out, accept);
     (out, seen > MOST_ENTRIES)
 }
 
@@ -62,6 +70,7 @@ fn walk(
     inside: &mut Vec<PathBuf>,
     seen: &mut usize,
     out: &mut Vec<String>,
+    accept: fn(&str) -> bool,
 ) {
     let Ok(real) = dir.canonicalize() else {
         return;
@@ -87,8 +96,8 @@ fn walk(
         }
         let path = e.path();
         if path.is_dir() {
-            walk(root, &path, s, inside, seen, out);
-        } else if path.is_file() && is_tex(&name) {
+            walk(root, &path, s, inside, seen, out, accept);
+        } else if path.is_file() && accept(&name) {
             out.push(crate::ui::slashed(path.strip_prefix(root).unwrap_or(&path)));
         }
     }
@@ -265,6 +274,7 @@ impl Workspace {
         let Some((query, case)) = self.search.as_ref().map(|p| p.asked.clone()) else {
             return;
         };
+        self.remember(cx);
         self.open(path.clone(), window, cx);
         let Some(doc) = self.doc().filter(|d| d.read(cx).path == path).cloned() else {
             return;
@@ -460,7 +470,7 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{MOST, Workspace, search_files, settings::AppSettings, summary, tex_files};
     use crate::ui::keymap::platform_key;
     use gpui_kit::component::Root;
@@ -469,7 +479,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// A folder of its own with `files` in it.
-    fn project(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    pub(in crate::ui::workspace) fn project(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rtd-search-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -568,7 +578,7 @@ mod tests {
     }
 
     /// A window as the app opens one, on `dir`, with the app's shortcuts; nothing clicked in it.
-    fn untouched<'a>(
+    pub(in crate::ui::workspace) fn untouched<'a>(
         dir: &std::path::Path,
         main: Option<&str>,
         cx: &'a mut TestAppContext,

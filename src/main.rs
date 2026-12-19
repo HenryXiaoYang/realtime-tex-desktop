@@ -29,6 +29,8 @@ fn main() {
         // changed some): later bindings win
         editor::bind_keys(cx);
         ui::keymap::bind_all(cx);
+        #[cfg(target_os = "macos")]
+        cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &Quit, cx| ui::projects::quit(cx));
         // no rtex or lualatex outlives the app
         cx.on_app_quit(|_| async { engine::stop_all() }).detach();
@@ -53,6 +55,10 @@ fn main() {
                     MenuItem::separator(),
                     MenuItem::os_submenu("Services", SystemMenuType::Services),
                     MenuItem::separator(),
+                    #[cfg(target_os = "macos")]
+                    MenuItem::action("Hide Realtime Tex Desktop", HideApp),
+                    #[cfg(target_os = "macos")]
+                    MenuItem::separator(),
                     MenuItem::action("Quit Realtime Tex Desktop", Quit),
                 ],
             ),
@@ -63,6 +69,9 @@ fn main() {
                     MenuItem::action("Open…", OpenProject),
                     MenuItem::separator(),
                     MenuItem::action("Save", Save),
+                    MenuItem::action("Save Checkpoint…", SaveCheckpoint),
+                    MenuItem::action("Version History…", VersionHistory),
+                    MenuItem::action("Document Health…", DocumentHealth),
                     MenuItem::action("Recompile", Recompile),
                     MenuItem::action("Export PDF…", Export),
                     MenuItem::separator(),
@@ -105,6 +114,9 @@ fn main() {
                 "Insert",
                 vec![
                     MenuItem::action("Picture…", InsertPicture),
+                    MenuItem::action("Paste Spreadsheet Cells", PasteSpreadsheet),
+                    MenuItem::action("Save Content Block…", SaveContent),
+                    MenuItem::action("Content Library…", ContentLibrary),
                     MenuItem::action("Table", InsertTable),
                     MenuItem::separator(),
                     MenuItem::action("Formula", InsertMath),
@@ -147,12 +159,40 @@ fn main() {
                     MenuItem::action("Actual Size", ZoomReset),
                     MenuItem::action("Fit Width", FitWidth),
                     MenuItem::separator(),
+                    MenuItem::action("Page Thumbnails", PageThumbnails),
                     MenuItem::action("Show or Hide Project Panel", ToggleSidebar),
                     MenuItem::action("Show or Hide Sidebar", ToggleInspector),
                     MenuItem::action("Show or Hide Terminal", ToggleTerminal),
                     MenuItem::action("Switch Visual / Source", ToggleSource),
                     MenuItem::separator(),
                     MenuItem::action("Enter Full Screen", ToggleFullScreen),
+                ],
+            ),
+            menu(
+                "Go",
+                vec![
+                    MenuItem::action("Command Palette", CommandPalette),
+                    MenuItem::action("Quick Open", QuickOpen),
+                    MenuItem::action("Go to Page", GoToPage),
+                    MenuItem::action("Go Back", GoBack),
+                    MenuItem::action("Go Forward", GoForward),
+                    MenuItem::action("Toggle Bookmark", ToggleBookmark),
+                    MenuItem::action("Show Bookmarks", ShowBookmarks),
+                ],
+            ),
+            menu(
+                "Review",
+                vec![
+                    MenuItem::action("Review Changes…", ReviewChanges),
+                    MenuItem::action("Set Reviewer ID…", SetReviewer),
+                    MenuItem::separator(),
+                    MenuItem::action("New Comment Thread…", StartThread),
+                    MenuItem::action("Comment Threads…", ShowThreads),
+                    MenuItem::separator(),
+                    MenuItem::action("Git Diff…", GitDiff),
+                    MenuItem::action("Git File History…", GitHistory),
+                    MenuItem::action("Resolve Git Conflicts…", GitConflicts),
+                    MenuItem::action("Mark File Resolved…", GitStage),
                 ],
             ),
             menu(

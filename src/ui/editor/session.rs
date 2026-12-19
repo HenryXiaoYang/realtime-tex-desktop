@@ -23,6 +23,14 @@ fn push_log(log: &mut String, line: &str, max: usize) {
 
 impl Doc {
     pub(super) fn on_msg(&mut self, msg: engine::Msg, window: &mut Window, cx: &mut Context<Self>) {
+        let updates_text = matches!(
+            &msg,
+            engine::Msg::Spans(_) | engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
+        );
+        let mut rebuild = matches!(
+            &msg,
+            engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
+        );
         match msg {
             // these change nothing on the pages: kept, without redoing the blocks below
             engine::Msg::Log(l) => {
@@ -84,7 +92,7 @@ impl Doc {
                 }
                 // behind the source, it has not the typed text yet
                 if stale_since.is_none() {
-                    self.overlay_seen(u64::MAX);
+                    self.overlay_seen(source_revision);
                 }
             }
             engine::Msg::Paragraph {
@@ -110,7 +118,11 @@ impl Doc {
             engine::Msg::Spans(spans) => {
                 self.spans_pending = self.spans_pending.saturating_sub(1);
                 // a reply older than the last edit has stale ranges; the last request will answer
-                if self.spans_pending == 0 {
+                if self.spans_pending != 0 {
+                    return;
+                }
+                rebuild = self.spans != spans;
+                if rebuild {
                     self.spans = spans;
                 }
             }
@@ -140,11 +152,6 @@ impl Doc {
                 self.full_run_started();
             }
             engine::Msg::Exported { path, ok } => {
-                let name = |p: &str| {
-                    Path::new(p)
-                        .file_name()
-                        .map_or(p.to_string(), |n| n.to_string_lossy().to_string())
-                };
                 // an earlier export's answer (rtex echoes the path asked for) leaves the bar
                 // of the one under way
                 let earlier = matches!((&path, &self.exporting),
@@ -156,25 +163,62 @@ impl Doc {
                 let quitting = !earlier
                     && std::mem::replace(&mut self.quit_export, QuitExport::No)
                         == QuitExport::Asked;
-                if let Some(p) = path
-                    .as_ref()
-                    .filter(|_| !quitting && AppSettings::get(cx).open_after_export)
-                {
-                    cx.open_with_system(Path::new(p));
-                }
-                self.notices.push(Notice::Exported {
-                    path: path.clone(),
-                    ok,
-                });
-                self.status = match (path, ok) {
-                    (Some(p), true) => format!("Exported {}", name(&p)),
-                    (Some(p), false) => format!(
-                        "Exported {}, with LaTeX errors: parts may be wrong (see Problems)",
-                        name(&p)
-                    ),
-                    (None, _) => {
-                        "Couldn’t export the PDF: LaTeX made none. Fix the errors in Problems, then export again".into()
+                if let Some(p) = path {
+                    let open = !earlier && !quitting && AppSettings::get(cx).open_after_export;
+                    if !earlier {
+                        self.status = "Validating PDF…".into();
                     }
+                    let generation = self.export_generation;
+                    let file = p.clone();
+                    let check = cx.background_executor().spawn(async move {
+                        std::fs::read(file)
+                            .map_err(|e| e.to_string())
+                            .and_then(viewer::validate_export)
+                    });
+                    cx.spawn(async move |this, cx| {
+                        let result = check.await;
+                        let _ = this.update(cx, |d, cx| {
+                            if d.export_generation != generation {
+                                return;
+                            }
+                            let name = Path::new(&p)
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy();
+                            let status = match result {
+                                Err(why) => {
+                                    let what = format!("Couldn’t validate {name}");
+                                    d.notices.push(Notice::Failed {
+                                        what: what.clone(),
+                                        why,
+                                    });
+                                    what
+                                }
+                                Ok(n) => {
+                                    if open && d.exporting.is_none() {
+                                        cx.open_with_system(Path::new(&p));
+                                    }
+                                    d.notices.push(Notice::Exported {
+                                        path: Some(p.clone()),
+                                        ok,
+                                    });
+                                    if ok {
+                                        format!("Exported {name} · {n} pages")
+                                    } else {
+                                        format!("Exported {name} with LaTeX errors (see Problems)")
+                                    }
+                                }
+                            };
+                            if !earlier && d.status == "Validating PDF…" {
+                                d.status = status;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                } else {
+                    self.notices.push(Notice::Exported { path: None, ok });
+                    self.status="Couldn’t export the PDF: LaTeX made none. Fix the errors in Problems, then export again".into();
                 }
             }
             engine::Msg::Exited(tail) => {
@@ -198,13 +242,17 @@ impl Doc {
                 self.image_pending = None;
             }
         }
-        self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
-        self.maps.borrow_mut().clear();
-        self.page_text.borrow_mut().clear();
+        if rebuild {
+            self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
+            self.maps.borrow_mut().clear();
+            self.page_text.borrow_mut().clear();
+        }
         self.reveal_waiting(cx);
-        self.count_words_later(cx);
-        self.check_spelling_later(cx);
-        self.render_live(window, cx);
+        if updates_text {
+            self.count_words_later(cx);
+            self.check_spelling_later(cx);
+            self.render_live(window, cx);
+        }
         cx.notify();
     }
 
@@ -248,23 +296,31 @@ impl Doc {
     fn count_words_later(&mut self, cx: &mut Context<Self>) {
         self.words_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(WORDS_AFTER).await;
+            // Rows share their display lists. Snapshot the references on the UI
+            // thread and decode glyphs off it. A newer reply replaces this task.
+            let Ok((blocks, total)) =
+                this.update(cx, |d, _| (d.blocks.clone(), d.preview.pages_total))
+            else {
+                return;
+            };
+            let words = cx
+                .background_executor()
+                .spawn(async move {
+                    pages::printed_pages(&blocks)
+                        .iter()
+                        .filter(|(page, _)| (1..=total).contains(page))
+                        .flat_map(|(_, parts)| parts)
+                        .map(|text| document::spell::count(text))
+                        .sum::<usize>()
+                })
+                .await;
             let _ = this.update(cx, |d, cx| {
-                let words = d.count_words();
                 if words != d.words {
                     d.words = words;
                     cx.notify();
                 }
             });
         }));
-    }
-
-    /// The words printed on the pages, counted as a word processor does (a Chinese character is
-    /// one, see `document::spell::count`).
-    fn count_words(&self) -> usize {
-        let (_, total) = self.page_position();
-        (1..=total)
-            .map(|n| document::spell::count(&self.text_of_page(n)))
-            .sum()
     }
 
     /// The headings with the numbers LaTeX printed: those worked out from the source, corrected
@@ -314,7 +370,7 @@ impl Doc {
                     .zip(&outline)
                     .map(|((level, number), h)| (level, number, h.number.clone()))
                     .collect();
-                this.refresh_outline();
+                this.outline = outline;
                 cx.notify();
             });
         }));
@@ -358,9 +414,11 @@ impl Doc {
         }
         let mut y = PAGES_TOP;
         let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
+        let preview_page = self.reference_page();
         for (n, height) in self.page_heights() {
             let h = page_px(height, self.zoom);
             let (near, kept) = self.near_view(y, h);
+            let pin = preview_page == Some(n);
             y += h + PAGE_GAP;
             // one job a page, whatever its zoom: the zoom is another on every frame
             if settling
@@ -370,11 +428,14 @@ impl Doc {
             {
                 continue;
             }
-            if !kept && let Some(old) = self.images.remove(&n) {
+            if !pin
+                && !kept
+                && let Some(old) = self.images.remove(&n)
+            {
                 let _ = window.drop_image(old.img);
             }
             let v = self.versions.get(&n).copied().unwrap_or(0);
-            if !near
+            if (!near && !pin)
                 || self.images.get(&n).is_some_and(|im| im.key == (v, zkey))
                 || !self.inflight.insert((n, v, zkey))
             {
@@ -515,8 +576,23 @@ impl Doc {
         (self.page_at(heights), self.preview.pages_total)
     }
 
+    /// The PDF behind the pages on screen, including a saved preview.
+    pub fn thumbnail_pdf(&self) -> Option<PathBuf> {
+        if let Some(v) = &self.view {
+            return v.pdf.then(|| v.file.clone());
+        }
+        if let Some(saved) = self.saved_up() {
+            return Some(saved.pdf().to_owned());
+        }
+        self.tex.then(|| self.layout_pdf()).flatten()
+    }
+
     /// `page_position` for what is on screen, which may be the saved pages.
     pub fn status_position(&self) -> (u32, u32) {
+        if let Some(v) = self.view.as_ref().filter(|v| v.pdf) {
+            let heights = (1..).zip(v.pages.iter().map(|(_, h)| *h as f64 * SP_PER_BP));
+            return (self.page_at(heights), v.pages.len() as u32);
+        }
         match self.saved_up() {
             Some(s) => {
                 let total = s.sizes().len() as u32;
@@ -527,7 +603,7 @@ impl Doc {
     }
 
     /// The number and height (sp) of each page on screen.
-    fn page_heights(&self) -> Vec<(u32, f64)> {
+    pub(super) fn page_heights(&self) -> Vec<(u32, f64)> {
         match self.saved_up() {
             Some(s) => (1..).zip(s.sizes().iter().map(|s| s.1)).collect(),
             None => self

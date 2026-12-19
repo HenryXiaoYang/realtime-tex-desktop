@@ -6,6 +6,14 @@ use crate::ui::unsaved;
 /// A file command on a project path.
 type FileAction = dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>);
 
+pub(super) fn can_open(path: &str) -> bool {
+    const BINARY: &[&str] = &["gif", "eps", "svg", "zip", "gz", "synctex"];
+    let binary = Path::new(path)
+        .extension()
+        .is_some_and(|e| BINARY.iter().any(|b| e.eq_ignore_ascii_case(b)));
+    viewer::can_view(path) || !binary
+}
+
 impl Workspace {
     /// The tree looked at now and then: a file made or removed by something else (an agent in
     /// the terminal, git) shows up without the user asking. A name list is all it costs.
@@ -54,13 +62,9 @@ impl Workspace {
             return;
         }
         // PDFs and images open in a viewer; other binary files do not open
-        const BINARY: &[&str] = &["gif", "eps", "svg", "zip", "gz", "synctex"];
-        let binary = Path::new(&path)
-            .extension()
-            .is_some_and(|e| BINARY.iter().any(|b| e.eq_ignore_ascii_case(b)));
         let why = if viewer::can_view(&path) {
             None
-        } else if binary {
+        } else if !can_open(&path) {
             Some(NOT_TEXT.to_string())
         } else {
             unreadable(&self.root.join(&path))
@@ -83,6 +87,20 @@ impl Workspace {
                 this.show_notices(&doc, window, cx);
                 cx.notify();
             }));
+        self._subs.push(cx.subscribe_in(
+            &doc,
+            window,
+            |this, from, ev: &crate::ui::editor::Follow, w, cx| {
+                if this.doc() != Some(from) {
+                    return;
+                }
+                this.remember(cx);
+                this.open(ev.file.clone(), w, cx);
+                if let Some(d) = this.doc().filter(|d| d.read(cx).path == ev.file) {
+                    d.update(cx, |d, cx| d.visit_offset(ev.at, w, cx));
+                }
+            },
+        ));
         self.tabs.push(doc);
         self.activate(self.tabs.len() - 1, cx);
     }
@@ -325,6 +343,8 @@ impl Workspace {
             let moved = self.close_under(&rel, true, window, cx);
             match std::fs::rename(&old, &new) {
                 Ok(()) => {
+                    // (before they open: opening looks for a draft among the versions)
+                    self.move_places(&rel, &new_rel);
                     for p in moved {
                         self.open(format!("{new_rel}{}", &p[rel.len()..]), window, cx);
                     }
@@ -1010,6 +1030,33 @@ mod e2e {
         .unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a");
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A file renamed, or the folder it is in, keeps its version history.
+    #[gpui_kit::test]
+    fn versions_follow_a_rename(cx: &mut TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use crate::ui::editor::history::list;
+        let dir = project("rename-versions", &[("parts/a.txt", b"a")]);
+        let (ws, cx) = untouched(&dir, Some("parts/a.txt"), cx);
+        ws.update_in(cx, |this, window, cx| {
+            let doc = this.doc().unwrap().clone();
+            doc.update(cx, |d, cx| d.named_version("first", cx));
+            for (old, name, now) in [
+                ("parts/a.txt", "b.txt", "parts/b.txt"),
+                ("parts", "chapters", "chapters/b.txt"),
+            ] {
+                this.start_rename(old.into(), window, cx);
+                let field = this.rename.clone().unwrap().1;
+                field.update(cx, |s, cx| s.set_value(name, window, cx));
+                this.commit_rename(true, window, cx);
+                let doc = this.doc().unwrap().read(cx);
+                assert_eq!(doc.path, now);
+                let versions = list(&doc.history_dir());
+                assert_eq!(versions.len(), 1, "{now}");
+                assert!(versions[0].to_string_lossy().contains("first"));
+            }
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

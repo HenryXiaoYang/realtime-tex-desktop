@@ -10,15 +10,20 @@ mod editing;
 mod element_edit;
 mod export_progress;
 mod file_view;
+#[cfg(test)]
+pub(crate) use file_view::tests::blank_pdf;
 mod find_bar;
 mod formatting;
 mod formula;
 mod gutter;
+pub(crate) mod history;
 mod image_move;
 mod image_resize;
 mod inserting;
 mod menu;
 mod navigation;
+mod references;
+pub use references::Follow;
 mod pages;
 mod preamble_panel;
 mod saved_pages;
@@ -76,8 +81,11 @@ pub const MONO: &str = "Menlo";
 /// workspace shows each as a notification in the window's corner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
+    Recovery,
     /// Saving failed (why): the edits are only in the window; later, a save that worked again.
     SaveFailed(String),
+    /// Not saved: the file was deleted on disk, and is written again only if the author says so.
+    Deleted,
     Saved,
     /// rtex could not start (why: not found, not runnable), or ended (its last words); later,
     /// running again.
@@ -443,6 +451,7 @@ pub struct Doc {
     pub tex: bool,
     pub source: String,
     pub dirty: bool,
+    recovery_due: Option<Instant>,
     /// The file as last read or written here, to tell a change someone else made.
     disk: disk::Disk,
     /// The file's text after a change made on disk while there were unsaved edits here: the
@@ -457,6 +466,7 @@ pub struct Doc {
     /// The PDF exported as the app quits (see `export_for_quit`).
     quit_export: QuitExport,
     /// A PDF export under way, for its progress bar.
+    export_generation: u64,
     exporting: Option<export_progress::Exporting>,
     /// When the full LaTeX run under way started, and how long the last one took: an
     /// export's estimate when there is none of its own.
@@ -484,6 +494,7 @@ pub struct Doc {
     /// The headings as the last full run numbered them, by its contents file (`.toc`).
     printed: Vec<document::Printed>,
     toc_task: Option<Task<()>>,
+    outline_task: Option<Task<()>>,
     /// The words on the pages as of the last full run (counted when it arrives, not as typed),
     /// and whether a run has come in that they were not counted for yet.
     pub words: usize,
@@ -606,6 +617,9 @@ pub struct Doc {
     find: Option<find_bar::Find>,
     /// A place to scroll to once its page is there (a project search's match).
     reveal: Option<usize>,
+    /// A history jump to a reopened file may precede the first layout.
+    pending_page: Option<u32>,
+    reference: Option<references::Preview>,
     /// Edits sent to rtex, and the source revision it began at (what its first reply had): the
     /// revision of the last edit is their sum.
     edits_sent: u64,
@@ -711,6 +725,7 @@ impl Doc {
             tex,
             source: String::new(),
             dirty: false,
+            recovery_due: None,
             disk: Default::default(),
             conflict: None,
             _watch: Task::ready(()),
@@ -718,6 +733,7 @@ impl Doc {
             compiling: false,
             quit_runs: 0,
             quit_export: QuitExport::No,
+            export_generation: 0,
             exporting: None,
             full_since: None,
             last_full: None,
@@ -736,6 +752,7 @@ impl Doc {
             outline: vec![],
             printed: vec![],
             toc_task: None,
+            outline_task: None,
             words: 0,
             words_task: None,
             spelling: Spelling::default(),
@@ -809,6 +826,8 @@ impl Doc {
             tikz_ui: Default::default(),
             find: None,
             reveal: None,
+            pending_page: None,
+            reference: None,
             last_edit: 0..0,
             _tasks: vec![],
             _subs: [
@@ -850,6 +869,7 @@ impl Doc {
         };
         this.refresh_outline();
         this.disk = disk::Disk::of(&this.source, crlf, &this.root, &this.path);
+        this.recover();
         this._watch = Self::watch_disk(window, cx);
         let text = this.source.clone();
         this.code.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -938,9 +958,11 @@ impl Doc {
             cx.notify();
             return;
         }
+        self.keep_previous();
         match std::fs::write(self.root.join(&self.path), self.to_write().as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
+                self.clear_draft();
                 self.written();
                 if std::mem::take(&mut self.save_failed) {
                     self.notices.push(Notice::Saved);
@@ -1198,6 +1220,7 @@ impl Doc {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
         self.fit_saved(window, cx);
+        self.visit_pending(cx);
         self.ensure_images(window, cx);
         self.settle_overlay();
         // the source box's page, or the last one if the document got shorter
@@ -1480,6 +1503,7 @@ impl Doc {
             )
             .children(self.render_find_bar(cx))
             .children(self.render_saved_label(cx))
+            .children(self.reference_card(cx))
             .into_any_element()
     }
 }
@@ -1517,7 +1541,7 @@ fn union(boxes: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
     })
 }
 
-fn to_image(w: u32, h: u32, bgra: Vec<u8>) -> Arc<RenderImage> {
+pub(crate) fn to_image(w: u32, h: u32, bgra: Vec<u8>) -> Arc<RenderImage> {
     let buf = image::RgbaImage::from_raw(w, h, bgra).expect("buffer size matches");
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
 }

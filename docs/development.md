@@ -164,3 +164,15 @@ the window.
    `target/verify/<run>/` to `docs/images/`, then run `rtd.sh stop`.
 
 The window is 1460 × 900 points.
+
+## Measuring edits in a large document
+
+Run `cargo test --release --locked large_edit_costs -- --ignored --nocapture`.
+This creates 500 synthetic pages, inserts 30 characters near the end in each of three
+modes and compares the resulting block ranges and outline with a full rebuild.
+The modes exercise a direct insertion, a caller supplying the entire buffer and a
+Source editor rope change. Repeat on the same machine and compare the median time
+per edit for each mode separately. These timings exclude TeX, drawing and display
+latency. For a real scroll test set `RTD_TYPE` to the absolute path of a disposable
+project copy and run `cargo test --release --locked page_images_stay_near_the_view --
+--ignored --nocapture` with rtex available.

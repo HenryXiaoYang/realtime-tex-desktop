@@ -17,8 +17,13 @@ This page lists what the app does and how to reach each feature. To build and ru
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
-  the Insert tab shows icons alone when tight. View → Fit Width (or the
+  Insert, Review and View shorten to icons with tooltips when space is tight. View → Fit Width (or the
   zoom menu) sizes the pages to the column.
+- The ribbon has four tabs in Visual mode. **Home** formats text. **Insert** adds content,
+  including **Paste Cells**, **Content Library** and **Save Block**. **Review** groups tracked
+  changes, comment threads, document health, version history and Git. **View** has page
+  thumbnails, bookmarks, navigation, panels and zoom. Source files show Review and View.
+  PDFs and images show View. Double-click a tab to fold or expand the ribbon.
 - The menu bar holds every command (Edit → Find, Insert, Format, View, Window), each with its
   shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), the
   ribbon, the sidebar and the pickers work from the keyboard (↑/↓ in the cross-reference and
@@ -26,6 +31,22 @@ This page lists what the app does and how to reach each feature. To build and ru
 - Zoom: pinch on the trackpad, ⌘= / ⌘- / ⌘0, or the controls at the right of the tab bar. A pinch
   keeps the spot under the pointer where it is, and a page wider than the window scrolls
   sideways to both of its edges.
+
+## Navigate a project
+
+Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move, then press Return or click a result. Escape cancels.
+
+- **Command Palette** (⌘⇧P) searches commands available where you are and shows their current shortcuts. Commands used from the palette come first the next time you open it in that window.
+- **Quick Open** (⌘P) searches file names and their folders in the project. It follows the file panel’s hidden-file settings and skips build folders named `target` and `node_modules`. Both Quick Open and the palette match letters in order, so `chpt` can find `chapter.tex`.
+- **Go to Page** (⌘⌥G) jumps to a page in the typeset document or an open PDF. You can also click the page count in the status bar. Count from 1, including any cover or unnumbered pages. ⌘G still finds the next match.
+- **Go Back** (⌘[) and **Go Forward** (⌘]) return to places visited through the file panel, tabs, outline, project search and Go commands. Each window keeps its own history. While you type in the source box or Source mode, ⌘[ and ⌘] outdent and indent the lines instead: use the Go menu or the View tab there, or give the commands other keys in Settings, which work everywhere.
+- **Toggle Bookmark** (⌘⌥B) saves or removes your place. **Show Bookmarks** (⌘⌥⇧B) lists this project’s bookmarks. They are stored locally outside the project, with a short excerpt for finding the same text after edits. A bookmark without a text position remembers the page.
+- In Visual mode, pause over a printed reference such as `\ref{fig:setup}` or `\eqref{energy}` to see its label and, when the target block is laid out in this file, a crop of the typeset page. ⌘-click (Ctrl-click outside macOS) to follow it. Use Go Back to return. References with multiple keys or ambiguous printed text may have no preview.
+
+Choose **View → Page Thumbnails** to browse a typeset document or an open PDF. Select a
+page to jump to it. Previous and Next move between groups of six pages. Choose Files to
+return to the project tree. Thumbnails use the latest available PDF, so recent edits can
+take until the next full compile to appear.
 
 ## Type on the pages
 
@@ -91,7 +112,6 @@ This page lists what the app does and how to reach each feature. To build and ru
   (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
   symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable, from every file it `\\input`s, `\\include`s or `\\subfile`s too; it goes in as "Figure~\\ref{…}"),
   a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
-  tracked changes (Changes: Mark as Added / Mark as Deleted wraps the selected text in `\added{}` / `\deleted{}` of the `changes` package, which shows them in colour and struck through; Accept All or Reject All settles every mark in the body at once, as one undo step, leaving marks in comments alone),
   a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
@@ -116,7 +136,19 @@ This page lists what the app does and how to reach each feature. To build and ru
   as it is typed (one undo step for a visit), except a command still being typed (`\ti`), which
   waits until it is whole or the editor loses focus.
 
+Select text or whole blocks, then choose **Insert → Save Content Block**. Give the block a
+name, review the LaTeX and enter any required packages separated by commas. You can also
+write a block from scratch. In visual mode, choose **Insert → Content Library** to search
+your saved blocks and insert one. Blocks are shared across projects on this computer.
+Images and linked files still need to be available in the destination project.
+
 ## Edit formulas, tables and TikZ pictures
+
+- Copy a rectangular range from a spreadsheet and choose **Insert → Paste Spreadsheet Cells**
+  in visual mode. Click in an existing table first to fill cells starting at the caret.
+  The range must fit without overwriting merged cells. Elsewhere the command creates a
+  tabular environment. It reads tab-separated text, escapes LaTeX characters and converts
+  line breaks inside quoted cells to spaces. Undo reverses the paste in one step.
 
 - Formulas have their own editor: double-click one (`$…$`, `\(…\)`, `$$…$$`, `\[…\]` or an
   equation environment), or type `$` at the caret, and a panel opens under it with the formula's
@@ -151,9 +183,10 @@ This page lists what the app does and how to reach each feature. To build and ru
   a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
   (TikZ is not on the millisecond path, so after a moment). Escape closes it. Under the code, a
-  small canvas shows each point of the picture as a dot to drag, and offers a line, a rectangle,
-  a circle or a text label to place; a label's text is edited in place, a circle's radius is
-  dragged, and a shape's colour, line width, dashes and arrow are set from the panel. Before a change from the canvas is made,
+  canvas shows each point as a draggable dot. Choose a line, rectangle, circle, text label,
+  arrow or Bézier curve and click to place it. Snap sets the grid spacing. Turn on **Align points**
+  to match the horizontal or vertical coordinate of a nearby point as you drag. You can edit
+  labels in place, drag a circle's radius and set a shape's colour, line width, dashes and arrow. Before a change from the canvas is made,
   the picture's TeX is checked (brackets that do not match, a path without its `;`, a path that
   ends on `--`, an empty coordinate, a `\node` without its text): a change that would add a
   problem is not made, and the panel says which line and why. The panel also says when the
@@ -210,10 +243,76 @@ This page lists what the app does and how to reach each feature. To build and ru
 - A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
 - Chinese, Japanese and Korean need a document class or package that brings a font, as in any LaTeX document: `\documentclass[fontset=fandol]{ctexart}` typesets Chinese with the fonts TeX Live ships (`ctexart` alone asks for system fonts such as STSong and STKaiti, which current macOS no longer has, and fails with a fontspec error). Without one the characters are typed and kept in the source but LaTeX prints nothing for them.
 
+## Review changes and check the document
+
+- **File → Save Checkpoint** records the current editor text under a name. **File → Version
+  History** also keeps the last 30 automatic snapshots of the previous file contents on save,
+  made at least five minutes apart. Renaming a file or folder in the project panel keeps its
+  versions.
+  Named checkpoints, recovered drafts and backups made before a restore survive that rotation.
+  Select a version to see excerpts of what changed. **Restore Entire File** replaces the full
+  editor text, follows your auto-save setting and can be undone.
+- During editing, the app writes a local draft after about a second of unsaved changes.
+  After an interruption, reopen the same file and look for **Recovered** in Version History.
+  Recovery leaves the project file untouched until you choose to restore. History is keyed
+  by file path. On macOS the plain-text copies are in the History folder under
+  ~/Library/Application Support/Realtime Tex Desktop. Saved blocks are in blocks.json there.
+- If an open file is deleted on disk, saving stops and the app asks. **Write File Again**
+  saves your edits in a new file at the same place.
+- If the editor cannot verify a change on disk, saving stops. Keep the tab open, copy your
+  edits somewhere safe and inspect the file before retrying. If saving still fails at close, the editor tries to keep a separate
+  copy such as `notes.tex.mine`. Check the reported location.
+- **File → Document Health** combines compiler diagnostics with checks for duplicate labels,
+  unresolved references and citations, and missing files. Choose a result in the scanned
+  source to jump to its line. The scanner looks for literal commands on a single line and
+  resolves file names relative to the main document. Custom macros, search paths and
+  generated files may need a full compile to verify.
+- After export, the app checks the PDF header, end marker, page tree and page dimensions
+  before opening it. Review the output for visual problems and check Problems for LaTeX errors.
+
+## Review a file with other authors
+
+On the **Review** tab, choose **Reviewer ID** to sign new changes and replies for this
+window. Use up to 32 ASCII letters or digits. A blank ID leaves new contributions anonymous.
+IDs are labels chosen by each reviewer. The app does not verify identity.
+
+- Select text on a page, then use **Review → Changes → Mark as Added** or **Mark as Deleted**.
+  The editor adds the `changes` package and a declaration for a new ID in a standalone
+  document. The Changes menu also offers Accept All and Reject All for the current file body.
+  When editing an included chapter, declare the ID in the main preamble first,
+  for example `\definechangesauthor{Ana}` after loading `changes`.
+- **Review Edits** lists additions, deletions and replacements in the current file body.
+  Search by author or text, choose a change to compare the two versions and select Accept
+  or Reject. Each decision is a separate undo step. Typing normally stays unmarked.
+- **New Thread** anchors a discussion to the selected source or the caret.
+  **Threads** lists discussions across the project. Select a thread to jump
+  to its passage, reply, resolve or reopen it. When a passage moves, the editor looks for
+  its wording and nearby text. A deleted passage can leave a thread without a location.
+- The project file `.rtex-review.json` holds comments, author IDs, timestamps and excerpts
+  of the source in plain text. Include it when sharing discussions. Check it for private
+  content before sharing a project. The app does not upload or sync threads automatically.
+
+### Git on the Review tab
+
+Git must be available on the application’s PATH. Open the project in a local working tree.
+**Git Diff** compares the active editor text, including unsaved changes, against HEAD.
+Green lines are additions and red lines are deletions. **File History** lists up to
+200 commits for the current path. Select a commit to see its patch.
+
+**Resolve Conflicts** lists textual conflict blocks in the open file. Choose the current
+(top) text, incoming (bottom) text or both, then review the result. For a custom resolution,
+edit the source directly. The editor recognises standard and diff3 markers. Once all conflicts
+are resolved, save the file and choose **Mark Resolved**. Confirming stages the entire
+saved file, including other edits in that file. Git commits and pushes remain manual.
+
 ## Keyboard shortcuts
 
 | Shortcut | |
 |---|---|
+| ⌘⇧P / ⌘P | Command Palette / Quick Open |
+| ⌘⌥G | Go to Page |
+| ⌘[ / ⌘] | Go Back / Go Forward; in the source box and Source mode, outdent / indent |
+| ⌘⌥B / ⌘⌥⇧B | Toggle Bookmark / Show Bookmarks |
 | ⌘S | Save |
 | ⌘Z / ⌘⇧Z | Undo / redo: in the source box or Source mode, its own edits; on the pages, a whole edit (a box's changes, a menu action) at a time |
 | ⌘X ⌘C ⌘V ⌘A | Cut, copy, paste, select all in the source box and Source mode (also in the Edit menu) |
@@ -221,6 +320,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 | ⌘, | Settings |
 | ⌘⌥E | Export PDF |
 | ⌘W | Close tab |
+| ⌘H | Hide Realtime Tex Desktop on macOS, keeping documents open |
 | ⌘\ | Toggle the project panel |
 | ⌘B ⌘I ⌘U | Bold, italic, underline (on the pages) |
 | ⌘⇧. / ⌘⇧, | Bigger / smaller text |
@@ -263,3 +363,12 @@ Catppuccin (Latte, Frappé, Macchiato, Mocha); a theme file (gpui-component's fo
 `themes` next to the settings file is in the theme lists at once.
 `python3 scripts/themes/vscode_to_app.py` makes the VS Code ones again from their sources in
 `scripts/themes/sources/` (each with its license), raising any colour that reads too faintly.
+
+## Reopening large documents
+
+The official rtex 0.0.11 download supports normal editing. Engines with layout restoration
+can also show the previous layout before the first new pass finishes. Those pages may be
+out of date. Pending edits remain in the editor and export waits for fresh output.
+The engine may keep source text and PDF files under `bg/restore` in the build folder.
+Exclude that folder when sharing a project. Treat local history, discussion files and
+saved blocks as copies of potentially sensitive text.

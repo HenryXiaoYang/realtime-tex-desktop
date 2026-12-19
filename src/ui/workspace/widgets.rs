@@ -98,9 +98,9 @@ pub(super) fn big_button(
                 .flex()
                 .items_center()
                 .gap_0p5()
-                .px_1()
+                .px_0p5()
                 .h(px(BIG_BUTTON_H))
-                .child(tool_icon(icon, enabled, cx).size(px(20.0)))
+                .child(tool_icon(icon, enabled, cx).size(px(18.0)))
                 .when(caret, |d| {
                     d.child(
                         Icon::default()

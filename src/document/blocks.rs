@@ -4,6 +4,7 @@ use super::{PlacedRow, Preview};
 use crate::engine::Span;
 use std::ops::Range;
 
+#[derive(Clone)]
 pub struct Block {
     pub span: u64,
     /// Source bytes, without surrounding whitespace.
@@ -75,8 +76,10 @@ pub fn split_display_math(src: &str, r: Range<usize>) -> Vec<(Range<usize>, bool
         } else {
             close.len() + 2
         };
-        let Some(end) = src[i + open_len..r.end]
-            .find(&close)
+        // The opener may straddle a stale span boundary while the user types.
+        let Some(end) = src
+            .get(i + open_len..r.end)
+            .and_then(|tail| tail.find(&close))
             .map(|k| i + open_len + k + close.len())
         else {
             break;
@@ -98,6 +101,59 @@ pub fn trim(src: &str, r: Range<usize>) -> Range<usize> {
     };
     let start = r.start + (t.len() - t.trim_start().len());
     start..(start + t.trim().len()).max(start)
+}
+
+/// Until the next layout, editing one paragraph leaves the placed lines unchanged.
+/// Re-trim just that span and shift later offsets. Fall back to full placement for
+/// multi-span edits, stale spans, input-only spans and display-math splits.
+pub fn shift_blocks(
+    blocks: &mut [Block],
+    spans: &[Span],
+    src: &str,
+    edit: Range<usize>,
+    text: &str,
+) -> bool {
+    let mut touched = None;
+    for sp in spans {
+        let r = sp.range;
+        if r.end < edit.start || r.start > edit.end {
+            continue;
+        }
+        if touched.is_some() || r.start > edit.start || r.end < edit.end {
+            return false;
+        }
+        touched = Some(sp);
+    }
+    let Some(sp) = touched else { return false };
+    let start = sp.range.start;
+    let Some(old) = src.get(start..sp.range.end) else {
+        return false;
+    };
+    let mut candidates = blocks.iter().enumerate().filter(|(_, b)| b.span == sp.id);
+    let Some((ix, block)) = candidates.next() else {
+        return false;
+    };
+    if candidates.next().is_some()
+        || block.range != trim(src, start..sp.range.end)
+        || only_inputs(old)
+    {
+        return false;
+    }
+    let mut new = old.to_owned();
+    new.replace_range(edit.start - start..edit.end - start, text);
+    let range = trim(&new, 0..new.len());
+    if only_inputs(&new) || (sp.kind == "Body" && split_display_math(&new, range.clone()).len() > 1)
+    {
+        return false;
+    }
+    for b in &mut *blocks {
+        if b.range.start > edit.end {
+            b.range.start = b.range.start - edit.len() + text.len();
+            b.range.end = b.range.end - edit.len() + text.len();
+        }
+    }
+    blocks[ix].range = start + range.start..start + range.end;
+    true
 }
 
 pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
@@ -130,10 +186,12 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         };
         // runs of rows with the same display flag, matched to the pieces in order
         let mut runs: Vec<(bool, Vec<PlacedRow>)> = vec![];
-        for r in rows.iter().cloned() {
-            match runs.last_mut() {
-                Some((d, v)) if *d == r.display => v.push(r),
-                _ => runs.push((r.display, vec![r])),
+        if segs.len() > 1 {
+            for r in rows.iter().cloned() {
+                match runs.last_mut() {
+                    Some((d, v)) if *d == r.display => v.push(r),
+                    _ => runs.push((r.display, vec![r])),
+                }
             }
         }
         if segs.len() > 1
@@ -227,6 +285,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_edits_match_rebuilding_the_blocks() {
+        use crate::engine::ByteRange;
+        let preview = Preview::default();
+        let src = "   abc é  \n\ndef";
+        let offset = src.find("def").unwrap();
+        let spans = [
+            Span {
+                id: 1,
+                kind: "Body".into(),
+                range: ByteRange {
+                    start: 0,
+                    end: offset - 2,
+                },
+            },
+            Span {
+                id: 2,
+                kind: "Body".into(),
+                range: ByteRange {
+                    start: offset,
+                    end: src.len(),
+                },
+            },
+        ];
+        for (edit, insert) in [
+            (0..0, " "),
+            (1..1, " "),
+            (3..6, "界"),
+            (6..9, ""),
+            (9..9, "🌱"),
+            (src.len()..src.len(), "!"),
+        ] {
+            let mut updated = blocks(&spans, src, &preview);
+            assert!(shift_blocks(
+                &mut updated,
+                &spans,
+                src,
+                edit.clone(),
+                insert
+            ));
+            let mut changed = src.to_owned();
+            changed.replace_range(edit.clone(), insert);
+            let mut next = spans.clone();
+            for sp in &mut next {
+                for at in [&mut sp.range.start, &mut sp.range.end] {
+                    if *at > edit.start {
+                        *at = *at - edit.len() + insert.len();
+                    }
+                }
+            }
+            next[1].range.end = changed.len();
+            let expected = blocks(&next, &changed, &preview);
+            let ranges = |bs: &[Block]| bs.iter().map(|b| b.range.clone()).collect::<Vec<_>>();
+            assert_eq!(ranges(&updated), ranges(&expected));
+        }
+        let mut bs = blocks(&spans, src, &preview);
+        assert!(!shift_blocks(&mut bs, &spans, src, 4..4, "$$x$$"));
+        assert!(!shift_blocks(&mut bs, &spans, src, 3..offset + 1, ""));
+    }
+
+    #[test]
     fn only_inputs_prints_nothing_of_its_own() {
         assert!(only_inputs(
             "\\input{topic21}\n% next\n\\IfFileExists{topic22.tex}{\\input{topic22}}{}\n\\include{c}"
@@ -234,6 +352,14 @@ mod tests {
         assert!(!only_inputs("\\input{a}\nSome words."));
         assert!(!only_inputs("\\IfFileExists{a.tex}{\\input{a}}{Missing.}"));
         assert!(!only_inputs("\\section{Inputs}"));
+    }
+
+    #[test]
+    fn incomplete_display_openers_at_span_edges_stay_text() {
+        for src in ["x $$", "x \\[", "x \\begin{align}"] {
+            let end = src.len() - 1;
+            assert_eq!(split_display_math(src, 0..end), vec![(0..end, false)]);
+        }
     }
 
     #[test]

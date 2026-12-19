@@ -1344,3 +1344,17 @@ fn cells_of(
             .collect()
     })
 }
+
+#[gpui_kit::test]
+#[ignore]
+fn spreadsheet_cells_typeset_and_undo_together(cx: &mut TestAppContext) {
+    let (doc, cx) = open(cx, scratch("table-spreadsheet", DOC), "main.tex", 2);
+    doc.update(cx, |d, cx| {
+        let at = d.source.find("a & b").unwrap();
+        d.set_caret(at, cx);
+        d.paste_grid(table::Grid::parse("A&B\t50%\nX\tY").unwrap(), cx);
+        assert!(d.source.contains(r"A\&B & 50\%"), "{}", d.status);
+        assert!(d.source.contains("X & Y"));
+    });
+    super::typesets_and_undoes(cx, &doc, DOC, "spreadsheet cells");
+}

@@ -465,6 +465,84 @@ fn into_view(span: (f32, f32), view: (f32, f32), any: bool) -> Option<f32> {
     }
 }
 
+impl Doc {
+    pub fn location(&self, cx: &App) -> (u32, Option<usize>) {
+        if !self.has_text() {
+            return (self.status_position().0, None);
+        }
+        if !self.tex || self.source_mode {
+            return (0, Some(self.code.read(cx).cursor()));
+        }
+        let n = self.status_position().0;
+        let at = self
+            .box_at()
+            .or_else(|| self.caret.as_ref().map(|c| c.off))
+            .or_else(|| self.selected.map(|s| s.0))
+            .filter(|i| {
+                self.blocks
+                    .iter()
+                    .any(|b| b.range.contains(i) && b.rows.iter().any(|r| r.page == n))
+            });
+        (n, at)
+    }
+    pub fn visit_page(&mut self, n: u32, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = &self.view {
+            let y = view
+                .pages
+                .iter()
+                .take(n.saturating_sub(1) as usize)
+                .map(|(_, h)| h * self.zoom + PAGE_GAP)
+                .sum::<f32>();
+            self.scroll
+                .set_offset(point(self.scroll.offset().x, px(-y)));
+            cx.notify();
+            return;
+        }
+        if !self.tex {
+            return;
+        }
+        self.reference = None;
+        self.leave(w, cx);
+        self.caret = None;
+        self.selected = None;
+        self.reveal = None;
+        self.pending_page = Some(n);
+        self.visit_pending(cx);
+        self.take_focus(w, cx);
+        cx.notify()
+    }
+    pub(super) fn visit_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(n) = self.pending_page else { return };
+        let total = self.status_position().1;
+        if total == 0 {
+            return;
+        }
+        let n = n.clamp(1, total);
+        let top = self
+            .page_heights()
+            .into_iter()
+            .take_while(|(i, _)| *i < n)
+            .map(|(_, h)| page_px(h, self.zoom) + PAGE_GAP)
+            .sum::<f32>();
+        self.scroll
+            .set_offset(point(self.scroll.offset().x, px(-top)));
+        self.pending_page = None;
+        cx.notify();
+    }
+    pub fn visit_offset(&mut self, at: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let at = self.source.floor_char_boundary(at.min(self.source.len()));
+        self.pending_page = None;
+        if !self.tex || self.source_mode {
+            return self.show_match(at..at, w, cx);
+        }
+        self.leave(w, cx);
+        self.set_caret(at, cx);
+        self.reveal = Some(at);
+        self.reveal_waiting(cx);
+        self.take_focus(w, cx);
+    }
+}
+
 #[cfg(test)]
 mod scroll_tests {
     use super::{MARGIN, into_view};

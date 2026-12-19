@@ -223,6 +223,9 @@ impl Workspace {
             .on_click(move |ix, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.with_doc(cx, |d, cx| d.leave(window, cx));
+                    if this.active != *ix {
+                        this.remember(cx);
+                    }
                     this.activate(*ix, cx)
                 });
             })
@@ -366,7 +369,7 @@ impl Workspace {
                 };
                 (
                     status,
-                    (d.tex && total > 0).then(|| match d.words {
+                    (total > 0).then(|| match d.words {
                         0 => format!("Page {page} of {total}"),
                         n => format!("Page {page} of {total} · {}", words(n)),
                     }),
@@ -418,7 +421,15 @@ impl Workspace {
                                     )
                                     .children(self.tour_mark("panel-toggle")),
                             )
-                            .children(pages.map(|p| div().flex_none().child(p))),
+                            .children(pages.map(|p| {
+                                div()
+                                    .id("go-to-page")
+                                    .flex_none()
+                                    .cursor_pointer()
+                                    .hover(|d| d.text_color(theme.link))
+                                    .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
+                                    .child(p)
+                            })),
                     )
                     .child(
                         div()
@@ -534,11 +545,10 @@ impl Workspace {
                         .label(f.clone())
                         .link()
                         .xsmall()
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                this.open(f.clone(), window, cx)
-                            }),
-                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.remember(cx);
+                            this.open(f.clone(), window, cx)
+                        }))
                 }))
         })
     }
@@ -706,6 +716,7 @@ impl Workspace {
                             .hover(|s| s.bg(theme.list_hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(off) = off {
+                                    this.remember(cx);
                                     this.with_doc(cx, |d, cx| d.jump_to(off, cx));
                                 }
                             }))

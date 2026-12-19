@@ -1093,3 +1093,109 @@ mod tests {
         assert_eq!(multicolumn("text"), None);
     }
 }
+/// Tab-separated spreadsheet data. Quoted cells may contain literal separators,
+/// doubled quotes and line breaks. Reject incomplete rows before making any edit.
+pub struct Grid(Vec<Vec<String>>);
+
+impl Grid {
+    pub fn parse(input: &str) -> Result<Self, &'static str> {
+        if input.trim().is_empty() {
+            return Err("Copy spreadsheet cells first");
+        }
+        let input = input.replace("\r\n", "\n").replace('\r', "\n");
+        let mut rows = vec![];
+        let mut row = vec![];
+        let mut chars = input.chars().peekable();
+        loop {
+            let mut cell = String::new();
+            if chars.peek() == Some(&'"') {
+                chars.next();
+                loop {
+                    match chars.next() {
+                        Some('"') if chars.peek() == Some(&'"') => {
+                            chars.next();
+                            cell.push('"');
+                        }
+                        Some('"') => break,
+                        Some(c) => cell.push(c),
+                        None => return Err("Incomplete quoted spreadsheet cell"),
+                    }
+                }
+            } else {
+                while chars.peek().is_some_and(|c| !matches!(c, '\t' | '\n')) {
+                    cell.push(chars.next().unwrap());
+                }
+            }
+            row.push(super::scan::escape(&cell.replace(['\n', '\t'], " ")));
+            match chars.next() {
+                Some('\t') => continue,
+                None | Some('\n') => {
+                    rows.push(std::mem::take(&mut row));
+                    if chars.peek().is_none() {
+                        break;
+                    }
+                }
+                _ => return Err("Unexpected text after a quoted cell"),
+            }
+        }
+        if rows.iter().any(|r| r.len() != rows[0].len()) {
+            return Err("Copy a rectangular range of cells");
+        }
+        Ok(Self(rows))
+    }
+
+    pub fn tabular(&self) -> String {
+        let spec = "l".repeat(self.0[0].len());
+        let mut out = format!("\\begin{{tabular}}{{{spec}}}\n");
+        for row in &self.0 {
+            out.push_str(&format!("  {} \\\\\n", row.join(" & ")));
+        }
+        out.push_str("\\end{tabular}");
+        out
+    }
+
+    pub fn paste(&self, t: &Table, src: &str, row: usize, col: usize) -> Option<Vec<Change>> {
+        let mut changes = vec![];
+        for (i, values) in self.0.iter().enumerate() {
+            let cells = &t.rows.get(row + i)?.cells;
+            let first = (0..cells.len()).find(|&j| t.col_of(src, row + i, j) == col)?;
+            for (range, value) in cells.get(first..first + values.len())?.iter().zip(values) {
+                let old = &src[range.clone()];
+                if old.contains("\\multicolumn")
+                    || old.contains("\\multirow")
+                    || old.contains("\\begin{")
+                {
+                    return None;
+                }
+                changes.push(Change {
+                    range: range.clone(),
+                    text: value.clone(),
+                });
+            }
+        }
+        Some(changes)
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::{Grid, apply, find};
+    #[test]
+    fn spreadsheet_paste_keeps_rules_and_escapes_tex() {
+        let g = Grid::parse("A&B\t50%\r\n\"one\nline\"\t\r\n").unwrap();
+        let src = g.tabular();
+        assert!(src.contains(r"A\&B & 50\%"));
+        assert!(src.contains("one line"));
+        let t = find(&src, 0..src.len()).unwrap();
+        assert_eq!(t.rows.len(), 2);
+        assert!(g.paste(&t, &src, 0, 1).is_none());
+        assert!(Grid::parse("1\t2\n3").is_err());
+        let src = r"\begin{tabular}{lll}\hline A & B & C \\ D & E & F \\ \hline\end{tabular}";
+        let t = find(src, 0..src.len()).unwrap();
+        let result = apply(src, g.paste(&t, src, 0, 1).unwrap());
+        assert!(result.contains(r"\hline A & A\&B & 50\%"));
+        let merged = r"\begin{tabular}{ll}\multicolumn{2}{c}{Title}\\\end{tabular}";
+        let t = find(merged, 0..merged.len()).unwrap();
+        assert!(Grid::parse("x").unwrap().paste(&t, merged, 0, 0).is_none());
+    }
+}

@@ -228,6 +228,39 @@ impl AppSettings {
         }
         crate::ui::workspace::place_notifications(cx);
         Self::apply(cx);
+        Self::watch_appearance(cx);
+    }
+
+    fn watch_appearance(cx: &mut App) {
+        // Every kit window has one Root, including Settings and Welcome.
+        cx.observe_new::<base::Root>(|_, window, cx| {
+            if let Some(window) = window {
+                Self::sync_appearance(window.appearance(), cx);
+                window
+                    .observe_window_appearance(|window, cx| {
+                        Self::sync_appearance(window.appearance(), cx);
+                    })
+                    .detach();
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if window.is_window_active() {
+                        Self::sync_appearance(window.appearance(), cx);
+                    }
+                })
+                .detach();
+            }
+        })
+        .detach();
+    }
+
+    fn sync_appearance(appearance: WindowAppearance, cx: &mut App) {
+        if matches!(Self::get(cx).theme.as_str(), "light" | "dark") {
+            return;
+        }
+        let mode = ThemeMode::from(appearance);
+        if Theme::global(cx).mode != mode {
+            Theme::change(mode, None, cx);
+            Self::apply_typography(cx);
+        }
     }
 
     /// A settings file from before each theme had its own accent: its accent becomes the chosen
@@ -284,16 +317,23 @@ impl AppSettings {
             "dark" => Theme::change(ThemeMode::Dark, None, cx),
             _ => Theme::sync_system_appearance(None, cx),
         }
+        crate::engine::configure(&s.rtex_path, &s.tex_bin);
+        crate::engine::configure_serve(s.serve_args());
+        Self::apply_typography(cx);
+    }
+
+    fn apply_typography(cx: &mut App) {
+        let s = Self::get(cx);
+        let size = px(s.ui_font_size as f32);
+        let blink = s.cursor_blink;
         Theme::update(cx, |t| {
-            t.font_size = px(s.ui_font_size as f32);
-            t.cursor_blink = if s.cursor_blink {
+            t.font_size = size;
+            t.cursor_blink = if blink {
                 CursorBlink::default()
             } else {
                 CursorBlink::steady()
             };
         });
-        crate::engine::configure(&s.rtex_path, &s.tex_bin);
-        crate::engine::configure_serve(s.serve_args());
     }
 
     /// What `rtex serve` is started with.
@@ -554,6 +594,40 @@ pub(super) mod tests {
             AppSettings::apply(cx);
         });
         cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn live_appearance_follows_system_and_respects_overrides(cx: &mut TestAppContext) {
+        use gpui_kit::{AppContext, EmptyView, WindowAppearance, px};
+        started(
+            AppSettings {
+                ui_font_size: 19.,
+                ..Default::default()
+            },
+            cx,
+        );
+        cx.update(|cx| {
+            AppSettings::watch_appearance(cx);
+            AppSettings::sync_appearance(WindowAppearance::Dark, cx);
+            assert!(cx.theme().is_dark());
+            assert_eq!(cx.theme().font_size, px(19.));
+            gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| EmptyView)).unwrap();
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(!cx.theme().is_dark(), "a new light window resyncs the app");
+            for (choice, event, dark) in [
+                ("dark", WindowAppearance::Light, true),
+                ("light", WindowAppearance::Dark, false),
+                ("system", WindowAppearance::Dark, true),
+                ("system", WindowAppearance::Light, false),
+            ] {
+                AppSettings::set(cx, |s| s.theme = choice.into());
+                AppSettings::sync_appearance(event, cx);
+                assert_eq!(cx.theme().is_dark(), dark);
+                assert_eq!(cx.theme().font_size, px(19.));
+            }
+        });
     }
 
     /// theme.json's theme `name`, as the registry reads it.

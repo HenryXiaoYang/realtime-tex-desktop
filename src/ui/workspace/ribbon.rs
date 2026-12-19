@@ -14,6 +14,8 @@ pub(super) enum RibbonTab {
     #[default]
     Home,
     Insert,
+    Review,
+    View,
 }
 
 /// Faces that show what Serif, Sans and Mono look like (the system's, always there).
@@ -64,21 +66,29 @@ impl Workspace {
         self.with_doc(cx, |d, cx| d.format(op, window, cx));
     }
 
-    /// The ribbon, for a .tex file in Visual mode.
+    /// Keep file review available in source mode, including during merge conflicts.
     pub(super) fn render_ribbon(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use RibbonTab::*;
         let doc = self.doc()?.read(cx);
-        if !doc.tex || doc.source_mode || doc.view.is_some() {
-            return None;
-        }
-        let state = doc.ribbon_state();
+        let available: &[_] = if self.visual(cx) {
+            &[
+                ("Home", Home),
+                ("Insert", Insert),
+                ("Review", Review),
+                ("View", View),
+            ]
+        } else if doc.has_text() {
+            &[("Review", Review), ("View", View)]
+        } else {
+            &[("View", View)]
+        };
         let theme = cx.theme().clone();
         let collapsed = settings::AppSettings::get(cx).ribbon_collapsed;
-        let tab = self.ribbon_tab;
-        // the kit's tab list: VoiceOver hears "Home, tab 1 of 2, selected"
-        let tab_ix = match tab {
-            RibbonTab::Home => 0,
-            RibbonTab::Insert => 1,
-        };
+        let tab_ix = available
+            .iter()
+            .position(|(_, tab)| *tab == self.ribbon_tab)
+            .unwrap_or(0);
+        let tab = available[tab_ix].1;
         // the whole width, so its hairline divides the tabs from the tools rather than stopping
         // after the last tab
         let mut bar = TabBar::new("ribbon-tabs")
@@ -86,7 +96,7 @@ impl Workspace {
             .small()
             .flex_1()
             .selected_index(tab_ix);
-        for (name, t) in [("Home", RibbonTab::Home), ("Insert", RibbonTab::Insert)] {
+        for &(name, t) in available {
             bar = bar.child(
                 Tab::new()
                     .label(name)
@@ -98,6 +108,7 @@ impl Workspace {
                         if ev.click_count() >= 2 || folded {
                             settings::AppSettings::set(cx, |s| s.ribbon_collapsed = !folded);
                         }
+                        this.fit.ribbon_scroll.set_offset(point(px(0.), px(0.)));
                         this.ribbon_tab = t;
                         cx.notify();
                     })),
@@ -130,25 +141,32 @@ impl Workspace {
         }
         let groups = match tab {
             // at full size: a narrow window scrolls the ribbon
-            RibbonTab::Home => vec![
-                self.clipboard_group(cx),
-                self.font_group(&state, cx),
-                self.paragraph_group(&state, cx),
-                self.styles_group(&state, cx),
-            ],
-            RibbonTab::Insert => self.insert_body(state.enabled, cx),
+            Home => {
+                let state = doc.ribbon_state();
+                vec![
+                    self.clipboard_group(cx),
+                    self.font_group(&state, cx),
+                    self.paragraph_group(&state, cx),
+                    self.styles_group(&state, cx),
+                ]
+            }
+            Insert => self.insert_body(doc.can_format(), cx),
+            Review => self.review_body(doc, cx),
+            View => self.view_body(doc, cx),
         };
         let body = div()
             .id("ribbon-body")
+            .debug_selector(|| "ribbon-body".into())
             .flex()
             .gap_3()
             .px_3()
+            .when(tab == Insert && self.insert_compact(), |d| d.gap_1().px_1())
             .pt_2()
             .pb_2()
             .overflow_x_scroll()
             .track_scroll(&self.fit.ribbon_scroll)
             .children(groups);
-        // the ribbon's width, and (the Insert tab) whether its buttons' names fit, for next frame
+        // the ribbon's width, and whether its buttons' names fit, for next frame
         // the tools on a card a step up from the bar they sit in: white on light, lifted gray
         // on dark
         let body = div()
@@ -164,7 +182,7 @@ impl Workspace {
             })
             .child(self.measure_ribbon())
             .child(body)
-            .child(self.watch_insert(tab == RibbonTab::Insert));
+            .child(self.watch_labels(tab, self.visual(cx)));
         Some(ribbon.child(body).into_any_element())
     }
 
@@ -196,7 +214,7 @@ impl Workspace {
             .flex_shrink_0()
             .items_center()
             .gap_1()
-            .when(rule, |d| d.pr_3().border_r_1().border_color(theme.border))
+            .when(rule, |d| d.pr_2().border_r_1().border_color(theme.border))
             .children(rows)
             .child(
                 // at the group's foot, so the names line up across the ribbon

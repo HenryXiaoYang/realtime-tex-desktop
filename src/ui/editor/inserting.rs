@@ -10,9 +10,9 @@ use document::scan;
 /// A document's files: the one open here (its text as it is, unsaved edits too) and the others
 /// as they are on disk.
 pub struct Files {
-    root: PathBuf,
-    path: String,
-    source: String,
+    pub(super) root: PathBuf,
+    pub(super) path: String,
+    pub(super) source: String,
 }
 
 impl Files {
@@ -30,6 +30,15 @@ impl Files {
 
     /// Each file's text, and whether it is the one open here.
     fn each(&self) -> Vec<(bool, String)> {
+        let own = self.root.join(&self.path);
+        let own = own.canonicalize().unwrap_or(own);
+        self.tree()
+            .into_iter()
+            .map(|(p, t)| (p == own, t))
+            .collect()
+    }
+
+    pub(crate) fn tree(&self) -> Vec<(PathBuf, String)> {
         let main = crate::document::main_for(&self.root, &self.path);
         let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
         let own = own.canonicalize().unwrap_or(own);
@@ -43,16 +52,12 @@ impl Files {
         if !files.iter().any(|(p, _)| *p == own) {
             files.push((own.clone(), self.source.clone()));
         }
+        for (p, t) in &mut files {
+            if *p == own {
+                t.clone_from(&self.source);
+            }
+        }
         files
-            .into_iter()
-            .map(|(p, t)| {
-                if p == own {
-                    (true, self.source.clone())
-                } else {
-                    (false, t)
-                }
-            })
-            .collect()
     }
 
     /// The labels in the document (all its files), for a cross-reference.
@@ -446,6 +451,27 @@ fn to_png(file: &Path) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(&out).ok().filter(|_| ok);
     let _ = std::fs::remove_file(&out);
     bytes.ok_or_else(|| "LaTeX cannot use this kind of picture; use PNG, JPEG or PDF".into())
+}
+
+impl Doc {
+    pub fn selected_tex(&self, cx: &App) -> String {
+        if self.source_mode {
+            return self
+                .source
+                .get(self.code.read(cx).selected_range())
+                .unwrap_or_default()
+                .to_string();
+        }
+        if let Some((lo, hi)) = self.selection()
+            && let Some((_, text)) = self.blocks_source(lo, hi)
+        {
+            return text;
+        }
+        self.selection_range()
+            .and_then(|r| self.source.get(r))
+            .unwrap_or_default()
+            .to_string()
+    }
 }
 
 #[cfg(test)]

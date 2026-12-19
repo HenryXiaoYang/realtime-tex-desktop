@@ -581,6 +581,34 @@ pub(super) fn insert_spot(lines: &Lines, at: Insert, zoom: f32) -> Option<(f32, 
     })
 }
 
+impl Doc {
+    pub fn paste_grid(&mut self, grid: table::Grid, cx: &mut Context<Self>) {
+        if self.active.is_some() || self.spans_pending > 0 {
+            self.status = "Finish editing and wait for the layout before pasting cells".into();
+        } else if let Some(bi) = self.table_block()
+            && let Some(t) = table::find(&self.source, self.blocks[bi].range.clone())
+        {
+            let cell = self.caret.as_ref().and_then(|c| self.table_cell(bi, c.off));
+            if let Some((r, c)) = cell
+                && let Some(changes) = grid.paste(&t, &self.source, r, c)
+            {
+                let new = table::apply(&self.source, changes);
+                let at = self.caret.as_ref().unwrap().off;
+                self.checkpoint();
+                self.replace(0..self.source.len(), &new, cx);
+                self.run_now();
+                self.set_caret(new.floor_char_boundary(at.min(new.len())), cx);
+            } else {
+                self.status =
+                    "Choose a starting cell with enough unmerged cells to fit the selection".into();
+            }
+        } else {
+            self.insert_block(&grid.tabular(), &[], cx);
+        }
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Insert, Lines, SP_PER_BP, insert_near, insert_spot};

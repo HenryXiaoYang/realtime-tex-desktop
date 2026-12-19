@@ -45,8 +45,12 @@ pub(crate) fn assert_inset(
 
 /// A .tex file open with both panels shown: the title bar, the ribbon, the project panel, the
 /// sidebar and the status bar drawn.
-fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestContext) {
-    let dir = std::env::temp_dir().join(format!("rtd-insets-{}", std::process::id()));
+fn workspace<'a>(
+    name: &str,
+    cx: &'a mut TestAppContext,
+) -> (std::path::PathBuf, &'a mut VisualTestContext) {
+    // (a folder for each test: they run side by side)
+    let dir = std::env::temp_dir().join(format!("rtd-insets-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -75,7 +79,7 @@ fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestCon
 
 #[gpui_kit::test]
 fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
-    let (dir, cx) = workspace(cx);
+    let (dir, cx) = workspace("edges", cx);
     assert_inset(cx, "tab-close-0", "tab-0", MIN_INSET);
     for segment in ["mode-visual", "mode-source"] {
         assert_inset(cx, segment, "mode-switch", MIN_INSET);
@@ -99,7 +103,12 @@ fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
     ] {
         assert_inset(cx, button, "status-bar", MIN_INSET);
     }
-    for tab in ["ribbon-tab-Home", "ribbon-tab-Insert"] {
+    for tab in [
+        "ribbon-tab-Home",
+        "ribbon-tab-Insert",
+        "ribbon-tab-Review",
+        "ribbon-tab-View",
+    ] {
         // an underline tab's line lies on the row's hairline: the bottom is the edge it meets
         for (side, inset) in insets(cx, tab, "ribbon-tabs-row") {
             assert!(
@@ -124,4 +133,96 @@ fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
     assert_eq!(tabs.right(), bar.right(), "the tabs' fill to the bar's end");
     assert_eq!((tabs.top(), tabs.bottom()), (bar.top(), bar.bottom()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn ribbon_tools_are_visible_and_operable(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+    let (dir, cx) = workspace("ribbon", cx);
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("Missing {id}"));
+        cx.simulate_mouse_move(b.center(), None, Default::default());
+        cx.run_until_parked();
+        cx.simulate_click(b.center(), Default::default());
+        cx.run_until_parked();
+    };
+    let check = |cx: &mut VisualTestContext, tools: &[&'static str]| {
+        for width in [1460., 1000., 720., 1460.] {
+            cx.simulate_resize(size(px(width), px(850.)));
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|w, cx| w.draw(cx).clear(cx));
+            }
+            let bar = cx.debug_bounds("ribbon-body").unwrap();
+            for id in tools {
+                let b = cx
+                    .debug_bounds(id)
+                    .unwrap_or_else(|| panic!("Missing {id} at {width}"));
+                assert!(
+                    b.left() >= bar.left()
+                        && b.right() <= bar.right()
+                        && b.bottom() <= bar.bottom(),
+                    "{id} at {width}: {b:?} outside {bar:?}"
+                );
+            }
+        }
+    };
+    click(cx, "ribbon-tab-Review");
+    check(
+        cx,
+        &[
+            "review-edits",
+            "review-id",
+            "review-new",
+            "review-threads",
+            "review-health",
+            "review-checkpoint",
+            "review-versions",
+            "review-diff",
+            "review-history",
+            "review-conflicts",
+            "review-stage",
+        ],
+    );
+    click(cx, "review-new");
+    assert!(cx.update(|w, cx| w.has_active_dialog(cx)));
+    cx.update(|w, cx| w.close_dialog(cx));
+    cx.run_until_parked();
+    click(cx, "ribbon-tab-View");
+    check(
+        cx,
+        &[
+            "view-panel",
+            "view-thumbnails",
+            "view-inspector",
+            "view-search",
+            "view-back",
+            "view-forward",
+            "view-page",
+            "view-marks",
+            "view-fit",
+            "view-reset",
+            "view-zoom-out",
+        ],
+    );
+    click(cx, "view-page");
+    assert!(cx.update(|w, cx| w.has_active_dialog(cx)));
+    cx.update(|w, cx| w.close_dialog(cx));
+    cx.run_until_parked();
+    click(cx, "ribbon-tab-Insert");
+    check(
+        cx,
+        &[
+            "ins-spreadsheet",
+            "ins-library",
+            "ins-save-content",
+            "ins-cite",
+        ],
+    );
+    click(cx, "ins-save-content");
+    assert!(cx.update(|w, cx| w.has_active_dialog(cx)));
+    cx.update(|w, cx| w.close_dialog(cx));
+    std::fs::remove_dir_all(dir).unwrap();
 }

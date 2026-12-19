@@ -1,6 +1,6 @@
 // A TikZ picture's points as dots to drag: under the TikZ editor, a small canvas with a dot for
 // each `(x,y)` written in the picture's source. Dragging a dot rewrites the two numbers in the
-// editor's text (to a quarter of a unit), and the picture above retypesets as for any typing.
+// editor's text (using the selected grid), and the picture above retypesets as for any typing.
 // The canvas keeps its scale while a dot is held, so it does not run away from the pointer.
 use super::*;
 use crate::document::tikz;
@@ -12,8 +12,14 @@ const CANVAS_H: f32 = 150.0;
 const MARGIN: f32 = 18.0;
 /// The most a unit is drawn as, in pixels (a lone point is not blown up).
 const MOST: f64 = 80.0;
-/// What a dot is moved by at least.
-const STEP: f64 = 0.25;
+const STEPS: [(f64, &str); 4] = [(0.25, "¼"), (0.1, "0.1"), (0.5, "½"), (1., "1")];
+
+fn aligned(raw: f64, step: f64, scale: f64, other: impl Iterator<Item = f64>) -> f64 {
+    other
+        .filter(|v| (v - raw).abs() * scale <= 4.)
+        .min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs()))
+        .unwrap_or_else(|| tikz::snap(raw, step))
+}
 
 /// How the picture's units map onto the canvas.
 #[derive(Clone, Copy)]
@@ -79,6 +85,8 @@ pub(super) struct Pointing {
 /// placed, a label being edited, a circle's radius held.
 #[derive(Default)]
 pub(super) struct Ui {
+    grid: usize,
+    align: bool,
     stmt: Option<usize>,
     placing: Option<tikz::Shape>,
     label: Option<LabelEdit>,
@@ -205,7 +213,8 @@ impl Doc {
         let Some(text) = self.picture_text(cx) else {
             return;
         };
-        let Some(new) = tikz::added(&text, shape, tikz::snap(x, STEP), tikz::snap(y, STEP)) else {
+        let step = STEPS[self.tikz_ui.grid].0;
+        let Some(new) = tikz::added(&text, shape, tikz::snap(x, step), tikz::snap(y, step)) else {
             return;
         };
         self.tikz_set(new.clone(), window, cx);
@@ -316,7 +325,8 @@ impl Doc {
         let Some(d) = self.tikz_ui.radius.as_ref() else {
             return;
         };
-        let r = tikz::snap(d.r0 + f64::from(x - d.from) / d.view.scale, STEP).max(STEP);
+        let step = STEPS[self.tikz_ui.grid].0;
+        let r = tikz::snap(d.r0 + f64::from(x - d.from) / d.view.scale, step).max(step);
         let Some(text) = self.picture_text(cx) else {
             return;
         };
@@ -494,6 +504,24 @@ impl Doc {
         });
         let placing = ui.placing;
         let bounds = ui.bounds.clone();
+        // Hide minor divisions when the picture is zoomed far out.
+        let mut grid = vec![];
+        let (ox, oy) = view.at(0., 0.);
+        let spacing = (STEPS[ui.grid].0 * view.scale) as f32;
+        let spacing = spacing * (7. / spacing).ceil().max(1.);
+        for (vertical, origin, limit) in [(true, ox, width), (false, oy, CANVAS_H)] {
+            for i in 0..=(limit / spacing) as usize {
+                let p = origin.rem_euclid(spacing) + i as f32 * spacing;
+                let line = div().absolute().bg(theme
+                    .muted_foreground
+                    .opacity(if (p - origin).abs() < 0.5 { 0.45 } else { 0.14 }));
+                grid.push(if vertical {
+                    line.left(px(p)).h_full().w(px(1.))
+                } else {
+                    line.top(px(p)).w_full().h(px(1.))
+                });
+            }
+        }
         let canvas_el = div()
             .id("tikz-points")
             .relative()
@@ -553,6 +581,7 @@ impl Doc {
                     this.point_end(cx);
                 }),
             )
+            .children(grid)
             .children(rects)
             .children(rings)
             .children(dots)
@@ -580,6 +609,8 @@ impl Doc {
             (tikz::Shape::Rectangle, "+ Rectangle"),
             (tikz::Shape::Circle, "+ Circle"),
             (tikz::Shape::Text, "+ Text"),
+            (tikz::Shape::Arrow, "+ Arrow"),
+            (tikz::Shape::Curve, "+ Curve"),
         ]
         .into_iter()
         .enumerate()
@@ -748,6 +779,35 @@ impl Doc {
                 .child(
                     div()
                         .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_1()
+                        .text_xs()
+                        .child("Snap")
+                        .children(STEPS.iter().enumerate().map(|(i, (_, label))| {
+                            chip(("tikz-grid", i), label, ui.grid == i).on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.tikz_ui.grid = i;
+                                    cx.notify();
+                                }),
+                            )
+                        }))
+                        .child(
+                            chip(("tikz-align", 0), "Align points", ui.align).on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.tikz_ui.align = !this.tikz_ui.align;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_0p5()
@@ -805,8 +865,25 @@ impl Doc {
             return;
         };
         let (dx, dy) = (f32::from(pos.x - h.from.x), f32::from(pos.y - h.from.y));
-        let x = tikz::snap(h.start.0 + f64::from(dx) / h.view.scale, STEP);
-        let y = tikz::snap(h.start.1 - f64::from(dy) / h.view.scale, STEP);
+        let step = STEPS[self.tikz_ui.grid].0;
+        let points = if self.tikz_ui.align {
+            self.picture_points(cx)
+        } else {
+            vec![]
+        };
+        let others = points.iter().enumerate().filter(|(i, _)| *i != h.ix);
+        let x = aligned(
+            h.start.0 + f64::from(dx) / h.view.scale,
+            step,
+            h.view.scale,
+            others.clone().map(|(_, p)| p.x),
+        );
+        let y = aligned(
+            h.start.1 - f64::from(dy) / h.view.scale,
+            step,
+            h.view.scale,
+            others.map(|(_, p)| p.y),
+        );
         if (x, y) == h.now {
             return;
         }
@@ -833,5 +910,18 @@ impl Doc {
         if self.pointing.take().is_some() {
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    #[test]
+    fn aligns_nearby_points_or_uses_grid() {
+        use super::aligned;
+        assert_eq!(
+            aligned(1.12, 0.25, 80., [1.14, 1.1, 1.11].into_iter()),
+            1.11
+        );
+        assert_eq!(aligned(1.12, 0.25, 80., [1.3].into_iter()), 1.);
     }
 }

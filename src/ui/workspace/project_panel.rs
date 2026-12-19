@@ -22,7 +22,11 @@ impl Workspace {
         self.outline_scroll.set_offset(point(offset.x, px(-to)));
     }
 
-    pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme().clone();
         let icon_button = |id: &'static str, icon: &'static str, tip: &'static str| {
             Button::new(id)
@@ -124,6 +128,7 @@ impl Workspace {
                         let id = id.clone();
                         let _ = weak.update(cx, |this, cx| {
                             if this.root.join(&id).is_file() {
+                                this.remember(cx);
                                 this.open(id, window, cx)
                             }
                         });
@@ -205,6 +210,7 @@ impl Workspace {
                     .children(number.map(|n| div().text_color(theme.link).child(n)))
                     .child(title)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remember(cx);
                         this.with_doc(cx, |d, cx| d.jump_to(off, cx))
                     }))
                     .context_menu({
@@ -214,6 +220,7 @@ impl Workspace {
                                 let weak = weak.clone();
                                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |this, cx| {
+                                        this.remember(cx);
                                         if let Some(d) = this.doc() {
                                             d.update(cx, |d, cx| f(d, off, window, cx));
                                         }
@@ -423,7 +430,8 @@ impl Workspace {
                 .into_any_element()
         };
         // a search of the project shows in their place
-        let sections = self.render_search(cx).unwrap_or(sections);
+        let pages = self.render_thumbnails(window, cx);
+        let sections = self.render_search(cx).or(pages).unwrap_or(sections);
         div()
             .size_full()
             // the theme's sidebar, set off from the pages; glass when it is translucent

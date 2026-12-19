@@ -10,11 +10,22 @@ pub(super) struct MapEntry {
 }
 
 /// pdftex.map: which Type1 file (and encoding) draws a TFM font.
-pub(super) fn parse_map(text: &str) -> HashMap<String, MapEntry> {
-    let mut out = HashMap::new();
+type FontMap = HashMap<String, Option<MapEntry>>;
+
+// Remember missing fonts too. A TeX installation may have tens of thousands
+// of entries, but the page typically uses just a handful.
+fn parse_map(text: &str, wanted: &[String]) -> FontMap {
+    let mut out: FontMap = wanted.iter().map(|name| (name.clone(), None)).collect();
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('%') || line.starts_with('#') {
+            continue;
+        }
+        let name = line.split_whitespace().next().unwrap_or_default();
+        let Some(slot) = out.get_mut(name) else {
+            continue;
+        };
+        if slot.is_some() {
             continue;
         }
         let mut tokens = Vec::new();
@@ -31,7 +42,6 @@ pub(super) fn parse_map(text: &str) -> HashMap<String, MapEntry> {
                 rest = &rest[end..];
             }
         }
-        let Some(tfm) = tokens.first() else { continue };
         let mut e = MapEntry {
             font_file: None,
             enc_file: None,
@@ -58,7 +68,7 @@ pub(super) fn parse_map(text: &str) -> HashMap<String, MapEntry> {
                 }
             }
         }
-        out.entry(tfm.to_string()).or_insert(e);
+        *slot = Some(e);
     }
     out
 }
@@ -77,16 +87,18 @@ pub fn prepare_ahead<'a>(
     fonts: impl Iterator<Item = &'a FontDesc>,
 ) {
     let lock = || resources.lock().unwrap_or_else(|e| e.into_inner());
-    let (wanted, mapped) = {
+    let (wanted, missing) = {
         let r = lock();
-        (r.unloaded(fonts), r.map.is_some())
+        let wanted = r.unloaded(fonts);
+        let missing = r.unmapped(&wanted);
+        (wanted, missing)
     };
     if wanted.is_empty() {
         return;
     }
-    if !mapped {
-        let map = font_map();
-        lock().map.get_or_insert(map);
+    if !missing.is_empty() {
+        let map = font_map(&missing);
+        lock().map.extend(map);
     }
     let files = lock().unfound(&wanted);
     if !files.is_empty() {
@@ -95,12 +107,12 @@ pub fn prepare_ahead<'a>(
     }
 }
 
-/// TeX's pdftex.map, read; empty without one.
-fn font_map() -> HashMap<String, MapEntry> {
+/// Read only the requested entries from TeX's pdftex.map.
+fn font_map(wanted: &[String]) -> FontMap {
     kpsewhich("pdftex.map")
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|t| parse_map(&t))
-        .unwrap_or_default()
+        .map(|t| parse_map(&t, wanted))
+        .unwrap_or_else(|| parse_map("", wanted))
 }
 
 /// Glyph names of an .enc file (`/Name [ /a /b … ] def`), indexed by code.
@@ -136,7 +148,7 @@ pub(super) struct Loaded {
 pub struct Resources {
     /// The project folder, which image paths are relative to.
     pub root: PathBuf,
-    map: Option<HashMap<String, MapEntry>>,
+    map: FontMap,
     fonts: HashMap<String, Option<Loaded>>,
     /// By file, page and width in device pixels (0 for bitmaps, drawn at their own size).
     images: HashMap<(PathBuf, usize, u32), Option<Pixmap>>,
@@ -208,7 +220,10 @@ impl Resources {
         if wanted.is_empty() {
             return;
         }
-        self.map.get_or_insert_with(font_map);
+        let missing = self.unmapped(&wanted);
+        if !missing.is_empty() {
+            self.map.extend(font_map(&missing));
+        }
         let files = self.unfound(&wanted);
         if !files.is_empty() {
             let got = look_up(&files);
@@ -225,12 +240,19 @@ impl Resources {
             .collect()
     }
 
+    fn unmapped(&self, wanted: &[String]) -> Vec<String> {
+        wanted
+            .iter()
+            .filter(|name| !self.map.contains_key(*name))
+            .cloned()
+            .collect()
+    }
+
     /// The files of `wanted` that TeX has not been asked for, each once.
     fn unfound(&self, wanted: &[String]) -> Vec<String> {
-        let Some(map) = &self.map else { return vec![] };
         let mut files: Vec<String> = wanted
             .iter()
-            .filter_map(|name| map.get(name))
+            .filter_map(|name| self.map.get(name)?.as_ref())
             .flat_map(|e| [&e.font_file, &e.enc_file])
             .flatten()
             .filter(|f| !self.found.contains_key(*f))
@@ -262,8 +284,11 @@ impl Resources {
         let (file, index, entry) = match &desc.filename {
             Some(f) => (f.into(), desc.subfont.unwrap_or(1).saturating_sub(1), None),
             None => {
-                let map = self.map.get_or_insert_with(font_map);
-                let e = map.get(tfm_name(desc)?)?;
+                let name = tfm_name(desc)?;
+                if !self.map.contains_key(name) {
+                    self.map.extend(font_map(&[name.into()]));
+                }
+                let e = self.map.get(name)?.as_ref()?;
                 let file = Self::find(&mut self.found, e.font_file.as_deref()?)?;
                 (file, 0, Some(e))
             }
@@ -481,7 +506,7 @@ impl<'a> hayro::hayro_interpret::Device<'a> for Pictures {
     fn pop_transparency_group(&mut self) {}
 }
 
-fn draw_page(
+pub(crate) fn draw_page(
     pdf: &hayro::hayro_syntax::Pdf,
     page: usize,
     w: u32,
@@ -582,11 +607,21 @@ mod tests {
     #[test]
     fn parses_map_and_encodings() {
         let m = parse_map(
-            "cmr10 CMR10 <cmr10.pfb\nptmro8r NimbusRoman-Regular \" .167 SlantFont TeXBase1Encoding ReEncodeFont \" <8r.enc <utmr8a.pfb\n",
+            "unused CMR12 <cmr12.pfb\ncmr10 CMR10 <cmr10.pfb\nptmro8r NimbusRoman-Regular \" .167 SlantFont TeXBase1Encoding ReEncodeFont \" <8r.enc <utmr8a.pfb\n",
+            &["cmr10".into(), "ptmro8r".into(), "absent".into()],
         );
-        assert_eq!(m["cmr10"].font_file.as_deref(), Some("cmr10.pfb"));
-        assert_eq!(m["ptmro8r"].enc_file.as_deref(), Some("8r.enc"));
-        assert_eq!(m["ptmro8r"].slant, 0.167);
+        assert_eq!(m.len(), 3);
+        assert!(m["absent"].is_none());
+        assert!(!m.contains_key("unused"));
+        assert_eq!(
+            m["cmr10"].as_ref().unwrap().font_file.as_deref(),
+            Some("cmr10.pfb")
+        );
+        assert_eq!(
+            m["ptmro8r"].as_ref().unwrap().enc_file.as_deref(),
+            Some("8r.enc")
+        );
+        assert_eq!(m["ptmro8r"].as_ref().unwrap().slant, 0.167);
         assert_eq!(parse_enc("/X [ /a /b % c\n /c ] def"), vec!["a", "b", "c"]);
     }
 

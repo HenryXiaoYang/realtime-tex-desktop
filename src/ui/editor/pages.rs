@@ -3,27 +3,32 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub(super) fn printed_pages(blocks: &[document::Block]) -> BTreeMap<u32, Vec<String>> {
+    // every page's in one pass over the blocks: every page is asked for, and each going
+    // through all the blocks by itself took longer than typesetting the line typed
+    let mut pages: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for b in blocks {
+        let mut rows: BTreeMap<u32, Vec<&render::Row>> = BTreeMap::new();
+        for r in &b.rows {
+            rows.entry(r.page).or_default().push(&r.row);
+        }
+        for (page, rows) in rows {
+            pages
+                .entry(page)
+                .or_default()
+                .push(glyphmap::plain_text_of(&rows));
+        }
+    }
+    pages
+}
+
 impl Doc {
     /// The text printed on page `n`, block by block, for VoiceOver.
     pub(super) fn text_of_page(&self, n: u32) -> SharedString {
         if let Some(t) = self.page_text.borrow().get(&n) {
             return t.clone();
         }
-        // every page's in one pass over the blocks: every page is asked for, and each going
-        // through all the blocks by itself took longer than typesetting the line typed
-        let mut pages: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-        for b in &self.blocks {
-            let mut rows: BTreeMap<u32, Vec<&render::Row>> = BTreeMap::new();
-            for r in &b.rows {
-                rows.entry(r.page).or_default().push(&r.row);
-            }
-            for (page, rows) in rows {
-                pages
-                    .entry(page)
-                    .or_default()
-                    .push(glyphmap::plain_text_of(&rows));
-            }
-        }
+        let pages = printed_pages(&self.blocks);
         let mut kept = self.page_text.borrow_mut();
         for &page in self.preview.pages.keys().chain([&n]) {
             let text = pages.get(&page).map_or(String::new(), |t| t.join("\n"));
@@ -150,6 +155,15 @@ impl Doc {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    let modifier = if cfg!(target_os = "macos") {
+                        ev.modifiers.platform
+                    } else {
+                        ev.modifiers.control
+                    };
+                    if modifier && this.point_reference(n, ev.position, true, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // a double-click edits on its release, so the new box gets no half a click
                     // (which it would take as selecting a word)
                     if ev.click_count < 2 {
@@ -222,6 +236,7 @@ impl Doc {
                     this.drag_pointer(ev.position, cx);
                 } else {
                     this.dragging = false;
+                    this.point_reference(n, ev.position, false, cx);
                     this.on_page_hover(n, ev.position, cx)
                 }
             }))
@@ -240,6 +255,9 @@ impl Doc {
                 this.insert_pictures(&files, cx);
             }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.clear_reference(n, cx);
+                }
                 if !hovered && this.hover_gap.is_some_and(|g| g.0 == n) {
                     this.hover_gap = None;
                     cx.notify();

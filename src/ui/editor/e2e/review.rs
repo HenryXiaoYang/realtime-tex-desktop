@@ -50,3 +50,34 @@ fn changes_are_marked_and_resolved(cx: &mut TestAppContext) {
     let page = cx.read(|cx| doc.read(cx).text_of_page(1).to_string());
     assert!(page.contains("three") && !page.contains("two"), "{page}");
 }
+
+#[gpui_kit::test]
+#[ignore]
+fn reviewer_ids_typeset_and_one_decision_undoes(cx: &mut TestAppContext) {
+    use crate::document::review;
+    let (doc, cx) = open(cx, scratch("individual-review", DOC), "main.tex", 0);
+    doc.update_in(cx, |d, w, cx| {
+        for (word, cmd) in [("two", "added"), ("three", "deleted")] {
+            d.set_caret(d.source.find(word).unwrap() + 1, cx);
+            d.format_with_author(FormatOp::Inline(cmd), "Lin", w, cx);
+        }
+        assert_eq!(d.source.matches(r"\definechangesauthor{Lin}").count(), 1);
+        assert_eq!(review::changes(&d.source).len(), 2);
+        d.recompile(w, cx);
+    });
+    calm(cx, &doc);
+    doc.update_in(cx, |d, w, cx| {
+        assert!(!d.status.contains("LaTeX"), "{} {:?}", d.status, d.problems);
+        let src = d.source.clone();
+        let m = &review::changes(&src)[0];
+        assert_eq!(m.author, "Lin");
+        let after = review::resolve_one(&src, m.at, true).unwrap();
+        d.review_edit(&src, &after, w, cx);
+        assert_eq!(review::changes(&d.source).len(), 1);
+        assert!(d.source.contains(r"\deleted[id=Lin]{three}"));
+        d.review_edit(&src, "stale", w, cx);
+        assert_eq!(d.source, after);
+        d.undo(w, cx);
+        assert_eq!(d.source, src);
+    });
+}

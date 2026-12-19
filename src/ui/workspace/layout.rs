@@ -1,7 +1,8 @@
 // How the window's width shapes the workspace: below some widths the project panel, then the
 // sidebar, step aside for the pages (a toggle brings one back for as long as the window stays
-// narrow), and the Insert tab drops its buttons' names when they do not fit (it measures itself
+// narrow), and the ribbon tabs drop button labels when they do not fit (it measures itself
 // each frame); the Home tab scrolls instead.
+use super::ribbon::RibbonTab;
 use super::*;
 use std::cell::Cell;
 
@@ -24,16 +25,22 @@ pub(super) struct Fit {
     pub(super) ribbon_w: Rc<Cell<f32>>,
     /// The ribbon's scroll: how far its groups run past it.
     pub(super) ribbon_scroll: ScrollHandle,
-    /// The Insert tab shows its buttons' names no more (they ran past the ribbon), and how wide
-    /// they made it then.
-    insert_compact: Rc<Cell<bool>>,
-    insert_full_w: Rc<Cell<f32>>,
+    /// Measured label widths belong to the current tab and editor mode.
+    labels: Rc<Cell<Labels>>,
     /// The panel under the pages (height) and the sidebar (width) last frame: the
     /// notifications sit clear of both, in the pages' corner.
     pub(super) bottom_h: Rc<Cell<f32>>,
     pub(super) right_w: Rc<Cell<f32>>,
     /// The project panel's width last frame: the title bar's name spans it.
     pub(super) left_w: Rc<Cell<f32>>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Labels {
+    tab: RibbonTab,
+    visual: bool,
+    level: usize,
+    thresholds: [f32; 2],
 }
 
 impl Workspace {
@@ -76,31 +83,49 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Whether the Insert tab shows its buttons as icons alone.
     pub(super) fn insert_compact(&self) -> bool {
-        self.fit.insert_compact.get()
+        self.label_level(RibbonTab::Insert, true) > 0
     }
 
-    /// A canvas over the ribbon that, on the Insert tab (`on`), drops its buttons' names when
-    /// they ran past the ribbon last frame and gives them back once it is as wide as they made
-    /// it: measured, not guessed.
-    pub(super) fn watch_insert(&self, on: bool) -> impl IntoElement {
-        let (scroll, compact, full) = (
-            self.fit.ribbon_scroll.clone(),
-            self.fit.insert_compact.clone(),
-            self.fit.insert_full_w.clone(),
-        );
+    pub(super) fn label_level(&self, tab: RibbonTab, visual: bool) -> usize {
+        let l = self.fit.labels.get();
+        if l.tab == tab && l.visual == visual {
+            l.level
+        } else {
+            0
+        }
+    }
+
+    // On Review and View first drop the names under tall icons, then those beside
+    // stacked commands. Restore each set once its measured width is available.
+    pub(super) fn watch_labels(&self, tab: RibbonTab, visual: bool) -> impl IntoElement {
+        let scroll = self.fit.ribbon_scroll.clone();
+        let labels = self.fit.labels.clone();
         canvas(
             move |b, window, _| {
+                let mut l = labels.get();
+                if l.tab != tab || l.visual != visual {
+                    l = Labels {
+                        tab,
+                        visual,
+                        ..Default::default()
+                    };
+                }
+                let limit = match tab {
+                    RibbonTab::Home => 0,
+                    _ => 2,
+                };
                 let view = f32::from(b.size.width);
                 let over = f32::from(scroll.max_offset().x);
-                if !on {
-                } else if !compact.get() && over > 1.0 {
-                    full.set(view + over);
-                    compact.set(true);
-                    window.refresh();
-                } else if compact.get() && view >= full.get() {
-                    compact.set(false);
+                let old = l.level;
+                if over > 1. && l.level < limit {
+                    l.thresholds[l.level] = view + over;
+                    l.level += 1;
+                } else if l.level > 0 && view >= l.thresholds[l.level - 1] {
+                    l.level -= 1;
+                }
+                labels.set(l);
+                if old != l.level {
                     window.refresh();
                 }
             },

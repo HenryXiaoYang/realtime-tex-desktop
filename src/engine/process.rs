@@ -309,7 +309,7 @@ pub(super) fn exe(name: &str) -> String {
 }
 
 /// `program`, without a console window of its own on Windows.
-pub(super) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(windows)]

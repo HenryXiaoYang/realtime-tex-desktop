@@ -854,3 +854,138 @@ fn find_costs(cx: &mut TestAppContext) {
     doc.update(cx, |d, cx| d.refind(cx));
     println!("  one refind: {:?}", t.elapsed());
 }
+
+/// A repeatable editing workload without TeX, disk caches or a private document.
+/// cargo test --release large_edit_costs -- --ignored --nocapture
+#[gpui_kit::test]
+#[ignore]
+fn large_edit_costs(cx: &mut TestAppContext) {
+    use crate::ui::{editor::Doc, settings::AppSettings};
+    use crate::{document, engine::*};
+    let mut source = String::new();
+    let mut pages = vec![];
+    let mut spans = vec![];
+    let mut placements = vec![];
+    for page in 1..=500 {
+        let mut dl: DisplayList = serde_json::from_str("{}").unwrap();
+        for para in 0..10 {
+            let id = spans.len() as u64 + 1;
+            let start = source.len();
+            if para == 0 {
+                source.push_str(&format!("\\section{{Chapter {page}}}\n"));
+            }
+            source.push_str(&"Some sample text with a \\textbf{bold} word and $x+y$. ".repeat(6));
+            spans.push(Span {
+                id,
+                kind: "Body".into(),
+                range: ByteRange {
+                    start,
+                    end: source.len(),
+                },
+            });
+            source.push_str("\n\n");
+            let mut baselines = vec![];
+            for line in 1..=4 {
+                let y = (para * 4 + line) as f64 * 800000.;
+                baselines.push(y);
+                dl.lines.push(Line {
+                    unit: Some(id as i64),
+                    x: 0.,
+                    y,
+                    w: 12000000.,
+                    h: 500000.,
+                    d: 100000.,
+                    gsign: 1,
+                    items: vec![],
+                });
+            }
+            placements.push(Placement {
+                par_id: id,
+                fragments: vec![Fragment {
+                    page,
+                    first_line: 1,
+                    x: 0.,
+                    xs: vec![],
+                    baselines,
+                }],
+            });
+        }
+        pages.push(PageUpdate {
+            page,
+            exact: true,
+            dl,
+        });
+    }
+    let root = scratch("large-edit", &source);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings {
+            autosave: false,
+            ..Default::default()
+        });
+    });
+    configure("/nonexistent/rtex", "/nonexistent/tex");
+    let (doc, cx) = cx.add_window_view(|w, cx| {
+        Doc::new(root.clone(), "main.tex".into(), Default::default(), w, cx)
+    });
+    doc.update(cx, |d, cx| {
+        d.preview.apply_layout(pages, 500, placements, None);
+        let at = spans[4501].range.start + 10;
+        d.spans = spans;
+        d.blocks = document::blocks(&d.spans, &d.source, &d.preview);
+        let t = Instant::now();
+        for _ in 0..10 {
+            std::hint::black_box(document::blocks(&d.spans, &d.source, &d.preview));
+        }
+        println!("blocks {:?}", t.elapsed() / 10);
+        let t = Instant::now();
+        for _ in 0..10 {
+            d.refresh_outline();
+        }
+        println!("outline {:?}", t.elapsed() / 10);
+        for full in [false, true] {
+            let t = Instant::now();
+            for _ in 0..30 {
+                if full {
+                    let mut new = d.source.clone();
+                    new.insert(at, 'a');
+                    assert!(d.replace(0..d.source.len(), &new, cx));
+                } else {
+                    assert!(d.replace(at..at, "a", cx));
+                }
+            }
+            println!(
+                "500 pages, full source input {full}: {:?} per edit",
+                t.elapsed() / 30
+            );
+        }
+        let mut rope = gpui_kit::component::input::Rope::from_str(&d.source);
+        let t = Instant::now();
+        for _ in 0..30 {
+            rope.insert(at, "a");
+            let (region, new) = crate::ui::editor::editing::code_change(&d.source, &rope);
+            assert!(d.replace(region, &new, cx));
+        }
+        println!(
+            "500 pages, source editor chunks: {:?} per edit",
+            t.elapsed() / 30
+        );
+        assert_eq!(d.source, rope.to_string());
+        let rebuilt = document::blocks(&d.spans, &d.source, &d.preview);
+        assert_eq!(d.blocks.len(), rebuilt.len());
+        for (a, b) in d.blocks.iter().zip(rebuilt) {
+            assert_eq!(
+                (&a.range, a.span, a.rows.len()),
+                (&b.range, b.span, b.rows.len())
+            );
+        }
+        assert_eq!(
+            d.outline.iter().map(|h| h.offset).collect::<Vec<_>>(),
+            document::outline(&d.source)
+                .iter()
+                .map(|h| h.offset)
+                .collect::<Vec<_>>()
+        );
+    });
+    std::fs::remove_dir_all(root).unwrap();
+}

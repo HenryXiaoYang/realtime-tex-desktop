@@ -1,0 +1,29 @@
+# Changelog
+
+## Unreleased
+
+### Editing and navigation
+
+- Jump to a page, bookmark a location, retrace navigation and preview references. Use the
+  command palette, quick file picker or the Home, Insert, Review and View tabs.
+- Browse page thumbnails, reuse saved TeX blocks, paste spreadsheet ranges and snap TikZ points.
+- Follow system appearance changes while the app is open. Command-H hides the app on macOS.
+- Reduce typing work in long files by applying smaller source changes, indexing placed lines,
+  counting words in the background and delaying outline refresh after ordinary text edits.
+- Keep only requested TeX font mappings in memory. Share the two texts across redraws of
+  the version comparison dialog.
+
+### Reviewing and saving
+
+- Compare named checkpoints, automatic versions (made at least five minutes apart) and
+  recovered drafts. They follow a file or folder renamed in the project panel. Check document
+  health and validate the structure of exported PDFs.
+- Review attributed edits and local discussions. Inspect Git history, resolve conflicts
+  and confirm staging for the active file.
+- Stop a save when a previously loaded file disappears or its contents cannot be verified.
+  A deleted file can be written again from the dialog.
+
+### Engine
+
+- Pin the official rtex download to 0.0.11. With engines that send restored layouts,
+  preserve pending edits and wait for a fresh layout before completing an export.

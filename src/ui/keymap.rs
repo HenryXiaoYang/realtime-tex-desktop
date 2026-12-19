@@ -23,6 +23,10 @@ pub struct Command {
 }
 
 const ANY: &[Option<&str>] = &[None];
+/// The key context around everything in a project window.
+pub const WINDOW: &str = "Workspace";
+/// Anywhere too, but a text field's own use of the key comes first (⌘[ and ⌘] indent there).
+const UNDER_FIELDS: &[Option<&str>] = &[Some(WINDOW)];
 const PAGES: &[Option<&str>] = &[Some("Caret")];
 const BOTH: &[Option<&str>] = &[Some("Caret"), Some("Pages")];
 
@@ -63,6 +67,15 @@ pub fn commands() -> Vec<Command> {
             Recompile
         ),
         cmd!("settings", "File", "Settings", ANY, "cmd-,", OpenSettings),
+        #[cfg(target_os = "macos")]
+        cmd!(
+            "hide-app",
+            "File",
+            "Hide Realtime Tex Desktop",
+            ANY,
+            "cmd-h",
+            HideApp
+        ),
         cmd!("quit", "File", "Quit", ANY, "cmd-q", Quit),
         cmd!("undo", "Edit", "Undo", ANY, "cmd-z", Undo),
         cmd!("redo", "Edit", "Redo", ANY, "cmd-shift-z", Redo),
@@ -281,10 +294,163 @@ pub fn commands() -> Vec<Command> {
             "cmd-shift-e",
             ToggleSource
         ),
+        cmd!(
+            "commands",
+            "Go",
+            "Command Palette",
+            ANY,
+            "cmd-shift-p",
+            CommandPalette
+        ),
+        cmd!("quick-open", "Go", "Quick Open", ANY, "cmd-p", QuickOpen),
+        cmd!("go-page", "Go", "Go to Page", ANY, "cmd-alt-g", GoToPage),
+        cmd!("back", "Go", "Go Back", UNDER_FIELDS, "cmd-[", GoBack),
+        cmd!(
+            "save-checkpoint",
+            "File",
+            "Save Checkpoint…",
+            ANY,
+            "",
+            SaveCheckpoint
+        ),
+        cmd!(
+            "versions",
+            "File",
+            "Version History…",
+            ANY,
+            "",
+            VersionHistory
+        ),
+        cmd!(
+            "health",
+            "File",
+            "Document Health…",
+            ANY,
+            "",
+            DocumentHealth
+        ),
+        cmd!(
+            "paste-spreadsheet",
+            "Insert",
+            "Paste Spreadsheet Cells",
+            ANY,
+            "",
+            PasteSpreadsheet
+        ),
+        cmd!(
+            "save-content",
+            "Insert",
+            "Save Content Block…",
+            ANY,
+            "",
+            SaveContent
+        ),
+        cmd!(
+            "library",
+            "Insert",
+            "Content Library…",
+            ANY,
+            "",
+            ContentLibrary
+        ),
+        cmd!(
+            "thumbnails",
+            "View",
+            "Page Thumbnails",
+            ANY,
+            "",
+            PageThumbnails
+        ),
+        cmd!(
+            "review-changes",
+            "Edit",
+            "Review Changes…",
+            ANY,
+            "",
+            ReviewChanges
+        ),
+        cmd!(
+            "set-reviewer",
+            "Edit",
+            "Set Reviewer ID…",
+            ANY,
+            "",
+            SetReviewer
+        ),
+        cmd!(
+            "start-thread",
+            "Edit",
+            "New Comment Thread…",
+            ANY,
+            "",
+            StartThread
+        ),
+        cmd!(
+            "show-threads",
+            "Edit",
+            "Comment Threads…",
+            ANY,
+            "",
+            ShowThreads
+        ),
+        cmd!("git-diff", "File", "Git Diff…", ANY, "", GitDiff),
+        cmd!(
+            "git-history",
+            "File",
+            "Git File History…",
+            ANY,
+            "",
+            GitHistory
+        ),
+        cmd!(
+            "git-conflicts",
+            "File",
+            "Resolve Git Conflicts…",
+            ANY,
+            "",
+            GitConflicts
+        ),
+        cmd!(
+            "git-stage",
+            "File",
+            "Mark File Resolved…",
+            ANY,
+            "",
+            GitStage
+        ),
+        cmd!(
+            "forward",
+            "Go",
+            "Go Forward",
+            UNDER_FIELDS,
+            "cmd-]",
+            GoForward
+        ),
+        cmd!(
+            "bookmark",
+            "Go",
+            "Toggle Bookmark",
+            ANY,
+            "cmd-alt-b",
+            ToggleBookmark
+        ),
+        cmd!(
+            "bookmarks",
+            "Go",
+            "Show Bookmarks",
+            ANY,
+            "cmd-alt-shift-b",
+            ShowBookmarks
+        ),
     ];
     // (the spelling command is for where there is a checker to ask)
     all.retain(|c| c.id != "next-misspelling" || crate::ui::editor::SPELL_AVAILABLE);
     all
+}
+
+/// Does `c` work wherever the focus is in a project window?
+pub fn anywhere(c: &Command) -> bool {
+    c.contexts == ANY || c.contexts == UNDER_FIELDS
 }
 
 /// The key `c` has now: the settings' override (empty: none), else its default.
@@ -383,11 +549,7 @@ pub fn clash<'a>(id: &str, key: &str, all: &'a [Command], cx: &App) -> Option<&'
     // where both work: the same context, or either anywhere (so the move-up commands for the
     // caret and for selected blocks share a key without clashing)
     let overlap = |o: &Command| {
-        o.contexts.iter().any(|oc| {
-            me.contexts
-                .iter()
-                .any(|mc| oc.is_none() || mc.is_none() || oc == mc)
-        })
+        anywhere(o) || anywhere(me) || o.contexts.iter().any(|c| me.contexts.contains(c))
     };
     all.iter()
         .find(|o| o.id != id && !key.is_empty() && key_of(o, cx) == key && overlap(o))
@@ -547,6 +709,44 @@ mod tests {
             .borrow()
             .bindings_for_input(&[Keystroke::parse(key).unwrap()], &ctx);
         bindings.first().map(|b| b.action().name().to_string())
+    }
+
+    #[gpui_kit::test]
+    fn command_h_hides_the_app_in_every_context(cx: &mut TestAppContext) {
+        use crate::ui::workspace::HideApp;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+            crate::ui::editor::bind_keys(cx);
+            bind_all(cx);
+            let key = Keystroke::parse("cmd-h").unwrap();
+            for context in [None, Some("Caret"), Some("Pages"), Some("Input")] {
+                let contexts: Vec<_> = context
+                    .map(|s| KeyContext::parse(s).unwrap())
+                    .into_iter()
+                    .collect();
+                let bindings = cx.key_bindings();
+                let (matches, _) = bindings
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&key), &contexts);
+                assert_eq!(
+                    matches.first().map(|b| b.action().name()),
+                    Some(HideApp.name())
+                );
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn going_back_clashes_with_the_pages_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(AppSettings::default());
+            let all = super::commands();
+            let other = |id, key| super::clash(id, key, &all, cx).map(|c| c.id);
+            assert_eq!(other("back", "cmd-b"), Some("bold"));
+            assert_eq!(other("bold", "cmd-]"), Some("forward"));
+            assert_eq!(other("move-up", "ctrl-shift-up"), None);
+        });
     }
 
     #[gpui_kit::test]
