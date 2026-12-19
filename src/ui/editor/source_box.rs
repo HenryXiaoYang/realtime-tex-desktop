@@ -499,11 +499,16 @@ pub(super) fn wrapped_rows(text: &str, width: f32, advance: &mut impl FnMut(char
 /// A completion just inserted text with the caret mark: drop the mark, leaving the caret there.
 /// True when it did; the edit that removes it reports the change again.
 pub(super) fn place_caret(state: &Entity<EditorState>, window: &mut Window, cx: &mut App) -> bool {
-    let value = state.read(cx).value().to_string();
-    let Some(i) = value.find(complete::MARK) else {
+    let value = state.read(cx).text();
+    let mut offset = 0;
+    let Some(i) = value.chunks().find_map(|chunk| {
+        let pos = chunk.find(complete::MARK).map(|i| offset + i);
+        offset += chunk.len();
+        pos
+    }) else {
         return false;
     };
-    let at = value[..i].encode_utf16().count();
+    let at = value.byte_to_utf16_idx(i);
     let r = at..at + complete::MARK.len_utf16();
     state.update(cx, |s, cx| s.replace_text_in_range(Some(r), "", window, cx));
     true

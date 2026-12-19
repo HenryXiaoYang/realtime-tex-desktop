@@ -80,14 +80,14 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct Span {
     pub id: u64,
     pub range: ByteRange,
     pub kind: String,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct ByteRange {
     pub start: usize,
     pub end: usize,

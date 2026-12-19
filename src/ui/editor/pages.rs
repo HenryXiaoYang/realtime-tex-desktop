@@ -3,27 +3,32 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub(super) fn printed_pages(blocks: &[document::Block]) -> BTreeMap<u32, Vec<String>> {
+    // every page's in one pass over the blocks: every page is asked for, and each going
+    // through all the blocks by itself took longer than typesetting the line typed
+    let mut pages: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for b in blocks {
+        let mut rows: BTreeMap<u32, Vec<&render::Row>> = BTreeMap::new();
+        for r in &b.rows {
+            rows.entry(r.page).or_default().push(&r.row);
+        }
+        for (page, rows) in rows {
+            pages
+                .entry(page)
+                .or_default()
+                .push(glyphmap::plain_text_of(&rows));
+        }
+    }
+    pages
+}
+
 impl Doc {
     /// The text printed on page `n`, block by block, for VoiceOver.
     pub(super) fn text_of_page(&self, n: u32) -> SharedString {
         if let Some(t) = self.page_text.borrow().get(&n) {
             return t.clone();
         }
-        // every page's in one pass over the blocks: every page is asked for, and each going
-        // through all the blocks by itself took longer than typesetting the line typed
-        let mut pages: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-        for b in &self.blocks {
-            let mut rows: BTreeMap<u32, Vec<&render::Row>> = BTreeMap::new();
-            for r in &b.rows {
-                rows.entry(r.page).or_default().push(&r.row);
-            }
-            for (page, rows) in rows {
-                pages
-                    .entry(page)
-                    .or_default()
-                    .push(glyphmap::plain_text_of(&rows));
-            }
-        }
+        let pages = printed_pages(&self.blocks);
         let mut kept = self.page_text.borrow_mut();
         for &page in self.preview.pages.keys().chain([&n]) {
             let text = pages.get(&page).map_or(String::new(), |t| t.join("\n"));

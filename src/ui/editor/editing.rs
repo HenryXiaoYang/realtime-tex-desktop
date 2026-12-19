@@ -1,6 +1,32 @@
 // Editing a block as source: opening the box over its lines (or at an insert spot), typing in it,
 // sending the edits to rtex, undo, and leaving it.
 use super::*;
+use gpui_kit::component::input::Rope;
+
+/// Compare whole rope chunks first so a one-character edit only materializes
+/// the changed chunk. replace() narrows the remaining difference to characters.
+pub(super) fn code_change(old: &str, new: &Rope) -> (Range<usize>, String) {
+    let mut start = 0;
+    for chunk in new.chunks() {
+        if !old[start..].starts_with(chunk) {
+            break;
+        }
+        start += chunk.len();
+    }
+    let mut suffix = 0;
+    for chunk in new.chunks_at(new.len()).0.reversed() {
+        if chunk.len() > new.len() - start - suffix
+            || !old[start..old.len() - suffix].ends_with(chunk)
+        {
+            break;
+        }
+        suffix += chunk.len();
+    }
+    (
+        start..old.len() - suffix,
+        new.slice(start..new.len() - suffix).to_string(),
+    )
+}
 
 impl Doc {
     /// Where the source box goes: over its block's lines on their first page; for new text not
@@ -397,10 +423,9 @@ impl Doc {
         }
     }
 
-    /// An edit in the code editor: the whole file is its region.
     pub(super) fn on_code(&mut self, cx: &mut Context<Self>) {
-        let new = self.code.read(cx).value().to_string();
-        self.replace(0..self.source.len(), &new, cx);
+        let (region, new) = code_change(&self.source, self.code.read(cx).text());
+        self.replace(region, &new, cx);
         self.follow_code(false, cx);
     }
 
@@ -413,7 +438,7 @@ impl Doc {
         }
         let code = self.code.read(cx);
         // an edit not passed on yet: the cursor is an offset in text the blocks do not have
-        if code.value().len() != self.source.len() {
+        if code.text().len() != self.source.len() {
             return;
         }
         let off = code.cursor();
@@ -592,6 +617,16 @@ impl Doc {
         }
         // the spans and the caret follow the edit until rtex's spans come back: the blocks stay
         // on their text, and new text at a block's start or end joins that block
+        let shifted = document::shift_blocks(
+            &mut self.blocks,
+            &self.spans,
+            &self.source,
+            start..end,
+            text,
+        );
+        let defer_outline = self.source.len() >= 128 * 1024
+            && !self.source[start..end].contains(['\\', '{', '}', '%', '\n'])
+            && !text.contains(['\\', '{', '}', '%', '\n']);
         let mv = |o: usize| o + text.len() - (end - start);
         let to_next = start == end && self.spans.iter().any(|s| s.range.start == start);
         for sp in &mut self.spans {
@@ -617,14 +652,36 @@ impl Doc {
         }
         self.last_edit = start..start + text.len();
         self.source.replace_range(start..end, text);
-        self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
+        if !shifted {
+            self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
+            self.page_text.borrow_mut().clear();
+        }
         self.maps.borrow_mut().clear();
-        self.page_text.borrow_mut().clear();
         self.restart_blink(cx);
         if self.find.is_some() {
             self.refind(cx);
         }
-        self.refresh_outline();
+        // Keep navigation targets accurate while typing. On long documents parse
+        // titles and numbering once the burst ends, or immediately on structural edits.
+        self.outline_task = None;
+        if defer_outline {
+            for h in &mut self.outline {
+                if h.offset >= end {
+                    h.offset = mv(h.offset);
+                }
+            }
+            self.outline_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let _ = this.update(cx, |d, cx| {
+                    d.refresh_outline();
+                    cx.notify();
+                });
+            }));
+        } else {
+            self.refresh_outline();
+        }
         self.dirty = true;
         self.recovery_due.get_or_insert_with(Instant::now);
         let s = AppSettings::get(cx);
@@ -812,7 +869,29 @@ pub(super) const END_BAND: f64 = 24.0 * 65536.0;
 
 #[cfg(test)]
 mod tests {
-    use super::{Spot, gap_in};
+    use super::{Rope, Spot, code_change, gap_in};
+
+    #[test]
+    fn code_changes_keep_multibyte_boundaries_and_unchanged_chunks() {
+        let old = "📝 abc 界".repeat(10000);
+        for (range, text) in [
+            (0..0, "語"),
+            (4..old.len(), ""),
+            (5000..5000, "🙂"),
+            (old.len()..old.len(), "!"),
+            (0..old.len(), ""),
+            (0..0, ""),
+        ] {
+            let mut new = old.clone();
+            let range = old.floor_char_boundary(range.start)..old.floor_char_boundary(range.end);
+            new.replace_range(range, text);
+            let (region, change) = code_change(&old, &Rope::from_str(&new));
+            let mut actual = old.clone();
+            actual.replace_range(region, &change);
+            assert_eq!(actual, new);
+            assert!(change.len() < 4096);
+        }
+    }
 
     #[test]
     fn the_insert_line_shows_only_between_blocks() {

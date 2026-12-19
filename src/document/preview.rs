@@ -21,6 +21,9 @@ pub struct Preview {
     pub inexact: BTreeSet<u32>,
     placements: HashMap<u64, Vec<Fragment>>,
     overlays: HashMap<u64, Overlay>,
+    // Page and line indices are stable across edits and live paragraph replies.
+    placed_lines: HashMap<u64, Vec<(u32, usize)>>,
+    free_lines: Vec<(u32, usize)>,
 }
 
 /// A line of a unit where it is drawn now, with its box on the page in sp.
@@ -71,6 +74,7 @@ impl Preview {
             .into_iter()
             .map(|p| (p.par_id, p.fragments))
             .collect();
+        self.index_lines();
         let placements = &self.placements;
         self.overlays.retain(|id, ov| {
             if stale_since.is_none_or(|s| ov.revision < s) {
@@ -187,7 +191,9 @@ impl Preview {
         let hidden: BTreeSet<usize> = self
             .overlays
             .keys()
-            .flat_map(|id| self.own_lines(page, *id))
+            .filter_map(|id| self.placed_lines.get(id))
+            .flatten()
+            .filter_map(|&(p, i)| (p == page).then_some(i))
             .collect();
         let own = (0..dl.lines.len())
             .filter(|i| !hidden.contains(i))
@@ -212,80 +218,74 @@ impl Preview {
         (own, live, boxes)
     }
 
+    /// Match the layout's line positions once. A live overlay can hide its unit's
+    /// original lines, but cannot change which lines the layout assigned to it.
+    fn index_lines(&mut self) {
+        self.placed_lines.clear();
+        self.free_lines.clear();
+        let mut owned = BTreeMap::new();
+        for (&id, fragments) in &self.placements {
+            let pages: BTreeSet<_> = fragments.iter().map(|f| f.page).collect();
+            let mut lines = vec![];
+            for p in pages {
+                let Some(dl) = self.pages.get(&p) else {
+                    continue;
+                };
+                let used = owned
+                    .entry(p)
+                    .or_insert_with(|| vec![false; dl.lines.len()]);
+                for i in self.own_lines(p, id) {
+                    used[i] = true;
+                    lines.push((p, i));
+                }
+            }
+            self.placed_lines.insert(id, lines);
+        }
+        for (&p, dl) in &self.pages {
+            let used = owned.get(&p);
+            for (i, line) in dl.lines.iter().enumerate() {
+                if line.unit.is_some() && !used.is_some_and(|u| u[i]) {
+                    self.free_lines.push((p, i));
+                }
+            }
+        }
+    }
+
+    fn layout_row(&self, (page, line): (u32, usize)) -> PlacedRow {
+        placed(
+            page,
+            Row {
+                dl: self.pages[&page].clone(),
+                line,
+                dx: 0.,
+                dy: 0.,
+            },
+        )
+    }
+
     /// The rows of unit `par_id` where they are drawn now, in order.
     pub fn unit_rows(&self, par_id: u64) -> Vec<PlacedRow> {
-        let rows: Vec<(u32, Row)> = match self.overlays.get(&par_id) {
-            Some(ov) => self.overlay_rows(ov, None),
-            None => {
-                let pages: BTreeSet<u32> = self
-                    .placements
-                    .get(&par_id)
-                    .into_iter()
-                    .flatten()
-                    .map(|f| f.page)
-                    .collect();
-                pages
-                    .into_iter()
-                    .flat_map(|p| {
-                        let dl = self.pages[&p].clone();
-                        self.own_lines(p, par_id).into_iter().map(move |i| {
-                            (
-                                p,
-                                Row {
-                                    dl: dl.clone(),
-                                    line: i,
-                                    dx: 0.0,
-                                    dy: 0.0,
-                                },
-                            )
-                        })
-                    })
-                    .collect()
-            }
-        };
-        rows.into_iter()
-            .map(|(page, row)| placed(page, row))
+        if let Some(ov) = self.overlays.get(&par_id) {
+            return self
+                .overlay_rows(ov, None)
+                .into_iter()
+                .map(|(p, r)| placed(p, r))
+                .collect();
+        }
+        self.placed_lines
+            .get(&par_id)
+            .into_iter()
+            .flatten()
+            .map(|&line| self.layout_row(line))
             .collect()
     }
 
-    /// Page lines of units the layout does not place (rtex places only units it can typeset
-    /// live: a heading run into text, a float, a TikZ picture are not), in page order. Running
-    /// heads and the like (no capture unit) are left out.
+    /// Captured lines without a placement, in page order. Running heads have no unit.
     pub fn unplaced_rows(&self) -> Vec<PlacedRow> {
-        // each unit looked for on the pages it is placed on, not on every page
-        let mut owned: BTreeMap<u32, BTreeSet<usize>> = BTreeMap::new();
-        let ids: BTreeSet<&u64> = self.placements.keys().chain(self.overlays.keys()).collect();
-        for &id in ids {
-            let on: BTreeSet<u32> = self
-                .placements
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .map(|f| f.page)
-                .collect();
-            for p in on {
-                owned.entry(p).or_default().extend(self.own_lines(p, id));
-            }
-        }
-        let mut out = vec![];
-        let none = BTreeSet::new();
-        for (&p, dl) in &self.pages {
-            let owned = owned.get(&p).unwrap_or(&none);
-            let free =
-                (0..dl.lines.len()).filter(|i| !owned.contains(i) && dl.lines[*i].unit.is_some());
-            out.extend(free.map(|i| {
-                placed(
-                    p,
-                    Row {
-                        dl: dl.clone(),
-                        line: i,
-                        dx: 0.0,
-                        dy: 0.0,
-                    },
-                )
-            }));
-        }
-        out
+        self.free_lines
+            .iter()
+            .map(|&line| self.layout_row(line))
+            .collect()
     }
 }
 
@@ -342,6 +342,29 @@ mod tests {
 
     fn val<T: serde::de::DeserializeOwned>(j: &str) -> T {
         serde_json::from_str(j).unwrap()
+    }
+
+    #[test]
+    fn line_index_tracks_layout_replacements_and_missing_pages() {
+        let mut preview = Preview::default();
+        let page: PageUpdate = val(
+            r#"{"page":1,"dl":{"lines":[{"unit":1,"x":0,"y":10,"w":1,"h":1,"d":0,"items":[]},{"unit":2,"x":0,"y":1000,"w":1,"h":1,"d":0,"items":[]}]}}"#,
+        );
+        let placement: Placement = val(
+            r#"{"par_id":3,"fragments":[{"page":1,"first_line":1,"x":0,"xs":[],"baselines":[10]}]}"#,
+        );
+        preview.apply_layout(vec![], 1, vec![placement.clone()], None);
+        assert!(preview.unit_rows(3).is_empty());
+        preview.apply_layout(vec![page], 1, vec![placement], None);
+        assert_eq!(preview.unit_rows(3)[0].row.line, 0);
+        assert_eq!(preview.unplaced_rows()[0].row.line, 1);
+        preview.apply_paragraph(3, val(r#"{"lines":[]}"#), vec![], 2);
+        assert!(preview.unit_rows(3).is_empty());
+        assert_eq!(preview.page_parts(1).0.len(), 1);
+        assert_eq!(preview.unplaced_rows().len(), 1);
+        preview.apply_layout(vec![], 1, vec![], None);
+        assert!(preview.unit_rows(3).is_empty());
+        assert_eq!(preview.unplaced_rows().len(), 2);
     }
 
     #[test]

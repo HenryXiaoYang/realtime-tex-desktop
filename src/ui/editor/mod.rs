@@ -492,6 +492,7 @@ pub struct Doc {
     /// The headings as the last full run numbered them, by its contents file (`.toc`).
     printed: Vec<document::Printed>,
     toc_task: Option<Task<()>>,
+    outline_task: Option<Task<()>>,
     /// The words on the pages as of the last full run (counted when it arrives, not as typed),
     /// and whether a run has come in that they were not counted for yet.
     pub words: usize,
@@ -749,6 +750,7 @@ impl Doc {
             outline: vec![],
             printed: vec![],
             toc_task: None,
+            outline_task: None,
             words: 0,
             words_task: None,
             spelling: Spelling::default(),

@@ -23,6 +23,14 @@ fn push_log(log: &mut String, line: &str, max: usize) {
 
 impl Doc {
     pub(super) fn on_msg(&mut self, msg: engine::Msg, window: &mut Window, cx: &mut Context<Self>) {
+        let updates_text = matches!(
+            &msg,
+            engine::Msg::Spans(_) | engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
+        );
+        let mut rebuild = matches!(
+            &msg,
+            engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
+        );
         match msg {
             // these change nothing on the pages: kept, without redoing the blocks below
             engine::Msg::Log(l) => {
@@ -84,7 +92,7 @@ impl Doc {
                 }
                 // behind the source, it has not the typed text yet
                 if stale_since.is_none() {
-                    self.overlay_seen(u64::MAX);
+                    self.overlay_seen(source_revision);
                 }
             }
             engine::Msg::Paragraph {
@@ -110,7 +118,11 @@ impl Doc {
             engine::Msg::Spans(spans) => {
                 self.spans_pending = self.spans_pending.saturating_sub(1);
                 // a reply older than the last edit has stale ranges; the last request will answer
-                if self.spans_pending == 0 {
+                if self.spans_pending != 0 {
+                    return;
+                }
+                rebuild = self.spans != spans;
+                if rebuild {
                     self.spans = spans;
                 }
             }
@@ -230,13 +242,17 @@ impl Doc {
                 self.image_pending = None;
             }
         }
-        self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
-        self.maps.borrow_mut().clear();
-        self.page_text.borrow_mut().clear();
+        if rebuild {
+            self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
+            self.maps.borrow_mut().clear();
+            self.page_text.borrow_mut().clear();
+        }
         self.reveal_waiting(cx);
-        self.count_words_later(cx);
-        self.check_spelling_later(cx);
-        self.render_live(window, cx);
+        if updates_text {
+            self.count_words_later(cx);
+            self.check_spelling_later(cx);
+            self.render_live(window, cx);
+        }
         cx.notify();
     }
 
@@ -280,23 +296,31 @@ impl Doc {
     fn count_words_later(&mut self, cx: &mut Context<Self>) {
         self.words_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(WORDS_AFTER).await;
+            // Rows share their display lists. Snapshot the references on the UI
+            // thread and decode glyphs off it. A newer reply replaces this task.
+            let Ok((blocks, total)) =
+                this.update(cx, |d, _| (d.blocks.clone(), d.preview.pages_total))
+            else {
+                return;
+            };
+            let words = cx
+                .background_executor()
+                .spawn(async move {
+                    pages::printed_pages(&blocks)
+                        .iter()
+                        .filter(|(page, _)| (1..=total).contains(page))
+                        .flat_map(|(_, parts)| parts)
+                        .map(|text| document::spell::count(text))
+                        .sum::<usize>()
+                })
+                .await;
             let _ = this.update(cx, |d, cx| {
-                let words = d.count_words();
                 if words != d.words {
                     d.words = words;
                     cx.notify();
                 }
             });
         }));
-    }
-
-    /// The words printed on the pages, counted as a word processor does (a Chinese character is
-    /// one, see `document::spell::count`).
-    fn count_words(&self) -> usize {
-        let (_, total) = self.page_position();
-        (1..=total)
-            .map(|n| document::spell::count(&self.text_of_page(n)))
-            .sum()
     }
 
     /// The headings with the numbers LaTeX printed: those worked out from the source, corrected
@@ -346,7 +370,7 @@ impl Doc {
                     .zip(&outline)
                     .map(|((level, number), h)| (level, number, h.number.clone()))
                     .collect();
-                this.refresh_outline();
+                this.outline = outline;
                 cx.notify();
             });
         }));

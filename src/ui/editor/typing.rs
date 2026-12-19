@@ -258,7 +258,7 @@ impl Doc {
 
     /// Put the caret at `off`, ending any typing step there.
     pub(super) fn set_caret(&mut self, off: usize, cx: &mut Context<Self>) {
-        let off = off.min(self.source.len());
+        let off = self.source.floor_char_boundary(off.min(self.source.len()));
         self.selected = None;
         self.caret = Some(Caret {
             off,
@@ -1347,10 +1347,10 @@ impl Doc {
 }
 
 /// The source as an input method sees it: with the composed text at the caret.
-fn with_marked(src: &str, c: &Caret) -> String {
+fn with_marked<'a>(src: &'a str, c: &Caret) -> std::borrow::Cow<'a, str> {
     match &c.marked {
-        Some((m, _)) => format!("{}{m}{}", &src[..c.off], &src[c.off..]),
-        None => src.to_string(),
+        Some((m, _)) => format!("{}{m}{}", &src[..c.off], &src[c.off..]).into(),
+        None => src.into(),
     }
 }
 
