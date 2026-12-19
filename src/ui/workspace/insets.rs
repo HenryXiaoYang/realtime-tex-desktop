@@ -45,8 +45,12 @@ pub(crate) fn assert_inset(
 
 /// A .tex file open with both panels shown: the title bar, the ribbon, the project panel, the
 /// sidebar and the status bar drawn.
-fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestContext) {
-    let dir = std::env::temp_dir().join(format!("rtd-insets-{}", std::process::id()));
+fn workspace<'a>(
+    name: &str,
+    cx: &'a mut TestAppContext,
+) -> (std::path::PathBuf, &'a mut VisualTestContext) {
+    // (a folder for each test: they run side by side)
+    let dir = std::env::temp_dir().join(format!("rtd-insets-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -75,7 +79,7 @@ fn workspace(cx: &mut TestAppContext) -> (std::path::PathBuf, &mut VisualTestCon
 
 #[gpui_kit::test]
 fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
-    let (dir, cx) = workspace(cx);
+    let (dir, cx) = workspace("edges", cx);
     assert_inset(cx, "tab-close-0", "tab-0", MIN_INSET);
     for segment in ["mode-visual", "mode-source"] {
         assert_inset(cx, segment, "mode-switch", MIN_INSET);
@@ -134,7 +138,7 @@ fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn ribbon_tools_are_visible_and_operable(cx: &mut TestAppContext) {
     use gpui_kit::component::WindowExt;
-    let (dir, cx) = workspace(cx);
+    let (dir, cx) = workspace("ribbon", cx);
     let click = |cx: &mut VisualTestContext, id: &'static str| {
         let b = cx
             .debug_bounds(id)

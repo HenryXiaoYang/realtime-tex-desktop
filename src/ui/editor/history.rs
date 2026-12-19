@@ -2,6 +2,52 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{fs, io};
 
+/// The least time between automatic versions: auto-save saves at each pause in typing, and a
+/// version for each would fill the 30 kept in minutes.
+const APART: Duration = Duration::from_secs(5 * 60);
+
+/// The folder with the versions of `file`.
+fn dir_of(file: &Path) -> PathBuf {
+    let key = Sha256::digest(file.as_os_str().as_encoded_bytes());
+    disk::kept_dir()
+        .join("History")
+        .join(key.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+/// The versions of `old`, now at `new`, taken along (of every file under it, for a folder), to
+/// join any `new` has already.
+pub(crate) fn follow(root: &Path, old: &str, new: &str) -> io::Result<()> {
+    let at = root.join(new);
+    let mut result = Ok(());
+    // shortcut: linked folders are not entered, so they cannot loop; their files' versions stay
+    if at.is_dir() && !at.is_symlink() {
+        for entry in fs::read_dir(at)?.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            result = result.and(follow(
+                root,
+                &format!("{old}/{name}"),
+                &format!("{new}/{name}"),
+            ));
+        }
+        return result;
+    }
+    let (from, to) = (dir_of(&root.join(old)), dir_of(&root.join(new)));
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(&to)?;
+    for entry in fs::read_dir(&from)?.flatten() {
+        let to = to.join(entry.file_name());
+        // (never over one of the same name, which leaves both where they are)
+        if !to.exists() {
+            result = result.and(fs::rename(entry.path(), to));
+        }
+    }
+    let _ = fs::remove_dir(from);
+    result
+}
+
 fn versions(dir: &Path) -> Vec<PathBuf> {
     let mut entries: Vec<_> = fs::read_dir(dir)
         .into_iter()
@@ -14,6 +60,23 @@ fn versions(dir: &Path) -> Vec<PathBuf> {
     entries
 }
 
+fn automatic(version: &Path) -> bool {
+    version
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.get(29..))
+        == Some(" Automatic.tex")
+}
+
+/// Does `dir` have an automatic version too new for another?
+fn just_kept(dir: &Path) -> bool {
+    versions(dir).iter().filter(|p| automatic(p)).any(|p| {
+        fs::metadata(p)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age < APART))
+    })
+}
+
 fn snapshot(dir: &Path, kind: &str, text: &str) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let file = dir.join(format!(
@@ -24,16 +87,7 @@ fn snapshot(dir: &Path, kind: &str, text: &str) -> io::Result<()> {
     fs::write(&temp, text)?;
     fs::rename(temp, file)?;
     if kind == "Automatic" {
-        for path in versions(dir)
-            .into_iter()
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|s| s.to_str())
-                    .and_then(|s| s.get(29..))
-                    == Some(" Automatic.tex")
-            })
-            .skip(30)
-        {
+        for path in versions(dir).into_iter().filter(|p| automatic(p)).skip(30) {
             let _ = fs::remove_file(path);
         }
     }
@@ -42,10 +96,7 @@ fn snapshot(dir: &Path, kind: &str, text: &str) -> io::Result<()> {
 
 impl Doc {
     pub fn history_dir(&self) -> PathBuf {
-        let key = Sha256::digest(self.root.join(&self.path).as_os_str().as_encoded_bytes());
-        disk::kept_dir()
-            .join("History")
-            .join(key.iter().map(|b| format!("{b:02x}")).collect::<String>())
+        dir_of(&self.root.join(&self.path))
     }
     fn history_error(&mut self, e: io::Error) {
         self.notices.push(Notice::Failed {
@@ -54,9 +105,12 @@ impl Doc {
         });
     }
     pub(super) fn keep_previous(&mut self) {
-        if self.source != self.disk.text
-            && let Err(e) = snapshot(&self.history_dir(), "Automatic", &self.disk.text)
-        {
+        if self.source != self.disk.text && !just_kept(&self.history_dir()) {
+            self.keep_automatic(&self.disk.text.clone());
+        }
+    }
+    pub(super) fn keep_automatic(&mut self, text: &str) {
+        if let Err(e) = snapshot(&self.history_dir(), "Automatic", text) {
             self.history_error(e);
         }
     }
@@ -153,7 +207,7 @@ pub(crate) fn list(dir: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{snapshot, versions};
+    use super::{dir_of, follow, snapshot, versions};
     #[gpui_kit::test]
     fn recovering_preserves_disk_and_restore_is_undoable(cx: &mut gpui_kit::TestAppContext) {
         use super::Doc;
@@ -191,6 +245,93 @@ mod tests {
             d.undo(w, cx);
             assert_eq!(d.source, "original");
         });
+    }
+
+    #[gpui_kit::test]
+    fn saves_close_together_keep_one_automatic_version(cx: &mut gpui_kit::TestAppContext) {
+        use super::Doc;
+        use std::fs;
+        let root = super::disk::kept_dir().join("spaced");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.txt"), "0").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(super::AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|w, cx| {
+            Doc::new(root.clone(), "a.txt".into(), Default::default(), w, cx)
+        });
+        doc.update_in(cx, |d, w, cx| {
+            let dir = d.history_dir();
+            let texts = || -> Vec<String> {
+                let read = |p| fs::read_to_string(p).unwrap();
+                versions(&dir).iter().map(read).collect()
+            };
+            let save = |d: &mut Doc, cx: &mut _| {
+                d.type_at_start("+", cx);
+                d.save(cx);
+                assert!(!d.dirty);
+            };
+            for _ in 0..4 {
+                save(d, cx);
+            }
+            assert_eq!(texts(), ["0"], "the text before the first of them");
+            // a named one is made whenever asked, and holds no automatic one back
+            d.named_version("mine", cx);
+            assert_eq!(texts(), ["++++0", "0"]);
+            let old = std::time::SystemTime::now() - super::APART;
+            let first = versions(&dir).pop().unwrap();
+            let file = fs::File::options().write(true).open(first).unwrap();
+            file.set_modified(old).unwrap();
+            save(d, cx);
+            save(d, cx);
+            assert_eq!(texts(), ["++++0", "++++0", "0"]);
+            // another program's text given up for the one here is kept, however soon
+            d.type_at_start("+", cx);
+            fs::write(root.join("a.txt"), "theirs").unwrap();
+            d.save(cx);
+            d.resolve_conflict(true, w, cx);
+            d.save(cx);
+            assert_eq!(texts()[0], "theirs");
+            assert_eq!(texts().len(), 4);
+        });
+    }
+
+    #[test]
+    fn versions_follow_a_renamed_file_and_folder() {
+        use std::fs;
+        let root = super::disk::kept_dir().join("renamed");
+        fs::create_dir_all(root.join("new/deep")).unwrap();
+        for file in ["b.tex", "new/one.tex", "new/deep/two.tex"] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        let at = |file: &str| dir_of(&root.join(file));
+        let keep = |file: &str, text: &str| {
+            snapshot(&at(file), "Checkpoint — named", text).unwrap();
+        };
+        let texts = |file: &str| -> Vec<String> {
+            let read = |p| fs::read_to_string(p).unwrap();
+            versions(&at(file)).iter().map(read).collect()
+        };
+        keep("b.tex", "already there");
+        keep("a.tex", "taken along");
+        // the same name at both: neither is lost
+        fs::write(at("a.tex").join("draft"), "a").unwrap();
+        fs::write(at("b.tex").join("draft"), "b").unwrap();
+        follow(&root, "a.tex", "b.tex").unwrap();
+        assert_eq!(texts("b.tex"), ["taken along", "already there"]);
+        assert!(texts("a.tex").is_empty());
+        assert_eq!(fs::read(at("a.tex").join("draft")).unwrap(), b"a");
+        assert_eq!(fs::read(at("b.tex").join("draft")).unwrap(), b"b");
+        // a folder: every file under it, and none beside it
+        keep("old/one.tex", "1");
+        keep("old/deep/two.tex", "2");
+        keep("older.tex", "beside");
+        follow(&root, "old", "new").unwrap();
+        assert_eq!(texts("new/one.tex"), ["1"]);
+        assert_eq!(texts("new/deep/two.tex"), ["2"]);
+        assert!(!at("old/one.tex").exists());
+        assert_eq!(texts("older.tex"), ["beside"]);
     }
 
     #[test]

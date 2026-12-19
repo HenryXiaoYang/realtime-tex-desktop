@@ -251,6 +251,8 @@ impl Doc {
             return;
         };
         if keep_mine {
+            // saving writes over a version never saved here: kept however new the last one is
+            self.keep_automatic(&disk);
             self.status = format!(
                 "Keeping your version of {}; saving replaces the file",
                 self.path
@@ -283,22 +285,22 @@ impl Doc {
         }
         let (text, crlf) = match read(&path, self.tex) {
             Ok(data) => data,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    && self.disk.stamp.is_none()
-                    && !path.is_symlink() =>
-            {
-                return false;
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+                if self.disk.stamp.is_none() {
+                    return false;
+                }
+                self.status = format!("{} was deleted on disk. Edits remain unsaved.", self.path);
+                self.save_failed = true;
+                self.notices.push(Notice::Deleted);
+                return true;
             }
             Err(e) => {
                 self.status = format!(
                     "Cannot verify {} on disk. Edits remain unsaved. {e}",
                     self.path
                 );
-                if !self.save_failed {
-                    self.save_failed = true;
-                    self.notices.push(Notice::SaveFailed(self.status.clone()));
-                }
+                self.save_failed = true;
+                self.notices.push(Notice::SaveFailed(self.status.clone()));
                 return true;
             }
         };
@@ -316,6 +318,22 @@ impl Doc {
             self.path
         );
         true
+    }
+
+    /// The file deleted on disk written again, with its folder, as the author asked. One that is
+    /// there after all is looked at first, as at any save.
+    pub fn write_again(&mut self, cx: &mut Context<Self>) {
+        let path = self.root.join(&self.path);
+        if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            self.disk.stamp = None;
+            // (a folder that cannot be made fails the save, which says so)
+            let _ = path.parent().map(std::fs::create_dir_all);
+        }
+        self.save(cx);
+        if !self.dirty {
+            self.status = format!("{} written again", self.path);
+        }
     }
 
     /// The tab, window or app closing: saved, or with a conflict not decided or a save that failed,
@@ -482,6 +500,60 @@ mod tests {
             assert!(d.dirty && !path.exists());
             let saved = d.save_closing(cx).unwrap().path.unwrap();
             assert_eq!(std::fs::read_to_string(saved).unwrap(), "mine original");
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_deleted_file_is_written_again_only_when_asked(cx: &mut TestAppContext) {
+        let root = dir("again");
+        let path = root.join("parts/notes.txt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "original").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|w, cx| {
+            Doc::new(
+                root.clone(),
+                "parts/notes.txt".into(),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        doc.update(cx, |d, cx| {
+            let text = || std::fs::read_to_string(&path).unwrap();
+            d.type_at_start("mine ", cx);
+            // gone with its folder, as another branch checked out leaves it
+            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            for _ in 0..2 {
+                d.notices.clear();
+                d.save(cx);
+                assert!(d.dirty && !path.exists(), "no save writes it unasked");
+                assert_eq!(d.notices, [super::Notice::Deleted], "each says so");
+            }
+            d.write_again(cx);
+            assert!(!d.dirty);
+            assert_eq!(text(), "mine original");
+            // and it saves as before
+            d.type_at_start("more ", cx);
+            d.save(cx);
+            assert_eq!(text(), "more mine original");
+            // back, but not as text that can be read: not written over, even when asked
+            d.type_at_start("last ", cx);
+            std::fs::remove_file(&path).unwrap();
+            d.save(cx);
+            std::fs::write(&path, [0xff, 0xfe]).unwrap();
+            d.write_again(cx);
+            assert!(d.dirty);
+            assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe]);
+            // back as someone else's text: the author chooses
+            std::fs::write(&path, "theirs").unwrap();
+            d.write_again(cx);
+            assert!(d.dirty && d.conflict.is_some());
+            assert_eq!(text(), "theirs");
         });
         std::fs::remove_dir_all(root).unwrap();
     }

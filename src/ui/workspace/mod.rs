@@ -477,6 +477,7 @@ impl Render for Workspace {
             );
         div()
             .relative()
+            .key_context(crate::ui::keymap::WINDOW)
             .size_full()
             .flex()
             .flex_col()

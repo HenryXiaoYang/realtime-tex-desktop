@@ -86,7 +86,7 @@ impl Workspace {
             .into_iter()
             .filter(|c| {
                 c.id != "commands"
-                    && (c.contexts.contains(&None) || self.visual(cx))
+                    && (keymap::anywhere(c) || self.visual(cx))
                     && available.contains(&(c.action)().as_any().type_id())
             })
             .map(|c| {
@@ -298,6 +298,9 @@ impl Workspace {
 
     pub(super) fn move_places(&mut self, old: &str, new: &str) {
         self.move_threads(old, new);
+        if let Err(e) = crate::ui::editor::history::follow(&self.root, old, new) {
+            self.status = format!("Couldn’t move versions · {e}");
+        }
         let rename = |p: &mut Place| {
             if let Some(rest) = p
                 .file
@@ -473,10 +476,39 @@ mod tests {
         assert!(path.is_file());
         pick(cx, "cmd-p", "notes/scnd");
         assert_eq!(file(cx), "notes/second.txt");
+        // in the text ⌘] and ⌘[ indent and outdent the line, as a text editor does
+        let text = |cx: &mut VisualTestContext| {
+            cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).source.clone())
+        };
+        press(cx, "cmd-]");
+        assert!(text(cx).starts_with([' ', '\t']) && text(cx).ends_with("two"));
+        press(cx, "cmd-[");
+        assert_eq!(
+            (file(cx).as_str(), text(cx).as_str()),
+            ("notes/second.txt", "two")
+        );
+        // anywhere else they go back and forward
+        let off_the_text = |cx: &mut VisualTestContext| {
+            ws.update_in(cx, |ws, w, cx| ws.focus.focus(w, cx));
+            cx.run_until_parked();
+        };
+        off_the_text(cx);
         press(cx, "cmd-[");
         assert_eq!(file(cx), "first.txt");
+        off_the_text(cx);
         press(cx, "cmd-]");
         assert_eq!(file(cx), "notes/second.txt");
+        // and a key the text has no use for does so from the text too
+        cx.update(|_, cx| keymap::set_key("back", "ctrl-shift-j", cx));
+        press(cx, "cmd-]");
+        assert!(
+            text(cx).starts_with([' ', '\t']),
+            "the keys are in the text"
+        );
+        press(cx, "cmd-[");
+        press(cx, "ctrl-shift-j");
+        assert_eq!(file(cx), "first.txt");
+        pick(cx, "cmd-p", "notes/scnd");
         pick(cx, "cmd-shift-p", "showbookmarks");
         press(cx, "enter");
         assert_eq!(file(cx), "first.txt");

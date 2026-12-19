@@ -84,6 +84,8 @@ pub enum Notice {
     Recovery,
     /// Saving failed (why): the edits are only in the window; later, a save that worked again.
     SaveFailed(String),
+    /// Not saved: the file was deleted on disk, and is written again only if the author says so.
+    Deleted,
     Saved,
     /// rtex could not start (why: not found, not runnable), or ended (its last words); later,
     /// running again.

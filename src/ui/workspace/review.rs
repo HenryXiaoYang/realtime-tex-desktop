@@ -153,7 +153,7 @@ impl Workspace {
             let mut texts = HashMap::new();
             for (p, t) in files.tree() {
                 if let Ok(rel) = p.strip_prefix(&root) {
-                    let f = rel.to_string_lossy().to_string();
+                    let f = crate::ui::slashed(rel);
                     texts.insert(f.clone(), open.get(&f).cloned().unwrap_or(t));
                 }
             }
@@ -225,7 +225,7 @@ fn check(texts: &Texts, dir: &Path, root: &Path, open: &Texts) -> Vec<(String, u
         if let Ok(p) = bib.canonicalize()
             && let Ok(rel) = p.strip_prefix(root)
             && let Some(t) = open
-                .get(rel.to_str().unwrap_or_default())
+                .get(&crate::ui::slashed(rel))
                 .cloned()
                 .or_else(|| std::fs::read_to_string(p).ok())
         {

@@ -39,7 +39,7 @@ Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move,
 - **Command Palette** (⌘⇧P) searches commands available where you are and shows their current shortcuts. Commands used from the palette come first the next time you open it in that window.
 - **Quick Open** (⌘P) searches file names and their folders in the project. It follows the file panel’s hidden-file settings and skips build folders named `target` and `node_modules`. Both Quick Open and the palette match letters in order, so `chpt` can find `chapter.tex`.
 - **Go to Page** (⌘⌥G) jumps to a page in the typeset document or an open PDF. You can also click the page count in the status bar. Count from 1, including any cover or unnumbered pages. ⌘G still finds the next match.
-- **Go Back** (⌘[) and **Go Forward** (⌘]) return to places visited through the file panel, tabs, outline, project search and Go commands. Each window keeps its own history.
+- **Go Back** (⌘[) and **Go Forward** (⌘]) return to places visited through the file panel, tabs, outline, project search and Go commands. Each window keeps its own history. While you type in the source box or Source mode, ⌘[ and ⌘] outdent and indent the lines instead: use the Go menu or the View tab there, or give the commands other keys in Settings, which work everywhere.
 - **Toggle Bookmark** (⌘⌥B) saves or removes your place. **Show Bookmarks** (⌘⌥⇧B) lists this project’s bookmarks. They are stored locally outside the project, with a short excerpt for finding the same text after edits. A bookmark without a text position remembers the page.
 - In Visual mode, pause over a printed reference such as `\ref{fig:setup}` or `\eqref{energy}` to see its label and, when the target block is laid out in this file, a crop of the typeset page. ⌘-click (Ctrl-click outside macOS) to follow it. Use Go Back to return. References with multiple keys or ambiguous printed text may have no preview.
 
@@ -246,7 +246,9 @@ Images and linked files still need to be available in the destination project.
 ## Review changes and check the document
 
 - **File → Save Checkpoint** records the current editor text under a name. **File → Version
-  History** also keeps the last 30 automatic snapshots of the previous file contents on save.
+  History** also keeps the last 30 automatic snapshots of the previous file contents on save,
+  made at least five minutes apart. Renaming a file or folder in the project panel keeps its
+  versions.
   Named checkpoints, recovered drafts and backups made before a restore survive that rotation.
   Select a version to see excerpts of what changed. **Restore Entire File** replaces the full
   editor text, follows your auto-save setting and can be undone.
@@ -255,9 +257,10 @@ Images and linked files still need to be available in the destination project.
   Recovery leaves the project file untouched until you choose to restore. History is keyed
   by file path. On macOS the plain-text copies are in the History folder under
   ~/Library/Application Support/Realtime Tex Desktop. Saved blocks are in blocks.json there.
-- If a previously loaded file disappears or the editor cannot verify a change on disk,
-  saving stops. Keep the tab open, copy your edits somewhere safe and inspect the file
-  before retrying. If saving still fails at close, the editor tries to keep a separate
+- If an open file is deleted on disk, saving stops and the app asks. **Write File Again**
+  saves your edits in a new file at the same place.
+- If the editor cannot verify a change on disk, saving stops. Keep the tab open, copy your
+  edits somewhere safe and inspect the file before retrying. If saving still fails at close, the editor tries to keep a separate
   copy such as `notes.tex.mine`. Check the reported location.
 - **File → Document Health** combines compiler diagnostics with checks for duplicate labels,
   unresolved references and citations, and missing files. Choose a result in the scanned
@@ -308,7 +311,7 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 |---|---|
 | ⌘⇧P / ⌘P | Command Palette / Quick Open |
 | ⌘⌥G | Go to Page |
-| ⌘[ / ⌘] | Go Back / Go Forward |
+| ⌘[ / ⌘] | Go Back / Go Forward; in the source box and Source mode, outdent / indent |
 | ⌘⌥B / ⌘⌥⇧B | Toggle Bookmark / Show Bookmarks |
 | ⌘S | Save |
 | ⌘Z / ⌘⇧Z | Undo / redo: in the source box or Source mode, its own edits; on the pages, a whole edit (a box's changes, a menu action) at a time |

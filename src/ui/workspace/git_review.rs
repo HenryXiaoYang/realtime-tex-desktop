@@ -1,9 +1,9 @@
 use super::{discussions::decision, insert_tab::MatchMode, navigate::row, *};
 use gpui_kit::component::WindowExt;
-use std::{ops::Range, process::Command};
+use std::ops::Range;
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = crate::engine::command("git")
         .current_dir(root)
         .args([
             "--no-pager",
@@ -124,8 +124,11 @@ fn conflicts(text: &str) -> Result<Vec<Conflict>, String> {
         let Some((c, width)) = marker(line) else {
             continue;
         };
-        if c != '<' {
-            return Err(malformed.into());
+        match c {
+            '<' => {}
+            // outside a conflict a row of = is text, as under a Markdown heading
+            '=' => continue,
+            _ => return Err(malformed.into()),
         }
         let a = offset;
         let (mut base, mut b) = (None, None);
@@ -439,11 +442,26 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_underline_is_not_a_conflict_marker() {
+        let heading = "Heading\n=======\n\nLonger heading\n==============\n";
+        assert!(conflicts(heading).unwrap().is_empty());
+        let block = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\n";
+        let text = format!("{heading}{block}{heading}");
+        let found = conflicts(&text).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(&text[found[0].range.clone()], block);
+        // an end without its start is still one left over
+        assert!(conflicts("=======\ntheirs\n>>>>>>> other\n").is_err());
+    }
+
+    #[test]
     fn review_git_diff_history_and_stage_only_resolved_path() {
         let file = "notes [1].tex";
         let root = project("git-review", &[(file, b"base\n"), ("unrelated", b"old\n")]);
         let run = |args: &[&str]| git(&root, args).unwrap();
         run(&["init", "-b", "main"]);
+        // (Git for Windows would check the files out with \r\n)
+        run(&["config", "core.autocrlf", "false"]);
         run(&["config", "core.hooksPath", "/dev/null"]);
         run(&["config", "commit.gpgSign", "false"]);
         run(&["config", "user.name", "Test Reviewer"]);

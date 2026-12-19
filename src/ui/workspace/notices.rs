@@ -87,11 +87,20 @@ impl Workspace {
         let note = match n {
             Notice::Recovery => Notification::warning("Open File → Version History to compare and restore the draft.")
                 .title(format!("Recovered edits for {file}")).id1::<NoticeId>(key("recovery")),
-            Notice::SaveFailed(why) => {
+            Notice::SaveFailed(_) | Notice::Deleted => {
+                type Run = fn(&mut Doc, &mut Context<Doc>);
+                let (why, label, run) = match n {
+                    Notice::SaveFailed(why) => (why, "Try Again", Doc::save as Run),
+                    _ => (
+                        "The file was deleted on disk".to_string(),
+                        "Write File Again",
+                        Doc::write_again as Run,
+                    ),
+                };
                 // asked once per file; after that (autosave fails again at each pause) the
                 // corner says it, so a dialog never keeps coming back while typing
                 if self.save_alerted.insert(path.to_string()) && !window.has_active_dialog(cx) {
-                    return save_alert(doc, &file, &why, window, cx);
+                    return save_alert(doc, &file, &why, (label, run), window, cx);
                 }
                 with_action(
                     Notification::error(clip(
@@ -100,9 +109,9 @@ impl Workspace {
                     ))
                     .title(format!("Couldn’t save {file}"))
                     .id1::<NoticeId>(key("save")),
-                    "Try Again",
+                    label,
                     move |_, cx| {
-                        let _ = doc.update(cx, |d, cx| d.save(cx));
+                        let _ = doc.update(cx, run);
                     },
                 )
             }
@@ -222,7 +231,14 @@ fn failed(what: String, why: String) -> Notification {
 
 /// A file's first failed save: a dialog, as a Mac document app asks, since the edits are only in
 /// the window.
-fn save_alert(doc: WeakEntity<Doc>, file: &str, why: &str, window: &mut Window, cx: &mut App) {
+fn save_alert(
+    doc: WeakEntity<Doc>,
+    file: &str,
+    why: &str,
+    (label, run): (&'static str, fn(&mut Doc, &mut Context<Doc>)),
+    window: &mut Window,
+    cx: &mut App,
+) {
     let (title, description) = (
         format!("Couldn’t save {file}"),
         clip(
@@ -236,11 +252,11 @@ fn save_alert(doc: WeakEntity<Doc>, file: &str, why: &str, window: &mut Window, 
             alert
                 .title(title.clone())
                 .description(description.clone())
-                .ok_text("Try Again")
+                .ok_text(label)
                 .cancel_text("Not Now")
                 .show_cancel(true)
                 .on_ok(move |_, _, cx| {
-                    let _ = doc.update(cx, |d, cx| d.save(cx));
+                    let _ = doc.update(cx, run);
                     true
                 })
         })
@@ -433,5 +449,52 @@ mod e2e {
         .unwrap();
         assert!(cx.read(|cx| ws.read(cx).save_alerted.is_empty()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::search::tests::{project, untouched};
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::WindowExt;
+
+    /// A file deleted while open: the dialog's button writes it again, and after Not Now the
+    /// next save still offers it, in the corner.
+    #[gpui_kit::test]
+    fn a_deleted_file_can_be_written_again(cx: &mut TestAppContext) {
+        let dir = project("deleted", &[("notes.txt", b"words")]);
+        let file = dir.join("notes.txt");
+        let (ws, cx) = untouched(&dir, Some("notes.txt"), cx);
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        let save = |cx: &mut gpui_kit::VisualTestContext| {
+            doc.update(cx, |d, cx| {
+                d.type_at_start("more ", cx);
+                d.save(cx);
+            });
+            cx.run_until_parked();
+            assert!(!file.exists());
+        };
+        let asked = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, cx| window.has_active_dialog(cx))
+        };
+        std::fs::remove_file(&file).unwrap();
+        save(cx);
+        assert!(asked(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!asked(cx));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "more words");
+        // once more, not now
+        std::fs::remove_file(&file).unwrap();
+        save(cx);
+        assert!(asked(cx));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!asked(cx) && !file.exists());
+        save(cx);
+        assert!(!asked(cx));
+        let shown = cx.update(|window, cx| window.notifications(cx).len());
+        assert_eq!(shown, 1, "the corner offers it");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

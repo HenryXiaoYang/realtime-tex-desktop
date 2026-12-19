@@ -343,10 +343,11 @@ impl Workspace {
             let moved = self.close_under(&rel, true, window, cx);
             match std::fs::rename(&old, &new) {
                 Ok(()) => {
+                    // (before they open: opening looks for a draft among the versions)
+                    self.move_places(&rel, &new_rel);
                     for p in moved {
                         self.open(format!("{new_rel}{}", &p[rel.len()..]), window, cx);
                     }
-                    self.move_places(&rel, &new_rel);
                 }
                 Err(e) => {
                     self.status = format!("Couldn’t rename {rel}: {e}");
@@ -1029,6 +1030,33 @@ mod e2e {
         .unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "a");
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A file renamed, or the folder it is in, keeps its version history.
+    #[gpui_kit::test]
+    fn versions_follow_a_rename(cx: &mut TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use crate::ui::editor::history::list;
+        let dir = project("rename-versions", &[("parts/a.txt", b"a")]);
+        let (ws, cx) = untouched(&dir, Some("parts/a.txt"), cx);
+        ws.update_in(cx, |this, window, cx| {
+            let doc = this.doc().unwrap().clone();
+            doc.update(cx, |d, cx| d.named_version("first", cx));
+            for (old, name, now) in [
+                ("parts/a.txt", "b.txt", "parts/b.txt"),
+                ("parts", "chapters", "chapters/b.txt"),
+            ] {
+                this.start_rename(old.into(), window, cx);
+                let field = this.rename.clone().unwrap().1;
+                field.update(cx, |s, cx| s.set_value(name, window, cx));
+                this.commit_rename(true, window, cx);
+                let doc = this.doc().unwrap().read(cx);
+                assert_eq!(doc.path, now);
+                let versions = list(&doc.history_dir());
+                assert_eq!(versions.len(), 1, "{now}");
+                assert!(versions[0].to_string_lossy().contains("first"));
+            }
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

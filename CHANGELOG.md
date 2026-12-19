@@ -15,11 +15,13 @@
 
 ### Reviewing and saving
 
-- Compare named checkpoints, automatic versions and recovered drafts. Check document
+- Compare named checkpoints, automatic versions (made at least five minutes apart) and
+  recovered drafts. They follow a file or folder renamed in the project panel. Check document
   health and validate the structure of exported PDFs.
 - Review attributed edits and local discussions. Inspect Git history, resolve conflicts
   and confirm staging for the active file.
 - Stop a save when a previously loaded file disappears or its contents cannot be verified.
+  A deleted file can be written again from the dialog.
 
 ### Engine
 
