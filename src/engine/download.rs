@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const RELEASES: &str = "https://github.com/HenryXiaoYang/realtime-tex/releases/download";
-const RTEX_TAG: &str = "v0.0.8";
+const RTEX_TAG: &str = "v0.0.11";
 
 /// This system's build in that release, and its SHA-256 (scripts/dmg.sh reads the Mac's here).
 const BUILD: Option<(&str, &str)> = match (
@@ -17,23 +17,23 @@ const BUILD: Option<(&str, &str)> = match (
 ) {
     (b"macos", b"aarch64") => Some((
         "rtex-aarch64-apple-darwin.tar.gz",
-        "acf5e46ab8f9ba18c2ccf3c53d8c17c40a7f9e7181df6c977357c30bbe68388f",
+        "8204714bf42b83e188f9adfb3a16d4a54c5e2f6d602bca0c60f978e2171198a2",
     )),
     (b"macos", b"x86_64") => Some((
         "rtex-x86_64-apple-darwin.tar.gz",
-        "aa7edcb268ce47ac6aae6f155cced7137d82fa5317d506f7e48a7bbbbf7ff590",
+        "698cc1fb591fe7e22f085d8fa2fa3cba3da9fe6397fb79ee3379dc15c412d425",
     )),
     (b"linux", b"aarch64") => Some((
         "rtex-aarch64-unknown-linux-gnu.tar.gz",
-        "da4c7f4821a5587daf3ed3d3dfa23c63bb2e13f64d5136aad16a8327c938f24d",
+        "a31aa58ebc8f77ef3f33acc1e45bcc9b8da6e1c5e322f16f752f053c0ced03dc",
     )),
     (b"linux", b"x86_64") => Some((
         "rtex-x86_64-unknown-linux-gnu.tar.gz",
-        "aeea57a8d1db33fdc509e0ac45a324043cef00e8fbe82b5d2aeba33b8bb5542d",
+        "a8d7f561122f259966bd1634bdda9ac2f985f272f7d50c261efd44c6ffc7d3df",
     )),
     (b"windows", b"x86_64") => Some((
         "rtex-x86_64-pc-windows-msvc.zip",
-        "b36a2e5abc6216301d180d7b800b1dbbb34672b04946d0b25d227ce6f9590e54",
+        "fa6ec4ed3b97ae0dc912f7dc9d6e5cc25471b2231098a3480cf726a877444431",
     )),
     _ => None,
 };
@@ -92,12 +92,12 @@ pub fn needs_download() -> bool {
     }
 }
 
-/// The release the app pins, as its tag: `v0.0.8`.
+/// The release the app pins, as its tag: `v0.0.11`.
 pub fn rtex_tag() -> &'static str {
     RTEX_TAG
 }
 
-/// The pinned release's version: [0, 0, 8] for v0.0.8.
+/// The pinned release's version: [0, 0, 11] for v0.0.11.
 fn pinned() -> Vec<u32> {
     version(&format!("rtex-{}", RTEX_TAG.trim_start_matches('v'))).unwrap_or_default()
 }

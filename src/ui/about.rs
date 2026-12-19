@@ -44,7 +44,7 @@ pub fn open_about(cx: &mut App) {
     }
 }
 
-/// The engine's version as the app pins it: `0.0.8`.
+/// The pinned engine release without its leading v.
 pub fn engine_version() -> String {
     crate::engine::rtex_tag()
         .trim_start_matches('v')
