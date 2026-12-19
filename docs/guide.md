@@ -17,8 +17,13 @@ This page lists what the app does and how to reach each feature. To build and ru
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
-  the Insert tab shows icons alone when tight. View → Fit Width (or the
+  Insert, Review and View shorten to icons with tooltips when space is tight. View → Fit Width (or the
   zoom menu) sizes the pages to the column.
+- The ribbon has four tabs in Visual mode. **Home** formats text. **Insert** adds content,
+  including **Paste Cells**, **Content Library** and **Save Block**. **Review** groups tracked
+  changes, comment threads, document health, version history and Git. **View** has page
+  thumbnails, bookmarks, navigation, panels and zoom. Source files show Review and View.
+  PDFs and images show View. Double-click a tab to fold or expand the ribbon.
 - The menu bar holds every command (Edit → Find, Insert, Format, View, Window), each with its
   shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), the
   ribbon, the sidebar and the pickers work from the keyboard (↑/↓ in the cross-reference and
@@ -107,7 +112,6 @@ take until the next full compile to appear.
   (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
   symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable, from every file it `\\input`s, `\\include`s or `\\subfile`s too; it goes in as "Figure~\\ref{…}"),
   a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
-  tracked changes (Changes: Mark as Added / Mark as Deleted wraps the selected text in `\added{}` / `\deleted{}` of the `changes` package, which shows them in colour and struck through; Accept All or Reject All settles every mark in the body at once, as one undo step, leaving marks in comments alone),
   a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
@@ -261,36 +265,37 @@ Images and linked files still need to be available in the destination project.
 
 ## Review a file with other authors
 
-In the **Review** menu, choose **Set Reviewer ID** to sign new changes and replies for this
+On the **Review** tab, choose **Reviewer ID** to sign new changes and replies for this
 window. Use up to 32 ASCII letters or digits. A blank ID leaves new contributions anonymous.
 IDs are labels chosen by each reviewer. The app does not verify identity.
 
-- Select text on a page, then use **Insert → Changes → Mark as Added** or **Mark as Deleted**.
+- Select text on a page, then use **Review → Changes → Mark as Added** or **Mark as Deleted**.
   The editor adds the `changes` package and a declaration for a new ID in a standalone
-  document. When editing an included chapter, declare the ID in the main preamble first,
+  document. The Changes menu also offers Accept All and Reject All for the current file body.
+  When editing an included chapter, declare the ID in the main preamble first,
   for example `\definechangesauthor{Ana}` after loading `changes`.
-- **Review Changes** lists additions, deletions and replacements in the current file body.
+- **Review Edits** lists additions, deletions and replacements in the current file body.
   Search by author or text, choose a change to compare the two versions and select Accept
   or Reject. Each decision is a separate undo step. Typing normally stays unmarked.
-- **New Comment Thread** anchors a discussion to the selected source or the caret.
-  **Comment Threads** lists discussions across the project. Select a thread to jump
+- **New Thread** anchors a discussion to the selected source or the caret.
+  **Threads** lists discussions across the project. Select a thread to jump
   to its passage, reply, resolve or reopen it. When a passage moves, the editor looks for
   its wording and nearby text. A deleted passage can leave a thread without a location.
 - The project file `.rtex-review.json` holds comments, author IDs, timestamps and excerpts
   of the source in plain text. Include it when sharing discussions. Check it for private
   content before sharing a project. The app does not upload or sync threads automatically.
 
-### Git in the Review menu
+### Git on the Review tab
 
 Git must be available on the application’s PATH. Open the project in a local working tree.
 **Git Diff** compares the active editor text, including unsaved changes, against HEAD.
-Green lines are additions and red lines are deletions. **Git File History** lists up to
+Green lines are additions and red lines are deletions. **File History** lists up to
 200 commits for the current path. Select a commit to see its patch.
 
-**Resolve Git Conflicts** lists textual conflict blocks in the open file. Choose the current
+**Resolve Conflicts** lists textual conflict blocks in the open file. Choose the current
 (top) text, incoming (bottom) text or both, then review the result. For a custom resolution,
 edit the source directly. The editor recognises standard and diff3 markers. Once all conflicts
-are resolved, save the file and choose **Mark File Resolved**. Confirming stages the entire
+are resolved, save the file and choose **Mark Resolved**. Confirming stages the entire
 saved file, including other edits in that file. Git commits and pushes remain manual.
 
 ## Keyboard shortcuts
@@ -308,6 +313,7 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌘, | Settings |
 | ⌘⌥E | Export PDF |
 | ⌘W | Close tab |
+| ⌘H | Hide Realtime Tex Desktop on macOS, keeping documents open |
 | ⌘\ | Toggle the project panel |
 | ⌘B ⌘I ⌘U | Bold, italic, underline (on the pages) |
 | ⌘⇧. / ⌘⇧, | Bigger / smaller text |

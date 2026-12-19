@@ -78,6 +78,11 @@ impl Doc {
         Some(hit.first()?.range.start..hit.last()?.range.end)
     }
 
+    /// Tabs that only need to enable tools can skip scanning the preamble and styles.
+    pub fn can_format(&self) -> bool {
+        self.active.is_none() && self.format_target().is_some()
+    }
+
     /// What the ribbon shows for the caret.
     pub fn ribbon_state(&self) -> RibbonState {
         let headings = format::heading_levels(&self.source);

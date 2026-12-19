@@ -82,7 +82,8 @@ const SLATE: (u32, u32) = (0x55627E, 0xA3AECA);
 pub fn icon_tint(icon: &str, cx: &App) -> Option<Hsla> {
     let name = icon.trim_start_matches("icons/").trim_end_matches(".svg");
     let (light, dark) = match name {
-        "clipboard-paste" | "bookmark" | "quote" => AMBER,
+        "clipboard-paste" | "bookmark" | "quote" | "bookmark-plus" | "book-marked"
+        | "file-clock" | "clock-plus" => AMBER,
         "scissors" | "copy" | "separator-horizontal" | "move-vertical" => SLATE,
         "list"
         | "list-ordered"
@@ -91,7 +92,15 @@ pub fn icon_tint(icon: &str, cx: &App) -> Option<Hsla> {
         | "list-tree"
         | "link"
         | "file-text" => BLUE,
-        "table" => GREEN,
+        "table" | "sheet" | "file-check" | "clipboard-check" => GREEN,
+        "message-square-plus" | "messages-square" | "library" | "book-plus" => TEAL,
+        "git-compare" | "git-graph" | "git-merge-conflict" | "git-commit-horizontal" => VIOLET,
+        "diff"
+        | "file-diff"
+        | "user-round"
+        | "gallery-vertical-end"
+        | "panel-left"
+        | "panel-right" => BLUE,
         "image" | "file-image" => TEAL,
         "radical" | "sigma" => VIOLET,
         _ => return None,

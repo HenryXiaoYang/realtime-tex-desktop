@@ -19,6 +19,7 @@ mod navigate;
 mod project_panel;
 mod review;
 mod ribbon;
+mod ribbon_tools;
 mod search;
 mod thumbnails;
 pub mod tour;
@@ -45,6 +46,9 @@ use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+
+#[cfg(target_os = "macos")]
+actions!(realtime_tex, [HideApp]);
 
 actions!(
     realtime_tex,

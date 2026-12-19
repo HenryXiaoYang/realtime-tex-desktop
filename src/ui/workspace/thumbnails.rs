@@ -4,7 +4,7 @@ const GROUP: u32 = 6;
 type Page = (u32, Arc<RenderImage>, f32, f32);
 #[derive(Default)]
 pub(super) struct Panel {
-    shown: bool,
+    pub(super) shown: bool,
     first: u32,
     key: Option<(PathBuf, u32, u32)>,
     pages: Vec<Page>,

@@ -29,6 +29,8 @@ fn main() {
         // changed some): later bindings win
         editor::bind_keys(cx);
         ui::keymap::bind_all(cx);
+        #[cfg(target_os = "macos")]
+        cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.on_action(|_: &Quit, cx| ui::projects::quit(cx));
         // no rtex or lualatex outlives the app
         cx.on_app_quit(|_| async { engine::stop_all() }).detach();
@@ -52,6 +54,10 @@ fn main() {
                     MenuItem::action("Settings…", OpenSettings),
                     MenuItem::separator(),
                     MenuItem::os_submenu("Services", SystemMenuType::Services),
+                    MenuItem::separator(),
+                    #[cfg(target_os = "macos")]
+                    MenuItem::action("Hide Realtime Tex Desktop", HideApp),
+                    #[cfg(target_os = "macos")]
                     MenuItem::separator(),
                     MenuItem::action("Quit Realtime Tex Desktop", Quit),
                 ],

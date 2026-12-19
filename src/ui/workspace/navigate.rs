@@ -91,12 +91,12 @@ impl Workspace {
             })
             .map(|c| {
                 let key = keymap::key_of(&c, cx);
-                let detail = if key.is_empty() {
-                    c.group.to_owned()
+                let shortcut = if key.is_empty() {
+                    String::new()
                 } else {
-                    format!("{}   ·   {}", c.group, keymap::display(&key))
+                    keymap::display(&key)
                 };
-                row("Commands", c.label.into(), detail, c.id.into())
+                row(c.group, c.label.into(), shortcut, c.id.into())
             })
             .collect::<Vec<_>>();
         items.sort_by_key(|i| {
@@ -121,7 +121,13 @@ impl Workspace {
         });
         Self::show_picker(
             ("Command Palette", "No commands available"),
-            MatchMode::Fuzzy,
+            MatchMode::Commands {
+                recent: items
+                    .iter()
+                    .take(4)
+                    .take_while(|it| self.nav.recent.contains(&it.value))
+                    .count(),
+            },
             move || items,
             pick,
             w,
@@ -395,6 +401,39 @@ mod tests {
     use super::super::search::tests::{project, untouched};
     use super::{Place, keymap, score};
     use gpui_kit::{TestAppContext, VisualTestContext};
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn palette_keeps_keyboard_selection_visible_in_a_small_window(cx: &mut TestAppContext) {
+        use gpui_kit::{px, size};
+        let dir = project("palette-small", &[("first.txt", b"one")]);
+        let (_, cx) = untouched(&dir, Some("first.txt"), cx);
+        cx.simulate_resize(size(px(720.), px(480.)));
+        cx.simulate_keystrokes(&keymap::platform_key("cmd-shift-p"));
+        let check = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            let list = cx.debug_bounds("palette-list").unwrap();
+            let selected = cx.debug_bounds("palette-selected").unwrap();
+            let footer = cx.debug_bounds("palette-footer").unwrap();
+            assert!(
+                selected.top() >= list.top() && selected.bottom() <= list.bottom(),
+                "{selected:?} outside {list:?}"
+            );
+            assert!(
+                footer.top() >= list.bottom() && footer.bottom() <= px(480.),
+                "{footer:?}"
+            );
+        };
+        check(cx);
+        cx.simulate_keystrokes("down down down down down down down down down down down down");
+        check(cx);
+        cx.simulate_input("showbookmarks");
+        check(cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn navigation_matches_unicode_and_relocates_a_bookmark() {

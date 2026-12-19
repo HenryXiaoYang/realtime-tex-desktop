@@ -63,6 +63,15 @@ pub fn commands() -> Vec<Command> {
             Recompile
         ),
         cmd!("settings", "File", "Settings", ANY, "cmd-,", OpenSettings),
+        #[cfg(target_os = "macos")]
+        cmd!(
+            "hide-app",
+            "File",
+            "Hide Realtime Tex Desktop",
+            ANY,
+            "cmd-h",
+            HideApp
+        ),
         cmd!("quit", "File", "Quit", ANY, "cmd-q", Quit),
         cmd!("undo", "Edit", "Undo", ANY, "cmd-z", Undo),
         cmd!("redo", "Edit", "Redo", ANY, "cmd-shift-z", Redo),
@@ -688,6 +697,32 @@ mod tests {
             .borrow()
             .bindings_for_input(&[Keystroke::parse(key).unwrap()], &ctx);
         bindings.first().map(|b| b.action().name().to_string())
+    }
+
+    #[gpui_kit::test]
+    fn command_h_hides_the_app_in_every_context(cx: &mut TestAppContext) {
+        use crate::ui::workspace::HideApp;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+            crate::ui::editor::bind_keys(cx);
+            bind_all(cx);
+            let key = Keystroke::parse("cmd-h").unwrap();
+            for context in [None, Some("Caret"), Some("Pages"), Some("Input")] {
+                let contexts: Vec<_> = context
+                    .map(|s| KeyContext::parse(s).unwrap())
+                    .into_iter()
+                    .collect();
+                let bindings = cx.key_bindings();
+                let (matches, _) = bindings
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&key), &contexts);
+                assert_eq!(
+                    matches.first().map(|b| b.action().name()),
+                    Some(HideApp.name())
+                );
+            }
+        });
     }
 
     #[gpui_kit::test]

@@ -1,6 +1,7 @@
 // The ribbon's Insert tab: pages (a page break, space, the contents), a table, a picture,
 // formulas, a footnote, a link (⌘K, in a dialog), and a cross-reference or citation chosen
 // from a searchable list of the document's labels or its .bib entries.
+mod commands;
 use super::*;
 use crate::document::insert::bib_line;
 use gpui_kit::component::WindowExt;
@@ -53,6 +54,7 @@ struct Picker {
 pub(super) enum MatchMode {
     Words,
     Fuzzy,
+    Commands { recent: usize },
     Page,
 }
 
@@ -71,14 +73,21 @@ impl Picker {
                 .filter(|it| it.value.parse::<u32>().ok() == page)
                 .collect();
         }
-        if matches!(self.mode, MatchMode::Fuzzy) {
+        if matches!(self.mode, MatchMode::Fuzzy | MatchMode::Commands { .. }) {
             let mut rows: Vec<_> = self
                 .items
                 .iter()
                 .flatten()
                 .filter_map(|it| {
                     // Also allow a path or a group followed by a command name.
-                    let text = format!("{} {} {} {}", it.title, it.value, it.detail, it.title);
+                    let text = if matches!(self.mode, MatchMode::Commands { .. }) {
+                        format!(
+                            "{} {} {} {} {}",
+                            it.title, it.value, it.group, it.detail, it.title
+                        )
+                    } else {
+                        format!("{} {} {} {}", it.title, it.value, it.detail, it.title)
+                    };
                     super::navigate::score(&text, q.trim()).map(|s| (s, it))
                 })
                 .collect();
@@ -109,7 +118,24 @@ impl Picker {
 }
 
 impl Render for Picker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .capture_key_down(cx.listener(|p, ev: &KeyDownEvent, _, cx| {
+                let n = p.matches(cx).len().min(PICKER_ROWS);
+                match ev.keystroke.key.as_str() {
+                    "down" if n > 0 => p.selected = (p.selected + 1).min(n - 1),
+                    "up" => p.selected = p.selected.saturating_sub(1),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }));
+        if let MatchMode::Commands { recent } = self.mode {
+            return shell.child(self.command_palette(recent, window, cx));
+        }
         let theme = cx.theme().clone();
         let mut list = div().flex().flex_col();
         let mut group: Option<SharedString> = None;
@@ -207,29 +233,14 @@ impl Render for Picker {
             );
         }
         self.scroll.scroll_to_item(selected_child);
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .capture_key_down(cx.listener(|p, ev: &KeyDownEvent, _, cx| {
-                let n = p.matches(cx).len().min(PICKER_ROWS);
-                match ev.keystroke.key.as_str() {
-                    "down" if n > 0 => p.selected = (p.selected + 1).min(n - 1),
-                    "up" => p.selected = p.selected.saturating_sub(1),
-                    _ => return,
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .child(Input::new(&self.input))
-            .child(
-                div()
-                    .id("picker-list")
-                    .h(px(320.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(list),
-            )
+        shell.child(Input::new(&self.input)).child(
+            div()
+                .id("picker-list")
+                .h(px(320.0))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(list),
+        )
     }
 }
 
@@ -304,7 +315,20 @@ impl Workspace {
             .child(self.space_menu(enabled, cx))
             .child(self.contents_menu(enabled, cx))
             .into_any_element();
-        let tables = self.table_menu(enabled, cx);
+        let tables = div()
+            .flex()
+            .gap_1()
+            .child(self.table_menu(enabled, cx))
+            .child(self.big_tool(
+                "ins-spreadsheet",
+                "icons/sheet.svg",
+                "Paste Cells",
+                true,
+                cx,
+                Self::paste_spreadsheet,
+            ))
+            .into_any_element();
+        let blocks = self.content_tools(cx);
         let pictures = div()
             .flex()
             .gap_1()
@@ -318,11 +342,11 @@ impl Workspace {
             ))
             .child(self.tikz_menu(enabled, cx))
             .into_any_element();
-        let styles = div()
+        let content = div()
             .flex()
             .gap_1()
             .child(self.styles_menu(enabled, cx))
-            .child(self.changes_menu(enabled, cx))
+            .child(blocks)
             .into_any_element();
         let formulas = div()
             .flex()
@@ -396,10 +420,10 @@ impl Workspace {
         vec![
             Self::group("Pages", vec![pages], cx),
             Self::group("Tables", vec![tables], cx),
+            Self::group("Content", vec![content], cx),
             Self::group("Illustrations", vec![pictures], cx),
             Self::group("Formulas", vec![formulas], cx),
             Self::group("Links", vec![links], cx),
-            Self::group("Styles", vec![styles], cx),
             Self::last_group("References", vec![refs], cx),
         ]
     }
@@ -415,6 +439,7 @@ impl Workspace {
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
         widgets::big_button(id, icon, label, false, self.insert_compact(), enabled, cx)
+            .debug_selector(move || id.into())
             .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
     }
 
@@ -671,13 +696,18 @@ impl Workspace {
 
     /// Changes: mark the selected text as added or deleted (the `changes` package), and accept
     /// or reject every marked change at once.
-    fn changes_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn changes_menu(
+        &self,
+        enabled: bool,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let face = widgets::big_button(
             "ins-changes",
             "icons/diff.svg",
             "Changes",
             true,
-            self.insert_compact(),
+            compact,
             enabled,
             cx,
         );
@@ -1086,10 +1116,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let placeholder = if matches!(mode, MatchMode::Page) {
-            "Page number"
-        } else {
-            "Search"
+        let placeholder = match mode {
+            MatchMode::Page => "Page number",
+            MatchMode::Commands { .. } => "Search commands…",
+            _ => "Search",
         };
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let read = cx.background_executor().spawn(async move { items() });
@@ -1130,7 +1160,15 @@ impl Workspace {
             if first.replace(false) {
                 input.focus_handle(cx).focus(window, cx);
             }
-            dialog.title(title).w(px(460.0)).child(picker.clone())
+            if matches!(mode, MatchMode::Commands { .. }) {
+                dialog
+                    .close_button(false)
+                    .p_0()
+                    .w(px(600.).min(window.viewport_size().width - px(32.)))
+                    .child(picker.clone())
+            } else {
+                dialog.title(title).w(px(460.0)).child(picker.clone())
+            }
         });
     }
 }
