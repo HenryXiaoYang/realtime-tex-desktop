@@ -166,9 +166,16 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
                     placements: serde_json::from_value(v["placements"].clone()).ok()?,
                     layout_version: v["versions"]["layout_version"].as_u64().unwrap_or(0),
                     source_revision: rev(&v),
-                    stale_since: (conv["state"] == "Stale")
-                        .then(|| conv["pending_since"].as_u64())
-                        .flatten(),
+                    // A restored layout predates every edit in this session. Keep all
+                    // overlays and wait for the first pass before saving pages or
+                    // completing an export on quit. Older engines omit this flag.
+                    stale_since: if v["restored"] == true {
+                        Some(0)
+                    } else if conv["state"] == "Stale" {
+                        conv["pending_since"].as_u64()
+                    } else {
+                        None
+                    },
                 })
             }
             // an incomplete edit (`\fr` on the way to `\frac`): keep showing the last good result
@@ -233,6 +240,28 @@ mod tests {
             (Some(342), Some("./main.tex"))
         );
         assert_eq!(v[1].line, None);
+    }
+
+    #[test]
+    fn restored_pages_wait_for_the_first_pass() {
+        let mut event = serde_json::json!({
+            "event": "LayoutUpdate", "pages_changed": [], "pages_total": 1,
+            "placements": [], "convergence": {"state": "Converging", "pass": 0}
+        });
+        let pending = |event: &serde_json::Value| {
+            let Some(Msg::Layout { stale_since, .. }) = parse(&event.to_string()) else {
+                panic!("expected a layout");
+            };
+            stale_since
+        };
+        assert_eq!(pending(&event), None);
+        event["restored"] = true.into();
+        assert_eq!(pending(&event), Some(0));
+        event["restored"] = false.into();
+        event["convergence"] = serde_json::json!({"state": "Stale", "pending_since": 3});
+        assert_eq!(pending(&event), Some(3));
+        event["convergence"] = serde_json::json!({"state": "Converged"});
+        assert_eq!(pending(&event), None);
     }
 
     #[test]
