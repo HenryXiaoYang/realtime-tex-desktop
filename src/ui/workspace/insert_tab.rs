@@ -8,14 +8,14 @@ use gpui_kit::component::dialog::DialogFooter;
 
 /// One row of a picker: its group, what it shows, and the TeX it puts in.
 #[derive(Clone)]
-struct PickItem {
-    group: SharedString,
-    title: SharedString,
-    detail: SharedString,
-    value: String,
+pub(super) struct PickItem {
+    pub(super) group: SharedString,
+    pub(super) title: SharedString,
+    pub(super) detail: SharedString,
+    pub(super) value: String,
 }
 
-type OnPick = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub(super) type OnPick = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type OnOk = dyn Fn(&mut Window, &mut App);
 
 /// A command name as the `&'static str` a format takes: each name is kept once, for good (a
@@ -36,6 +36,7 @@ const PICKER_ROWS: usize = 200;
 /// A searchable list in a dialog: typing filters it, ↑ and ↓ move through it, Enter or a click
 /// takes a row.
 struct Picker {
+    mode: MatchMode,
     input: Entity<InputState>,
     /// None while they are read.
     items: Option<Vec<PickItem>>,
@@ -48,9 +49,42 @@ struct Picker {
     _sub: Subscription,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum MatchMode {
+    Words,
+    Fuzzy,
+    Page,
+}
+
 impl Picker {
     fn matches(&self, cx: &App) -> Vec<&PickItem> {
         let q = self.input.read(cx).value().to_lowercase();
+        if q.trim().is_empty() {
+            return self.items.iter().flatten().collect();
+        }
+        if matches!(self.mode, MatchMode::Page) {
+            let page = q.trim().parse::<u32>().ok();
+            return self
+                .items
+                .iter()
+                .flatten()
+                .filter(|it| it.value.parse::<u32>().ok() == page)
+                .collect();
+        }
+        if matches!(self.mode, MatchMode::Fuzzy) {
+            let mut rows: Vec<_> = self
+                .items
+                .iter()
+                .flatten()
+                .filter_map(|it| {
+                    // Also allow a path or a group followed by a command name.
+                    let text = format!("{} {} {} {}", it.title, it.value, it.detail, it.title);
+                    super::navigate::score(&text, q.trim()).map(|s| (s, it))
+                })
+                .collect();
+            rows.sort_by_key(|r| r.0);
+            return rows.into_iter().map(|r| r.1).collect();
+        }
         self.items
             .iter()
             .flatten()
@@ -79,8 +113,9 @@ impl Render for Picker {
         let theme = cx.theme().clone();
         let mut list = div().flex().flex_col();
         let mut group: Option<SharedString> = None;
-        let all: Vec<PickItem> = self.matches(cx).into_iter().cloned().collect();
-        let total = all.len();
+        let matches = self.matches(cx);
+        let total = matches.len();
+        let all: Vec<PickItem> = matches.into_iter().take(PICKER_ROWS).cloned().collect();
         self.selected = self.selected.min(total.saturating_sub(1));
         if all.is_empty() {
             list = list.child(
@@ -140,7 +175,7 @@ impl Render for Picker {
                             .flex_col()
                             .items_start()
                             .min_w_0()
-                            .child(div().text_sm().child(it.title.clone()))
+                            .child(div().text_sm().truncate().child(it.title.clone()))
                             .when(!it.detail.is_empty(), |d| {
                                 d.child(
                                     div()
@@ -1030,7 +1065,23 @@ impl Workspace {
         if !self.visual(cx) {
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        Self::show_picker((title, empty), MatchMode::Words, items, on_pick, window, cx)
+    }
+
+    pub(super) fn show_picker(
+        (title, empty): (&'static str, &'static str),
+        mode: MatchMode,
+        items: impl FnOnce() -> Vec<PickItem> + Send + 'static,
+        on_pick: OnPick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let placeholder = if matches!(mode, MatchMode::Page) {
+            "Page number"
+        } else {
+            "Search"
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let read = cx.background_executor().spawn(async move { items() });
         let picker = cx.new(|cx| {
             let read = cx.spawn(async move |p, cx| {
@@ -1053,6 +1104,7 @@ impl Workspace {
                 },
             );
             Picker {
+                mode,
                 input: input.clone(),
                 items: None,
                 empty,

@@ -150,6 +150,15 @@ impl Doc {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    let modifier = if cfg!(target_os = "macos") {
+                        ev.modifiers.platform
+                    } else {
+                        ev.modifiers.control
+                    };
+                    if modifier && this.point_reference(n, ev.position, true, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     // a double-click edits on its release, so the new box gets no half a click
                     // (which it would take as selecting a word)
                     if ev.click_count < 2 {
@@ -222,6 +231,7 @@ impl Doc {
                     this.drag_pointer(ev.position, cx);
                 } else {
                     this.dragging = false;
+                    this.point_reference(n, ev.position, false, cx);
                     this.on_page_hover(n, ev.position, cx)
                 }
             }))
@@ -240,6 +250,9 @@ impl Doc {
                 this.insert_pictures(&files, cx);
             }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.clear_reference(n, cx);
+                }
                 if !hovered && this.hover_gap.is_some_and(|g| g.0 == n) {
                     this.hover_gap = None;
                     cx.notify();

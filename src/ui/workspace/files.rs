@@ -6,6 +6,14 @@ use crate::ui::unsaved;
 /// A file command on a project path.
 type FileAction = dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>);
 
+pub(super) fn can_open(path: &str) -> bool {
+    const BINARY: &[&str] = &["gif", "eps", "svg", "zip", "gz", "synctex"];
+    let binary = Path::new(path)
+        .extension()
+        .is_some_and(|e| BINARY.iter().any(|b| e.eq_ignore_ascii_case(b)));
+    viewer::can_view(path) || !binary
+}
+
 impl Workspace {
     /// The tree looked at now and then: a file made or removed by something else (an agent in
     /// the terminal, git) shows up without the user asking. A name list is all it costs.
@@ -54,13 +62,9 @@ impl Workspace {
             return;
         }
         // PDFs and images open in a viewer; other binary files do not open
-        const BINARY: &[&str] = &["gif", "eps", "svg", "zip", "gz", "synctex"];
-        let binary = Path::new(&path)
-            .extension()
-            .is_some_and(|e| BINARY.iter().any(|b| e.eq_ignore_ascii_case(b)));
         let why = if viewer::can_view(&path) {
             None
-        } else if binary {
+        } else if !can_open(&path) {
             Some(NOT_TEXT.to_string())
         } else {
             unreadable(&self.root.join(&path))
@@ -83,6 +87,20 @@ impl Workspace {
                 this.show_notices(&doc, window, cx);
                 cx.notify();
             }));
+        self._subs.push(cx.subscribe_in(
+            &doc,
+            window,
+            |this, from, ev: &crate::ui::editor::Follow, w, cx| {
+                if this.doc() != Some(from) {
+                    return;
+                }
+                this.remember(cx);
+                this.open(ev.file.clone(), w, cx);
+                if let Some(d) = this.doc().filter(|d| d.read(cx).path == ev.file) {
+                    d.update(cx, |d, cx| d.visit_offset(ev.at, w, cx));
+                }
+            },
+        ));
         self.tabs.push(doc);
         self.activate(self.tabs.len() - 1, cx);
     }
@@ -328,6 +346,7 @@ impl Workspace {
                     for p in moved {
                         self.open(format!("{new_rel}{}", &p[rel.len()..]), window, cx);
                     }
+                    self.move_places(&rel, &new_rel);
                 }
                 Err(e) => {
                     self.status = format!("Couldn’t rename {rel}: {e}");

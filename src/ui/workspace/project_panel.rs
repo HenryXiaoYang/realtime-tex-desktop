@@ -124,6 +124,7 @@ impl Workspace {
                         let id = id.clone();
                         let _ = weak.update(cx, |this, cx| {
                             if this.root.join(&id).is_file() {
+                                this.remember(cx);
                                 this.open(id, window, cx)
                             }
                         });
@@ -205,6 +206,7 @@ impl Workspace {
                     .children(number.map(|n| div().text_color(theme.link).child(n)))
                     .child(title)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remember(cx);
                         this.with_doc(cx, |d, cx| d.jump_to(off, cx))
                     }))
                     .context_menu({
@@ -214,6 +216,7 @@ impl Workspace {
                                 let weak = weak.clone();
                                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |this, cx| {
+                                        this.remember(cx);
                                         if let Some(d) = this.doc() {
                                             d.update(cx, |d, cx| f(d, off, window, cx));
                                         }

@@ -27,6 +27,17 @@ This page lists what the app does and how to reach each feature. To build and ru
   keeps the spot under the pointer where it is, and a page wider than the window scrolls
   sideways to both of its edges.
 
+## Navigate a project
+
+Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move, then press Return or click a result. Escape cancels.
+
+- **Command Palette** (⌘⇧P) searches commands available where you are and shows their current shortcuts. Commands used from the palette come first the next time you open it in that window.
+- **Quick Open** (⌘P) searches file names and their folders in the project. It follows the file panel’s hidden-file settings and skips build folders named `target` and `node_modules`. Both Quick Open and the palette match letters in order, so `chpt` can find `chapter.tex`.
+- **Go to Page** (⌘⌥G) jumps to a page in the typeset document or an open PDF. You can also click the page count in the status bar. Count from 1, including any cover or unnumbered pages. ⌘G still finds the next match.
+- **Go Back** (⌘[) and **Go Forward** (⌘]) return to places visited through the file panel, tabs, outline, project search and Go commands. Each window keeps its own history.
+- **Toggle Bookmark** (⌘⌥B) saves or removes your place. **Show Bookmarks** (⌘⌥⇧B) lists this project’s bookmarks. They are stored locally outside the project, with a short excerpt for finding the same text after edits. A bookmark without a text position remembers the page.
+- In Visual mode, pause over a printed reference such as `\ref{fig:setup}` or `\eqref{energy}` to see its label and, when the target block is laid out in this file, a crop of the typeset page. ⌘-click (Ctrl-click outside macOS) to follow it. Use Go Back to return. References with multiple keys or ambiguous printed text may have no preview.
+
 ## Type on the pages
 
 - Visual mode: click text on a page for a caret there and type, as in a word processor. What
@@ -214,6 +225,10 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 | Shortcut | |
 |---|---|
+| ⌘⇧P / ⌘P | Command Palette / Quick Open |
+| ⌘⌥G | Go to Page |
+| ⌘[ / ⌘] | Go Back / Go Forward |
+| ⌘⌥B / ⌘⌥⇧B | Toggle Bookmark / Show Bookmarks |
 | ⌘S | Save |
 | ⌘Z / ⌘⇧Z | Undo / redo: in the source box or Source mode, its own edits; on the pages, a whole edit (a box's changes, a menu action) at a time |
 | ⌘X ⌘C ⌘V ⌘A | Cut, copy, paste, select all in the source box and Source mode (also in the Edit menu) |

@@ -133,6 +133,32 @@ impl Label {
     }
 }
 
+/// Find one label without computing the titles of every other label in the document.
+pub fn label_at_key(src: &str, key: &str) -> Option<(usize, Label)> {
+    let ignored = super::scan::verbatim_regions(src);
+    src.match_indices("\\label{").find_map(|(at, _)| {
+        if in_comment(src, at)
+            || ignored.iter().any(|r| r.contains(&at))
+            || !super::scan::is_cmd(src.as_bytes(), at)
+        {
+            return None;
+        }
+        let close = group_close(src, at + 6)?;
+        if src[at + 7..close].trim() != key {
+            return None;
+        }
+        let (kind, title) = what_is_labelled(src, at);
+        Some((
+            at,
+            Label {
+                key: key.into(),
+                kind,
+                title,
+            },
+        ))
+    })
+}
+
 /// The labels in `src`, in order.
 pub fn labels(src: &str) -> Vec<Label> {
     let mut out = vec![];

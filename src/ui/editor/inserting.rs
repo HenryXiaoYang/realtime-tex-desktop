@@ -10,9 +10,9 @@ use document::scan;
 /// A document's files: the one open here (its text as it is, unsaved edits too) and the others
 /// as they are on disk.
 pub struct Files {
-    root: PathBuf,
-    path: String,
-    source: String,
+    pub(super) root: PathBuf,
+    pub(super) path: String,
+    pub(super) source: String,
 }
 
 impl Files {
@@ -30,6 +30,15 @@ impl Files {
 
     /// Each file's text, and whether it is the one open here.
     fn each(&self) -> Vec<(bool, String)> {
+        let own = self.root.join(&self.path);
+        let own = own.canonicalize().unwrap_or(own);
+        self.tree()
+            .into_iter()
+            .map(|(p, t)| (p == own, t))
+            .collect()
+    }
+
+    pub(super) fn tree(&self) -> Vec<(PathBuf, String)> {
         let main = crate::document::main_for(&self.root, &self.path);
         let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
         let own = own.canonicalize().unwrap_or(own);
@@ -43,16 +52,12 @@ impl Files {
         if !files.iter().any(|(p, _)| *p == own) {
             files.push((own.clone(), self.source.clone()));
         }
+        for (p, t) in &mut files {
+            if *p == own {
+                t.clone_from(&self.source);
+            }
+        }
         files
-            .into_iter()
-            .map(|(p, t)| {
-                if p == own {
-                    (true, self.source.clone())
-                } else {
-                    (false, t)
-                }
-            })
-            .collect()
     }
 
     /// The labels in the document (all its files), for a cross-reference.

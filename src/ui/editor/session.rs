@@ -358,9 +358,11 @@ impl Doc {
         }
         let mut y = PAGES_TOP;
         let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
+        let preview_page = self.reference_page();
         for (n, height) in self.page_heights() {
             let h = page_px(height, self.zoom);
             let (near, kept) = self.near_view(y, h);
+            let pin = preview_page == Some(n);
             y += h + PAGE_GAP;
             // one job a page, whatever its zoom: the zoom is another on every frame
             if settling
@@ -370,11 +372,14 @@ impl Doc {
             {
                 continue;
             }
-            if !kept && let Some(old) = self.images.remove(&n) {
+            if !pin
+                && !kept
+                && let Some(old) = self.images.remove(&n)
+            {
                 let _ = window.drop_image(old.img);
             }
             let v = self.versions.get(&n).copied().unwrap_or(0);
-            if !near
+            if (!near && !pin)
                 || self.images.get(&n).is_some_and(|im| im.key == (v, zkey))
                 || !self.inflight.insert((n, v, zkey))
             {
@@ -517,6 +522,10 @@ impl Doc {
 
     /// `page_position` for what is on screen, which may be the saved pages.
     pub fn status_position(&self) -> (u32, u32) {
+        if let Some(v) = self.view.as_ref().filter(|v| v.pdf) {
+            let heights = (1..).zip(v.pages.iter().map(|(_, h)| *h as f64 * SP_PER_BP));
+            return (self.page_at(heights), v.pages.len() as u32);
+        }
         match self.saved_up() {
             Some(s) => {
                 let total = s.sizes().len() as u32;
@@ -527,7 +536,7 @@ impl Doc {
     }
 
     /// The number and height (sp) of each page on screen.
-    fn page_heights(&self) -> Vec<(u32, f64)> {
+    pub(super) fn page_heights(&self) -> Vec<(u32, f64)> {
         match self.saved_up() {
             Some(s) => (1..).zip(s.sizes().iter().map(|s| s.1)).collect(),
             None => self

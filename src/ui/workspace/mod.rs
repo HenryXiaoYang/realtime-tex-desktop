@@ -12,6 +12,7 @@ mod notices;
 mod page_setup;
 pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
+mod navigate;
 mod project_panel;
 mod ribbon;
 mod search;
@@ -69,7 +70,14 @@ actions!(
         MinimizeWindow,
         ZoomWindow,
         ToggleFullScreen,
-        SearchProject
+        SearchProject,
+        CommandPalette,
+        QuickOpen,
+        GoToPage,
+        GoBack,
+        GoForward,
+        ToggleBookmark,
+        ShowBookmarks,
     ]
 );
 
@@ -127,6 +135,7 @@ pub struct Workspace {
     save_alerted: std::collections::HashSet<String>,
     /// The tour, in its scratch project's window.
     tour: Option<tour::Tour>,
+    nav: navigate::Navigation,
     /// The project's search, while it shows in the project panel's place.
     search: Option<search::ProjectSearch>,
     /// Where the keys go while no file takes them: none open, or a picture or PDF in view.
@@ -171,6 +180,7 @@ impl Workspace {
             save_alerted: Default::default(),
             tour: None,
             search: None,
+            nav: Default::default(),
             focus: cx.focus_handle(),
             expanded: Default::default(),
             files_scroll: ScrollHandle::new(),
@@ -448,6 +458,13 @@ impl Render for Workspace {
             // of no size, so that no click lands on it: it only gives the window's own focus a
             // place under these actions
             .child(div().absolute().size_0().track_focus(&self.focus))
+            .on_action(cx.listener(|this, _: &CommandPalette, w, cx| this.commands(w, cx)))
+            .on_action(cx.listener(|this, _: &QuickOpen, w, cx| this.quick_open(w, cx)))
+            .on_action(cx.listener(|this, _: &GoToPage, w, cx| this.go_page(w, cx)))
+            .on_action(cx.listener(|this, _: &GoBack, w, cx| this.back(w, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, w, cx| this.forward(w, cx)))
+            .on_action(cx.listener(|this, _: &ToggleBookmark, w, cx| this.bookmark(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowBookmarks, w, cx| this.bookmarks(w, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 this.with_doc(cx, |d, cx| d.undo(window, cx))

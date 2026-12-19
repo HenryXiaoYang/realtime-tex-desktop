@@ -281,6 +281,34 @@ pub fn commands() -> Vec<Command> {
             "cmd-shift-e",
             ToggleSource
         ),
+        cmd!(
+            "commands",
+            "Go",
+            "Command Palette",
+            ANY,
+            "cmd-shift-p",
+            CommandPalette
+        ),
+        cmd!("quick-open", "Go", "Quick Open", ANY, "cmd-p", QuickOpen),
+        cmd!("go-page", "Go", "Go to Page", ANY, "cmd-alt-g", GoToPage),
+        cmd!("back", "Go", "Go Back", ANY, "cmd-[", GoBack),
+        cmd!("forward", "Go", "Go Forward", ANY, "cmd-]", GoForward),
+        cmd!(
+            "bookmark",
+            "Go",
+            "Toggle Bookmark",
+            ANY,
+            "cmd-alt-b",
+            ToggleBookmark
+        ),
+        cmd!(
+            "bookmarks",
+            "Go",
+            "Show Bookmarks",
+            ANY,
+            "cmd-alt-shift-b",
+            ShowBookmarks
+        ),
     ];
     // (the spelling command is for where there is a checker to ask)
     all.retain(|c| c.id != "next-misspelling" || crate::ui::editor::SPELL_AVAILABLE);

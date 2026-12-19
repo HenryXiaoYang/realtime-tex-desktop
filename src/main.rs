@@ -156,6 +156,18 @@ fn main() {
                 ],
             ),
             menu(
+                "Go",
+                vec![
+                    MenuItem::action("Command Palette", CommandPalette),
+                    MenuItem::action("Quick Open", QuickOpen),
+                    MenuItem::action("Go to Page", GoToPage),
+                    MenuItem::action("Go Back", GoBack),
+                    MenuItem::action("Go Forward", GoForward),
+                    MenuItem::action("Toggle Bookmark", ToggleBookmark),
+                    MenuItem::action("Show Bookmarks", ShowBookmarks),
+                ],
+            ),
+            menu(
                 "Window",
                 vec![
                     MenuItem::action("Minimize", MinimizeWindow),

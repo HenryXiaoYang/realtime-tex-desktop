@@ -19,6 +19,8 @@ mod image_resize;
 mod inserting;
 mod menu;
 mod navigation;
+mod references;
+pub use references::Follow;
 mod pages;
 mod preamble_panel;
 mod saved_pages;
@@ -606,6 +608,9 @@ pub struct Doc {
     find: Option<find_bar::Find>,
     /// A place to scroll to once its page is there (a project search's match).
     reveal: Option<usize>,
+    /// A history jump to a reopened file may precede the first layout.
+    pending_page: Option<u32>,
+    reference: Option<references::Preview>,
     /// Edits sent to rtex, and the source revision it began at (what its first reply had): the
     /// revision of the last edit is their sum.
     edits_sent: u64,
@@ -809,6 +814,8 @@ impl Doc {
             tikz_ui: Default::default(),
             find: None,
             reveal: None,
+            pending_page: None,
+            reference: None,
             last_edit: 0..0,
             _tasks: vec![],
             _subs: [
@@ -1198,6 +1205,7 @@ impl Doc {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
         self.fit_saved(window, cx);
+        self.visit_pending(cx);
         self.ensure_images(window, cx);
         self.settle_overlay();
         // the source box's page, or the last one if the document got shorter
@@ -1480,6 +1488,7 @@ impl Doc {
             )
             .children(self.render_find_bar(cx))
             .children(self.render_saved_label(cx))
+            .children(self.reference_card(cx))
             .into_any_element()
     }
 }

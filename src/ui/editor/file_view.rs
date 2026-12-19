@@ -248,6 +248,10 @@ mod tests {
             pages
         };
         let top = held(cx);
+        doc.update_in(cx, |d, w, cx| d.visit_page(23, w, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| doc.read(cx).status_position()), (23, 60));
+        doc.update_in(cx, |d, w, cx| d.visit_page(1, w, cx));
         assert_eq!(top.first(), Some(&0), "{top:?}");
         assert!(top.len() < 10, "{top:?}");
         doc.update(cx, |d, _| {
