@@ -55,8 +55,8 @@ impl Workspace {
         if w >= RIGHT_FROM {
             fit.right_anyway = false;
         }
-        fit.left = self.sidebar && (w >= LEFT_FROM || fit.left_anyway);
-        fit.right = inspector && (w >= RIGHT_FROM || fit.right_anyway);
+        fit.left = !self.focus_mode && self.sidebar && (w >= LEFT_FROM || fit.left_anyway);
+        fit.right = !self.focus_mode && inspector && (w >= RIGHT_FROM || fit.right_anyway);
     }
 
     /// The project panel shown or hidden: one the window's width hid comes back first.

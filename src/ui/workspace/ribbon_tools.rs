@@ -84,6 +84,19 @@ impl Workspace {
             cx,
         };
         let tracking = row()
+            .when(self.visual(cx), |r| {
+                r.child(
+                    t.big(
+                        "track-typing",
+                        "icons/pencil.svg",
+                        "Track Changes",
+                        |this, w, cx| {
+                            this.with_doc(cx, |d, cx| d.toggle_tracking(&this.reviewer, w, cx))
+                        },
+                    )
+                    .selected(doc.tracking.is_some()),
+                )
+            })
             .children(mark)
             .when(doc.tex, |d| {
                 d.child(t.big(
@@ -184,6 +197,12 @@ impl Workspace {
         let pages = doc.tex || doc.view.as_ref().is_some_and(|v| v.pdf);
         let thumbs = self.fit.left && self.thumbs.shown && self.search.is_none();
         let panels = row()
+            .child(
+                t.big("focus-mode", "icons/eye.svg", "Focus", |this, _, cx| {
+                    this.focus_mode = true;
+                    cx.notify()
+                }),
+            )
             .child(
                 t.big(
                     "view-panel",
@@ -371,5 +390,300 @@ impl Workspace {
                 .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Visible pages take priority. The budget controls nearby page images."))
             )
         });
+    }
+}
+
+impl Workspace {
+    fn tools<'a, 'b>(&self, cx: &'a Context<'b, Self>) -> Tools<'a, 'b> {
+        let l = self.label_level(self.ribbon_tab, true);
+        Tools {
+            cx,
+            compact: l > 0,
+            small_icons: l > 1,
+        }
+    }
+    pub(super) fn paint_tools(&self, cx: &Context<Self>) -> AnyElement {
+        let t = self.tools(cx);
+        Self::group(
+            "Format",
+            vec![
+                pair(
+                    t.small(
+                        "paint-copy",
+                        "icons/pipette.svg",
+                        "Copy Format",
+                        |this, _, cx| {
+                            this.painter = this
+                                .doc()
+                                .map(|d| d.read(cx).ribbon_state())
+                                .filter(|s| s.enabled);
+                            this.status = if this.painter.is_some() {
+                                "Select text, then choose Apply Format"
+                            } else {
+                                "Place the caret inside formatted text"
+                            }
+                            .into();
+                            cx.notify()
+                        },
+                    )
+                    .selected(self.painter.is_some()),
+                    t.small(
+                        "paint-paste",
+                        "icons/clipboard-paste.svg",
+                        "Apply Format",
+                        |this, w, cx| {
+                            if let Some(style) = &this.painter {
+                                this.with_doc(cx, |d, cx| d.paint_text(style, w, cx));
+                            }
+                        },
+                    )
+                    .disabled(self.painter.is_none()),
+                )
+                .into_any_element(),
+            ],
+            cx,
+        )
+    }
+    pub(super) fn layout_body(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let t = self.tools(cx);
+        let setup = row()
+            .child(t.big(
+                "layout-margin",
+                "icons/panel-left.svg",
+                "Margins",
+                |s, w, c| {
+                    s.page_choices(
+                        "margin",
+                        "Margins",
+                        &[
+                            ("Narrow", "12.7mm"),
+                            ("Moderate", "20mm"),
+                            ("Normal", "25.4mm"),
+                            ("Wide", "32mm"),
+                        ],
+                        w,
+                        c,
+                    )
+                },
+            ))
+            .child(t.big(
+                "layout-orient",
+                "icons/refresh-cw.svg",
+                "Orientation",
+                |s, w, c| {
+                    s.page_choices(
+                        "landscape",
+                        "Orientation",
+                        &[("Portrait", "false"), ("Landscape", "true")],
+                        w,
+                        c,
+                    )
+                },
+            ))
+            .child(
+                t.big("layout-size", "icons/file.svg", "Paper Size", |s, w, c| {
+                    s.page_choices(
+                        "paper",
+                        "Paper Size",
+                        &[
+                            ("A4", "a4paper"),
+                            ("A5", "a5paper"),
+                            ("Letter", "letterpaper"),
+                            ("Legal", "legalpaper"),
+                        ],
+                        w,
+                        c,
+                    )
+                }),
+            )
+            .child(t.big(
+                "layout-columns",
+                "icons/panel-right.svg",
+                "Columns",
+                |s, w, c| {
+                    s.page_choices(
+                        "twocolumn",
+                        "Columns",
+                        &[("One column", "false"), ("Two columns", "true")],
+                        w,
+                        c,
+                    )
+                },
+            ));
+        let text = row()
+            .child(t.big(
+                "layout-number",
+                "icons/file-text.svg",
+                "Page Numbers",
+                |s, w, c| {
+                    s.page_choices(
+                        "pagenumber",
+                        "Page Numbers",
+                        &[
+                            ("Bottom centre", "center"),
+                            ("Bottom right", "right"),
+                            ("Top right", "headright"),
+                            ("None", "none"),
+                        ],
+                        w,
+                        c,
+                    )
+                },
+            ))
+            .child(t.big(
+                "layout-spacing",
+                "icons/move-vertical.svg",
+                "Line Spacing",
+                |s, w, c| {
+                    s.page_choices(
+                        "spacing",
+                        "Line Spacing",
+                        &[
+                            ("Single", ""),
+                            ("One and a half", "onehalf"),
+                            ("Double", "double"),
+                        ],
+                        w,
+                        c,
+                    )
+                },
+            ))
+            .child(
+                t.big(
+                    "layout-ruler",
+                    "icons/chevrons-left-right.svg",
+                    "Ruler",
+                    |s, _, c| {
+                        s.ruler = !s.ruler;
+                        c.notify()
+                    },
+                )
+                .selected(self.ruler),
+            );
+        vec![
+            Self::group("Page Setup", vec![setup.into_any_element()], cx),
+            Self::last_group("Document", vec![text.into_any_element()], cx),
+        ]
+    }
+    pub(super) fn references_body(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let t = self.tools(cx);
+        let cites = row()
+            .child(t.big(
+                "refs-cite",
+                "icons/quote.svg",
+                "Citation",
+                Self::open_citation_picker,
+            ))
+            .child(t.big(
+                "refs-link",
+                "icons/link.svg",
+                "Cross-reference",
+                Self::open_reference_picker,
+            ))
+            .child(t.big(
+                "refs-note",
+                "icons/superscript.svg",
+                "Footnote",
+                |s, w, c| s.with_doc(c, |d, c| d.insert_footnote(w, c)),
+            ));
+        let contents = row().child(pair(
+            t.small(
+                "refs-toc",
+                "icons/list-tree.svg",
+                "Table of Contents",
+                |s, _, c| s.insert_block("\\tableofcontents", c),
+            ),
+            t.small(
+                "refs-bib",
+                "icons/book-marked.svg",
+                "Print Bibliography",
+                |s, _, c| s.insert_block("\\printbibliography", c),
+            ),
+        ));
+        vec![
+            Self::group("Insert", vec![cites.into_any_element()], cx),
+            Self::group("Lists", vec![contents.into_any_element()], cx),
+            Self::last_group(
+                "Check",
+                vec![
+                    t.big("refs-check", "icons/file-check.svg", "Health", Self::health)
+                        .into_any_element(),
+                ],
+                cx,
+            ),
+        ]
+    }
+    pub(super) fn context_body(&self, doc: &Doc, cx: &Context<Self>) -> Vec<AnyElement> {
+        use crate::document::element::Kind;
+        let t = self.tools(cx);
+        let kind = doc.element().kind;
+        let mut tools = row().child(t.big(
+            "ctx-source",
+            "icons/code.svg",
+            "Edit Source",
+            |s, w, c| s.with_doc(c, |d, c| d.edit_at(d.element().range.start, w, c)),
+        ));
+        if matches!(kind, Kind::Figure | Kind::Table) {
+            tools = tools
+                .child(
+                    t.big("ctx-caption", "icons/quote.svg", "Caption", |s, w, c| {
+                        s.field_dialog("caption", "Caption", w, c)
+                    }),
+                )
+                .child(t.big(
+                    "ctx-position",
+                    "icons/move-vertical.svg",
+                    "Placement",
+                    |s, w, c| s.field_dialog("placement", "Placement", w, c),
+                ));
+        }
+        if kind != Kind::Image {
+            tools = tools.child(
+                t.big("ctx-label", "icons/bookmark.svg", "Label", |s, w, c| {
+                    s.field_dialog("label", "Label", w, c)
+                }),
+            );
+        }
+        tools = match kind {
+            Kind::Figure | Kind::Image => tools
+                .child(t.big(
+                    "ctx-width",
+                    "icons/chevrons-left-right.svg",
+                    "Width",
+                    |s, w, c| s.field_dialog("width", "Picture Width", w, c),
+                ))
+                .child(
+                    t.big("ctx-angle", "icons/refresh-cw.svg", "Rotate", |s, w, c| {
+                        s.field_dialog("angle", "Rotate Picture", w, c)
+                    }),
+                ),
+            Kind::Table => tools.child(t.big(
+                "ctx-paste",
+                "icons/sheet.svg",
+                "Paste Cells",
+                Self::paste_spreadsheet,
+            )),
+            Kind::Equation => tools.child(t.big(
+                "ctx-number",
+                "icons/list-ordered.svg",
+                "Numbering",
+                |s, _, c| {
+                    s.with_doc(c, |d, c| {
+                        let on = d
+                            .element_fields()
+                            .1
+                            .iter()
+                            .any(|f| f.key == "numbered" && f.value == "true");
+                        d.set_element_field("numbered", if on { "false" } else { "true" }, c);
+                    })
+                },
+            )),
+            _ => tools,
+        };
+        vec![Self::last_group(
+            kind.title(),
+            vec![tools.into_any_element()],
+            cx,
+        )]
     }
 }

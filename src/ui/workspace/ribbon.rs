@@ -14,6 +14,9 @@ pub(super) enum RibbonTab {
     #[default]
     Home,
     Insert,
+    Layout,
+    References,
+    Contextual,
     Review,
     View,
 }
@@ -70,10 +73,30 @@ impl Workspace {
     pub(super) fn render_ribbon(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use RibbonTab::*;
         let doc = self.doc()?.read(cx);
+        if self.focus_mode {
+            return Some(
+                div()
+                    .flex()
+                    .justify_end()
+                    .child(
+                        Button::new("exit-focus")
+                            .small()
+                            .ghost()
+                            .label("Exit Focus")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.focus_mode = false;
+                                cx.notify()
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
         let available: &[_] = if self.visual(cx) {
             &[
                 ("Home", Home),
                 ("Insert", Insert),
+                ("Layout", Layout),
+                ("References", References),
                 ("Review", Review),
                 ("View", View),
             ]
@@ -82,6 +105,19 @@ impl Workspace {
         } else {
             &[("View", View)]
         };
+        let mut available = available.to_vec();
+        if self.visual(cx) {
+            use crate::document::element::Kind;
+            let name = match doc.element().kind {
+                Kind::Table => Some("Table"),
+                Kind::Figure | Kind::Image => Some("Picture"),
+                Kind::Equation => Some("Equation"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                available.push((name, Contextual));
+            }
+        }
         let theme = cx.theme().clone();
         let collapsed = settings::AppSettings::get(cx).ribbon_collapsed;
         let tab_ix = available
@@ -96,7 +132,7 @@ impl Workspace {
             .small()
             .flex_1()
             .selected_index(tab_ix);
-        for &(name, t) in available {
+        for &(name, t) in &available {
             bar = bar.child(
                 Tab::new()
                     .label(name)
@@ -145,12 +181,16 @@ impl Workspace {
                 let state = doc.ribbon_state();
                 vec![
                     self.clipboard_group(cx),
+                    self.paint_tools(cx),
                     self.font_group(&state, cx),
                     self.paragraph_group(&state, cx),
                     self.styles_group(&state, cx),
                 ]
             }
             Insert => self.insert_body(doc.can_format(), cx),
+            Layout => self.layout_body(cx),
+            References => self.references_body(cx),
+            Contextual => self.context_body(doc, cx),
             Review => self.review_body(doc, cx),
             View => self.view_body(doc, cx),
         };

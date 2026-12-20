@@ -65,7 +65,13 @@ impl Doc {
         }
     }
 
-    fn set_field_of(&mut self, el: &Element, key: &str, value: &str, cx: &mut Context<Self>) {
+    pub(super) fn set_field_of(
+        &mut self,
+        el: &Element,
+        key: &str,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.apply_field(el, key, value, true, cx);
     }
 

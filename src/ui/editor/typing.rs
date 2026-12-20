@@ -764,6 +764,9 @@ impl Doc {
     /// Type `text` at the caret (escaped, so it prints as typed). `commit`: an input method's
     /// commit, an undo step of its own.
     pub(super) fn type_text(&mut self, text: &str, commit: bool, cx: &mut Context<Self>) {
+        if self.track_prose(Some(text), false, cx) {
+            return;
+        }
         // typing over a selection replaces it, in the same undo step
         let replaced = self.delete_selection(cx);
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
@@ -841,6 +844,9 @@ impl Doc {
     /// Backspace (`back`) or Delete: the char beside the caret, a whole macro or formula, or at
     /// a paragraph's or item's edge, joining it to the one before (after).
     pub(super) fn delete(&mut self, back: bool, cx: &mut Context<Self>) {
+        if self.track_prose(None, back, cx) {
+            return;
+        }
         if self.delete_selection(cx) {
             return;
         }

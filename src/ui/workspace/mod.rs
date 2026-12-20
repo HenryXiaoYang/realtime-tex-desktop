@@ -1,5 +1,6 @@
 // The window: title bar (with the tabs of open files), project panel (files and outline) and
 // status bar, laid out like Zed.
+mod authoring;
 mod chrome;
 mod files;
 mod insert_tab;
@@ -117,6 +118,9 @@ pub struct Workspace {
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
     project_index: Arc<Mutex<crate::document::search::Index>>,
+    focus_mode: bool,
+    ruler: bool,
+    painter: Option<crate::ui::editor::RibbonState>,
     sidebar: bool,
     thumbs: thumbnails::Panel,
     /// The sidebar on the right, for the element at the caret.
@@ -189,6 +193,9 @@ impl Workspace {
             active: 0,
             resources,
             project_index: Default::default(),
+            focus_mode: false,
+            ruler: false,
+            painter: None,
             sidebar: true,
             thumbs: Default::default(),
             inspector: Default::default(),
@@ -464,6 +471,7 @@ impl Render for Workspace {
                     .children(self.render_ribbon(cx))
                     .children(self.tour_mark("ribbon")),
             )
+            .children(self.render_ruler(cx))
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("pages-sidebar")

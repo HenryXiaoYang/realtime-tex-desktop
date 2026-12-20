@@ -51,7 +51,7 @@ impl RibbonState {
 
 impl Doc {
     /// The selection, or the caret as an empty one; with whole blocks selected, their text.
-    fn format_target(&self) -> Option<Range<usize>> {
+    pub(super) fn format_target(&self) -> Option<Range<usize>> {
         let Some(c) = self.caret.as_ref() else {
             let (lo, hi) = self.selection()?;
             return Some(self.blocks.get(lo)?.range.start..self.blocks.get(hi)?.range.end);

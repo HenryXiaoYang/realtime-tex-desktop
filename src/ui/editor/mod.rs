@@ -1,6 +1,7 @@
 // One open file: for a .tex file, its typeset pages from `rtex serve`, where the block under the
 // cursor (a paragraph, a heading, a display formula) turns into its TeX source in place and every
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
+mod authoring;
 mod autoscroll;
 mod complete;
 mod disk;
@@ -450,6 +451,7 @@ pub struct Doc {
     pub path: String,
     /// Typeset with rtex (a .tex file); otherwise edited as plain source.
     pub tex: bool,
+    pub tracking: Option<String>,
     pub source: String,
     pub dirty: bool,
     recovery_due: Option<Instant>,
@@ -749,6 +751,7 @@ impl Doc {
             rtex: None,
             spans: vec![],
             spans_pending: 0,
+            tracking: None,
             performance: Default::default(),
             preview: Default::default(),
             blocks: vec![],

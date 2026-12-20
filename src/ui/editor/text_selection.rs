@@ -47,6 +47,9 @@ impl Doc {
         let Some(r) = self.selection_range() else {
             return false;
         };
+        if self.track_prose(None, false, cx) {
+            return true;
+        }
         let e = caret::delete_range(&self.source, r.start, r.end);
         self.checkpoint();
         self.typing = None;

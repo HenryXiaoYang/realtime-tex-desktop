@@ -208,6 +208,10 @@ impl Workspace {
                     })
                     .cursor_pointer()
                     .children(number.map(|n| div().text_color(theme.link).child(n)))
+                    .when_some(self.doc(),|row,doc|row
+                    .on_drag(authoring::Section(doc.entity_id(),off,title.clone()),authoring::section_drag)
+                    .drag_over::<authoring::Section>(|s,_,_,cx|s.bg(cx.theme().sidebar_accent).border_t_2().border_color(cx.theme().link))
+                    .on_drop(cx.listener(move|this,drag:&authoring::Section,w,cx|this.move_section(drag,off,w,cx))))
                     .child(title)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.remember(cx);
