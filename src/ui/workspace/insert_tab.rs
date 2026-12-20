@@ -245,7 +245,7 @@ impl Render for Picker {
 }
 
 /// The signs of the Symbol picker and the TeX each goes in as.
-const SYMBOLS: &[(&str, &str)] = &[
+pub(super) const SYMBOLS: &[(&str, &str)] = &[
     ("©", "\\textcopyright{}"),
     ("®", "\\textregistered{}"),
     ("™", "\\texttrademark{}"),

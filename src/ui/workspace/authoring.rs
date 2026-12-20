@@ -123,6 +123,7 @@ impl Workspace {
     }
 
     /// Hand focus back before dispatch so a submit action can open a preview.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn form(
         &self,
         title: &'static str,

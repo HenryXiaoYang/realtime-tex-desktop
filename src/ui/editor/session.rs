@@ -352,6 +352,9 @@ impl Doc {
     /// The `.toc` of the newest pass, if the document has a contents page: only the main file
     /// has one, named after it (a chapter is typeset through its main file: that one's).
     fn read_toc(&mut self, cx: &mut Context<Self>) {
+        if self.chapter_only() {
+            return;
+        }
         let (root, path) = (self.root.clone(), self.path.clone());
         let edits = self.edits_sent;
         let read = cx.background_executor().spawn(async move {

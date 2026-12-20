@@ -451,6 +451,7 @@ pub struct Doc {
     pub path: String,
     /// Typeset with rtex (a .tex file); otherwise edited as plain source.
     pub tex: bool,
+    deferred: bool,
     pub tracking: Option<String>,
     pub source: String,
     pub dirty: bool,
@@ -644,6 +645,16 @@ impl Doc {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::load(root, path, resources, false, window, cx)
+    }
+    pub(super) fn load(
+        root: PathBuf,
+        path: String,
+        resources: Arc<Mutex<render::Resources>>,
+        deferred: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let tex = path.ends_with(".tex");
         let source = disk::read(&root.join(&path), tex);
         // an editor (not a textarea) for its completion menu; it never scrolls: the box grows to
@@ -751,6 +762,7 @@ impl Doc {
             rtex: None,
             spans: vec![],
             spans_pending: 0,
+            deferred: false,
             tracking: None,
             performance: Default::default(),
             preview: Default::default(),
@@ -880,6 +892,10 @@ impl Doc {
         let text = this.source.clone();
         this.code.update(cx, |s, cx| s.set_value(text, window, cx));
         if !tex {
+            return this;
+        }
+        if deferred {
+            this.deferred = true;
             return this;
         }
         this.start_engine(window, cx);
@@ -1171,6 +1187,9 @@ impl Doc {
 
 impl Render for Doc {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.deferred) {
+            self.start_if_stopped(window, cx);
+        }
         if self.view.is_some() {
             return self.render_view(window, cx);
         }

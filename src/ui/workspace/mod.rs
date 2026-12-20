@@ -1,5 +1,6 @@
 // The window: title bar (with the tabs of open files), project panel (files and outline) and
 // status bar, laid out like Zed.
+mod academic;
 mod authoring;
 mod chrome;
 mod files;

@@ -213,6 +213,16 @@ impl Doc {
     }
 }
 
+impl Drop for Performance {
+    fn drop(&mut self) {
+        if let Some(dir) = self.chapter.take() {
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _ = fs::remove_dir_all(dir);
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

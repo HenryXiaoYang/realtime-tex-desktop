@@ -2,10 +2,19 @@
 
 ## Unreleased
 
+### Long documents and academic writing
+
+- Preview an included chapter, adjust the page image budget and inspect performance.
+  Reuse saved page images and unchanged search paragraphs between edits.
+- Use Layout, References and contextual ribbon tabs, drag sections in the outline,
+  copy formatting, adjust a ruler, track visual typing and switch to Focus.
+- Manage BibTeX and custom commands, import a DOI, find equations and symbols,
+  and preview project-wide label renames and prose replacements.
+
 ### Editing and navigation
 
 - Jump to a page, bookmark a location, retrace navigation and preview references. Use the
-  command palette, quick file picker or the Home, Insert, Review and View tabs.
+  command palette, quick file picker or the Home, Insert, Layout, References, Review and View tabs.
 - Browse page thumbnails, reuse saved TeX blocks, paste spreadsheet ranges and snap TikZ points.
 - Follow system appearance changes while the app is open. Command-H hides the app on macOS.
 - Reduce typing work in long files by applying smaller source changes, indexing placed lines,

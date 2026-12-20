@@ -99,6 +99,25 @@ impl Workspace {
                 row(c.group, c.label.into(), shortcut, c.id.into())
             })
             .collect::<Vec<_>>();
+        type Command = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        let extras: [(&str, Command); 9] = [
+            ("Replace Across Project", Self::replace_project),
+            ("Bibliography", Self::bibliography),
+            ("New Bibliography Entry", Self::add_entry),
+            ("Import DOI", Self::import_doi),
+            ("Rename Label", Self::rename_label),
+            ("Go to Equation", Self::equations),
+            ("Insert Symbol", Self::symbols),
+            ("Custom Commands", Self::macro_manager),
+            ("Performance", Self::performance_dialog),
+        ];
+        if self.visual(cx) {
+            items.extend(
+                extras.iter().map(|(name, _)| {
+                    row("Tools", name.to_string(), String::new(), name.to_string())
+                }),
+            );
+        }
         items.sort_by_key(|i| {
             self.nav
                 .recent
@@ -108,6 +127,12 @@ impl Workspace {
         });
         let focus = w.focused(cx);
         let pick = Self::chosen(cx, move |this, id, w, cx| {
+            if let Some((_, command)) = extras.iter().find(|(name, _)| *name == id) {
+                this.nav.recent.retain(|s| s != id);
+                this.nav.recent.insert(0, id.into());
+                command(this, w, cx);
+                return;
+            }
             if let Some(c) = keymap::commands().into_iter().find(|c| c.id == id) {
                 this.nav.recent.retain(|s| s != id);
                 this.nav.recent.insert(0, id.into());

@@ -234,20 +234,27 @@ impl Workspace {
                     .selected(self.fit.right),
                 )
             });
-        let browse = row().child(pair(
-            t.small(
-                "view-open",
-                "icons/folder-open.svg",
-                "Quick Open",
-                Self::quick_open,
-            ),
-            t.small(
-                "view-search",
-                "icons/folder-search.svg",
-                "Search Project",
-                Self::open_search,
-            ),
-        ));
+        let browse = row()
+            .child(pair(
+                t.small(
+                    "view-open",
+                    "icons/folder-open.svg",
+                    "Quick Open",
+                    Self::quick_open,
+                ),
+                t.small(
+                    "view-search",
+                    "icons/folder-search.svg",
+                    "Search Project",
+                    Self::open_search,
+                ),
+            ))
+            .child(t.big(
+                "view-replace",
+                "icons/replace.svg",
+                "Replace Project",
+                Self::replace_project,
+            ));
         let navigate = row()
             .when(pages, |d| {
                 d.child(t.big(
@@ -373,7 +380,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    fn performance_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn performance_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc().cloned() else {
             return;
         };
@@ -567,7 +574,69 @@ impl Workspace {
     }
     pub(super) fn references_body(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let t = self.tools(cx);
+        let library = row()
+            .child(t.big(
+                "refs-manager",
+                "icons/library.svg",
+                "Bibliography",
+                Self::bibliography,
+            ))
+            .child(pair(
+                t.small(
+                    "refs-new",
+                    "icons/book-plus.svg",
+                    "New Entry",
+                    Self::add_entry,
+                ),
+                t.small("refs-doi", "icons/link.svg", "Import DOI", Self::import_doi),
+            ));
+        let tools = row()
+            .child(pair(
+                t.small(
+                    "refs-rename",
+                    "icons/pencil.svg",
+                    "Rename Label",
+                    Self::rename_label,
+                ),
+                t.small(
+                    "refs-equations",
+                    "icons/radical.svg",
+                    "Equations",
+                    Self::equations,
+                ),
+            ))
+            .child(pair(
+                t.small("refs-symbols", "icons/omega.svg", "Symbols", Self::symbols),
+                t.small(
+                    "refs-macros",
+                    "icons/code.svg",
+                    "Commands",
+                    Self::macro_manager,
+                ),
+            ));
+        if !self.visual(cx) {
+            return vec![Self::group("Sources", vec![library.into_any_element()], cx)];
+        }
         let cites = row()
+            .child(t.big(
+                "refs-caption",
+                "icons/file-text.svg",
+                "Caption",
+                |s, w, c| {
+                    if s.doc().is_some_and(|d| {
+                        d.read(c)
+                            .element_fields()
+                            .1
+                            .iter()
+                            .any(|f| f.key == "caption")
+                    }) {
+                        s.field_dialog("caption", "Caption", w, c);
+                    } else {
+                        s.status = "Select a figure or table to edit its caption".into();
+                        c.notify();
+                    }
+                },
+            ))
             .child(t.big(
                 "refs-cite",
                 "icons/quote.svg",
@@ -597,11 +666,24 @@ impl Workspace {
                 "refs-bib",
                 "icons/book-marked.svg",
                 "Print Bibliography",
-                |s, _, c| s.insert_block("\\printbibliography", c),
+                |s, _, c| {
+                    if s.doc()
+                        .is_some_and(|d| d.read(c).packages().iter().any(|p| p == "biblatex"))
+                    {
+                        s.insert_block("\\printbibliography", c);
+                    } else {
+                        s.status =
+                            "Print Bibliography requires biblatex and a bibliography resource"
+                                .into();
+                        c.notify();
+                    }
+                },
             ),
         ));
         vec![
             Self::group("Insert", vec![cites.into_any_element()], cx),
+            Self::group("Sources", vec![library.into_any_element()], cx),
+            Self::group("Tools", vec![tools.into_any_element()], cx),
             Self::group("Lists", vec![contents.into_any_element()], cx),
             Self::last_group(
                 "Check",

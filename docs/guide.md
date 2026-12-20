@@ -19,12 +19,14 @@ This page lists what the app does and how to reach each feature. To build and ru
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
   Insert, Review and View shorten to icons with tooltips when space is tight. View → Fit Width (or the
   zoom menu) sizes the pages to the column.
-- The ribbon has four tabs in Visual mode. **Home** formats text. **Insert** adds content,
-  including **Paste Cells**, **Content Library** and **Save Block**. **Review** groups tracked
+- The ribbon has six main tabs in Visual mode. **Home** formats text. **Insert** adds content,
+  including **Paste Cells**, **Content Library** and **Save Block**. **Layout** adjusts pages and the ruler.
+  **References** manages citations, labels, equations and commands. **Review** groups tracked
   changes, comment threads, document health, version history and Git. **View** has page
   thumbnails, bookmarks, navigation, panels and zoom. Source files show Review and View.
+  BibTeX files also have a References tab.
   PDFs and images show View. Double-click a tab to fold or expand the ribbon.
-- The menu bar holds every command (Edit → Find, Insert, Format, View, Window), each with its
+- The menu bar holds common commands (Edit → Find, Insert, Format, View, Window), each with its
   shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), the
   ribbon, the sidebar and the pickers work from the keyboard (↑/↓ in the cross-reference and
   citation lists, a typed size for a table), and each page exposes its text to VoiceOver.
@@ -47,6 +49,41 @@ Choose **View → Page Thumbnails** to browse a typeset document or an open PDF.
 page to jump to it. Previous and Next move between groups of six pages. Choose Files to
 return to the project tree. Thumbnails use the latest available PDF, so recent edits can
 take until the next full compile to appear.
+
+## Write and reorganize a long document
+
+- Use **Layout** on the main file to change margins, orientation, paper size, columns,
+  page numbers or line spacing. Turn on **Ruler** and drag a margin or the paragraph
+  indent to a tick. Ticks are 5 mm apart. These settings affect the whole document.
+- In the outline, drag a heading onto a sibling to move the section with its subsections.
+  Drag up to insert before the target or down to insert after it. Moves stay within a file.
+- On **Home**, use **Copy Format**, select destination text and choose **Apply Format**.
+  This copies common inline styles and explicit size, font and colour settings.
+  Select a table, figure, image or display formula to reveal its contextual tab.
+- **Review → Track Changes** marks ordinary visual typing, deletion and replacement
+  within a paragraph. It uses the changes package. For an included file, set up the
+  package and reviewer in the main file first. Use manual review tools for structured
+  TeX. Source edits, formatting and bulk operations bypass automatic tracking.
+- **View → Focus** hides the panels and tools. Use the exit control above the pages to return.
+
+## Work with references and project text
+
+- **References → Bibliography** searches project BibTeX records and edits the complete
+  entry. **New Entry** can create a project-relative file. Link a new file from your
+  main document. **Print Bibliography** uses biblatex.
+- **Import DOI** runs curl when you choose **Look Up**. It sends the DOI to doi.org
+  and follows HTTPS redirects to retrieve BibTeX. Review the returned TeX and the
+  destination file before adding the entry. Imported metadata can contain TeX commands.
+- **Equations** searches display math by expression, file, label and number. Numbers
+  come from the last available LaTeX auxiliary file and can be stale. “Display” gives
+  the position within the source file when a printed number is unavailable.
+- **Symbols** shows glyphs and their TeX. **Commands** edits common command definitions
+  such as \newcommand and \renewcommand. Create new commands from the main file.
+- **Rename Label** updates a unique label and standard references across the project.
+  Custom reference commands and dynamically built keys may need manual edits.
+  **View → Replace Project** finds case-sensitive printed text. Both show a preview
+  with up to 18 changed lines per file. Review the file list before applying. Changed
+  files open in tabs, normal auto-save applies and each tab has its own undo.
 
 ## Type on the pages
 
@@ -372,3 +409,16 @@ out of date. Pending edits remain in the editor and export waits for fresh outpu
 The engine may keep source text and PDF files under `bg/restore` in the build folder.
 Exclude that folder when sharing a project. Treat local history, discussion files and
 saved blocks as copies of potentially sensitive text.
+
+## Keep large projects responsive
+
+**View → Chapter Only** previews an included TeX file with the main file’s saved preamble.
+It creates a temporary wrapper in the build folder. Numbering, cross-references and
+commands defined in other chapters can differ. Turn it off to check the whole project
+and export. The source file you edit is the same in both modes.
+
+**View → Performance** shows timings, page rendering and cache use. The per-tab image
+budget adjusts how many nearby pages are prepared. Visible pages take priority and
+can exceed the budget. It does not cap total app or engine memory. The app caches
+rasters for up to four saved pages locally and adapts its idle refresh delay to the
+last full run. Project search reuses indexed paragraphs that have not changed.

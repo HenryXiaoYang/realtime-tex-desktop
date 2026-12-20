@@ -81,3 +81,42 @@ fn reviewer_ids_typeset_and_one_decision_undoes(cx: &mut TestAppContext) {
         assert_eq!(d.source, src);
     });
 }
+
+#[gpui_kit::test]
+#[ignore]
+fn track_visual_typing(cx: &mut TestAppContext) {
+    let (doc, cx) = open(cx, scratch("tracking", DOC), "main.tex", 0);
+    doc.update_in(cx, |d, w, c| {
+        d.toggle_tracking("Alex", w, c);
+        let at = d.source.find("two").unwrap();
+        d.set_caret(at, c);
+        d.type_text("a", false, c);
+        d.type_text("b", false, c);
+        assert!(d.source.contains("\\added[id=Alex]{ab}two"), "{}", d.source);
+        assert!(
+            crate::document::review::resolve(&d.source, false)
+                .unwrap()
+                .contains("One two three")
+        );
+    });
+    calm(cx, &doc);
+}
+
+#[gpui_kit::test]
+#[ignore]
+fn chapter_round_trip(cx: &mut TestAppContext) {
+    let dir = scratch(
+        "chapter",
+        "\\documentclass{article}\n\\begin{document}\n\\input{part}\n\\newpage\nOther page.\n\\end{document}\n",
+    );
+    std::fs::write(dir.join("part.tex"), "One two three.\n").unwrap();
+    let (doc, cx) = open(cx, dir, "part.tex", 0);
+    for pages in [1, 2] {
+        doc.update_in(cx, |d, w, c| d.toggle_chapter(w, c));
+        super::wait(cx, &doc, "chapter preview", |d| {
+            d.preview.pages.len() == pages && !d.blocks.is_empty()
+        });
+        calm(cx, &doc);
+        assert_eq!(cx.read(|c| doc.read(c).preview.pages.len()), pages);
+    }
+}

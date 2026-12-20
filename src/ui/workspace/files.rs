@@ -57,6 +57,15 @@ impl Workspace {
 
     /// Show `path` in a tab, opening it if needed. Binary files (images, PDFs) do not open.
     pub(crate) fn open(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(path, false, window, cx)
+    }
+    pub(super) fn open_tab(
+        &mut self,
+        path: String,
+        deferred: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(ix) = self.tabs.iter().position(|d| d.read(cx).path == path) {
             self.activate(ix, cx);
             return;
@@ -75,7 +84,13 @@ impl Workspace {
             return;
         }
         let (root, resources) = (self.root.clone(), self.resources.clone());
-        let doc = cx.new(|cx| Doc::new(root, path, resources, window, cx));
+        let doc = cx.new(|cx| {
+            if deferred {
+                Doc::load(root, path, resources, true, window, cx)
+            } else {
+                Doc::new(root, path, resources, window, cx)
+            }
+        });
         // the tour's files are what it explains: pages, whatever new files open in
         if self.root == tour::dir() {
             doc.update(cx, |d, cx| d.set_source_mode(false, window, cx));

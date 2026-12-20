@@ -100,6 +100,12 @@ impl Workspace {
                 ("Review", Review),
                 ("View", View),
             ]
+        } else if doc.path.to_lowercase().ends_with(".bib") {
+            &[
+                ("References", References),
+                ("Review", Review),
+                ("View", View),
+            ]
         } else if doc.has_text() {
             &[("Review", Review), ("View", View)]
         } else {
