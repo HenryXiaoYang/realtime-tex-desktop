@@ -1,6 +1,6 @@
 // Search over the text a TeX file prints, with no pages needed: what Find would match in it,
 // with the line each match is on and the words around it, for the project's search.
-use super::find::{self, unsearched};
+use super::find::unsearched;
 use super::glyphmap::visible_chars;
 use super::preamble;
 use std::ops::Range;
@@ -26,63 +26,106 @@ pub struct Hit {
 /// `\end{document}` when it has them (a chapter has neither), a paragraph at a time. A query of
 /// spaces only matches nothing.
 pub fn search(src: &str, query: &str, case: bool) -> Vec<Hit> {
-    if query.trim().is_empty() {
-        return vec![];
-    }
-    let mut out = vec![];
-    // (the lines counted so far, up to `at`)
-    let (mut at, mut line) = (0, 1);
-    for block in paragraphs(src, body(src)) {
-        let matches = find::find(src, std::slice::from_ref(&block), query, case);
-        if matches.is_empty() {
-            continue;
-        }
-        let text = &src[block.clone()];
+    Index::default().search(src, query, case)
+}
+
+type Printed = Vec<(char, Range<usize>)>;
+/// Paragraph-local offsets let a changed paragraph move all following text
+/// without invalidating its index. Exact source keys also cover unsaved tabs.
+#[derive(Default)]
+pub struct Index {
+    entries: std::collections::HashMap<String, Printed>,
+    bytes: usize,
+}
+impl Index {
+    fn print(text: &str) -> Printed {
         let atoms = unsearched(text);
-        let printed: Vec<(char, Range<usize>)> = visible_chars(text)
+        visible_chars(text)
             .into_iter()
             .filter(|(_, r)| !atoms.iter().any(|a| a.start <= r.start && r.end <= a.end))
-            .map(|(c, r)| (c, r.start + block.start..r.end + block.start))
-            .collect();
-        for m in matches {
-            let from = printed.partition_point(|(_, r)| r.start < m.start);
-            let to = from + printed[from..].partition_point(|(_, r)| r.end <= m.end);
-            let some = |r: Range<usize>| -> String {
-                printed[r]
-                    .iter()
-                    .map(|(c, _)| if c.is_whitespace() { ' ' } else { *c })
-                    .collect()
-            };
-            let before = some(from.saturating_sub(BEFORE)..from);
-            let before = match from > BEFORE {
-                true => {
-                    // (a word cut in two is left out)
-                    let in_word = !printed[from - BEFORE - 1].0.is_whitespace();
-                    let kept = match before.split_once(' ') {
-                        Some((_, rest)) if in_word => rest,
-                        _ => before.trim_start(),
-                    };
-                    format!("…{kept}")
-                }
-                false => before.trim_start().to_string(),
-            };
-            let after = some(to..printed.len().min(to + AFTER));
-            let after = match printed.len() > to + AFTER {
-                true => format!("{after}…"),
-                false => after.trim_end().to_string(),
-            };
-            line += src[at..m.start].matches('\n').count();
-            at = m.start;
-            out.push(Hit {
-                line,
-                before,
-                found: some(from..to),
-                after,
-                range: m,
-            });
-        }
+            .collect()
     }
-    out
+    fn paragraph(&mut self, text: &str) -> &Printed {
+        if self.bytes > 32 * 1024 * 1024 {
+            self.entries.clear();
+            self.bytes = 0;
+        }
+        if !self.entries.contains_key(text) {
+            let chars = Self::print(text);
+            self.bytes +=
+                text.len() + chars.capacity() * std::mem::size_of::<(char, Range<usize>)>() + 96;
+            self.entries.insert(text.to_string(), chars);
+        }
+        &self.entries[text]
+    }
+    pub fn search(&mut self, src: &str, query: &str, case: bool) -> Vec<Hit> {
+        let fold = |c: char| {
+            if case {
+                c
+            } else {
+                c.to_lowercase().next().unwrap_or(c)
+            }
+        };
+        let q: Vec<_> = query.chars().map(fold).collect();
+        if query.trim().is_empty() {
+            return vec![];
+        }
+        let mut out = vec![];
+        // (the lines counted so far, up to `at`)
+        let (mut at, mut line) = (0, 1);
+        for block in paragraphs(src, body(src)) {
+            let printed = self.paragraph(&src[block.clone()]);
+            let mut i = 0;
+            while i + q.len() <= printed.len() {
+                let from = i;
+                let to = i + q.len();
+                if !printed[from..to]
+                    .iter()
+                    .map(|x| fold(x.0))
+                    .eq(q.iter().copied())
+                {
+                    i += 1;
+                    continue;
+                }
+                i = to;
+                let m = block.start + printed[from].1.start..block.start + printed[to - 1].1.end;
+                let some = |r: Range<usize>| -> String {
+                    printed[r]
+                        .iter()
+                        .map(|(c, _)| if c.is_whitespace() { ' ' } else { *c })
+                        .collect()
+                };
+                let before = some(from.saturating_sub(BEFORE)..from);
+                let before = match from > BEFORE {
+                    true => {
+                        // (a word cut in two is left out)
+                        let in_word = !printed[from - BEFORE - 1].0.is_whitespace();
+                        let kept = match before.split_once(' ') {
+                            Some((_, rest)) if in_word => rest,
+                            _ => before.trim_start(),
+                        };
+                        format!("…{kept}")
+                    }
+                    false => before.trim_start().to_string(),
+                };
+                let after = some(to..printed.len().min(to + AFTER));
+                let after = match printed.len() > to + AFTER {
+                    true => format!("{after}…"),
+                    false => after.trim_end().to_string(),
+                };
+                line += src[at..m.start].matches('\n').count();
+                at = m.start;
+                out.push(Hit {
+                    line,
+                    before,
+                    found: some(from..to),
+                    after,
+                    range: m,
+                });
+            }
+        }
+        out
+    }
 }
 
 /// What of `src` is the document's text.
@@ -168,4 +211,18 @@ mod tests {
         );
         assert_eq!(h.after, ".");
     }
+}
+
+#[test]
+fn index_reuses_moved_paragraphs_but_replaces_edits() {
+    let mut i = Index::default();
+    i.search("Body\n\nκόσμος", "Body", true);
+    let n = i.entries.len();
+    let s = "Extended body\n\nκόσμος";
+    assert_eq!(
+        i.search(s, "κόσ", true)[0].range.start,
+        s.find("κόσ").unwrap()
+    );
+    assert_eq!(i.entries.len(), n + 1);
+    assert!(i.search(s, "Body", true).is_empty());
 }

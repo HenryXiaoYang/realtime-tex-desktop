@@ -116,6 +116,7 @@ pub struct Workspace {
     tabs: Vec<Entity<Doc>>,
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
+    project_index: Arc<Mutex<crate::document::search::Index>>,
     sidebar: bool,
     thumbs: thumbnails::Panel,
     /// The sidebar on the right, for the element at the caret.
@@ -187,6 +188,7 @@ impl Workspace {
             tabs: vec![],
             active: 0,
             resources,
+            project_index: Default::default(),
             sidebar: true,
             thumbs: Default::default(),
             inspector: Default::default(),

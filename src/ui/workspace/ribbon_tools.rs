@@ -1,6 +1,7 @@
 // Review and View use the same workspace commands as the menus and command palette.
 // Pair related secondary commands vertically so the ribbon stays one tool high.
 use super::*;
+use gpui_kit::component::WindowExt;
 
 struct Tools<'a, 'b> {
     compact: bool,
@@ -264,6 +265,33 @@ impl Workspace {
             Self::group("Panels", vec![panels.into_any_element()], cx),
             Self::group("Files", vec![browse.into_any_element()], cx),
         ];
+        if doc.tex {
+            groups.insert(
+                1,
+                Self::group(
+                    "Typesetting",
+                    vec![
+                        pair(
+                            t.small(
+                                "chapter-only",
+                                "icons/file-search.svg",
+                                "Chapter Only",
+                                |this, w, cx| this.with_doc(cx, |d, cx| d.toggle_chapter(w, cx)),
+                            )
+                            .selected(doc.chapter_only()),
+                            t.small(
+                                "performance",
+                                "icons/file-check.svg",
+                                "Performance",
+                                Self::performance_dialog,
+                            ),
+                        )
+                        .into_any_element(),
+                    ],
+                    cx,
+                ),
+            );
+        }
         if doc.tex || doc.view.is_some() {
             let zoom = row()
                 .child(t.big(
@@ -322,5 +350,26 @@ impl Workspace {
             ));
         }
         groups
+    }
+}
+
+impl Workspace {
+    fn performance_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        w.open_dialog(cx,move |dialog,_,cx|{
+            let d=doc.read(cx);
+            dialog.title("Document Performance").w(px(470.)).child(
+                div().flex().flex_col().gap_2().children(d.metrics().into_iter().map(|s|div().child(s)))
+                .child(div().mt_3().child("Page image budget for this tab"))
+                .child(row().children([32,64,96,192].map(|mb|{
+                    let doc=doc.clone();
+                    Button::new(("budget",mb)).small().label(format!("{mb} MiB")).selected(mb==d.performance.limit())
+                    .on_click(move|_,w,cx|{doc.update(cx,|d,cx|{d.performance.budget_mb=mb;cx.notify();});w.refresh()})
+                })))
+                .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Visible pages take priority. The budget controls nearby page images."))
+            )
+        });
     }
 }

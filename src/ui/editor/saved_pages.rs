@@ -234,6 +234,7 @@ impl Shown {
 
 /// The saved pages, while they are up.
 pub(super) struct Saved {
+    pub(super) fingerprint: u64,
     pdf: PathBuf,
     /// Each page's width and height in sp.
     sizes: Vec<(f64, f64)>,
@@ -260,15 +261,17 @@ impl Doc {
         let read = cx.background_executor().spawn(async move {
             let loaded = load(&engine::build_dir(&root, &path).join(DIR))?;
             let matches = loaded.record.matches(&record(&root, &path, &source));
-            Some((loaded, matches.then_some(source)))
+            let fingerprint = performance::fingerprint(&loaded.pdf)?;
+            Some((loaded, matches.then_some(source), fingerprint))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Some((loaded, matched)) = read.await else {
+            let Some((loaded, matched, fingerprint)) = read.await else {
                 return;
             };
             let _ = this.update(cx, |d, cx| {
-                if d.preview.pages.is_empty() {
+                if !d.chapter_only() && d.preview.pages.is_empty() {
                     d.saved = Some(Saved {
+                        fingerprint,
                         pdf: loaded.pdf,
                         sizes: loaded.sizes,
                         matched,
@@ -283,6 +286,9 @@ impl Doc {
 
     /// The layout just in, kept for the next time the file is opened.
     pub(super) fn keep_pages(&self, cx: &mut Context<Self>) {
+        if self.chapter_only() {
+            return;
+        }
         let (root, path, source) = (self.root.clone(), self.path.clone(), self.source.clone());
         let (version, seq) = (self.layout_version, NEXT.fetch_add(1, Ordering::Relaxed));
         cx.background_executor()
@@ -298,9 +304,15 @@ impl Doc {
     /// kept one is behind, so the next opening shows the text as it is. Each edit starts the
     /// wait again; a run under way is waited out.
     pub(super) fn refresh_saved_later(&mut self, cx: &mut Context<Self>) {
+        if self.chapter_only() {
+            return;
+        }
+        let delay = self.last_full.map_or(REFRESH_AFTER, |d| {
+            (d.saturating_mul(3)).clamp(Duration::from_secs(5), Duration::from_secs(90))
+        });
         self.refresh_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(REFRESH_AFTER).await;
+                cx.background_executor().timer(delay).await;
                 let again = this.update(cx, |d, cx| {
                     if d.compiling {
                         return true;

@@ -611,8 +611,15 @@ impl Doc {
             r.edit(start, end, text);
             self.edits_sent += 1;
             self.edited_at = Instant::now();
-            r.request_spans();
-            self.spans_pending += 1;
+            // One outstanding span query and one trailing query, regardless
+            // of typing rate. Edits themselves still reach rtex immediately.
+            if self.spans_pending == 0 {
+                r.request_spans();
+                self.spans_pending = 1;
+            } else {
+                self.performance.spans_again = true;
+                self.performance.coalesced += 1;
+            }
             self.refresh_saved_later(cx);
         }
         // the spans and the caret follow the edit until rtex's spans come back: the blocks stay

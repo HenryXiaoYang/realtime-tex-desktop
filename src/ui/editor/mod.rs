@@ -25,6 +25,7 @@ mod navigation;
 mod references;
 pub use references::Follow;
 mod pages;
+mod performance;
 mod preamble_panel;
 mod saved_pages;
 mod selection;
@@ -488,6 +489,7 @@ pub struct Doc {
     rtex: Option<engine::Rtex>,
     spans: Vec<engine::Span>,
     spans_pending: usize,
+    pub(crate) performance: performance::Performance,
     preview: document::Preview,
     blocks: Vec<document::Block>,
     pub outline: Vec<document::Heading>,
@@ -747,6 +749,7 @@ impl Doc {
             rtex: None,
             spans: vec![],
             spans_pending: 0,
+            performance: Default::default(),
             preview: Default::default(),
             blocks: vec![],
             outline: vec![],
@@ -885,12 +888,27 @@ impl Doc {
     fn start_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let main = document::main_for(&self.root, &self.path);
-        match engine::Rtex::start(&self.root, &main, &self.path, tx) {
+        let result = if let Some(folder) = &self.performance.chapter {
+            engine::Rtex::launch(
+                folder,
+                "preview.tex",
+                "chapter.tex",
+                tx,
+                &folder.join("build"),
+                Some(&self.root),
+            )
+        } else {
+            engine::Rtex::start(&self.root, &main, &self.path, tx)
+        };
+        self.performance.spans_again = false;
+        match result {
             Ok(mut r) => {
                 // rtex read the file itself: its offsets must be those of the text here
                 // (which has Unix line endings whatever the file has)
                 let file = self.root.join(&self.path);
-                if std::fs::read_to_string(file).is_ok_and(|t| t != self.source) {
+                if self.chapter_only()
+                    || std::fs::read_to_string(file).is_ok_and(|t| t != self.source)
+                {
                     r.set_document(&self.source);
                 }
                 r.request_spans();
@@ -1023,7 +1041,11 @@ impl Doc {
     /// compile runs if there are any. False for what is not a whole TeX document (an included
     /// chapter) or has no engine to typeset it.
     pub fn export_for_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.tex || self.rtex.is_none() || !self.source.contains("\\begin{document}") {
+        if self.chapter_only()
+            || !self.tex
+            || self.rtex.is_none()
+            || !self.source.contains("\\begin{document}")
+        {
             return false;
         }
         self.save(cx);
@@ -1105,6 +1127,12 @@ impl Doc {
     /// Ask where (from `into`, else the file's folder), then have rtex typeset the whole
     /// document into a PDF there.
     pub fn export(&mut self, into: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.chapter_only() {
+            self.status =
+                "Switch off Chapter Only in View before exporting the full document".into();
+            cx.notify();
+            return;
+        }
         if self.rtex.is_none() {
             return;
         }
@@ -1119,6 +1147,9 @@ impl Doc {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(out))) = rx.await {
                 let _ = this.update(cx, |this, cx| {
+                    if this.chapter_only() {
+                        return;
+                    }
                     if let Some(r) = this.rtex.as_mut() {
                         r.export_pdf(&out);
                         this.export_started(&out, cx);

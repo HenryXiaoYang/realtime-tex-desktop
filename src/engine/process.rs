@@ -57,8 +57,32 @@ impl Rtex {
         file: &str,
         tx: futures::channel::mpsc::UnboundedSender<Msg>,
     ) -> Result<Self, String> {
+        Self::launch(root, main, file, tx, &build_dir(root, file), None)
+    }
+
+    pub fn launch(
+        root: &Path,
+        main: &str,
+        file: &str,
+        tx: futures::channel::mpsc::UnboundedSender<Msg>,
+        build: &Path,
+        inputs: Option<&Path>,
+    ) -> Result<Self, String> {
         let bin = find_binary().ok_or("rtex isn’t downloaded yet: the app gets it when it starts and is online. Or choose an rtex binary in Settings › Typesetting")?;
         let mut cmd = Command::new(&bin);
+        if let Some(inputs) = inputs {
+            // A chapter wrapper lives outside the user's project. Keep the original
+            // search path for packages, graphics and nested inputs.
+            let mut paths = vec![inputs.to_owned()];
+            paths.extend(std::env::split_paths(
+                &std::env::var_os("TEXINPUTS").unwrap_or_default(),
+            ));
+            paths.push(PathBuf::new());
+            cmd.env(
+                "TEXINPUTS",
+                std::env::join_paths(paths).map_err(|e| e.to_string())?,
+            );
+        }
         // its own process group, so that rtex and its LaTeX runs end together
         #[cfg(unix)]
         cmd.process_group(0);
@@ -67,7 +91,7 @@ impl Rtex {
             .arg(root)
             .args(["--main", main])
             .arg("--build")
-            .arg(build_dir(root, file))
+            .arg(build)
             .args(SERVE_ARGS.read().unwrap().iter())
             .current_dir(root)
             .env("PATH", tex_path())

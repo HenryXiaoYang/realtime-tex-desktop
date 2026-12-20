@@ -1,7 +1,7 @@
 // Search Project (⌘⇧F): the printed text of every TeX file of the project searched, the matches
 // listed by file in the project panel's place; one chosen opens its file with the match selected.
 use super::*;
-use crate::document::search::{Hit, search};
+use crate::document::search::{Hit, Index, search};
 use crate::ui::Tip;
 use crate::ui::editor::read_text;
 use settings::AppSettings;
@@ -106,12 +106,23 @@ fn walk(
 
 /// `query` searched in `files` of the project at `root`. `open` has the files open in tabs and
 /// their text, which is searched instead of the disk's (also for one no longer there).
+#[cfg(test)]
 pub(super) fn search_files(
     root: &Path,
     files: &[String],
     open: &[(String, String)],
     query: &str,
     case: bool,
+) -> Found {
+    indexed_search(root, files, open, query, case, &mut Index::default())
+}
+fn indexed_search(
+    root: &Path,
+    files: &[String],
+    open: &[(String, String)],
+    query: &str,
+    case: bool,
+    index: &mut Index,
 ) -> Found {
     let mut found = Found::default();
     let only_open = open
@@ -134,7 +145,7 @@ pub(super) fn search_files(
                 }
             },
         };
-        let mut hits = search(text, query, case);
+        let mut hits = index.search(text, query, case);
         let room = MOST.saturating_sub(found.total);
         found.total += hits.len();
         hits.truncate(room);
@@ -230,6 +241,7 @@ impl Workspace {
             .filter_map(|d| d.read(cx).open_text())
             .collect();
         let root = self.root.clone();
+        let index = self.project_index.clone();
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AFTER_TYPING).await;
             let asked = (query.clone(), case);
@@ -242,7 +254,14 @@ impl Workspace {
                     let (files, stopped) = tex_files(&root, &settings);
                     Found {
                         stopped,
-                        ..search_files(&root, &files, &open, &query, case)
+                        ..indexed_search(
+                            &root,
+                            &files,
+                            &open,
+                            &query,
+                            case,
+                            &mut index.lock().unwrap_or_else(|e| e.into_inner()),
+                        )
                     }
                 })
                 .await;

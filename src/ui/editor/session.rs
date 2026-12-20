@@ -52,6 +52,12 @@ impl Doc {
                 layout_version,
                 source_revision,
             } => {
+                self.performance.answer(
+                    self.edited_at,
+                    self.edits_sent,
+                    self.expected_revision(),
+                    source_revision,
+                );
                 self.note_revision(source_revision);
                 self.layout_version = layout_version;
                 let first = self.preview.pages.is_empty();
@@ -102,6 +108,12 @@ impl Doc {
                 fragments,
                 source_revision,
             } => {
+                self.performance.answer(
+                    self.edited_at,
+                    self.edits_sent,
+                    self.expected_revision(),
+                    source_revision,
+                );
                 let dirty = self.preview.apply_paragraph(
                     par_id,
                     dl,
@@ -116,6 +128,12 @@ impl Doc {
                 self.image_typeset(source_revision);
             }
             engine::Msg::Spans(spans) => {
+                if std::mem::take(&mut self.performance.spans_again)
+                    && let Some(r) = self.rtex.as_mut()
+                {
+                    r.request_spans();
+                    return;
+                }
                 self.spans_pending = self.spans_pending.saturating_sub(1);
                 // a reply older than the last edit has stale ranges; the last request will answer
                 if self.spans_pending != 0 {
@@ -379,7 +397,12 @@ impl Doc {
     /// rtex copies each installed layout to bg/layout-<version>.pdf; one still being written
     /// does not end with %%EOF yet.
     pub(super) fn layout_pdf(&self) -> Option<PathBuf> {
-        let p = engine::build_dir(&self.root, &self.path)
+        let p = self
+            .performance
+            .chapter
+            .as_ref()
+            .map(|dir| dir.join("build"))
+            .unwrap_or_else(|| engine::build_dir(&self.root, &self.path))
             .join(format!("bg/layout-{}.pdf", self.layout_version));
         // only its end is read: this is on the UI thread, and a guide's PDF is tens of MB
         use std::io::{Read, Seek, SeekFrom};
@@ -415,9 +438,24 @@ impl Doc {
         let mut y = PAGES_TOP;
         let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
         let preview_page = self.reference_page();
+        let generation = self.performance.generation;
+        let view_h = f32::from(self.scroll.bounds().size.height).max(1000.);
+        let top = -f32::from(self.scroll.offset().y);
+        let mut wanted = BTreeSet::new();
         for (n, height) in self.page_heights() {
             let h = page_px(height, self.zoom);
-            let (near, kept) = self.near_view(y, h);
+            let (mut near, mut kept) = self.near_view(y, h);
+            // Reserve space for the visible pages first. Shrink the prefetch
+            // band at high zoom and on high-DPI displays.
+            let estimate = h * h * window.scale_factor().powi(2) * 4.;
+            let band =
+                (self.performance.budget() as f32 / estimate.max(1.) * h - view_h).max(0.) / 2.;
+            let inside = |extra: f32| y + h > top - extra && y < top + view_h + extra;
+            near &= inside(band * 0.6);
+            kept &= inside(band);
+            if kept || preview_page == Some(n) {
+                wanted.insert(n);
+            }
             let pin = preview_page == Some(n);
             y += h + PAGE_GAP;
             // one job a page, whatever its zoom: the zoom is another on every frame
@@ -445,15 +483,32 @@ impl Doc {
                 Some(pdf) => self.saved_job(n, pdf, scale, dark),
                 None => self.page_job(n, scale, dark),
             };
-            let Some(job) = job else { continue };
+            let Some(job) = job else {
+                self.inflight.remove(&(n, v, zkey));
+                continue;
+            };
+            let key = saved
+                .as_ref()
+                .and_then(|path| self.saved_up().map(|s| (path.clone(), s.fingerprint)));
             let fonts = self.resources.clone();
             let task = cx.background_executor().spawn(async move {
-                render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
+                performance::raster(key, n, &job, || {
+                    render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
+                })
             });
             cx.spawn_in(window, async move |this, cx| {
-                let (w, h, data) = task.await;
+                let ((w, h, data), hit) = task.await;
                 let _ = this.update_in(cx, |this, window, cx| {
+                    if generation != this.performance.generation {
+                        return;
+                    }
                     this.inflight.remove(&(n, v, zkey));
+                    if !this.performance.wanted.contains(&n) {
+                        return;
+                    }
+                    if hit {
+                        this.performance.hits += 1;
+                    }
                     if this.versions.get(&n).copied().unwrap_or(0) != v {
                         // outdated: redraw, so the next frame asks for the current version
                         cx.notify();
@@ -474,6 +529,7 @@ impl Doc {
             })
             .detach();
         }
+        self.performance.wanted = wanted;
     }
 
     /// For a page `h` px tall at `y` in the scrolled pages: whether it is near enough to the
