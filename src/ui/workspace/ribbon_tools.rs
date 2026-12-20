@@ -167,7 +167,7 @@ impl Workspace {
                 ),
                 t.small(
                     "review-history",
-                    "icons/git-graph.svg",
+                    "icons/file-clock.svg",
                     "File History",
                     Self::git_history,
                 ),
@@ -205,16 +205,13 @@ impl Workspace {
         let panels = row()
             .when(self.visual(cx), |d| {
                 d.child(
-                    widgets::big_button(
+                    t.big(
                         "read-mode",
                         "icons/book-marked.svg",
                         "Reading",
-                        false,
-                        false,
-                        true,
-                        cx,
+                        Self::read_mode,
                     )
-                    .on_click(cx.listener(|s, _, w, c| s.read_mode(w, c))),
+                    .debug_selector(|| "read-mode".into()),
                 )
             })
             .child(
@@ -330,7 +327,7 @@ impl Workspace {
                         pair(
                             t.small(
                                 "chapter-only",
-                                "icons/file-search.svg",
+                                "icons/scan-text.svg",
                                 "Chapter Only",
                                 |this, w, cx| this.with_doc(cx, |d, cx| d.toggle_chapter(w, cx)),
                             )
@@ -434,7 +431,7 @@ impl Workspace {
 
 impl Workspace {
     fn tools<'a, 'b>(&self, cx: &'a Context<'b, Self>) -> Tools<'a, 'b> {
-        let l = self.label_level(self.ribbon_tab, true);
+        let l = self.label_level(self.ribbon_tab, self.visual(cx));
         Tools {
             cx,
             compact: l > 0,
@@ -711,9 +708,7 @@ impl Workspace {
                 "icons/book-marked.svg",
                 "Print Bibliography",
                 |s, _, c| {
-                    if s.doc()
-                        .is_some_and(|d| d.read(c).packages().iter().any(|p| p == "biblatex"))
-                    {
+                    if s.declared(c).iter().any(|p| p == "biblatex") {
                         s.insert_block("\\printbibliography", c);
                     } else {
                         s.status =
@@ -781,6 +776,19 @@ impl Workspace {
                 }),
             );
         }
+        let cur_fields = self
+            .doc()
+            .map(|d| d.read(cx).element_fields().1)
+            .unwrap_or_default();
+        let field_val = |k: &str| {
+            cur_fields
+                .iter()
+                .find(|f| f.key == k)
+                .map(|f| f.value.as_str())
+                .unwrap_or("")
+        };
+        let wrap_val = field_val("wrap");
+        let eq_numbered = field_val("numbered") == "true";
         tools = match kind {
             Kind::Figure | Kind::Image => tools
                 .when(kind == Kind::Figure, |d| {
@@ -790,20 +798,22 @@ impl Workspace {
                             "icons/panel-left.svg",
                             "Wrap Left",
                             |s, _, c| s.with_doc(c, |d, c| d.set_element_field("wrap", "left", c)),
-                        ),
+                        )
+                        .selected(wrap_val == "left"),
                         t.small(
                             "wrap-right",
                             "icons/panel-right.svg",
                             "Wrap Right",
                             |s, _, c| s.with_doc(c, |d, c| d.set_element_field("wrap", "right", c)),
-                        ),
+                        )
+                        .selected(wrap_val == "right"),
                     ))
-                    .child(t.big(
-                        "wrap-off",
-                        "icons/file.svg",
-                        "No Wrap",
-                        |s, _, c| s.with_doc(c, |d, c| d.set_element_field("wrap", "none", c)),
-                    ))
+                    .child(
+                        t.big("wrap-off", "icons/file.svg", "No Wrap", |s, _, c| {
+                            s.with_doc(c, |d, c| d.set_element_field("wrap", "none", c))
+                        })
+                        .selected(wrap_val.is_empty() || wrap_val == "none"),
+                    )
                 })
                 .child(t.big(
                     "ctx-width",
@@ -820,25 +830,28 @@ impl Workspace {
                 .child(t.big("table-cells", "icons/sheet.svg", "Edit Cells", Self::cells))
                 .child(t.big(
                     "ctx-paste",
-                    "icons/sheet.svg",
+                    "icons/clipboard-paste.svg",
                     "Paste Cells",
                     Self::paste_spreadsheet,
                 )),
-            Kind::Equation => tools.child(t.big(
-                "ctx-number",
-                "icons/list-ordered.svg",
-                "Numbering",
-                |s, _, c| {
-                    s.with_doc(c, |d, c| {
-                        let on = d
-                            .element_fields()
-                            .1
-                            .iter()
-                            .any(|f| f.key == "numbered" && f.value == "true");
-                        d.set_element_field("numbered", if on { "false" } else { "true" }, c);
-                    })
-                },
-            )),
+            Kind::Equation => tools.child(
+                t.big(
+                    "ctx-number",
+                    "icons/list-ordered.svg",
+                    "Numbering",
+                    |s, _, c| {
+                        s.with_doc(c, |d, c| {
+                            let on = d
+                                .element_fields()
+                                .1
+                                .iter()
+                                .any(|f| f.key == "numbered" && f.value == "true");
+                            d.set_element_field("numbered", if on { "false" } else { "true" }, c);
+                        })
+                    },
+                )
+                .selected(eq_numbered),
+            ),
             _ => tools,
         };
         vec![Self::last_group(

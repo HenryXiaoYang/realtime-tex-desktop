@@ -1,7 +1,7 @@
 use super::*;
 use crate::document::{self, format, pagelayout, preamble, scan};
-use gpui_kit::component::WindowExt;
-use std::cell::Cell;
+use gpui_kit::component::{WindowExt, dialog::DialogFooter};
+use std::cell::{Cell, RefCell};
 
 fn package(src: &mut String, name: &str) {
     if let Some((at, text)) = format::add_package(src, name) {
@@ -16,7 +16,11 @@ fn headers(src: &str, header: &str, footer: &str, number: &str) -> Option<String
         ("footer", footer),
         ("pagenumber", number),
     ] {
-        if !scan::balanced(value) || scan::comment_start(value).is_some() {
+        if value.contains('\n')
+            || !scan::balanced(value)
+            || scan::comment_start(value).is_some()
+            || scan::group_close(&format!("{{{value}}}"), 0) != Some(value.len() + 1)
+        {
             return None;
         }
         if let Some(change) = pagelayout::set_head_foot(&out, key, value) {
@@ -39,6 +43,7 @@ fn section(src: &str, at: usize, mode: &str) -> Option<String> {
         .iter()
         .find(|other| other.level <= h.level)
         .map_or(src.len(), |other| other.offset);
+    let verbatim = scan::verbatim_regions(src);
     for stop in [
         "\\end{document}",
         "\\appendix",
@@ -46,8 +51,8 @@ fn section(src: &str, at: usize, mode: &str) -> Option<String> {
         "\\printbibliography",
         "\\bibliography{",
     ] {
-        if let Some(n) = src[at..end].find(stop) {
-            end = at + n
+        if let Some(pos) = scan::find_live_token(src, at..end, stop, &verbatim) {
+            end = pos;
         }
     }
     if !src[..at].rsplit('\n').next()?.trim().is_empty() {
@@ -126,7 +131,51 @@ impl Workspace {
                 .placeholder("Left footer")
                 .default_value(values.footer)
         });
+        header.update(c, |s, c| s.focus(w, c));
         let number = Rc::new(Cell::new(values.number));
+        let err = Rc::new(RefCell::new(String::new()));
+        type DialogFire = Rc<dyn Fn(&mut Window, &mut App)>;
+        let apply_fn: DialogFire = {
+            let (header, footer, number, doc, old, err) = (
+                header.clone(),
+                footer.clone(),
+                number.clone(),
+                doc.clone(),
+                old.clone(),
+                err.clone(),
+            );
+            Rc::new(move |w: &mut Window, c: &mut App| {
+                if let Some(new) = headers(
+                    &old,
+                    &header.read(c).value(),
+                    &footer.read(c).value(),
+                    number.get(),
+                ) {
+                    err.borrow_mut().clear();
+                    doc.update(c, |d, c| d.review_edit(&old, &new, w, c));
+                    w.close_dialog(c);
+                } else {
+                    *err.borrow_mut() =
+                        "Check braces, trailing backslashes, and unescaped % signs.".into();
+                    w.refresh();
+                }
+            })
+        };
+        self._dialog_subs.clear();
+        for field in [&header, &footer] {
+            let fire = apply_fn.clone();
+            let err_c = err.clone();
+            self._dialog_subs.push(
+                c.subscribe_in(field, w, move |_, _, ev: &InputEvent, w, c| match ev {
+                    InputEvent::PressEnter { .. } => fire(w, c),
+                    InputEvent::Change if !err_c.borrow().is_empty() => {
+                        err_c.borrow_mut().clear();
+                        w.refresh();
+                    }
+                    _ => {}
+                }),
+            );
+        }
         w.open_dialog(c, move |dialog, _, c| {
             let mut choices = div().flex().gap_1();
             for (id, label) in [
@@ -160,10 +209,18 @@ impl Workspace {
                     div()
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .gap_3()
+                        .gap_2()
+                        .child(div().flex_1())
                         .child(div().w(px(280.)).child(Input::new(&header)))
-                        .when(number.get() == "headright", |d| d.child("1")),
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .justify_end()
+                                .text_xs()
+                                .text_color(c.theme().muted_foreground)
+                                .when(number.get() == "headright", |d| d.child("1")),
+                        ),
                 )
                 .children([100., 100., 83., 95., 63.].map(|width| {
                     div()
@@ -176,46 +233,64 @@ impl Workspace {
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
-                        .child(div().w(px(180.)).child(Input::new(&footer)))
-                        .when(number.get() == "center", |d| d.child("1"))
-                        .child(div().flex_1())
-                        .when(number.get() == "right", |d| d.child("1")),
+                        .gap_2()
+                        .child(div().flex_1().child(Input::new(&footer)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(24.))
+                                .flex()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(c.theme().muted_foreground)
+                                .when(number.get() == "center", |d| d.child("1")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .justify_end()
+                                .text_xs()
+                                .text_color(c.theme().muted_foreground)
+                                .when(number.get() == "right", |d| d.child("1")),
+                        ),
                 );
-            let (header, footer, number, doc, old) = (
-                header.clone(),
-                footer.clone(),
-                number.clone(),
-                doc.clone(),
-                old.clone(),
-            );
+            let error_text = err.borrow().clone();
+            let fire = apply_fn.clone();
             dialog
                 .title("Header and Footer")
                 .w(px(540.))
                 .child(page)
                 .child("Page number")
                 .child(choices)
-                .child("Enter LaTeX text. Escape special characters such as % with a backslash.")
                 .child(
-                    Button::new("apply-headers")
-                        .primary()
-                        .label("Apply")
-                        .on_click(move |_, w, c| {
-                            if let Some(new) = headers(
-                                &old,
-                                &header.read(c).value(),
-                                &footer.read(c).value(),
-                                number.get(),
-                            ) {
-                                doc.update(c, |d, c| d.review_edit(&old, &new, w, c));
-                                w.close_dialog(c);
-                            } else {
-                                doc.update(c, |d, c| {
-                                    d.status = "Check braces and unescaped percent signs".into();
-                                    c.notify()
-                                })
-                            }
-                        }),
+                    div()
+                        .text_xs()
+                        .text_color(c.theme().muted_foreground)
+                        .child("Enter LaTeX text. Escape special characters such as % with a backslash."),
+                )
+                .when(!error_text.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(c.theme().danger)
+                            .child(error_text),
+                    )
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("cancel-headers")
+                                .outline()
+                                .label("Cancel")
+                                .on_click(|_, w, c| w.close_dialog(c)),
+                        )
+                        .child(
+                            Button::new("apply-headers")
+                                .primary()
+                                .label("Apply")
+                                .on_click(move |_, w, c| fire(w, c)),
+                        ),
                 )
         });
     }
@@ -225,6 +300,7 @@ impl Workspace {
         };
         let old = doc.read(c).source.clone();
         let list = document::outline(&old);
+        let snap = old.clone();
         let pick = Self::chosen(c, move |s, key, w, c| {
             let Some((mode, offset)) = key.split_once(':') else {
                 return;
@@ -244,15 +320,26 @@ impl Workspace {
             move || {
                 let mut items = vec![];
                 for h in list {
-                    for (mode, title) in [
-                        ("wide", "Toggle landscape pages"),
-                        ("clear", "Toggle page break"),
-                        ("odd", "Toggle odd-page break"),
+                    let prefix = snap.get(..h.offset).unwrap_or("");
+                    let is_wide = prefix.ends_with(BEGIN);
+                    let pos = prefix.strip_suffix(BEGIN).map_or(h.offset, str::len);
+                    let before = snap.get(..pos).unwrap_or("");
+                    let is_clear = before.ends_with("\\clearpage\n");
+                    let is_odd = before.ends_with("\\cleardoublepage\n");
+                    for (mode, title, active) in [
+                        ("wide", "Landscape pages", is_wide),
+                        ("clear", "Page break before section", is_clear),
+                        ("odd", "Odd-page break before section", is_odd),
                     ] {
+                        let desc = if active {
+                            format!("{title} · Active (click to turn off)")
+                        } else {
+                            format!("Enable {title}")
+                        };
                         items.push(navigate::row(
                             "Section",
                             h.title.clone(),
-                            title.into(),
+                            desc,
                             format!("{mode}:{}", h.offset),
                         ));
                     }
@@ -301,5 +388,14 @@ mod tests {
         assert_eq!(new.matches("\\usepackage{fancyhdr}").count(), 1);
         assert_eq!(pagelayout::head_foot(&new).footer, "Notes");
         assert!(headers(SRC, "Bad{", "", "center").is_none());
+        assert!(headers(SRC, "Trailing\\", "", "center").is_none());
+        assert!(headers(SRC, "Line\nbreak", "", "center").is_none());
+    }
+    #[::core::prelude::v1::test]
+    fn commented_stop_tokens_do_not_split_sections() {
+        let src = "\\documentclass{article}\n\\begin{document}\n\\section{A}\n% TODO: add \\printbibliography and \\end{document}\nBody text\n\\section{C}\nText\n\\end{document}";
+        let at = src.find("\\section{A}").unwrap();
+        let wide = section(src, at, "wide").unwrap();
+        assert!(wide.contains("% TODO: add \\printbibliography and \\end{document}\nBody text\n\\end{landscape}\n\\section{C}"));
     }
 }

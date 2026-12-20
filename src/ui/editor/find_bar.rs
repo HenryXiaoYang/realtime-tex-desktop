@@ -216,7 +216,7 @@ impl Doc {
         self.find_step(1, window, cx);
     }
 
-    /// Replace every match, as one undo step.
+    /// Replace every match, as one undo step and one O(N) edit instead of O(M·N).
     pub(super) fn replace_all(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.find.as_ref() else { return };
         let with = f.with.read(cx).value().to_string();
@@ -225,10 +225,17 @@ impl Doc {
             return;
         }
         self.checkpoint();
-        for m in matches.iter().rev() {
-            let (r, text) = find::replace(&self.source, m.clone(), &with);
-            self.replace(r, &text, cx);
+        let edits: Vec<_> = matches
+            .iter()
+            .map(|m| find::replace(&self.source, m.clone(), &with))
+            .collect();
+        let lo = edits.iter().map(|(r, _)| r.start).min().unwrap_or(0);
+        let hi = edits.iter().map(|(r, _)| r.end).max().unwrap_or(lo);
+        let mut out = self.source[lo..hi].to_owned();
+        for (r, text) in edits.into_iter().rev() {
+            out.replace_range(r.start - lo..r.end - lo, &text);
         }
+        self.replace(lo..hi, &out, cx);
         self.status = match matches.len() {
             1 => "Replaced 1 match. Undo (⌘Z) puts it back".to_string(),
             n => format!("Replaced {n} matches. Undo (⌘Z) puts them all back"),

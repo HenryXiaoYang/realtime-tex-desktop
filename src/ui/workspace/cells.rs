@@ -96,6 +96,7 @@ struct Grid {
     original: String,
     range: Range<usize>,
     text: String,
+    past: Vec<(String, bool)>,
     selected: (usize, usize),
     array: bool,
     error: bool,
@@ -117,6 +118,7 @@ impl Workspace {
             original,
             range,
             text,
+            past: vec![],
             selected: (0, 0),
             array: false,
             error: false,
@@ -181,22 +183,43 @@ impl Render for Grid {
                 view = view.child(line)
             }
         }
-        let mut controls = div().flex().gap_1();
+        let mut controls = div().flex().items_center().gap_1();
         for label in ["Merge →", "Split", "Wider", "Narrower", "Taller", "Shorter"] {
-            controls = controls.child(Button::new(label).small().label(label).on_click(
-                c.listener(move |s, _, _, c| {
-                    if let Some((text, array)) = change(&s.text, s.selected.0, s.selected.1, label)
-                    {
-                        s.text = text;
-                        s.array |= array;
-                        s.error = false
-                    } else {
-                        s.error = true
-                    }
-                    c.notify();
-                }),
-            ));
+            let allowed = change(&self.text, self.selected.0, self.selected.1, label).is_some();
+            controls = controls.child(
+                Button::new(label)
+                    .small()
+                    .disabled(!allowed)
+                    .label(label)
+                    .on_click(c.listener(move |s, _, _, c| {
+                        if let Some((text, array)) =
+                            change(&s.text, s.selected.0, s.selected.1, label)
+                        {
+                            s.past.push((s.text.clone(), s.array));
+                            s.text = text;
+                            s.array |= array;
+                            s.error = false
+                        } else {
+                            s.error = true
+                        }
+                        c.notify();
+                    })),
+            );
         }
+        controls = controls.child(div().flex_1()).child(
+            Button::new("cells-undo")
+                .small()
+                .label("Undo")
+                .disabled(self.past.is_empty())
+                .on_click(c.listener(|s, _, _, c| {
+                    if let Some((text, array)) = s.past.pop() {
+                        s.text = text;
+                        s.array = array;
+                        s.error = false;
+                        c.notify();
+                    }
+                })),
+        );
         div()
             .text_sm()
             .flex()
@@ -223,6 +246,12 @@ impl Render for Grid {
                             } else {
                                 "Merge joins the next cell. Sizes affect the column or row."
                             }),
+                    )
+                    .child(
+                        Button::new("cancel-grid")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(|_, w, c| w.close_dialog(c)),
                     )
                     .child(Button::new("apply-grid").primary().label("Apply").on_click(
                         c.listener(|s, _, w, c| {

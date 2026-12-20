@@ -83,7 +83,7 @@ pub fn icon_tint(icon: &str, cx: &App) -> Option<Hsla> {
     let name = icon.trim_start_matches("icons/").trim_end_matches(".svg");
     let (light, dark) = match name {
         "clipboard-paste" | "bookmark" | "quote" | "bookmark-plus" | "book-marked"
-        | "file-clock" | "clock-plus" => AMBER,
+        | "file-clock" | "clock-plus" | "pipette" => AMBER,
         "scissors" | "copy" | "separator-horizontal" | "move-vertical" => SLATE,
         "list"
         | "list-ordered"
@@ -91,18 +91,28 @@ pub fn icon_tint(icon: &str, cx: &App) -> Option<Hsla> {
         | "list-indent-decrease"
         | "list-tree"
         | "link"
-        | "file-text" => BLUE,
+        | "file-text"
+        | "file-search"
+        | "scan-text"
+        | "replace" => BLUE,
         "table" | "sheet" | "file-check" | "clipboard-check" => GREEN,
-        "message-square-plus" | "messages-square" | "library" | "book-plus" => TEAL,
+        "message-square-plus"
+        | "messages-square"
+        | "library"
+        | "book-plus"
+        | "chart-line"
+        | "shapes"
+        | "compass" => TEAL,
         "git-compare" | "git-graph" | "git-merge-conflict" | "git-commit-horizontal" => VIOLET,
         "diff"
         | "file-diff"
         | "user-round"
         | "gallery-vertical-end"
         | "panel-left"
-        | "panel-right" => BLUE,
+        | "panel-right"
+        | "eye" => BLUE,
         "image" | "file-image" => TEAL,
-        "radical" | "sigma" => VIOLET,
+        "radical" | "sigma" | "omega" => VIOLET,
         _ => return None,
     };
     Some(

@@ -5,7 +5,10 @@
 use super::*;
 use crate::document::element::{self, Field, Input as FieldInput, Kind};
 use crate::ui::Tip;
-use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    scroll::{Scrollbar, ScrollbarAxis},
+    switch::Switch,
+};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -23,6 +26,7 @@ pub struct Inspector {
     hints: HashMap<&'static str, &'static str>,
     /// The field that adds a package (the document's settings).
     pub(super) new_package: Option<Entity<InputState>>,
+    scroll: ScrollHandle,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -164,11 +168,18 @@ impl Workspace {
             )
             .child(
                 div()
-                    .id("inspector-body")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(body),
+                    .child(
+                        div()
+                            .id("inspector-body")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.inspector.scroll)
+                            .child(body),
+                    )
+                    .child(Scrollbar::new(&self.inspector.scroll).axis(ScrollbarAxis::Vertical)),
             )
             .into_any_element()
     }
@@ -210,10 +221,10 @@ impl Workspace {
                     this.inspector.pending.remove(key);
                     return;
                 }
-                // the element it was typed for (the caret may move on before it applies)
-                let Some((kind, start)) = this.doc().map(|d| {
+                // the document and element it was typed for (the user may switch tabs or move the caret before it applies)
+                let Some((target_doc, kind, start)) = this.doc().map(|d| {
                     let el = d.read(cx).element();
-                    (el.kind, el.range.start)
+                    (d.clone(), el.kind, el.range.start)
                 }) else {
                     return;
                 };
@@ -228,7 +239,14 @@ impl Workspace {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         this.inspector.pending.remove(key);
-                        this.with_doc(cx, |d, cx| d.set_field_at(kind, start, key, &value, cx));
+                        if this
+                            .tabs
+                            .iter()
+                            .any(|d| d.entity_id() == target_doc.entity_id())
+                        {
+                            target_doc
+                                .update(cx, |d, cx| d.set_field_at(kind, start, key, &value, cx));
+                        }
                     });
                 });
                 this.inspector.pending.insert(key, task);

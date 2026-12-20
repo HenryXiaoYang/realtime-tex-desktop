@@ -430,7 +430,7 @@ impl Workspace {
                                 "icons/chart-line.svg",
                                 "Graph",
                                 false,
-                                self.label_level(ribbon::RibbonTab::Insert, true) > 1,
+                                self.insert_compact(),
                                 true,
                                 cx,
                             )
@@ -443,7 +443,7 @@ impl Workspace {
                                 "icons/shapes.svg",
                                 "TikZ Canvas",
                                 false,
-                                self.label_level(ribbon::RibbonTab::Insert, true) > 1,
+                                self.insert_compact(),
                                 true,
                                 cx,
                             )
@@ -892,7 +892,9 @@ impl Workspace {
                         .gap_2()
                         .child(div().text_xs().child("Name"))
                         .child(Input::new(&name))
-                        .when_some(problem, |d, p| d.child(div().text_xs().child(p)))
+                        .when_some(problem, |d, p| {
+                            d.child(div().text_xs().text_color(cx.theme().danger).child(p))
+                        })
                         .child(div().text_xs().child("Looks"))
                         .child(row)
                         .child(div().text_xs().child(
@@ -911,6 +913,7 @@ impl Workspace {
                             Button::new("style-ok")
                                 .label("Create")
                                 .primary()
+                                .disabled(problem.is_some())
                                 .on_click(move |_, window, cx| ok(window, cx)),
                         ),
                 )

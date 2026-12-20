@@ -219,7 +219,7 @@ impl Workspace {
             for line in text.lines() {
                 let mut row = div().px_2().child(line.to_string());
                 if line.starts_with('+') {
-                    row = row.bg(rgb(0x21a365).opacity(0.16))
+                    row = row.bg(cx.theme().success.opacity(0.16))
                 } else if line.starts_with('-') {
                     row = row.bg(cx.theme().danger.opacity(0.14))
                 } else if line.starts_with("@@") {
@@ -557,7 +557,13 @@ impl Workspace {
         );
     }
 
-    fn branch_form(&self, op: &'static str, name: String, w: &mut Window, c: &mut Context<Self>) {
+    fn branch_form(
+        &mut self,
+        op: &'static str,
+        name: String,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
         self.form("Local Branch",vec![("Branch name",name)],false,op,Rc::new(move|s,v,w,c|{
             let name=v[0].trim().to_owned();
             if op=="Switch"{

@@ -523,19 +523,48 @@ impl Doc {
     /// The next (`dir` 1) or previous (-1) block and page after (`bi`, `page`) that the caret
     /// can stand in.
     fn next_spot(&self, bi: usize, page: u32, dir: i32) -> Option<(usize, u32)> {
-        let mut seq: Vec<(usize, u32)> = vec![];
-        for b in 0..self.blocks.len() {
-            seq.extend(self.pages_of(b).map(|p| (b, p)));
+        if dir == 0 || bi >= self.blocks.len() {
+            return None;
         }
-        let at = seq.iter().position(|s| *s == (bi, page))?;
-        let mut k = at as i64;
-        loop {
-            k += dir as i64;
-            let &(b, p) = seq.get(usize::try_from(k).ok()?)?;
-            if self.is_text_block(b) && self.map_of(b, p).is_some_and(|m| !m.stops.is_empty()) {
-                return Some((b, p));
+        let check = |b: usize, p: u32| {
+            self.is_text_block(b) && self.map_of(b, p).is_some_and(|m| !m.stops.is_empty())
+        };
+        if dir > 0 {
+            for p in self.pages_of(bi).filter(|&p| p > page) {
+                if check(bi, p) {
+                    return Some((bi, p));
+                }
+            }
+            for b in (bi + 1)..self.blocks.len() {
+                if !self.is_text_block(b) {
+                    continue;
+                }
+                for p in self.pages_of(b) {
+                    if self.map_of(b, p).is_some_and(|m| !m.stops.is_empty()) {
+                        return Some((b, p));
+                    }
+                }
+            }
+        } else {
+            let prev_pages: Vec<u32> = self.pages_of(bi).filter(|&p| p < page).collect();
+            for p in prev_pages.into_iter().rev() {
+                if check(bi, p) {
+                    return Some((bi, p));
+                }
+            }
+            for b in (0..bi).rev() {
+                if !self.is_text_block(b) {
+                    continue;
+                }
+                let ps: Vec<u32> = self.pages_of(b).collect();
+                for p in ps.into_iter().rev() {
+                    if self.map_of(b, p).is_some_and(|m| !m.stops.is_empty()) {
+                        return Some((b, p));
+                    }
+                }
             }
         }
+        None
     }
 
     /// The first (or last) stop at (`bi`, `page`).
@@ -764,7 +793,7 @@ impl Doc {
     /// Type `text` at the caret (escaped, so it prints as typed). `commit`: an input method's
     /// commit, an undo step of its own.
     pub(super) fn type_text(&mut self, text: &str, commit: bool, cx: &mut Context<Self>) {
-        if self.track_prose(Some(text), false, cx) {
+        if self.track_prose(Some(text), false, cx) != authoring::TrackOutcome::Off {
             return;
         }
         // typing over a selection replaces it, in the same undo step
@@ -844,7 +873,7 @@ impl Doc {
     /// Backspace (`back`) or Delete: the char beside the caret, a whole macro or formula, or at
     /// a paragraph's or item's edge, joining it to the one before (after).
     pub(super) fn delete(&mut self, back: bool, cx: &mut Context<Self>) {
-        if self.track_prose(None, back, cx) {
+        if self.track_prose(None, back, cx) != authoring::TrackOutcome::Off {
             return;
         }
         if self.delete_selection(cx) {

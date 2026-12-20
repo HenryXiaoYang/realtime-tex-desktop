@@ -729,7 +729,8 @@ fn gesture(
             let mut n = 0;
             for (p, dl) in &d.preview.pages {
                 let h = page_px(dl.page_height.unwrap_or(0.0), d.zoom);
-                let near = d.near_view(y, h).0;
+                let w = dl.page_width.map(|v| page_px(v, d.zoom)).unwrap_or(h);
+                let near = d.page_window(y, h, w, window.scale_factor()).0;
                 y += h + PAGE_GAP;
                 let sharp = d
                     .images

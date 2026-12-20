@@ -478,6 +478,7 @@ pub struct Doc {
     last_full: Option<Duration>,
     /// rtex's events and stderr, oldest first.
     pub log: String,
+    log_notified: Option<Instant>,
     /// The last full run's errors and warnings.
     pub problems: Vec<engine::Diagnostic>,
     /// What the workspace is to show as notifications (it takes them).
@@ -512,6 +513,7 @@ pub struct Doc {
     spell_seen: bool,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
+    cached_layout_pdf: std::cell::RefCell<Option<(u64, Option<PathBuf>, PathBuf)>>,
     /// The last typeset pages, up until rtex's first layout (see `saved_pages`).
     saved: Option<saved_pages::Saved>,
     /// The source revision of the last layout kept for the next opening, since rtex started.
@@ -754,6 +756,7 @@ impl Doc {
             full_since: None,
             last_full: None,
             log: String::new(),
+            log_notified: None,
             problems: vec![],
             notices: vec![],
             typeset_failed: false,
@@ -780,6 +783,7 @@ impl Doc {
             spell_seen: true,
             resources,
             layout_version: 0,
+            cached_layout_pdf: Default::default(),
             saved: None,
             kept_revision: None,
             refresh_task: None,
@@ -1133,7 +1137,7 @@ impl Doc {
             return;
         }
         self.save(cx);
-        self.rtex = None;
+        engine::Rtex::shutdown_async(self.rtex.take());
         // the old rtex's export never answers
         self.export_ended(false);
         self.start_if_stopped(window, cx);
@@ -1301,14 +1305,57 @@ impl Doc {
         let mut pages: Vec<AnyElement> = if saved {
             self.render_saved_pages(cx)
         } else {
-            self.preview
-                .pages
-                .iter()
-                .map(|(&n, dl)| {
+            let view_top = -f32::from(self.scroll.offset().y);
+            let view_h = f32::from(self.scroll.bounds().size.height).max(1000.0);
+            let lo = view_top - view_h;
+            let hi = view_top + 2.0 * view_h;
+            let caret_page = spot.as_ref().map(|s| s.0);
+            let mut y = PAGES_TOP;
+            let mut top_spacer = 0.0f32;
+            let mut bottom_spacer = 0.0f32;
+            let mut started = false;
+            let mut out = Vec::new();
+            for (&n, dl) in &self.preview.pages {
+                let h = page_px(dl.page_height.unwrap_or(52099686.0), self.zoom);
+                let visible =
+                    (y + h > lo && y < hi) || box_page == Some(n) || caret_page == Some(n);
+                y += h + PAGE_GAP;
+                if visible {
+                    if !started && top_spacer > 0.0 {
+                        out.push(
+                            div()
+                                .flex_none()
+                                .h(px((top_spacer - PAGE_GAP).max(0.0)))
+                                .into_any_element(),
+                        );
+                    }
+                    started = true;
+                    if bottom_spacer > 0.0 {
+                        out.push(
+                            div()
+                                .flex_none()
+                                .h(px((bottom_spacer - PAGE_GAP).max(0.0)))
+                                .into_any_element(),
+                        );
+                        bottom_spacer = 0.0;
+                    }
                     let here = at.as_ref().filter(|_| box_page == Some(n));
-                    self.render_page(n, dl, here, spot.as_ref(), window, cx)
-                })
-                .collect()
+                    out.push(self.render_page(n, dl, here, spot.as_ref(), window, cx));
+                } else if !started {
+                    top_spacer += h + PAGE_GAP;
+                } else {
+                    bottom_spacer += h + PAGE_GAP;
+                }
+            }
+            if bottom_spacer > 0.0 {
+                out.push(
+                    div()
+                        .flex_none()
+                        .h(px((bottom_spacer - PAGE_GAP).max(0.0)))
+                        .into_any_element(),
+                );
+            }
+            out
         };
         let width = |dl: Option<&Arc<engine::DisplayList>>| {
             page_px(

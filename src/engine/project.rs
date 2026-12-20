@@ -4,7 +4,10 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn directory(root: &Path) -> PathBuf {
     let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
@@ -14,11 +17,15 @@ pub fn directory(root: &Path) -> PathBuf {
 }
 pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let text = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::create_dir_all(path.parent().unwrap())
+    let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("{}-{seq}.tmp", std::process::id()));
+    let res = fs::create_dir_all(path.parent().unwrap())
         .and_then(|_| fs::write(&tmp, text))
-        .and_then(|_| fs::rename(tmp, path))
-        .map_err(|e| e.to_string())
+        .and_then(|_| fs::rename(&tmp, path));
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res.map_err(|e| e.to_string())
 }
 pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> T {
     fs::read(path)

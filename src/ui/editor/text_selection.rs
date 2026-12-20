@@ -41,14 +41,17 @@ impl Doc {
         true
     }
 
-    /// Delete the selection, keeping the markup it only partly holds; an undo step. False with
-    /// none.
-    pub(super) fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Delete the selection, keeping the markup it only partly holds; an undo step.
+    /// Returns `None` if Track Changes refused the deletion, `Some(false)` with no selection,
+    /// and `Some(true)` if the selection was deleted.
+    pub(super) fn delete_selection_checked(&mut self, cx: &mut Context<Self>) -> Option<bool> {
         let Some(r) = self.selection_range() else {
-            return false;
+            return Some(false);
         };
-        if self.track_prose(None, false, cx) {
-            return true;
+        match self.track_prose(None, false, cx) {
+            authoring::TrackOutcome::Applied => return Some(true),
+            authoring::TrackOutcome::Blocked => return None,
+            authoring::TrackOutcome::Off => {}
         }
         let e = caret::delete_range(&self.source, r.start, r.end);
         self.checkpoint();
@@ -67,7 +70,13 @@ impl Doc {
             c.goal_x = None;
         }
         cx.notify();
-        true
+        Some(true)
+    }
+
+    /// Delete the selection, keeping the markup it only partly holds; an undo step. False with
+    /// none.
+    pub(super) fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        matches!(self.delete_selection_checked(cx), Some(true))
     }
 
     /// The stop on `page` nearest (`x`, `y`) sp, in any block there.
@@ -181,10 +190,11 @@ impl Doc {
 
     /// ⌘A: all the text of the document, from its first text block's start to its last's end.
     pub(super) fn select_all_text(&mut self, cx: &mut Context<Self>) {
-        let text: Vec<usize> = (0..self.blocks.len())
-            .filter(|&b| self.is_text_block(b))
-            .collect();
-        let (Some(&first), Some(&last)) = (text.first(), text.last()) else {
+        let len = self.blocks.len();
+        let Some(first) = (0..len).find(|&b| self.is_text_block(b)) else {
+            return;
+        };
+        let Some(last) = (first..len).rev().find(|&b| self.is_text_block(b)) else {
             return;
         };
         let edge = |d: &Self, b: usize, end: bool| {
@@ -209,6 +219,16 @@ impl Doc {
         let Some(sel) = self.selection_range().filter(|_| self.active.is_none()) else {
             return vec![];
         };
+        let h = self
+            .preview
+            .pages
+            .get(&n)
+            .and_then(|dl| dl.page_height)
+            .map(|v| page_px(v, self.zoom))
+            .unwrap_or(1000.0);
+        if !self.near_view(self.page_y(n), h).0 {
+            return vec![];
+        }
         let color = palette::marks(self.dark_pages(cx), cx).text_selection;
         self.highlights(n, sel, color)
     }

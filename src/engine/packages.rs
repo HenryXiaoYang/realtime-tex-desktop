@@ -3,7 +3,7 @@ use crate::document::preamble::is_package_name;
 use std::{
     fs,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
@@ -78,7 +78,7 @@ pub fn inspect(root: &Path, packages: &[String]) -> (Vec<String>, Vec<String>) {
         .map(|n| format!("{n}.sty"))
         .filter(|n| valid(n))
         .collect();
-    let mut paths = kpsewhich_all(&files.iter().map(String::as_str).collect::<Vec<_>>());
+    let paths = kpsewhich_all(&files.iter().map(String::as_str).collect::<Vec<_>>());
     let list = files
         .iter()
         .map(|n| {
@@ -86,7 +86,7 @@ pub fn inspect(root: &Path, packages: &[String]) -> (Vec<String>, Vec<String>) {
                 "Project"
             } else if dir.join(n).is_file() {
                 "Offline copy"
-            } else if paths.remove(n).is_some() {
+            } else if paths.contains_key(n) {
                 "TeX installation"
             } else {
                 "Missing"
@@ -129,7 +129,7 @@ pub fn profile(packages: &[String]) -> Result<Vec<String>, String> {
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
     let run = || -> std::io::Result<String> {
         fs::write(dir.join("probe.tex"), tex)?;
-        let mut child = Command::new(bin)
+        let mut child = super::command(bin)
             .current_dir(&dir)
             .env("PATH", tex_path())
             .env_remove("TEXINPUTS")

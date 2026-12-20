@@ -64,6 +64,13 @@ impl Workspace {
 
     /// The project panel shown or hidden: one the window's width hid comes back first.
     pub(super) fn toggle_left(&mut self, cx: &mut Context<Self>) {
+        if self.focus_mode {
+            self.focus_mode = false;
+            self.sidebar = true;
+            self.fit.left_anyway = true;
+            cx.notify();
+            return;
+        }
         if self.sidebar && !self.fit.left {
             self.fit.left_anyway = true;
         } else {
@@ -75,6 +82,7 @@ impl Workspace {
 
     /// The sidebar shown or hidden, likewise (the choice to close it is remembered).
     pub(super) fn toggle_right(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus_mode = false;
         if self.terminal_open {
             self.close_terminal(w, cx);
             self.fit.right_anyway = true;

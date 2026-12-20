@@ -2,7 +2,10 @@
 // and Export), the status bar.
 use super::*;
 use crate::ui::Tip;
-use gpui_kit::component::progress::Progress;
+use gpui_kit::component::{
+    progress::Progress,
+    scroll::{Scrollbar, ScrollbarAxis},
+};
 
 /// The title bar's left inset, clear of the traffic lights (gpui-component's own padding).
 pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
@@ -51,6 +54,14 @@ impl Workspace {
             .when(self.fit.left, |d| {
                 d.pr_2()
                     .child(Icon::default().path("icons/folder-open.svg").small())
+                    .child(div().min_w_0().truncate().child(project.clone()))
+            })
+            .when(!self.fit.left, |d| {
+                d.w_auto()
+                    .max_w(px(180.0))
+                    .pr_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
                     .child(div().min_w_0().truncate().child(project))
             });
         let divider = self.fit.left.then(|| {
@@ -427,6 +438,12 @@ impl Workspace {
                                     .flex_none()
                                     .cursor_pointer()
                                     .hover(|d| d.text_color(theme.link))
+                                    .tooltip(|window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            "Go to Page (⌥⌘G)",
+                                        )
+                                        .build(window, cx)
+                                    })
                                     .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
                                     .child(p)
                             })),
@@ -516,16 +533,22 @@ impl Workspace {
                             )
                             .children(self.tour_mark("settings")),
                     )
-                    .child(
+                    .child({
+                        let visual = self.visual(cx);
                         Button::new("toggle-inspector")
                             .debug_selector(|| "toggle-inspector".into())
                             .icon(Icon::default().path("icons/panel-right.svg"))
                             .ghost()
                             .xsmall()
-                            .selected(self.fit.right)
-                            .tip("Show or Hide Sidebar (⌥⌘\\)")
-                            .on_click(cx.listener(|this, _, w, cx| this.toggle_right(w, cx))),
-                    ),
+                            .disabled(!visual)
+                            .selected(visual && self.fit.right)
+                            .tip(if visual {
+                                "Show or Hide Sidebar (⌥⌘\\)"
+                            } else {
+                                "Sidebar is available in Visual mode"
+                            })
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_right(w, cx)))
+                    }),
             )
     }
 
@@ -637,6 +660,11 @@ impl Workspace {
 
     pub(super) fn render_terminal(&self, c: &mut Context<Self>) -> AnyElement {
         let theme = c.theme().clone();
+        let title = self
+            .terminal
+            .as_ref()
+            .and_then(|t| t.read(c).title().map(str::to_owned))
+            .unwrap_or_else(|| "Terminal".into());
         div()
             .size_full()
             .flex()
@@ -651,7 +679,7 @@ impl Workspace {
                     .h_9()
                     .items_center()
                     .px_3()
-                    .gap_2()
+                    .gap_1p5()
                     .border_b_1()
                     .border_color(theme.border)
                     .text_sm()
@@ -662,14 +690,25 @@ impl Workspace {
                             .size(px(14.))
                             .text_color(theme.muted_foreground),
                     )
-                    .child("Terminal")
-                    .child(div().flex_1())
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .child(
+                        Button::new("restart-terminal")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/refresh-cw.svg"))
+                            .tip("Restart Terminal")
+                            .on_click(c.listener(|s, _, w, c| {
+                                if let Some(t) = &s.terminal {
+                                    t.update(c, |t, c| t.restart(w, c));
+                                }
+                            })),
+                    )
                     .child(
                         Button::new("close-terminal")
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
-                            .tip("Hide Terminal (⌃ + backtick)")
+                            .tip("Hide Terminal (⌃`)")
                             .on_click(c.listener(|s, _, w, c| s.close_terminal(w, c))),
                     ),
             )
@@ -797,21 +836,66 @@ impl Workspace {
                     )
             });
         let rows: Vec<_> = rows.collect();
+        let count = rows.len();
         div()
-            .id("problems")
             .size_full()
-            .overflow_y_scroll()
-            .p_1()
+            .flex()
+            .flex_col()
             .bg(crate::ui::palette::panel(&theme))
             .border_t_1()
             .border_color(theme.border)
-            .text_xs()
-            .when(rows.is_empty(), |d| {
-                d.p_2()
-                    .text_color(theme.muted_foreground)
-                    .child("No problems in the last LaTeX run")
-            })
-            .children(rows)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h_8()
+                    .items_center()
+                    .px_3()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if count == 0 {
+                        "Problems".to_string()
+                    } else {
+                        format!("Problems ({count})")
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("close-problems")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/x.svg"))
+                            .tip("Close Problems")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.bottom = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("problems")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.problems_scroll)
+                            .p_1()
+                            .text_xs()
+                            .when(rows.is_empty(), |d| {
+                                d.p_2()
+                                    .text_color(theme.muted_foreground)
+                                    .child("No problems in the last LaTeX run")
+                            })
+                            .children(rows),
+                    )
+                    .child(Scrollbar::new(&self.problems_scroll).axis(ScrollbarAxis::Vertical)),
+            )
     }
 
     /// The open file's rtex log (its events and stderr), kept scrolled to its end as lines come in.
@@ -825,23 +909,74 @@ impl Workspace {
             self.log_seen = log.len();
             self.log_scroll.scroll_to_bottom();
         }
+        let log_copy = log.clone();
         div()
-            .id("rtex-log")
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.log_scroll)
-            .p_2()
+            .flex()
+            .flex_col()
             .bg(crate::ui::palette::panel(&theme))
             .border_t_1()
             .border_color(theme.border)
-            .font_family(crate::ui::editor::MONO)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(if log.is_empty() {
-                "rtex has written nothing yet".to_string()
-            } else {
-                log
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h_8()
+                    .items_center()
+                    .px_3()
+                    .gap_1p5()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("rtex Log")
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("copy-rtex-log")
+                            .ghost()
+                            .xsmall()
+                            .disabled(log_copy.is_empty())
+                            .icon(Icon::default().path("icons/copy.svg"))
+                            .tip("Copy Log")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(log_copy.clone()));
+                            }),
+                    )
+                    .child(
+                        Button::new("close-logs")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/x.svg"))
+                            .tip("Close rtex Log")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.bottom = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("rtex-log")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.log_scroll)
+                            .p_2()
+                            .font_family(crate::ui::editor::MONO)
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(if log.is_empty() {
+                                "rtex has written nothing yet".to_string()
+                            } else {
+                                log
+                            }),
+                    )
+                    .child(Scrollbar::new(&self.log_scroll).axis(ScrollbarAxis::Vertical)),
+            )
     }
 }
 

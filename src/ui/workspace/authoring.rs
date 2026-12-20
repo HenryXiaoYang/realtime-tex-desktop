@@ -6,6 +6,7 @@ use crate::document::{
 };
 use gpui_kit::component::{
     WindowExt,
+    dialog::DialogFooter,
     input::{Textarea, TextareaState},
 };
 
@@ -44,6 +45,7 @@ fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
     if a == b || hs[b].level != level || hs[a.min(b)..a.max(b)].iter().any(|h| h.level < level) {
         return None;
     }
+    let verbatim = document::scan::verbatim_regions(src);
     let end = |i: usize| {
         let next = hs[i + 1..]
             .iter()
@@ -57,18 +59,22 @@ fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
             "\\bibliography{",
             "\\printbibliography",
         ] {
-            if let Some(at) = src[hs[i].offset..next].find(token) {
-                stop = stop.min(hs[i].offset + at)
+            if let Some(at) =
+                document::scan::find_live_token(src, hs[i].offset..stop, token, &verbatim)
+            {
+                stop = stop.min(at);
             }
         }
         stop
     };
     let cut = end(a);
     let place = if a < b { end(b) } else { to };
-    let region = &src[from.min(place)..cut.max(place)];
-    if region.contains("\\appendix")
-        || region.contains("\\backmatter")
-        || region.contains("\\end{document}")
+    let region_range = from.min(place)..cut.max(place);
+    if ["\\appendix", "\\backmatter", "\\end{document}"]
+        .iter()
+        .any(|tok| {
+            document::scan::find_live_token(src, region_range.clone(), tok, &verbatim).is_some()
+        })
     {
         return None;
     }
@@ -125,7 +131,7 @@ impl Workspace {
     /// Hand focus back before dispatch so a submit action can open a preview.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn form(
-        &self,
+        &mut self,
         title: &'static str,
         fields: Vec<(&'static str, String)>,
         long: bool,
@@ -149,40 +155,78 @@ impl Workspace {
             .into_iter()
             .map(|(name, s)| (name, cx.new(|cx| InputState::new(w, cx).default_value(s))))
             .collect();
+        if let Some((_, first)) = inputs.first() {
+            first.update(cx, |s, cx| s.focus(w, cx));
+        } else if let Some((_, ta)) = &area {
+            ta.update(cx, |s, cx| s.focus(w, cx));
+        }
         let weak = cx.entity().downgrade();
+        type DialogFire = Rc<dyn Fn(&mut Window, &mut App)>;
+        let run_submit: DialogFire = {
+            let (inputs, area, weak, submit) =
+                (inputs.clone(), area.clone(), weak.clone(), submit.clone());
+            Rc::new(move |w: &mut Window, cx: &mut App| {
+                let mut values: Vec<_> = inputs
+                    .iter()
+                    .map(|(_, i)| i.read(cx).value().to_string())
+                    .collect();
+                if let Some((_, i)) = &area {
+                    values.push(i.read(cx).value().to_string())
+                }
+                let (weak, submit) = (weak.clone(), submit.clone());
+                w.close_dialog(cx);
+                w.defer(cx, move |w, cx| {
+                    let _ = weak.update(cx, |this, cx| submit(this, values, w, cx));
+                });
+            })
+        };
+        self._dialog_subs.clear();
+        if !long {
+            for (_, input) in &inputs {
+                let fire = run_submit.clone();
+                self._dialog_subs.push(cx.subscribe_in(
+                    input,
+                    w,
+                    move |_, _, ev: &InputEvent, w, cx| {
+                        if matches!(ev, InputEvent::PressEnter { .. }) {
+                            fire(w, cx);
+                        }
+                    },
+                ));
+            }
+        }
         w.open_dialog(cx, move |dialog, _, _| {
             let mut body = div().flex().flex_col().gap_2().text_sm();
             for (name, input) in &inputs {
                 body = body.child(*name).child(Input::new(input));
             }
             if let Some((name, input)) = &area {
-                body = body.child(*name).child(Textarea::new(input));
+                body = body.child(*name).child(
+                    div()
+                        .font_family(crate::ui::editor::MONO)
+                        .child(Textarea::new(input)),
+                );
             }
-            let (inputs, area, weak, submit) =
-                (inputs.clone(), area.clone(), weak.clone(), submit.clone());
-            dialog.title(title).w(px(520.)).child(body).child(
-                Button::new("submit-tool")
-                    .primary()
-                    .label(button)
-                    .on_click(move |_, w, cx| {
-                        let mut values: Vec<_> = inputs
-                            .iter()
-                            .map(|(_, i)| i.read(cx).value().to_string())
-                            .collect();
-                        if let Some((_, i)) = &area {
-                            values.push(i.read(cx).value().to_string())
-                        }
-                        let (weak, submit) = (weak.clone(), submit.clone());
-                        w.close_dialog(cx);
-                        w.defer(cx, move |w, cx| {
-                            let _ = weak.update(cx, |this, cx| submit(this, values, w, cx));
-                        });
-                    }),
+            let fire = run_submit.clone();
+            dialog.title(title).w(px(520.)).child(body).footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("cancel-tool")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(|_, w, cx| w.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("submit-tool")
+                            .primary()
+                            .label(button)
+                            .on_click(move |_, w, cx| fire(w, cx)),
+                    ),
             )
         });
     }
     pub(super) fn field_dialog(
-        &self,
+        &mut self,
         key: &'static str,
         title: &'static str,
         w: &mut Window,
@@ -304,7 +348,8 @@ impl Workspace {
                                     d.page_field("left", &format!("{mm}mm"), cx)
                                 }
                                 "Right" if mm > left + 20. && mm < shape.width => {
-                                    d.page_field("right", &format!("{}mm", shape.width - mm), cx)
+                                    let right_mm = ((shape.width - mm) * 10.).round() / 10.;
+                                    d.page_field("right", &format!("{right_mm}mm"), cx)
                                 }
                                 "Indent" if mm >= left - 2.5 && mm < right => {
                                     let old = d.source.clone();
@@ -316,12 +361,20 @@ impl Workspace {
                                         "\\setlength{{\\parindent}}{{{}mm}}",
                                         (mm - left).max(0.).round()
                                     );
-                                    if let Some(line) = old[..at].lines().find(|l| {
-                                        l.starts_with("\\setlength{\\parindent}{")
-                                            && l.ends_with('}')
-                                    }) {
-                                        let pos = old.find(line).unwrap();
-                                        new.replace_range(pos..pos + line.len(), &cmd);
+                                    let mut offset = 0;
+                                    let mut found = None;
+                                    for raw in old[..at].split_inclusive('\n') {
+                                        let line = raw.trim_end_matches(['\r', '\n']);
+                                        if line.starts_with("\\setlength{\\parindent}{")
+                                            && line.ends_with('}')
+                                        {
+                                            found = Some(offset..offset + line.len());
+                                            break;
+                                        }
+                                        offset += raw.len();
+                                    }
+                                    if let Some(range) = found {
+                                        new.replace_range(range, &cmd);
                                     } else {
                                         new.insert_str(at, &format!("{cmd}\n"))
                                     }

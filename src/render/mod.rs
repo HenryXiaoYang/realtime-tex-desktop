@@ -302,12 +302,16 @@ impl Painter<'_> {
     }
 
     fn draw(&mut self, dl: &DisplayList, items: &[Value], dx: f64, dy: f64) {
+        let font_by_id: HashMap<i64, &FontDesc> = dl
+            .fonts
+            .iter()
+            .filter_map(|(k, v)| k.parse::<i64>().ok().map(|id| (id, v)))
+            .collect();
         for it in items {
             let Some(a) = it.as_array() else { continue };
             match a.first().and_then(Value::as_str) {
                 Some("g") if a.len() >= 6 => {
-                    let Some(desc) = a[1].as_i64().and_then(|id| dl.fonts.get(&id.to_string()))
-                    else {
+                    let Some(&desc) = a[1].as_i64().and_then(|id| font_by_id.get(&id)) else {
                         continue;
                     };
                     let size = desc.size.unwrap_or(655360.0);

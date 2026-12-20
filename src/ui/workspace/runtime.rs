@@ -314,7 +314,7 @@ impl Workspace {
             c,
         );
     }
-    fn declared(&self, c: &App) -> Vec<String> {
+    pub(super) fn declared(&self, c: &App) -> Vec<String> {
         let Some(d) = self.doc().map(|d| d.read(c)) else {
             return vec![];
         };
@@ -346,20 +346,54 @@ impl Workspace {
                     .child(Button::new(("package-toggle",i)).small().label(if file.ends_with(".disabled"){"Enable"}else{"Disable"}).on_click(move|_,w,c|{
                         w.close_dialog(c);
                         let _=weak.update(c,|s,c|{
-                            match packages::toggle(&s.root,&file){Ok(msg)=>{s.reconfigure(w,c);s.status=msg},Err(e)=>s.status=e}c.notify()
+                            let root=s.root.clone();
+                            let file=file.clone();
+                            s.academic_job(w,c,move||packages::toggle(&root,&file),|s,msg,w,c|{
+                                s.reconfigure(w,c);
+                                s.status=msg;
+                                s.dependencies(w,c);
+                            });
                         });
                     })));
                 }
                 list=list.child(div().py_2().text_color(c.theme().muted_foreground).child("Direct dependencies in the main file")).children(report.iter().map(|r|div().child(r.clone())));
                 let owner=weak.clone();
                 d.title("Offline Packages").w(px(560.)).child("Local copies are private to this project. Enable only trusted TeX files. Changes restart running engines.").child(list)
-                .child(Button::new("import-package").primary().label("Install Local File").on_click(move|_,w,c|{
-                    w.close_dialog(c);let owner=owner.clone();
-                    w.defer(c,move|w,c|{let _=owner.update(c,|s,c|s.form("Install Trusted TeX File",vec![("Absolute file path · .sty, .cls, .def, .tex, .cfg or .ldf",String::new())],false,"Install",Rc::new(|s,v,w,c|{
-                        let root=s.root.clone();
-                        s.academic_job(w,c,move||packages::install(&root,Path::new(v[0].trim())),|s,msg,w,c|{s.reconfigure(w,c);s.status=msg})
-                    }),w,c));});
-                }))
+                .child(div().flex().justify_end().gap_2()
+                    .child(Button::new("close-packages").outline().label("Close").on_click(|_,w,c|w.close_dialog(c)))
+                    .child(Button::new("import-package").primary().label("Install Local File…").on_click(move|_,w,c|{
+                        w.close_dialog(c);
+                        let rx = c.prompt_for_paths(PathPromptOptions {
+                            files: true,
+                            directories: false,
+                            multiple: false,
+                            prompt: Some("Choose a .sty, .cls, .def, .cfg, .ldf or .tex file".into()),
+                        });
+                        let owner = owner.clone();
+                        w.spawn(c, async move |cx| {
+                            if let Ok(Ok(Some(mut paths))) = rx.await
+                                && let Some(chosen) = paths.pop()
+                            {
+                                let _ = cx.update(|w, c| {
+                                    let _ = owner.update(c, |s, c| {
+                                        let root = s.root.clone();
+                                        s.academic_job(
+                                            w,
+                                            c,
+                                            move || packages::install(&root, &chosen),
+                                            |s, msg, w, c| {
+                                                s.reconfigure(w, c);
+                                                s.status = msg;
+                                                s.dependencies(w, c);
+                                            },
+                                        );
+                                    });
+                                });
+                            }
+                        })
+                        .detach();
+                    }))
+                )
             });
         })
     }

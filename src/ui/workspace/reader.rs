@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::Tip;
 
 impl Workspace {
     pub(super) fn read_mode(&mut self, w: &mut Window, c: &mut Context<Self>) {
@@ -23,8 +24,19 @@ impl Workspace {
             .flex_none()
             .h_full()
             .overflow_y_scroll()
-            .bg(theme.background)
+            .border_r_1()
+            .border_color(theme.border)
+            .bg(crate::ui::palette::sidebar(theme))
             .p_2();
+        if d.outline.is_empty() {
+            list = list.child(
+                div()
+                    .p_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("No headings in this document"),
+            );
+        }
         let mut hidden = None;
         for (i, h) in d.outline.iter().enumerate() {
             if hidden.is_some_and(|level| h.level > level) {
@@ -46,8 +58,17 @@ impl Workspace {
                         div.child(
                             Button::new(("fold", i))
                                 .ghost()
-                                .small()
-                                .label(if folded { "›" } else { "⌄" })
+                                .xsmall()
+                                .icon(Icon::default().path(if folded {
+                                    "icons/chevron-right.svg"
+                                } else {
+                                    "icons/chevron-down.svg"
+                                }))
+                                .accessibility_label(if folded {
+                                    "Expand section"
+                                } else {
+                                    "Collapse section"
+                                })
                                 .on_click(c.listener(move |s, _, _, c| {
                                     if !s.folded.remove(&at) {
                                         s.folded.insert(at);
@@ -61,6 +82,7 @@ impl Workspace {
                             .id(("jump", i))
                             .flex_1()
                             .min_w_0()
+                            .truncate()
                             .p_1()
                             .rounded_md()
                             .hover(|v| v.bg(theme.secondary))
@@ -76,6 +98,7 @@ impl Workspace {
                     ),
             );
         }
+        let zoom_pct = format!("{:.0}%", d.zoom * 100.0);
         let quote = d
             .reading
             .clone()
@@ -100,7 +123,6 @@ impl Workspace {
             .bg(theme.background)
             .text_color(theme.foreground)
             .text_sm()
-            .track_focus(&self.focus)
             .on_key_down(c.listener(|s, e: &KeyDownEvent, w, c| {
                 if e.keystroke.key == "escape" {
                     s.exit_reader(w, c)
@@ -109,11 +131,22 @@ impl Workspace {
             .child(
                 div()
                     .flex()
+                    .flex_none()
+                    .h(px(TITLE_BAR_H))
                     .items_center()
                     .gap_2()
-                    .p_2()
                     .pr_4()
                     .pl(px(super::chrome::TRAFFIC_LIGHTS + 6.))
+                    .bg(theme.title_bar)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .on_mouse_down(MouseButton::Left, |ev, window, _| {
+                        if ev.click_count >= 2 {
+                            window.zoom_window();
+                        } else {
+                            window.start_window_move();
+                        }
+                    })
                     .child(
                         Button::new("reader-outline")
                             .debug_selector(|| "reader-outline".into())
@@ -125,12 +158,30 @@ impl Workspace {
                                 c.notify()
                             })),
                     )
-                    .child(Button::new("reader-minus").small().label("−").on_click(
-                        c.listener(|s, _, w, c| s.with_doc(c, |d, c| d.zoom_step(-1, w, c))),
-                    ))
-                    .child(Button::new("reader-plus").small().label("+").on_click(
-                        c.listener(|s, _, w, c| s.with_doc(c, |d, c| d.zoom_step(1, w, c))),
-                    ))
+                    .child(
+                        Button::new("reader-minus")
+                            .small()
+                            .label("−")
+                            .tip("Zoom Out (⌘-)")
+                            .on_click(c.listener(|s, _, w, c| {
+                                s.with_doc(c, |d, c| d.zoom_step(-1, w, c))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(zoom_pct),
+                    )
+                    .child(
+                        Button::new("reader-plus")
+                            .small()
+                            .label("+")
+                            .tip("Zoom In (⌘=)")
+                            .on_click(
+                                c.listener(|s, _, w, c| s.with_doc(c, |d, c| d.zoom_step(1, w, c))),
+                            ),
+                    )
                     .child(
                         div()
                             .flex_1()

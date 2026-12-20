@@ -32,10 +32,18 @@ impl Doc {
             engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
         );
         match msg {
-            // these change nothing on the pages: kept, without redoing the blocks below
+            // these change nothing on the pages: kept, without redoing the blocks below.
+            // Throttle notifications so compilation log bursts don't trigger hundreds of full redraws.
             engine::Msg::Log(l) => {
                 push_log(&mut self.log, &l, LOG_MAX);
-                cx.notify();
+                let now = Instant::now();
+                if self
+                    .log_notified
+                    .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(120))
+                {
+                    self.log_notified = Some(now);
+                    cx.notify();
+                }
                 return;
             }
             // underfull boxes and the like (info) would drown the errors
@@ -250,7 +258,7 @@ impl Doc {
                 );
                 self.engine_failed = true;
                 self.notices.push(Notice::EngineStopped(tail));
-                self.rtex = None;
+                engine::Rtex::shutdown_async(self.rtex.take());
                 self.compiling = false;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
@@ -398,8 +406,15 @@ impl Doc {
     }
 
     /// rtex copies each installed layout to bg/layout-<version>.pdf; one still being written
-    /// does not end with %%EOF yet.
+    /// does not end with %%EOF yet. Once verified for `(layout_version, chapter)`, cache it so
+    /// per-frame renders (e.g. thumbnails) avoid synchronous disk I/O.
     pub(super) fn layout_pdf(&self) -> Option<PathBuf> {
+        if let Some((v, ch, p)) = &*self.cached_layout_pdf.borrow()
+            && *v == self.layout_version
+            && *ch == self.performance.chapter
+        {
+            return Some(p.clone());
+        }
         let p = self
             .performance
             .chapter
@@ -414,7 +429,16 @@ impl Doc {
         file.seek(SeekFrom::Start(len.saturating_sub(1024))).ok()?;
         let mut tail = vec![];
         file.read_to_end(&mut tail).ok()?;
-        tail.windows(5).any(|w| w == b"%%EOF").then_some(p)
+        if tail.windows(5).any(|w| w == b"%%EOF") {
+            *self.cached_layout_pdf.borrow_mut() = Some((
+                self.layout_version,
+                self.performance.chapter.clone(),
+                p.clone(),
+            ));
+            Some(p)
+        } else {
+            None
+        }
     }
 
     pub(super) fn bump(&mut self, pages: BTreeSet<u32>) {
@@ -443,14 +467,10 @@ impl Doc {
         let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
         let preview_page = self.reference_page();
         let generation = self.performance.generation;
-        let view_h = f32::from(self.scroll.bounds().size.height).max(1000.);
-        let top = -f32::from(self.scroll.offset().y);
+        let scale_factor = window.scale_factor();
         let mut wanted = BTreeSet::new();
         for (n, height) in self.page_heights() {
             let h = page_px(height, self.zoom);
-            let (mut near, mut kept) = self.near_view(y, h);
-            // Reserve space for the visible pages first. Shrink the prefetch
-            // band at high zoom and on high-DPI displays.
             let page_width = self
                 .preview
                 .pages
@@ -458,12 +478,7 @@ impl Doc {
                 .and_then(|dl| dl.page_width)
                 .map(|v| page_px(v, self.zoom))
                 .unwrap_or(h);
-            let estimate = h * page_width * window.scale_factor().powi(2) * 4.;
-            let band =
-                (self.performance.budget() as f32 / estimate.max(1.) * h - view_h).max(0.) / 2.;
-            let inside = |extra: f32| y + h > top - extra && y < top + view_h + extra;
-            near &= inside(band * 0.6);
-            kept &= inside(band);
+            let (near, kept) = self.page_window(y, h, page_width, scale_factor);
             if kept || preview_page == Some(n) {
                 wanted.insert(n);
             }
@@ -550,6 +565,28 @@ impl Doc {
             .detach();
         }
         self.performance.wanted = wanted;
+    }
+
+    /// Like `near_view`, further bounded by the page-raster memory budget at high zoom/DPI
+    /// while always keeping currently visible pages eligible.
+    pub(super) fn page_window(
+        &self,
+        y: f32,
+        h: f32,
+        page_width: f32,
+        scale_factor: f32,
+    ) -> (bool, bool) {
+        let (near, kept) = self.near_view(y, h);
+        let view_h = f32::from(self.scroll.bounds().size.height).max(1000.);
+        let top = -f32::from(self.scroll.offset().y);
+        let estimate = h * page_width * scale_factor.powi(2) * 4.;
+        let band = (self.performance.budget() as f32 / estimate.max(1.) * h - view_h).max(0.) / 2.;
+        let inside = |extra: f32| y + h > top - extra && y < top + view_h + extra;
+        let visible = inside(0.);
+        (
+            (near && inside(band * 0.6)) || visible,
+            (kept && inside(band)) || visible,
+        )
     }
 
     /// For a page `h` px tall at `y` in the scrolled pages: whether it is near enough to the

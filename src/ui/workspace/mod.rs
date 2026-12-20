@@ -155,6 +155,7 @@ pub struct Workspace {
     /// Keep the shell running when the right panel switches or closes.
     terminal: Option<Entity<crate::ui::terminal::Terminal>>,
     log_scroll: ScrollHandle,
+    problems_scroll: ScrollHandle,
     log_seen: usize,
     /// Folders open in the project panel (paths): only they are read from disk, so a large
     /// folder (node_modules) costs nothing until it is opened.
@@ -224,6 +225,7 @@ impl Workspace {
             terminal_open: false,
             terminal: None,
             log_scroll: ScrollHandle::new(),
+            problems_scroll: ScrollHandle::new(),
             log_seen: 0,
             rename: None,
             rename_error: None,
@@ -267,9 +269,41 @@ impl Workspace {
                 if v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()) {
                     this.pick_color(v.to_ascii_uppercase(), window, cx);
                     input.update(cx, |s, cx| s.set_value("", window, cx));
+                    this.take_keys(window, cx);
+                } else if !v.is_empty() {
+                    this.status = "Enter a 6-digit hex colour such as 1A2B3C".into();
+                    cx.notify();
                 }
             },
         ));
+        for field in [this.table_rows.clone(), this.table_cols.clone()] {
+            this._subs.push(cx.subscribe_in(
+                &field,
+                window,
+                |this, _, ev: &InputEvent, window, cx| {
+                    if !matches!(ev, InputEvent::PressEnter { .. }) {
+                        return;
+                    }
+                    let parse = |i: &Entity<InputState>, cx: &App| {
+                        i.read(cx)
+                            .value()
+                            .trim()
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|&n| (1..=30).contains(&n))
+                    };
+                    if let (Some(r), Some(c)) =
+                        (parse(&this.table_rows, cx), parse(&this.table_cols, cx))
+                    {
+                        this.with_doc(cx, |d, cx| d.insert_table(r, c, cx));
+                        this.take_keys(window, cx);
+                    } else {
+                        this.status = "Enter table dimensions between 1 and 30".into();
+                        cx.notify();
+                    }
+                },
+            ));
+        }
         let sub = cx.subscribe(&this.tree, |this, _, ev: &TreeEvent, cx| {
             match ev {
                 TreeEvent::Expanded(id) => this.expanded.insert(id.to_string()),
@@ -409,9 +443,10 @@ impl Render for Workspace {
             self.backdrop = Some(backdrop);
         }
         window.set_window_edited(self.tabs.iter().any(|d| d.read(cx).dirty));
-        if let Some(doc) = self.doc().filter(|doc| doc.read(cx).reading.is_some()) {
-            return self.reader(doc, cx);
-        }
+        let reading_doc = self
+            .doc()
+            .filter(|doc| doc.read(cx).reading.is_some())
+            .cloned();
         // a click outside the page view (project panel, tabs, status bar) closes the source box
         let leave =
             |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
@@ -495,7 +530,11 @@ impl Render for Workspace {
                     } else {
                         "pages-sidebar"
                     })
-                    .child(resizable_panel().child(pages))
+                    .child(
+                        resizable_panel()
+                            .size_range(px(320.)..px(f32::MAX))
+                            .child(pages),
+                    )
                     .child(
                         resizable_panel()
                             .size(px(if show_terminal { 420. } else { 280. }))
@@ -616,56 +655,71 @@ impl Render for Workspace {
                     this.toggle_terminal(window, cx)
                 }),
             )
-            .child(self.render_title_bar(window, cx))
-            // the project panel the window's full height under the title bar, as glass; the
-            // bottom panel and the status bar beside it, under the pages only
-            .child(
-                div().flex_1().min_h_0().child(
-                    h_resizable("workspace")
-                        .child(
-                            resizable_panel()
-                                .size(px(260.0))
-                                .size_range(px(160.0)..px(640.0))
-                                .visible(self.fit.left)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if this.focus_mode && ev.keystroke.key == "escape" {
+                    this.focus_mode = false;
+                    cx.notify();
+                }
+            }))
+            .when_some(reading_doc.clone(), |d, doc| d.child(self.reader(&doc, cx)))
+            .when(reading_doc.is_none(), |d| {
+                d.child(self.render_title_bar(window, cx))
+                    // the project panel the window's full height under the title bar, as glass; the
+                    // bottom panel and the status bar beside it, under the pages only
+                    .child(
+                        div().flex_1().min_h_0().child(
+                            h_resizable("workspace")
                                 .child(
-                                    div()
-                                        .relative()
-                                        .size_full()
-                                        .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                                        .child(self.render_sidebar(window, cx))
-                                        .children(self.tour_mark("files"))
-                                        .child(layout::measure(self.fit.left_w.clone())),
-                                ),
-                        )
-                        .child(
-                            resizable_panel().child(
-                                div()
-                                    .size_full()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div().flex_1().min_h_0().child(
-                                            v_resizable("workspace-logs")
-                                                .child(resizable_panel().child(center))
-                                                .child(
-                                                    resizable_panel()
-                                                        .size(px(200.0))
-                                                        .size_range(px(80.0)..px(800.0))
-                                                        .visible(self.bottom.is_some())
-                                                        .child(bottom),
-                                                ),
+                                    resizable_panel()
+                                        .size(px(260.0))
+                                        .size_range(px(160.0)..px(640.0))
+                                        .visible(self.fit.left)
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .size_full()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(leave),
+                                                )
+                                                .child(self.render_sidebar(window, cx))
+                                                .children(self.tour_mark("files"))
+                                                .child(layout::measure(self.fit.left_w.clone())),
                                         ),
-                                    )
-                                    .child(
+                                )
+                                .child(
+                                    resizable_panel().child(
                                         div()
-                                            .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                                            .child(self.render_status_bar(cx)),
+                                            .size_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div().flex_1().min_h_0().child(
+                                                    v_resizable("workspace-logs")
+                                                        .child(resizable_panel().child(center))
+                                                        .child(
+                                                            resizable_panel()
+                                                                .size(px(200.0))
+                                                                .size_range(px(80.0)..px(800.0))
+                                                                .visible(self.bottom.is_some())
+                                                                .child(bottom),
+                                                        ),
+                                                ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(leave),
+                                                    )
+                                                    .child(self.render_status_bar(cx)),
+                                            ),
                                     ),
-                            ),
+                                ),
                         ),
-                ),
-            )
-            .children(self.render_tour(window, cx))
+                    )
+                    .children(self.render_tour(window, cx))
+            })
     }
 }
 

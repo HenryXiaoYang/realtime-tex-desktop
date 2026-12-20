@@ -468,6 +468,46 @@ pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// First occurrence of `token` in `range` that is outside comments and `verbatim` regions.
+/// When `token` ends with an ASCII letter, also requires a non-letter boundary so `\appendix`
+/// does not match `\appendixname`.
+pub fn find_live_token(
+    src: &str,
+    range: Range<usize>,
+    token: &str,
+    verbatim: &[Range<usize>],
+) -> Option<usize> {
+    if token.is_empty() || range.start >= range.end {
+        return None;
+    }
+    let word_boundary = token.as_bytes().last().is_some_and(u8::is_ascii_alphabetic);
+    let mut from = range.start;
+    while from < range.end {
+        let rel = src[from..range.end].find(token)?;
+        let abs = from + rel;
+        let after = abs + token.len();
+        from = abs + 1;
+        if word_boundary
+            && src
+                .as_bytes()
+                .get(after)
+                .is_some_and(u8::is_ascii_alphabetic)
+        {
+            continue;
+        }
+        if verbatim.iter().any(|r| r.start <= abs && abs < r.end) {
+            continue;
+        }
+        let line_start = src[..abs].rfind('\n').map_or(0, |n| n + 1);
+        let line_end = src[abs..].find('\n').map_or(src.len(), |n| abs + n);
+        if comment_start(&src[line_start..line_end]).is_some_and(|c| line_start + c <= abs) {
+            continue;
+        }
+        return Some(abs);
+    }
+    None
+}
+
 /// Finds the ends of a text's `\verb|…|`s and the like, each without looking through it again.
 struct Inline<'a> {
     src: &'a str,

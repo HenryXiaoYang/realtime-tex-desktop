@@ -151,7 +151,7 @@ impl Doc {
             }
             self.performance.chapter = Some(dir);
         }
-        self.rtex = None;
+        engine::Rtex::shutdown_async(self.rtex.take());
         self._tasks.clear();
         if let Some(dir) = old {
             cx.background_executor()
@@ -258,7 +258,7 @@ impl Doc {
         }
         if !keep && self.engine_live() && self.can_pause() {
             self._tasks.clear();
-            self.rtex = None;
+            engine::Rtex::shutdown_async(self.rtex.take());
             self.refresh_task = None;
             self.performance.suspended = true;
             self.status = "Paused while inactive".into();
@@ -284,7 +284,7 @@ impl Doc {
     ) {
         self.performance.budget_mb = budget;
         if restart && self.tex && self.engine_live() && self.exporting.is_none() {
-            self.rtex = None;
+            engine::Rtex::shutdown_async(self.rtex.take());
             self.start_engine(w, c);
         }
         c.notify();

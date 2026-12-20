@@ -71,9 +71,18 @@ pub fn label_keys(src: &str) -> Vec<(bool, Range<usize>)> {
             continue;
         }
         let mut arg = skip(src, end + usize::from(src[end..].starts_with('*')));
+        if cmd == "label"
+            && src[arg..].starts_with('[')
+            && let Some(opt_end) = scan::opts_close(src, arg)
+        {
+            arg = skip(src, opt_end + 1);
+        }
         for _ in 0..if cmd.ends_with("range") { 2 } else { 1 } {
-            let Some(close) = (if cmd == "hyperref" && src[arg..].starts_with('[') {
-                scan::opts_close(src, arg)
+            let Some(close) = (if cmd == "hyperref" {
+                src[arg..]
+                    .starts_with('[')
+                    .then(|| scan::opts_close(src, arg))
+                    .flatten()
             } else if src[arg..].starts_with('{') {
                 scan::group_close(src, arg)
             } else {
@@ -329,5 +338,15 @@ mod tests {
             "https://doi.org/10.1234/a%23b"
         );
         assert!(doi_url("https://example.org/a").is_none());
+    }
+    #[test]
+    fn optional_label_type_and_url_hyperref_are_handled() {
+        let src = "\\label[lemma]{lem:main} \\cref{lem:main} \\hyperref{https://example.com}{cat}{name}{text}";
+        let keys = label_keys(src);
+        let found: Vec<_> = keys
+            .iter()
+            .map(|(def, r)| (*def, &src[r.clone()]))
+            .collect();
+        assert_eq!(found, vec![(true, "lem:main"), (false, "lem:main")]);
     }
 }

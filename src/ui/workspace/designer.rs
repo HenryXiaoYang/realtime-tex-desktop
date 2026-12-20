@@ -283,11 +283,13 @@ struct Designer {
     limits: [f32; 4],
     selected: Option<usize>,
     drag: Option<usize>,
+    drag_saved: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     entry: Entity<InputState>,
     x: Entity<InputState>,
     y: Entity<InputState>,
     error: String,
+    hint: String,
     past: Vec<Drawing>,
     target: Option<(std::ops::Range<usize>, String)>,
 }
@@ -362,9 +364,11 @@ impl Workspace {
             target,
             selected: None,
             drag: None,
+            drag_saved: false,
             bounds: Default::default(),
             past: vec![],
             error: String::new(),
+            hint: String::new(),
         });
         w.open_dialog(c, move |dialog, _, _| {
             dialog
@@ -384,7 +388,8 @@ impl Designer {
             self.past.remove(0);
         }
         self.past.push(self.model.clone());
-        self.error.clear()
+        self.error.clear();
+        self.hint.clear();
     }
     fn local(&self, p: Point<Pixels>) -> XY {
         let o = self.bounds.get().origin;
@@ -411,6 +416,7 @@ impl Designer {
             }
         });
         self.error.clear();
+        self.hint.clear();
         if self.model.tool == Arrow {
             if let (Some(a), Some(b)) = (self.selected, hit)
                 && a != b
@@ -420,25 +426,26 @@ impl Designer {
                 self.model.edges.push((a, b));
             }
             self.selected = hit;
-        } else {
+        } else if let Some(i) = hit {
+            // Defer checkpoint until the node actually moves so plain selection clicks don't pollute Undo.
+            self.selected = Some(i);
+            self.drag = Some(i);
+            self.drag_saved = false;
+        } else if self.model.nodes.len() < 250 {
             self.checkpoint();
-            if let Some(i) = hit {
-                self.selected = Some(i);
-                self.drag = Some(i);
-            } else if self.model.nodes.len() < 250 {
-                let label = if self.model.plot {
-                    String::new()
-                } else {
-                    self.entry.read(c).value().chars().take(64).collect()
-                };
-                self.model.nodes.push(Shape {
-                    pos: world(self.limits, (x, y)),
-                    kind: self.model.tool,
-                    label,
-                });
-                self.selected = Some(self.model.nodes.len() - 1);
-                self.drag = self.selected;
-            }
+            let label = if self.model.plot {
+                String::new()
+            } else {
+                self.entry.read(c).value().chars().take(64).collect()
+            };
+            self.model.nodes.push(Shape {
+                pos: world(self.limits, (x, y)),
+                kind: self.model.tool,
+                label,
+            });
+            self.selected = Some(self.model.nodes.len() - 1);
+            self.drag = self.selected;
+            self.drag_saved = true;
         }
         self.sync(w, c);
         c.notify()
@@ -464,6 +471,9 @@ impl Designer {
         true
     }
     fn insert(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            self.sync(w, c);
+        }
         if !self.apply(w, c) || self.model.nodes.is_empty() {
             return;
         }
@@ -528,7 +538,9 @@ impl Render for Designer {
                 c.listener(|s, _, w, c| {
                     s.entry
                         .update(c, |i, c| i.set_value("y=sin(x); -6; 6", w, c));
-                    s.error = "Use y=expression; start; end. Apply to sample 81 points.".into();
+                    s.error.clear();
+                    s.hint =
+                        "Use y=expression; start; end. Click Apply to sample 81 points.".into();
                     c.notify();
                 }),
             ));
@@ -537,13 +549,28 @@ impl Render for Designer {
             .child(
                 Button::new("drawing-grid")
                     .small()
-                    .label("Grid")
+                    .label(if d.plot { "Grid" } else { "Preview Grid" })
                     .selected(d.grid)
                     .on_click(c.listener(|s, _, _, c| {
                         s.model.grid = !s.model.grid;
                         c.notify()
                     })),
             )
+            .when(!d.plot, |a| {
+                a.child(
+                    Button::new("drawing-clear-edges")
+                        .small()
+                        .label("Clear Arrows")
+                        .disabled(d.edges.is_empty())
+                        .on_click(c.listener(|s, _, _, c| {
+                            if !s.model.edges.is_empty() {
+                                s.checkpoint();
+                                s.model.edges.clear();
+                                c.notify();
+                            }
+                        })),
+                )
+            })
             .child(div().flex_1())
             .child(
                 Button::new("drawing-undo")
@@ -571,6 +598,7 @@ impl Render for Designer {
                     .disabled(self.selected.is_none())
                     .on_click(c.listener(|s, _, w, c| {
                         if let Some(i) = s.selected.take() {
+                            s.drag = None;
                             s.checkpoint();
                             s.model.remove(i);
                             s.sync(w, c);
@@ -670,8 +698,18 @@ impl Render for Designer {
                         return;
                     }
                     let p = world(s.limits, s.local(e.position));
-                    s.model.nodes[i].pos = p;
-                    c.notify()
+                    if let Some(node) = s.model.nodes.get_mut(i) {
+                        if node.pos != p {
+                            if !s.drag_saved {
+                                s.checkpoint();
+                                s.drag_saved = true;
+                            }
+                            s.model.nodes[i].pos = p;
+                            c.notify()
+                        }
+                    } else {
+                        s.drag = None;
+                    }
                 }
             }))
             .on_mouse_up(
@@ -704,7 +742,7 @@ impl Render for Designer {
                     .items_center()
                     .justify_center()
                     .border_2()
-                    .border_color(if selected { theme.danger } else { accent })
+                    .border_color(if selected { theme.primary } else { accent })
                     .bg(if d.plot { accent } else { theme.secondary })
                     .when(d.plot || n.kind == Circle, |v| v.rounded_full())
                     .when(n.kind == Round, |v| v.rounded_lg())
@@ -733,6 +771,8 @@ impl Render for Designer {
         );
         let hint = if !self.error.is_empty() {
             self.error.clone()
+        } else if !self.hint.is_empty() {
+            self.hint.clone()
         } else if let Some(i) = self.selected {
             let (x, y) = d.nodes[i].pos;
             format!("Selected {}   ·   ({x}, {y})", i + 1)
@@ -786,10 +826,16 @@ impl Render for Designer {
                             .child(hint),
                     )
                     .child(
+                        Button::new("drawing-cancel")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(|_, w, c| w.close_dialog(c)),
+                    )
+                    .child(
                         Button::new("drawing-save")
                             .debug_selector(|| "drawing-save".into())
                             .primary()
-                            .disabled(!d.plot && d.nodes.is_empty())
+                            .disabled(d.nodes.is_empty())
                             .label(if self.target.is_some() {
                                 "Update"
                             } else {

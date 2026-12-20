@@ -72,12 +72,23 @@ impl Workspace {
     /// Keep file review available in source mode, including during merge conflicts.
     pub(super) fn render_ribbon(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use RibbonTab::*;
-        let doc = self.doc()?.read(cx);
         if self.focus_mode {
             return Some(
                 div()
                     .flex()
+                    .items_center()
                     .justify_end()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Focus mode · Esc to exit"),
+                    )
                     .child(
                         Button::new("exit-focus")
                             .small()
@@ -91,6 +102,7 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        let doc = self.doc()?.read(cx);
         let available: &[_] = if self.visual(cx) {
             &[
                 ("Home", Home),

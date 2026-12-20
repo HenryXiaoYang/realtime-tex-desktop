@@ -398,6 +398,16 @@ impl Resources {
         if !self.images.contains_key(&key) {
             // only one size of a PDF figure is kept
             self.images.retain(|k, _| k.0 != file || k.1 != page);
+            // Bound total decoded image cache memory (~96 MiB) so image-heavy sessions stay bounded.
+            const IMAGE_CACHE_BUDGET: usize = 96 * 1024 * 1024;
+            let total: usize = self
+                .images
+                .values()
+                .filter_map(|p| p.as_ref().map(|pm| pm.data().len()))
+                .sum();
+            if total > IMAGE_CACHE_BUDGET {
+                self.images.clear();
+            }
             let img = if pdf {
                 pdf_page(&file, page, w, h, false)
             } else {
@@ -419,6 +429,17 @@ pub fn pdf_sizes(file: &Path) -> Option<Vec<(f32, f32)>> {
     })
     .ok()
     .flatten()
+}
+
+/// Page `page` (from 0) of an already-parsed PDF at `w`×`h` device pixels.
+pub fn pdf_page_from(
+    pdf: &hayro::hayro_syntax::Pdf,
+    page: usize,
+    w: u32,
+    h: u32,
+    white: bool,
+) -> Option<Pixmap> {
+    draw_page(pdf, page, w, h, white)
 }
 
 /// Page `page` (from 0) of a PDF at `w`×`h` device pixels, on white or transparent.

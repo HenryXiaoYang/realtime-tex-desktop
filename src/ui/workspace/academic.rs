@@ -13,15 +13,19 @@ use std::{
 
 // Use the most recent LaTeX run. Unlabelled displays only have a source order.
 fn equation_numbers(root: &Path, path: &str) -> BTreeMap<String, String> {
-    let name = PathBuf::from(crate::document::main_for(root, path)).with_extension("aux");
+    let main = crate::document::main_for(root, path);
+    let name = PathBuf::from(&main).with_extension("aux");
     let mut numbers = BTreeMap::new();
     let Some(name) = name.file_name() else {
         return numbers;
     };
-    let newest = fs::read_dir(crate::engine::build_dir(root, path).join("bg"))
+    let mut dirs = vec![crate::engine::build_dir(root, path).join("bg")];
+    if main != path {
+        dirs.push(crate::engine::build_dir(root, &main).join("bg"));
+    }
+    let newest = dirs
         .into_iter()
-        .flatten()
-        .flatten()
+        .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
         .map(|entry| entry.path().join(name))
         .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
         .max_by_key(|(time, _)| *time);
@@ -394,9 +398,11 @@ fn revise(src: &str, range: Range<usize>, text: &str, bib: bool) -> Result<Strin
     if r.start != 0 || r.end != text.len() || name.is_empty() {
         return Err("Check the definition and delimiters".into());
     }
-    if definition(src, bib)
-        .iter()
-        .any(|(key, r)| key == name && *r != range)
+    let allow_override = !bib && text.starts_with("\\renewcommand");
+    if !allow_override
+        && definition(src, bib)
+            .iter()
+            .any(|(key, r)| key == name && *r != range)
     {
         return Err(format!("{name} already exists in this file"));
     }
@@ -410,9 +416,9 @@ fn revise(src: &str, range: Range<usize>, text: &str, bib: bool) -> Result<Strin
 }
 
 fn fetch_doi(input: &str) -> Result<String, String> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let url = academic::doi_url(input).ok_or("Enter a DOI like 10.1038/nphys1170")?;
-    let response = Command::new("curl")
+    let response = crate::engine::command("curl")
         .args([
             "-q",
             "-gfsSL",
@@ -576,6 +582,7 @@ impl Workspace {
             if let Some((_, path)) = selected {
                 if project_path(&s.root, path).is_err() {
                     s.status = "File unavailable".into();
+                    c.notify();
                     return;
                 }
                 s.open(path.to_owned(), w, c);
@@ -595,6 +602,7 @@ impl Workspace {
                     .find(|(_, r)| Some(r.start) == at.parse().ok())
                 else {
                     s.status = "Definition moved. Reopen the picker.".into();
+                    c.notify();
                     return;
                 };
                 (range.clone(), src[range].to_owned())

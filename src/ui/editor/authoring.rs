@@ -5,6 +5,24 @@ use document::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TrackOutcome {
+    Off,
+    Applied,
+    Blocked,
+}
+
+fn author_declared(src: &str, author: &str) -> bool {
+    if author.is_empty() {
+        return true;
+    }
+    let needle = format!("{{{author}}}");
+    src.lines().any(|line| {
+        let live = &line[..scan::comment_start(line).unwrap_or(line.len())];
+        live.contains("\\definechangesauthor") && live.contains(&needle)
+    })
+}
+
 impl Doc {
     pub fn toggle_tracking(&mut self, author: &str, w: &mut Window, cx: &mut Context<Self>) {
         self.leave(w, cx);
@@ -15,7 +33,7 @@ impl Doc {
         }
         let definition = format!("\\definechangesauthor{{{author}}}");
         if let Some(at) = preamble::begin_document(&self.source) {
-            let needs = !author.is_empty() && !self.source[..at].contains(&definition);
+            let needs = !author_declared(&self.source[..at], author);
             if needs || !self.packages().iter().any(|s| s == "changes") {
                 self.checkpoint();
                 self.add_packages(&["changes"], cx);
@@ -24,8 +42,7 @@ impl Doc {
                 }
             }
         } else if !self.files().others().iter().any(|s| {
-            preamble::packages(s).iter().any(|p| p == "changes")
-                && (author.is_empty() || s.contains(&definition))
+            preamble::packages(s).iter().any(|p| p == "changes") && author_declared(s, author)
         }) {
             self.status =
                 "Add the changes package and reviewer declaration to the main file first".into();
@@ -44,11 +61,13 @@ impl Doc {
         input: Option<&str>,
         back: bool,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> TrackOutcome {
         let Some(id) = self.tracking.as_deref() else {
-            return false;
+            return TrackOutcome::Off;
         };
-        let Some(c) = &self.caret else { return false };
+        let Some(c) = &self.caret else {
+            return TrackOutcome::Off;
+        };
         let at = c.off;
         let mut range = self.selection_range().unwrap_or(at..at);
         let id = if id.is_empty() {
@@ -66,12 +85,17 @@ impl Doc {
         let change = if continuation && (input.is_some() || back) {
             let mut value = last[added.len()..last.len() - 1].to_owned();
             if let Some(t) = input {
+                if t.contains("\n\n") {
+                    self.status = "Track Changes needs plain text within one paragraph".into();
+                    cx.notify();
+                    return TrackOutcome::Blocked;
+                }
                 value.push_str(&scan::escape(t));
             } else if let Some((i, _)) = value.grapheme_indices(true).next_back() {
                 if value[i..].contains(['{', '}']) || value[..i].ends_with('\\') {
                     self.status = "Undo to remove the last escaped symbol".into();
                     cx.notify();
-                    return true;
+                    return TrackOutcome::Blocked;
                 }
                 value.truncate(i);
             }
@@ -85,18 +109,18 @@ impl Doc {
             if input.is_none() && range.is_empty() {
                 if back {
                     let Some((i, _)) = src[..at].grapheme_indices(true).next_back() else {
-                        return true;
+                        return TrackOutcome::Blocked;
                     };
                     range.start = i;
                 } else {
                     let Some(g) = src[at..].graphemes(true).next() else {
-                        return true;
+                        return TrackOutcome::Blocked;
                     };
                     range.end += g.len();
                 }
             }
             let Some(old) = src.get(range.clone()) else {
-                return true;
+                return TrackOutcome::Blocked;
             };
             let block = self
                 .block_of(at)
@@ -125,11 +149,11 @@ impl Doc {
             {
                 self.status = "Track Changes needs plain text within one paragraph".into();
                 cx.notify();
-                return true;
+                return TrackOutcome::Blocked;
             }
             let typed = input.map(scan::escape).unwrap_or_default();
             if typed == old {
-                return true;
+                return TrackOutcome::Applied;
             }
             if old.is_empty() {
                 format!("{added}{typed}}}")
@@ -155,7 +179,7 @@ impl Doc {
             cx,
         );
         cx.notify();
-        true
+        TrackOutcome::Applied
     }
 
     pub fn page_field(&mut self, key: &str, value: &str, cx: &mut Context<Self>) {
@@ -186,7 +210,8 @@ impl Doc {
             return;
         }
         let old = self.ribbon_state();
-        let n = self.undo.len();
+        let before = self.source.clone();
+        let saved_undo = self.undo.clone();
         for cmd in ["textbf", "textit", "underline", "sout", "textsc", "texttt"] {
             if old.has(cmd) != style.has(cmd) {
                 self.format(FormatOp::Inline(cmd), w, cx);
@@ -198,9 +223,22 @@ impl Doc {
         if let Some(font) = style.font.clone().filter(|_| style.font != old.font) {
             self.format(FormatOp::Font(Font::Named(font)), w, cx);
         }
-        if let Some(color) = style.color.clone().filter(|_| style.color != old.color) {
-            self.format(FormatOp::Color(color), w, cx);
+        if style.color != old.color {
+            self.format(
+                FormatOp::Color(style.color.clone().unwrap_or_default()),
+                w,
+                cx,
+            );
         }
-        self.undo.truncate(n + 1);
+        self.undo = saved_undo;
+        if self.source != before {
+            if self.undo.last() != Some(&before) {
+                self.undo.push(before);
+                if self.undo.len() > 200 {
+                    self.undo.remove(0);
+                }
+            }
+            self.redo.clear();
+        }
     }
 }

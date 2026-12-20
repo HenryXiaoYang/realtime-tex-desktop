@@ -142,8 +142,10 @@ impl Doc {
             return;
         }
         // one undo step with the selection it replaces
-        if !self.delete_selection(cx) {
-            self.checkpoint();
+        match self.delete_selection_checked(cx) {
+            None => return,
+            Some(false) => self.checkpoint(),
+            Some(true) => {}
         }
         self.typing = None;
         self.overlay = None;

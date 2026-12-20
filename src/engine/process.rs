@@ -182,6 +182,18 @@ impl Rtex {
         let path = self.file.clone();
         self.send(json!({"cmd": "spans", "path": path}));
     }
+
+    /// Shut down an `Rtex` session off the UI thread so its 300ms graceful-quit wait never stalls rendering.
+    pub fn shutdown_async(rtex: Option<Self>) {
+        let Some(rtex) = rtex else { return };
+        if std::thread::Builder::new()
+            .name("rtex-shutdown".into())
+            .spawn(move || drop(rtex))
+            .is_err()
+        {
+            // Fallback handled by dropping `rtex` on thread-spawn failure.
+        }
+    }
 }
 
 impl Drop for Rtex {

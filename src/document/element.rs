@@ -1145,7 +1145,10 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
             ]
         }
         Kind::Document => {
-            let class = find_cmd(src, 0..src.len(), "documentclass");
+            let class = src
+                .find("\\documentclass")
+                .and_then(|_| find_cmd(src, 0..src.len(), "documentclass"));
+            let hf = pagelayout::head_foot(src);
             let opts = class
                 .as_ref()
                 .and_then(|c| c.opts.clone())
@@ -1271,22 +1274,10 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                         ("none", "None"),
                     ]),
                     false,
-                    pagelayout::head_foot(src).number.into(),
+                    hf.number.into(),
                 ),
-                f(
-                    "header",
-                    "Header",
-                    Input::Text,
-                    false,
-                    pagelayout::head_foot(src).header,
-                ),
-                f(
-                    "footer",
-                    "Footer",
-                    Input::Text,
-                    false,
-                    pagelayout::head_foot(src).footer,
-                ),
+                f("header", "Header", Input::Text, false, hf.header),
+                f("footer", "Footer", Input::Text, false, hf.footer),
                 f(
                     "margin",
                     "All sides",
