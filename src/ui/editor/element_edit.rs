@@ -246,6 +246,13 @@ impl Doc {
     }
 
     pub fn review_anchor(&self, cx: &App) -> Range<usize> {
+        if let Some(r) = &self.reading {
+            if r.is_empty() && r.start == 0 {
+                let at = self.reading_offset().unwrap_or(0);
+                return at..at;
+            }
+            return r.clone();
+        }
         if !self.tex || self.source_mode {
             return self.code.read(cx).selected_range();
         }

@@ -418,6 +418,42 @@ impl Workspace {
             ))
             .into_any_element();
         vec![
+            Self::group(
+                "Design",
+                vec![
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(
+                            widgets::big_button(
+                                "design-plot",
+                                "icons/chart-line.svg",
+                                "Graph",
+                                false,
+                                self.label_level(ribbon::RibbonTab::Insert, true) > 1,
+                                true,
+                                cx,
+                            )
+                            .debug_selector(|| "design-plot".into())
+                            .on_click(cx.listener(|s, _, w, c| s.designer(true, w, c))),
+                        )
+                        .child(
+                            widgets::big_button(
+                                "design-tikz",
+                                "icons/shapes.svg",
+                                "TikZ Canvas",
+                                false,
+                                self.label_level(ribbon::RibbonTab::Insert, true) > 1,
+                                true,
+                                cx,
+                            )
+                            .debug_selector(|| "design-tikz".into())
+                            .on_click(cx.listener(|s, _, w, c| s.designer(false, w, c))),
+                        )
+                        .into_any_element(),
+                ],
+                cx,
+            ),
             Self::group("Pages", vec![pages], cx),
             Self::group("Tables", vec![tables], cx),
             Self::group("Content", vec![content], cx),

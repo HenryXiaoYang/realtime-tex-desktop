@@ -81,20 +81,20 @@ fn patch(root: &Path, file: &str, hash: &str) -> Result<String, String> {
     if hash.len() < 7 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid commit".into());
     }
-    git(
-        root,
-        &[
-            "show",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-show-signature",
-            "--format=%h · %an · %as%n%s",
-            "--diff-merges=first-parent",
-            hash,
-            "--",
-            file,
-        ],
-    )
+    let mut args = vec![
+        "show",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-show-signature",
+        "--format=%h · %an · %as%n%s",
+        "--diff-merges=first-parent",
+        hash,
+        "--",
+    ];
+    if !file.is_empty() {
+        args.push(file)
+    }
+    git(root, &args)
 }
 
 #[derive(Debug)]
@@ -399,6 +399,191 @@ impl Workspace {
     }
 }
 
+fn branch_change(root: &Path, op: &str, name: &str) -> Result<String, String> {
+    if name.starts_with('-')
+        || git(root, &["check-ref-format", &format!("refs/heads/{name}")]).is_err()
+    {
+        return Err("Invalid local branch name".into());
+    }
+    let safe = ["-c", "core.hooksPath=/dev/null"];
+    let mut args = safe.to_vec();
+    match op {
+        "Switch" => {
+            git(
+                root,
+                &["show-ref", "--verify", &format!("refs/heads/{name}")],
+            )
+            .map_err(|_| "Unknown local branch")?;
+            if !git(root, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty() {
+                return Err("Commit or stash working tree changes before switching".into());
+            }
+            args.extend(["switch", "--no-guess", "--no-overwrite-ignore", name]);
+        }
+        "Create" => args.extend(["branch", name]),
+        "Delete merged" => args.extend(["branch", "-d", name]),
+        "Rename current" => args.extend(["branch", "-m", name]),
+        _ => return Err("Unknown branch operation".into()),
+    }
+    git(root, &args)?;
+    Ok(format!("{op} · {name}"))
+}
+
+impl Workspace {
+    pub(super) fn branches(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        let root = self.root.clone();
+        self.git_job(
+            w,
+            c,
+            move || {
+                let current = git(&root, &["branch", "--show-current"])?;
+                let names = git(
+                    &root,
+                    &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"],
+                )?;
+                let graph = git(
+                    &root,
+                    &[
+                        "log",
+                        "--graph",
+                        "--all",
+                        "-150",
+                        "--no-show-signature",
+                        "--decorate=short",
+                        "--format=%x00%H%x00%h  %as  %s  %d",
+                    ],
+                )?;
+                Ok((current.trim().to_string(), names, graph))
+            },
+            |_, (current, names, graph), w, c| {
+                let ws = c.entity().downgrade();
+                w.open_dialog(c, move |dialog, _, cx| {
+                    let mut buttons = div().flex().gap_2();
+                    for op in ["Create", "Switch", "Rename current", "Delete merged"] {
+                        let (weak, names, current) = (ws.clone(), names.clone(), current.clone());
+                        buttons = buttons.child(Button::new(op).small().label(op).on_click(
+                            move |_, w, c| {
+                                w.close_dialog(c);
+                                let (weak, names, current) =
+                                    (weak.clone(), names.clone(), current.clone());
+                                w.defer(c, move |w, c| {
+                                    let _ = weak.update(c, |s, c| {
+                                        if op == "Create" || op == "Rename current" {
+                                            s.branch_form(op, String::new(), w, c);
+                                            return;
+                                        }
+                                        let pick = Self::chosen(c, move |s, k, w, c| {
+                                            s.branch_form(op, k.into(), w, c)
+                                        });
+                                        Self::show_picker(
+                                            ("Choose Local Branch", "No other branches"),
+                                            MatchMode::Words,
+                                            move || {
+                                                names
+                                                    .lines()
+                                                    .filter(|n| *n != current)
+                                                    .map(|n| {
+                                                        row("Local", n.into(), op.into(), n.into())
+                                                    })
+                                                    .collect()
+                                            },
+                                            pick,
+                                            w,
+                                            c,
+                                        );
+                                    });
+                                });
+                            },
+                        ));
+                    }
+                    let mut list = div()
+                        .id("commit-graph")
+                        .max_h(px(380.))
+                        .overflow_scroll()
+                        .text_sm()
+                        .font_family("Menlo");
+                    for (i, line) in graph.lines().enumerate() {
+                        let mut parts = line.splitn(3, '\0');
+                        let lane = parts.next().unwrap_or("").replace('*', "●");
+                        let mut item = div()
+                            .id(("commit", i))
+                            .flex()
+                            .whitespace_nowrap()
+                            .px_2()
+                            .child(div().flex_none().text_color(cx.theme().link).child(lane));
+                        if let (Some(hash), Some(title)) = (parts.next(), parts.next()) {
+                            let (hash, weak) = (hash.to_owned(), ws.clone());
+                            item = item
+                                .cursor_pointer()
+                                .hover(|d| d.bg(cx.theme().secondary))
+                                .child(title.to_string())
+                                .on_click(move |_, w, c| {
+                                    let hash = hash.clone();
+                                    w.close_dialog(c);
+                                    let _ = weak.update(c, |s, c| {
+                                        let root = s.root.clone();
+                                        s.git_job(
+                                            w,
+                                            c,
+                                            move || patch(&root, "", &hash),
+                                            |_, text, w, c| {
+                                                Self::show_patch(
+                                                    "Commit Changes".into(),
+                                                    text,
+                                                    w,
+                                                    c,
+                                                )
+                                            },
+                                        );
+                                    });
+                                });
+                        }
+                        list = list.child(item);
+                    }
+                    dialog
+                        .title(format!(
+                            "Branches · {}",
+                            if current.is_empty() {
+                                "Detached HEAD"
+                            } else {
+                                &current
+                            }
+                        ))
+                        .w(px(790.))
+                        .child(buttons)
+                        .child("Recent commits across branches · Select a commit for its diff")
+                        .child(list)
+                });
+            },
+        );
+    }
+
+    fn branch_form(&self, op: &'static str, name: String, w: &mut Window, c: &mut Context<Self>) {
+        self.form("Local Branch",vec![("Branch name",name)],false,op,Rc::new(move|s,v,w,c|{
+            let name=v[0].trim().to_owned();
+            if op=="Switch"{
+                for doc in &s.tabs{
+                    doc.update(c,|d,c|d.leave(w,c));
+                    let d=doc.read(c);
+                    if d.dirty||d.conflict.is_some(){s.status="Save all tabs and resolve conflicts before switching".into();c.notify();return}
+                }
+            }
+            let root=s.root.clone();
+            s.git_job(w,c,move||branch_change(&root,op,&name),move|s,msg,w,c|{
+                s.status=msg;
+                if op=="Switch"{
+                    s.refresh_tree(c);
+                    for doc in &s.tabs{
+                        doc.update(c,|d,c|d.check_disk(w,c));
+                        if !s.root.join(&doc.read(c).path).exists(){s.status=format!("{} is absent on this branch. Close its old tab before saving.",doc.read(c).path);}
+                    }
+                    if let Some(doc)=s.doc().filter(|d|d.read(c).tex&&s.root.join(&d.read(c).path).is_file()){doc.update(c,|d,c|d.recompile(w,c))}
+                }
+                c.notify();
+            });
+        }),w,c);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::search::tests::project;
@@ -468,6 +653,16 @@ mod tests {
         run(&["config", "user.email", "test@example.invalid"]);
         run(&["add", "--", file, "unrelated"]);
         run(&["commit", "-m", "Initial"]);
+        super::branch_change(&root, "Create", "test/branch").unwrap();
+        super::branch_change(&root, "Switch", "test/branch").unwrap();
+        super::branch_change(&root, "Rename current", "trial").unwrap();
+        super::branch_change(&root, "Switch", "main").unwrap();
+        super::branch_change(&root, "Delete merged", "trial").unwrap();
+        assert!(super::branch_change(&root, "Create", "-bad").is_err());
+        super::branch_change(&root, "Create", "protected").unwrap();
+        std::fs::write(root.join("local.txt"), "local").unwrap();
+        assert!(super::branch_change(&root, "Switch", "protected").is_err());
+        std::fs::remove_file(root.join("local.txt")).unwrap();
         assert!(diff(&root, file, "unsaved\n").unwrap().contains("+unsaved"));
         let commits = log(&root, file).unwrap();
         assert_eq!(commits[0].2, "Initial");

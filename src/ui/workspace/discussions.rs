@@ -285,6 +285,13 @@ impl Workspace {
                 return;
             }
         };
+        if let Some(d) = self
+            .doc()
+            .map(|d| d.read(cx))
+            .filter(|d| d.reading.is_some())
+        {
+            threads.retain(|t| t.file == d.path)
+        }
         threads.sort_by_key(|t| t.resolved);
         let items = threads
             .iter()
@@ -325,7 +332,13 @@ impl Workspace {
                     if d.path == t.file
                         && let Some(r) = t.position(&d.source)
                     {
-                        d.show_match(r, w, cx)
+                        if d.reading.is_some() {
+                            d.jump_to(r.start, cx);
+                            d.reading = Some(r);
+                            cx.notify()
+                        } else {
+                            d.show_match(r, w, cx)
+                        }
                     }
                 });
             }

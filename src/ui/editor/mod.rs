@@ -568,6 +568,7 @@ pub struct Doc {
     /// The whole file as source in a code editor: a .tex file's Source mode, any other text file.
     code: Entity<EditorState>,
     /// A .tex file shown as its source instead of its pages.
+    pub reading: Option<std::ops::Range<usize>>,
     pub source_mode: bool,
     flash: Option<editing::Flash>,
     /// A press reached the code editor's text: the scrollbar and fold chevrons keep theirs.
@@ -762,6 +763,7 @@ impl Doc {
             rtex: None,
             spans: vec![],
             spans_pending: 0,
+            reading: None,
             deferred: false,
             tracking: None,
             performance: Default::default(),
@@ -1316,7 +1318,11 @@ impl Doc {
         let tail = if saved {
             Below::Nothing
         } else {
-            below_pages(!pages.is_empty(), self.source_mode, self.tex)
+            below_pages(
+                !pages.is_empty(),
+                self.source_mode || self.reading.is_some(),
+                self.tex,
+            )
         };
         if tail == Below::Trailer {
             // the preamble is edited in the Document panel; only the end strip is on the desk
@@ -1363,6 +1369,28 @@ impl Doc {
                     )
                     .into_any_element(),
             );
+        }
+        if self.reading.is_some() {
+            return div()
+                .id("reading-pages")
+                .size_full()
+                .bg(palette::desk(&theme))
+                .overflow_scroll()
+                .track_scroll(&self.scroll)
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(PAGE_GAP))
+                        .pt(px(PAGES_TOP))
+                        .pb(px(48.))
+                        .px_8()
+                        .min_w(px(self.column_min_width()))
+                        .children(pages),
+                )
+                .into_any_element();
         }
         // the selected blocks' keys; with no selection (or a box open) the key goes on
         type SelAct = fn(&mut Doc, usize, usize, &mut Window, &mut Context<Doc>);

@@ -85,6 +85,39 @@ take until the next full compile to appear.
   with up to 18 changed lines per file. Review the file list before applying. Changed
   files open in tabs, normal auto-save applies and each tab has its own undo.
 
+## Read and annotate
+
+Choose **View → Reading** in a visual TeX tab. Toggle **Outline** to show or hide
+the list. Fold headings with the chevrons or click a title to jump. Use plus and
+minus to zoom. Click a passage to highlight its block and choose **Annotate**, or
+select text before entering Reading. **Notes** lists comment threads for this file.
+Select one to revisit a passage, reply or resolve it. Annotations use the project's
+discussion storage and stay out of the printed document. **Exit Reading** returns
+to editing.
+
+## Design graphs and diagrams
+
+**Insert → Graph** opens a PGFPlots preview. Choose Line, Scatter or Bars. Drag
+points or click to append them. Enter pairs such as `0,1; 1,3; 2,2` and choose
+**Apply**. Points connect in entry order. X and Y label the axes. Use up to 250 points.
+
+Choose **Function** and try `y=sin(x); -6; 6` or `y=x^2-1; -2; 2`. Apply turns
+the formula into 81 editable points. Use explicit multiplication, parentheses,
+pi, sin and cos in radians, exp, sqrt, ln or abs. Choose a continuous domain with
+finite coordinates within ±10000. Lines join adjacent samples across discontinuities.
+
+**Insert → TikZ Canvas** offers rectangles, rounded boxes and circles. Type a label,
+choose a shape and click to place it. Drag to move it or select it and use **Apply**
+to relabel it. Choose **Connect** and click two shapes in order for an arrow.
+Continue to another shape or click empty space to end the chain. Removing a node
+also removes its connectors. **Undo** reverses canvas edits.
+
+**Insert** writes ordinary TeX plus a `% RTD drawing` comment for reopening.
+Place the caret inside an unchanged generated picture and open the same designer
+to update it. If the picture or comment has changed, the designer starts a new
+picture. Edit custom pictures in source. The preview approximates TeX spacing,
+fonts and ticks. Check the typeset pages for the final result.
+
 ## Type on the pages
 
 - Visual mode: click text on a page for a caret there and type, as in a word processor. What
@@ -330,6 +363,14 @@ IDs are labels chosen by each reviewer. The app does not verify identity.
   content before sharing a project. The app does not upload or sync threads automatically.
 
 ### Git on the Review tab
+
+**Branches** shows up to 150 recent commits across refs with merge paths. Select
+a commit for its repository-wide diff. Create a branch at HEAD, switch to a local
+branch, rename the current branch or delete a merged branch. Creating leaves the
+current branch active. Save tabs and commit or stash changes before switching.
+Untracked files also block switching. Local branch operations skip Git hooks.
+These controls do not push to a remote.
+
 
 Git must be available on the application’s PATH. Open the project in a local working tree.
 **Git Diff** compares the active editor text, including unsaved changes, against HEAD.

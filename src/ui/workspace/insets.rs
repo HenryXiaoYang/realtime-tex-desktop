@@ -215,6 +215,8 @@ fn ribbon_tools_are_visible_and_operable(cx: &mut TestAppContext) {
     check(
         cx,
         &[
+            "design-plot",
+            "design-tikz",
             "ins-spreadsheet",
             "ins-library",
             "ins-save-content",

@@ -5,7 +5,7 @@ use crate::ui::Tip;
 use gpui_kit::component::progress::Progress;
 
 /// The title bar's left inset, clear of the traffic lights (gpui-component's own padding).
-const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
+pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
     80.0
 } else {
     12.0

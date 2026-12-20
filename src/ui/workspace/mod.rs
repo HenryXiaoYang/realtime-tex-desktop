@@ -6,6 +6,7 @@ mod chrome;
 mod files;
 mod insert_tab;
 mod inspector;
+mod reader;
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod insets;
@@ -14,6 +15,7 @@ mod notices;
 mod page_setup;
 pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
+mod designer;
 mod discussions;
 mod git_review;
 mod library;
@@ -119,6 +121,8 @@ pub struct Workspace {
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
     project_index: Arc<Mutex<crate::document::search::Index>>,
+    reader_outline: bool,
+    folded: std::collections::BTreeSet<usize>,
     focus_mode: bool,
     ruler: bool,
     painter: Option<crate::ui::editor::RibbonState>,
@@ -194,6 +198,8 @@ impl Workspace {
             active: 0,
             resources,
             project_index: Default::default(),
+            reader_outline: true,
+            folded: Default::default(),
             focus_mode: false,
             ruler: false,
             painter: None,
@@ -396,6 +402,9 @@ impl Render for Workspace {
             self.backdrop = Some(backdrop);
         }
         window.set_window_edited(self.tabs.iter().any(|d| d.read(cx).dirty));
+        if let Some(doc) = self.doc().filter(|doc| doc.read(cx).reading.is_some()) {
+            return self.reader(doc, cx);
+        }
         // a click outside the page view (project panel, tabs, status bar) closes the source box
         let leave =
             |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {

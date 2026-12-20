@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Browse the Git graph, inspect commit diffs and manage local branches from Review.
+- Read typeset pages with a folding outline and annotate passages using project threads.
+- Design PGFPlots charts and TikZ diagrams from Insert, including sampled functions,
+  movable shapes and connected arrows. Reopen unchanged drawings for updates.
+
 ### Long documents and academic writing
 
 - Preview an included chapter, adjust the page image budget and inspect performance.

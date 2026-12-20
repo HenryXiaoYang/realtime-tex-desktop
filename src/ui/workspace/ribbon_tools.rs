@@ -152,6 +152,12 @@ impl Workspace {
                 ),
             ));
         let git = row()
+            .child(t.big(
+                "git-branches",
+                "icons/git-graph.svg",
+                "Branches",
+                Self::branches,
+            ))
             .child(pair(
                 t.small(
                     "review-diff",
@@ -197,6 +203,20 @@ impl Workspace {
         let pages = doc.tex || doc.view.as_ref().is_some_and(|v| v.pdf);
         let thumbs = self.fit.left && self.thumbs.shown && self.search.is_none();
         let panels = row()
+            .when(self.visual(cx), |d| {
+                d.child(
+                    widgets::big_button(
+                        "read-mode",
+                        "icons/book-marked.svg",
+                        "Reading",
+                        false,
+                        false,
+                        true,
+                        cx,
+                    )
+                    .on_click(cx.listener(|s, _, w, c| s.read_mode(w, c))),
+                )
+            })
             .child(
                 t.big("focus-mode", "icons/eye.svg", "Focus", |this, _, cx| {
                     this.focus_mode = true;
