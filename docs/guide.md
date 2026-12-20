@@ -226,13 +226,21 @@ Images and linked files still need to be available in the destination project.
   the formula typeset in place and redraws it with each keystroke; the paragraph around it is
   not turned into source. A second `$` or Escape closes the panel with the caret after the
   formula (a formula left blank goes). `\$` in the source box still prints a dollar sign.
-- Tables have a cell editor: right-click a table → Edit Table (or double-click the table beside
-  its text) and a grid of inputs opens under it, one per cell, written into the `tabular` as you
-  type. Tab and Enter move between cells (past the last, a new row), ⇧Tab and ⇧Enter back, ↑ ↓
-  between rows; + Row, − Row, + Column and − Column act next to the focused cell, and Merge → joins the focused cell with the one to its right (a `\multicolumn`) while Split makes a merged cell separate cells again. A cell keeps
-  its TeX (a `\multicolumn`, `\&`), and one holding an unescaped `&`, a `\\` or an open brace
-  waits until it is whole. Rows with a `\multicolumn` are left as they are when columns change.
-  Escape closes it.
+- In the main file, choose **Layout → Header & Footer** to edit the centred header,
+  left footer and page number position. Enter LaTeX text and escape special characters.
+  **Layout → Section Breaks** toggles a page break, an odd-page break or landscape
+  pages for a heading. Landscape includes its subsections up to the next peer or
+  higher heading. Use headings on their own lines. For a separate chapter file,
+  load `pdflscape` in the main preamble.
+- In the formula editor, choose **Templates** to insert a fraction, nested fraction,
+  matrix, vector or integral. Type at the insertion point and replace the example entries.
+- Select a figure and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
+  picture between paragraphs or to the other side of the page. **No Wrap** returns
+  it to normal figure placement. LaTeX determines the final page position.
+- Select a standard `tabular` and open **Table → Edit Cells**. Select a cell in
+  the grid. **Merge →** combines it with its right neighbour and **Split** undoes
+  that span. **Wider** and **Narrower** affect the column. **Taller** and **Shorter**
+  adjust spacing under the row. Choose **Apply** to write the changes.
 - A selected table has a handle on each column's right line and each row's bottom line, on the
   page. Dragging a column's line sets that column's width (`p{…}`); dragging a row's sets the room
   under it (`\\[…pt]`). The table is typeset as it is dragged, and one drag is one undo step.
@@ -463,3 +471,25 @@ budget adjusts how many nearby pages are prepared. Visible pages take priority a
 can exceed the budget. It does not cap total app or engine memory. The app caches
 rasters for up to four saved pages locally and adapts its idle refresh delay to the
 last full run. Project search reuses indexed paragraphs that have not changed.
+
+### Project settings and recovery
+
+Reopening a project restores up to 100 existing tabs, their source or visual mode,
+and the active tab. Opening a specific file takes precedence. The app keeps session
+information locally alongside project settings. Use the draft recovery history
+to review unsaved text after an interruption.
+
+**View → Performance** keeps up to 30 full compile times per open document. After
+three earlier runs it flags a slowdown exceeding both 25% and 100 ms above the
+previous median. Compare similar runs, since a longer document may take more time.
+
+- **Project Engine** overrides the fast layout budget and picture cache. Choose
+  zero to four inactive engines to keep warm (one by default) and a page image
+  budget of 32–512 MiB per tab. Idle tabs release page images.
+- **Offline Packages** checks declared packages and accepts the absolute path to a
+  trusted local `.sty`, `.cls`, `.def`, `.cfg`, `.ldf` or `.tex` file. Enable or disable
+  copies for this project. Add required companion files individually.
+- **Profile Packages** runs a separate LuaLaTeX probe on demand. Only run it on
+  trusted packages. It flags slow loads around 100 ms. The probe uses a minimal
+  article with default package options. The first package to load a shared
+  dependency includes that cost, so timings can differ from your actual document.

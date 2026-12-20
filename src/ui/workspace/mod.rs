@@ -2,10 +2,12 @@
 // status bar, laid out like Zed.
 mod academic;
 mod authoring;
+mod cells;
 mod chrome;
 mod files;
 mod insert_tab;
 mod inspector;
+mod layout_edit;
 mod reader;
 mod runtime;
 // it finds elements by `debug_selector`, which gpui records in debug builds only

@@ -477,6 +477,18 @@ impl Workspace {
         let t = self.tools(cx);
         let setup = row()
             .child(t.big(
+                "layout-section",
+                "icons/separator-horizontal.svg",
+                "Section Breaks",
+                Self::section_layout,
+            ))
+            .child(t.big(
+                "layout-header",
+                "icons/file-text.svg",
+                "Header & Footer",
+                Self::header_editor,
+            ))
+            .child(t.big(
                 "layout-margin",
                 "icons/panel-left.svg",
                 "Margins",
@@ -720,14 +732,25 @@ impl Workspace {
     pub(super) fn context_body(&self, doc: &Doc, cx: &Context<Self>) -> Vec<AnyElement> {
         use crate::document::element::Kind;
         let t = self.tools(cx);
-        let kind = doc.element().kind;
-        let mut tools = row().child(t.big(
-            "ctx-source",
-            "icons/code.svg",
-            "Edit Source",
-            |s, w, c| s.with_doc(c, |d, c| d.edit_at(d.element().range.start, w, c)),
-        ));
-        if matches!(kind, Kind::Figure | Kind::Table) {
+        let original = doc.element().kind;
+        let kind = if doc.tabular_range().is_some() {
+            Kind::Table
+        } else {
+            original
+        };
+        let mut tools =
+            row().child(
+                t.big("ctx-source", "icons/code.svg", "Edit Source", |s, w, c| {
+                    s.with_doc(c, |d, c| {
+                        d.edit_at(
+                            d.tabular_range().unwrap_or_else(|| d.element().range).start,
+                            w,
+                            c,
+                        )
+                    })
+                }),
+            );
+        if matches!(original, Kind::Figure | Kind::Table) {
             tools = tools
                 .child(
                     t.big("ctx-caption", "icons/quote.svg", "Caption", |s, w, c| {
@@ -741,7 +764,7 @@ impl Workspace {
                     |s, w, c| s.field_dialog("placement", "Placement", w, c),
                 ));
         }
-        if kind != Kind::Image {
+        if kind == original && kind != Kind::Image {
             tools = tools.child(
                 t.big("ctx-label", "icons/bookmark.svg", "Label", |s, w, c| {
                     s.field_dialog("label", "Label", w, c)
@@ -750,6 +773,28 @@ impl Workspace {
         }
         tools = match kind {
             Kind::Figure | Kind::Image => tools
+                .when(kind == Kind::Figure, |d| {
+                    d.child(pair(
+                        t.small(
+                            "wrap-left",
+                            "icons/panel-left.svg",
+                            "Wrap Left",
+                            |s, _, c| s.with_doc(c, |d, c| d.set_element_field("wrap", "left", c)),
+                        ),
+                        t.small(
+                            "wrap-right",
+                            "icons/panel-right.svg",
+                            "Wrap Right",
+                            |s, _, c| s.with_doc(c, |d, c| d.set_element_field("wrap", "right", c)),
+                        ),
+                    ))
+                    .child(t.big(
+                        "wrap-off",
+                        "icons/file.svg",
+                        "No Wrap",
+                        |s, _, c| s.with_doc(c, |d, c| d.set_element_field("wrap", "none", c)),
+                    ))
+                })
                 .child(t.big(
                     "ctx-width",
                     "icons/chevrons-left-right.svg",
@@ -761,12 +806,14 @@ impl Workspace {
                         s.field_dialog("angle", "Rotate Picture", w, c)
                     }),
                 ),
-            Kind::Table => tools.child(t.big(
-                "ctx-paste",
-                "icons/sheet.svg",
-                "Paste Cells",
-                Self::paste_spreadsheet,
-            )),
+            Kind::Table => tools
+                .child(t.big("table-cells", "icons/sheet.svg", "Edit Cells", Self::cells))
+                .child(t.big(
+                    "ctx-paste",
+                    "icons/sheet.svg",
+                    "Paste Cells",
+                    Self::paste_spreadsheet,
+                )),
             Kind::Equation => tools.child(t.big(
                 "ctx-number",
                 "icons/list-ordered.svg",

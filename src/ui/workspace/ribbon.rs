@@ -114,11 +114,15 @@ impl Workspace {
         let mut available = available.to_vec();
         if self.visual(cx) {
             use crate::document::element::Kind;
-            let name = match doc.element().kind {
-                Kind::Table => Some("Table"),
-                Kind::Figure | Kind::Image => Some("Picture"),
-                Kind::Equation => Some("Equation"),
-                _ => None,
+            let name = if doc.tabular_range().is_some() {
+                Some("Table")
+            } else {
+                match doc.element().kind {
+                    Kind::Table => Some("Table"),
+                    Kind::Figure | Kind::Image => Some("Picture"),
+                    Kind::Equation => Some("Equation"),
+                    _ => None,
+                }
             };
             if let Some(name) = name {
                 available.push((name, Contextual));

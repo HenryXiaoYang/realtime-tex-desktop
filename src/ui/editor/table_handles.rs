@@ -69,6 +69,13 @@ pub(super) struct LineDrag {
 
 impl Doc {
     /// The block whose table has its handles out: the one block selected, else the caret's.
+    pub fn tabular_range(&self) -> Option<std::ops::Range<usize>> {
+        let range = self.blocks.get(self.table_block()?)?.range.clone();
+        self.source
+            .get(range.clone())?
+            .contains("\\begin{tabular}")
+            .then_some(range)
+    }
     fn table_block(&self) -> Option<usize> {
         if self.active.is_some() {
             return None;

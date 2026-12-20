@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Restore project tabs and editing modes, manage idle engines and limit page image
+  memory. Track compile regressions, profile packages and enable local TeX dependencies
+  from View → Performance.
+- Edit headers and footers, mix portrait and landscape sections, wrap figures,
+  merge and resize table cells, and insert equation templates from the visual editor.
+
 - Browse the Git graph, inspect commit diffs and manage local branches from Review.
 - Read typeset pages with a folding outline and annotate passages using project threads.
 - Design PGFPlots charts and TikZ diagrams from Insert, including sampled functions,

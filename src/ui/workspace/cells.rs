@@ -1,0 +1,257 @@
+use super::*;
+use crate::document::{format, scan, table};
+use gpui_kit::component::WindowExt;
+use std::ops::Range;
+
+fn contents(text: &str) -> Option<Vec<String>> {
+    if let Some((n, body)) = table::multicolumn(text) {
+        if n > 256 {
+            return None;
+        }
+        let mut cells = vec![];
+        let mut rest = body.as_str();
+        while rest.starts_with('{') && cells.len() < n {
+            let end = scan::group_close(rest, 0)?;
+            cells.push(rest[1..end].to_string());
+            rest = &rest[end + 1..];
+            if rest.is_empty() {
+                break;
+            }
+            let Some(next) = rest.strip_prefix("\\quad ") else {
+                break;
+            };
+            rest = next;
+        }
+        if cells.len() == n && rest.is_empty() {
+            return Some(cells);
+        }
+        let mut plain = vec![body];
+        plain.resize(n, String::new());
+        return Some(plain);
+    }
+    (!text.contains("\\multicolumn")).then(|| vec![text.to_string()])
+}
+fn change(text: &str, row: usize, col: usize, action: &str) -> Option<(String, bool)> {
+    let t = table::find(text, 0..text.len())?;
+    let cells = &t.rows.get(row)?.cells;
+    let a = cells.get(col)?.clone();
+    let mut new = text.to_owned();
+    let mut array = false;
+    let column = t.col_of(text, row, col);
+    match action {
+        "Merge →" => {
+            let b = cells.get(col + 1)?.clone();
+            if text[a.end..b.start].trim() != "&" || text[a.start..b.end].contains("\\multirow") {
+                return None;
+            }
+            let mut values = contents(&text[a.clone()])?;
+            values.extend(contents(&text[b.clone()])?);
+            if values.len() > 256
+                || values
+                    .iter()
+                    .any(|s| !scan::balanced(s) || scan::comment_start(s).is_some())
+            {
+                return None;
+            }
+            let value = values
+                .iter()
+                .map(|s| format!("{{{s}}}"))
+                .collect::<Vec<_>>()
+                .join("\\quad ");
+            new.replace_range(
+                a.start..b.end,
+                &format!("\\multicolumn{{{}}}{{c}}{{{value}}}", values.len()),
+            );
+        }
+        "Split" => {
+            let values = contents(&text[a.clone()])?;
+            if values.len() < 2 {
+                return None;
+            }
+            new.replace_range(a, &values.join(" & "));
+        }
+        "Wider" | "Narrower" => {
+            let size = (t.col_width(text, column).unwrap_or(72.)
+                + if action == "Wider" { 12. } else { -12. })
+            .clamp(10., 500.);
+            let (edit, packages) = t.set_col_width(text, column, size)?;
+            array = packages.contains(&"array");
+            new.replace_range(edit.range, &edit.text);
+        }
+        "Taller" | "Shorter" => {
+            let height =
+                (t.row_space(text, row) + if action == "Taller" { 3. } else { -3. }).clamp(0., 60.);
+            let edit = t.set_row_space(text, row, height)?;
+            new.replace_range(edit.range, &edit.text);
+        }
+        _ => return None,
+    }
+    let after = table::find(&new, 0..new.len())?;
+    (after.rows.len() == t.rows.len() && after.width(&new) == t.width(text) && scan::balanced(&new))
+        .then_some((new, array))
+}
+
+struct Grid {
+    doc: Entity<Doc>,
+    original: String,
+    range: Range<usize>,
+    text: String,
+    selected: (usize, usize),
+    array: bool,
+    error: bool,
+}
+impl Workspace {
+    pub(super) fn cells(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        let Some(range) = doc.read(c).tabular_range() else {
+            self.status = "Select a tabular table first".into();
+            c.notify();
+            return;
+        };
+        let original = doc.read(c).source.clone();
+        let text = original[range.clone()].to_string();
+        let grid = c.new(|_| Grid {
+            doc,
+            original,
+            range,
+            text,
+            selected: (0, 0),
+            array: false,
+            error: false,
+        });
+        w.open_dialog(c, move |d, _, _| {
+            d.w(px(710.)).title("Table Cells").child(grid.clone())
+        });
+    }
+}
+impl Render for Grid {
+    fn render(&mut self, _: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
+        let theme = c.theme();
+        let mut view = div().id("cell-view").max_h(px(315.)).overflow_scroll();
+        let mut info = String::new();
+        if let Some(t) = table::find(&self.text, 0..self.text.len()) {
+            for (r, row) in t.rows.iter().enumerate() {
+                let mut line = div()
+                    .flex()
+                    .flex_none()
+                    .h(px(32. + t.row_space(&self.text, r).clamp(0., 60.) as f32));
+                for (i, cell) in row.cells.iter().enumerate() {
+                    let selected = (r, i) == self.selected;
+                    let value = &self.text[cell.clone()];
+                    let (n, body) = table::multicolumn(value).unwrap_or((1, value.into()));
+                    let col = t.col_of(&self.text, r, i);
+                    let width = |j| t.col_width(&self.text, j).unwrap_or(72.).clamp(32., 350.);
+                    let size = (0..n.min(256)).map(|k| width(col + k)).sum::<f64>() as f32 * 1.45;
+                    if selected {
+                        info = format!(
+                            "Row {} · Column {} · Width {} · Extra row space {:.0} pt",
+                            r + 1,
+                            col + 1,
+                            t.col_width(&self.text, col)
+                                .map_or("auto".into(), |w| format!("{w:.0} pt")),
+                            t.row_space(&self.text, r)
+                        )
+                    }
+                    line = line.child(
+                        div()
+                            .id((SharedString::from(format!("cell-{r}")), i))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .h_full()
+                            .w(px(size))
+                            .px_2()
+                            .border_1()
+                            .border_color(theme.border)
+                            .cursor_pointer()
+                            .hover(|d| d.bg(theme.secondary))
+                            .when(selected, |d| {
+                                d.bg(theme.sidebar_accent).border_color(theme.link)
+                            })
+                            .child(div().truncate().child(body.replace("\\quad ", " ")))
+                            .on_click(c.listener(move |s, _, _, c| {
+                                s.selected = (r, i);
+                                s.error = false;
+                                c.notify()
+                            })),
+                    );
+                }
+                view = view.child(line)
+            }
+        }
+        let mut controls = div().flex().gap_1();
+        for label in ["Merge →", "Split", "Wider", "Narrower", "Taller", "Shorter"] {
+            controls = controls.child(Button::new(label).small().label(label).on_click(
+                c.listener(move |s, _, _, c| {
+                    if let Some((text, array)) = change(&s.text, s.selected.0, s.selected.1, label)
+                    {
+                        s.text = text;
+                        s.array |= array;
+                        s.error = false
+                    } else {
+                        s.error = true
+                    }
+                    c.notify();
+                }),
+            ));
+        }
+        div()
+            .text_sm()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(controls)
+            .child(view)
+            .child(info)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(if self.error {
+                                theme.danger
+                            } else {
+                                theme.muted_foreground
+                            })
+                            .child(if self.error {
+                                "This operation is unavailable for the selected cell."
+                            } else {
+                                "Merge joins the next cell. Sizes affect the column or row."
+                            }),
+                    )
+                    .child(Button::new("apply-grid").primary().label("Apply").on_click(
+                        c.listener(|s, _, w, c| {
+                            let mut new = s.original.clone();
+                            new.replace_range(s.range.clone(), &s.text);
+                            if s.array
+                                && let Some((at, pkg)) = format::add_package(&new, "array")
+                            {
+                                new.insert_str(at, &pkg)
+                            }
+                            s.doc
+                                .update(c, |d, c| d.review_edit(&s.original, &new, w, c));
+                            w.close_dialog(c)
+                        }),
+                    )),
+            )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::change;
+    #[test]
+    fn grid_preserves_both_values() {
+        let src = r"\begin{tabular}{lcr}A & \textbf{B} & C \\ 1 & 2 & 3 \\ \end{tabular}";
+        let (new, _) = change(src, 0, 0, "Merge →").unwrap();
+        let (three, _) = change(&new, 0, 0, "Merge →").unwrap();
+        assert_eq!(change(&three, 0, 0, "Split").unwrap().0, src);
+        assert!(change(src, 1, 2, "Merge →").is_none());
+        assert!(change(src, 0, 1, "Wider").unwrap().0.contains("84pt"));
+        assert!(change(src, 0, 1, "Taller").unwrap().0.contains("3pt"));
+    }
+}
