@@ -14,6 +14,10 @@ pub(crate) struct Performance {
     pub(super) spans_again: bool,
     pub(super) hits: u64,
     pub budget_mb: usize,
+    pub(super) raster_key: Option<(u32, Option<render::DarkPaper>)>,
+    pub(super) samples: std::collections::VecDeque<u64>,
+    pub(super) last_used: Option<Instant>,
+    pub(super) suspended: bool,
     latency: Option<Duration>,
     answered: u64,
 }
@@ -220,6 +224,100 @@ impl Drop for Performance {
                 let _ = fs::remove_dir_all(dir);
             });
         }
+    }
+}
+
+impl Doc {
+    pub fn touch_tab(&mut self) {
+        self.performance.last_used = Some(Instant::now())
+    }
+    pub fn engine_live(&self) -> bool {
+        self.rtex.is_some()
+    }
+    pub fn idle_order(&self) -> Option<Instant> {
+        self.performance.last_used
+    }
+    pub fn can_pause(&self) -> bool {
+        !self.dirty
+            && !self.compiling
+            && self.exporting.is_none()
+            && self.quit_runs == 0
+            && self.active.is_none()
+            && self.spans_pending == 0
+            && !self.chapter_only()
+    }
+    pub fn park(&mut self, keep: bool, w: &mut Window, c: &mut Context<Self>) {
+        if !self.tex {
+            return;
+        }
+        if !self.images.is_empty() || !self.inflight.is_empty() || self.live.is_some() {
+            self.performance.generation += 1;
+            self.inflight.clear();
+            self.performance.wanted.clear();
+            self.release_images(w);
+        }
+        if !keep && self.engine_live() && self.can_pause() {
+            self._tasks.clear();
+            self.rtex = None;
+            self.refresh_task = None;
+            self.performance.suspended = true;
+            self.status = "Paused while inactive".into();
+            c.notify();
+        }
+    }
+    pub fn resume_warm(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        if (self.deferred || self.performance.suspended)
+            && self.tex
+            && !self.engine_live()
+            && !self.engine_failed
+        {
+            self.start_engine(w, c);
+            c.notify();
+        }
+    }
+    pub fn apply_profile(
+        &mut self,
+        budget: usize,
+        restart: bool,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        self.performance.budget_mb = budget;
+        if restart && self.tex && self.engine_live() && self.exporting.is_none() {
+            self.rtex = None;
+            self.start_engine(w, c);
+        }
+        c.notify();
+    }
+    pub fn restore_series(&mut self, values: &[u64]) {
+        self.performance.samples = values
+            .iter()
+            .copied()
+            .filter(|v| (1..=86400000).contains(v))
+            .take(30)
+            .collect();
+    }
+    pub fn compile_series(&self) -> Vec<u64> {
+        self.performance.samples.iter().copied().collect()
+    }
+    pub fn timing_label(&self) -> String {
+        let series = self.compile_series();
+        let Some((&last, previous)) = series.split_last() else {
+            return "Waiting for a complete run".into();
+        };
+        if previous.len() < 3 {
+            return format!("{last} ms · collecting baseline");
+        }
+        let mut earlier = previous.to_vec();
+        earlier.sort_unstable();
+        let median = earlier[earlier.len() / 2].max(1);
+        let delta = (last as f64 / median as f64 - 1.) * 100.;
+        let flag = if delta > 25. && last > median + 100 {
+            " · slower than baseline"
+        } else {
+            ""
+        };
+        format!("{last} ms · median {median} ms · {delta:+.0}%{flag}")
     }
 }
 

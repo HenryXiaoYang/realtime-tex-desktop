@@ -307,7 +307,7 @@ pub fn start(arg: Option<PathBuf>, cx: &mut App) {
     }
     // the newest last, so its window is in front and it stays first in the list
     for r in again.into_iter().rev() {
-        open_in(r.root, r.file, cx);
+        open_in(r.root, None, cx);
     }
 }
 
@@ -523,6 +523,7 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
     if !root.is_dir() {
         return welcome::report(format!("{} is not there any more", root.display()), cx);
     }
+    let explicit = file.is_some();
     // the file it showed last, while it is still there
     let file = file.or_else(|| {
         let list = &cx.global::<Projects>().list;
@@ -550,7 +551,11 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         // for the Window menu, Mission Control and VoiceOver
         window.set_window_title(&title);
-        let ws = cx.new(|cx| Workspace::new(at.clone(), file, window, cx));
+        let ws = cx.new(|cx| {
+            let mut ws = Workspace::new(at.clone(), file, window, cx);
+            ws.restore_tabs(explicit, window, cx);
+            ws
+        });
         let weak = ws.downgrade();
         // edits not saved are asked about first; nothing is lost unasked
         window.on_window_should_close(cx, move |window, cx| should_close(&at, &weak, window, cx));

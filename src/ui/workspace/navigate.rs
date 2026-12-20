@@ -100,7 +100,10 @@ impl Workspace {
             })
             .collect::<Vec<_>>();
         type Command = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
-        let extras: [(&str, Command); 9] = [
+        let extras: [(&str, Command); 12] = [
+            ("Project Engine", Self::engine_settings),
+            ("Offline Packages", Self::dependencies),
+            ("Profile Packages", Self::profile_packages),
             ("Replace Across Project", Self::replace_project),
             ("Bibliography", Self::bibliography),
             ("New Bibliography Entry", Self::add_entry),

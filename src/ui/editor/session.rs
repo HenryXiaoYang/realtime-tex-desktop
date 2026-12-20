@@ -432,6 +432,7 @@ impl Doc {
         let dark = self.dark_pages(cx).then(|| palette::dark_paper(cx));
         // the key holds the paper too, so a theme switch or a colour changed redraws every page
         let zkey = ((scale * 1e6) as u32, dark);
+        self.performance.raster_key = Some(zkey);
         if self.live.as_ref().is_some_and(|l| l.2 != dark) {
             if let Some((old, ..)) = self.live.take() {
                 let _ = window.drop_image(old);
@@ -450,7 +451,14 @@ impl Doc {
             let (mut near, mut kept) = self.near_view(y, h);
             // Reserve space for the visible pages first. Shrink the prefetch
             // band at high zoom and on high-DPI displays.
-            let estimate = h * h * window.scale_factor().powi(2) * 4.;
+            let page_width = self
+                .preview
+                .pages
+                .get(&n)
+                .and_then(|dl| dl.page_width)
+                .map(|v| page_px(v, self.zoom))
+                .unwrap_or(h);
+            let estimate = h * page_width * window.scale_factor().powi(2) * 4.;
             let band =
                 (self.performance.budget() as f32 / estimate.max(1.) * h - view_h).max(0.) / 2.;
             let inside = |extra: f32| y + h > top - extra && y < top + view_h + extra;
@@ -482,6 +490,12 @@ impl Doc {
             {
                 continue;
             }
+            // Cap raster jobs waiting for the shared renderer. Retire stale jobs
+            // before admitting more, including during rapid scrolling.
+            if self.inflight.len() > 4 {
+                self.inflight.remove(&(n, v, zkey));
+                continue;
+            }
             let job = match &saved {
                 Some(pdf) => self.saved_job(n, pdf, scale, dark),
                 None => self.page_job(n, scale, dark),
@@ -506,7 +520,10 @@ impl Doc {
                         return;
                     }
                     this.inflight.remove(&(n, v, zkey));
-                    if !this.performance.wanted.contains(&n) {
+                    if !this.performance.wanted.contains(&n)
+                        || this.performance.raster_key != Some(zkey)
+                    {
+                        cx.notify();
                         return;
                     }
                     if hit {

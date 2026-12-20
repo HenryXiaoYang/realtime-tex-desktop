@@ -7,6 +7,7 @@ mod files;
 mod insert_tab;
 mod inspector;
 mod reader;
+mod runtime;
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod insets;
@@ -121,6 +122,7 @@ pub struct Workspace {
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
     project_index: Arc<Mutex<crate::document::search::Index>>,
+    runtime: runtime::Runtime,
     reader_outline: bool,
     folded: std::collections::BTreeSet<usize>,
     focus_mode: bool,
@@ -198,6 +200,7 @@ impl Workspace {
             active: 0,
             resources,
             project_index: Default::default(),
+            runtime: Default::default(),
             reader_outline: true,
             folded: Default::default(),
             focus_mode: false,

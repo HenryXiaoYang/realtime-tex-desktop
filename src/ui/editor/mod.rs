@@ -921,6 +921,8 @@ impl Doc {
         } else {
             engine::Rtex::start(&self.root, &main, &self.path, tx)
         };
+        self.deferred = false;
+        self.performance.suspended = false;
         self.performance.spans_again = false;
         match result {
             Ok(mut r) => {
@@ -1189,7 +1191,7 @@ impl Doc {
 
 impl Render for Doc {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.deferred) {
+        if std::mem::take(&mut self.deferred) || self.performance.suspended {
             self.start_if_stopped(window, cx);
         }
         if self.view.is_some() {

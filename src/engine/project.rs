@@ -1,0 +1,91 @@
+// Local preferences never come from downloaded project files.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub fn directory(root: &Path) -> PathBuf {
+    let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    super::app_dir()
+        .join("projects")
+        .join(key.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    let text = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::create_dir_all(path.parent().unwrap())
+        .and_then(|_| fs::write(&tmp, text))
+        .and_then(|_| fs::rename(tmp, path))
+        .map_err(|e| e.to_string())
+}
+pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> T {
+    fs::read(path)
+        .ok()
+        .and_then(|t| serde_json::from_slice(&t).ok())
+        .unwrap_or_default()
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub fast_ms: Option<u32>,
+    pub cache: Option<bool>,
+    pub budget: usize,
+    pub inactive: Option<usize>,
+}
+impl Profile {
+    pub fn load(root: &Path) -> Self {
+        read(&directory(root).join("engine.json"))
+    }
+    pub fn save(&self, root: &Path) -> Result<(), String> {
+        write(&directory(root).join("engine.json"), self)
+    }
+    pub fn background(&self) -> usize {
+        self.inactive.unwrap_or(1).min(4)
+    }
+    pub fn args(&self, mut args: Vec<String>) -> Vec<String> {
+        if let Some(ms) = self.fast_ms {
+            if let Some(i) = args.iter().position(|k| k == "--fast-budget-ms") {
+                args.remove(i);
+                if i < args.len() {
+                    args.remove(i);
+                }
+            }
+            args.extend(["--fast-budget-ms".into(), ms.min(60000).to_string()]);
+        }
+        if let Some(cache) = self.cache {
+            args.retain(|s| s != "--no-picture-cache");
+            if !cache {
+                args.push("--no-picture-cache".into())
+            }
+        }
+        args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn project_overrides_only_selected_options() {
+        let args = vec![
+            "--fast-budget-ms".into(),
+            "35".into(),
+            "--debug-dir".into(),
+            "logs".into(),
+            "--no-picture-cache".into(),
+        ];
+        assert_eq!(Profile::default().args(args.clone()), args);
+        let p = Profile {
+            fast_ms: Some(42),
+            cache: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            p.args(args),
+            ["--debug-dir", "logs", "--fast-budget-ms", "42"]
+        );
+        assert_ne!(directory(Path::new("/a")), directory(Path::new("/b")));
+    }
+}

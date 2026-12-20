@@ -89,7 +89,7 @@ fn read_project(
 }
 
 impl Workspace {
-    fn academic_job<T: Send + 'static>(
+    pub(super) fn academic_job<T: Send + 'static>(
         &mut self,
         w: &mut Window,
         cx: &mut Context<Self>,

@@ -404,10 +404,12 @@ impl Workspace {
         let Some(doc) = self.doc().cloned() else {
             return;
         };
+        let weak = cx.entity().downgrade();
         w.open_dialog(cx,move |dialog,_,cx|{
+            let dashboard=weak.update(cx,|s,c|s.dashboard(c)).ok();
             let d=doc.read(cx);
-            dialog.title("Document Performance").w(px(470.)).child(
-                div().flex().flex_col().gap_2().children(d.metrics().into_iter().map(|s|div().child(s)))
+            dialog.title("Document Performance").w(px(630.)).child(
+                div().flex().flex_col().gap_2().text_sm().children(dashboard).children(d.metrics().into_iter().map(|s|div().child(s)))
                 .child(div().mt_3().child("Page image budget for this tab"))
                 .child(row().children([32,64,96,192].map(|mb|{
                     let doc=doc.clone();

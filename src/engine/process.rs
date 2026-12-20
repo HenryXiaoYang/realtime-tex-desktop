@@ -70,10 +70,16 @@ impl Rtex {
     ) -> Result<Self, String> {
         let bin = find_binary().ok_or("rtex isn’t downloaded yet: the app gets it when it starts and is online. Or choose an rtex binary in Settings › Typesetting")?;
         let mut cmd = Command::new(&bin);
-        if let Some(inputs) = inputs {
+        let project = inputs.unwrap_or(root);
+        let settings = super::project::Profile::load(project);
+        let deps = super::project::directory(project).join("packages");
+        if inputs.is_some() || deps.is_dir() {
             // A chapter wrapper lives outside the user's project. Keep the original
             // search path for packages, graphics and nested inputs.
-            let mut paths = vec![inputs.to_owned()];
+            let mut paths = vec![PathBuf::from("."), project.to_owned()];
+            if deps.is_dir() {
+                paths.push(deps)
+            }
             paths.extend(std::env::split_paths(
                 &std::env::var_os("TEXINPUTS").unwrap_or_default(),
             ));
@@ -92,7 +98,7 @@ impl Rtex {
             .args(["--main", main])
             .arg("--build")
             .arg(build)
-            .args(SERVE_ARGS.read().unwrap().iter())
+            .args(settings.args(SERVE_ARGS.read().unwrap().clone()))
             .current_dir(root)
             .env("PATH", tex_path())
             .stdin(Stdio::piped())

@@ -25,6 +25,9 @@ impl Workspace {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(1000))
                     .await;
+                if this.update_in(cx, |s, w, c| s.maintain_tabs(w, c)).is_err() {
+                    break;
+                }
                 let Ok((root, expanded)) =
                     this.read_with(cx, |this, _| (this.root.clone(), this.expanded.clone()))
                 else {
@@ -116,12 +119,21 @@ impl Workspace {
                 }
             },
         ));
+        if self.runtime.profile.budget != 0 {
+            doc.update(cx, |d, c| {
+                d.apply_profile(self.runtime.profile.budget, false, window, c)
+            });
+        }
         self.tabs.push(doc);
         self.activate(self.tabs.len() - 1, cx);
     }
 
     pub(super) fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.active = ix;
+        if let Some(doc) = self.doc() {
+            doc.update(cx, |d, _| d.touch_tab());
+        }
+        self.checkpoint_tabs(cx);
         self.status.clear();
         if let Some(path) = self.doc().map(|d| d.read(cx).path.clone()) {
             self.reveal(&path, cx);
