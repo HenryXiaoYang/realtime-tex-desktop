@@ -655,10 +655,14 @@ impl Render for Workspace {
                     this.toggle_terminal(window, cx)
                 }),
             )
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if this.focus_mode && ev.keystroke.key == "escape" {
-                    this.focus_mode = false;
-                    cx.notify();
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, w, cx| {
+                if ev.keystroke.key == "escape" {
+                    if this.doc().is_some_and(|d| d.read(cx).reading.is_some()) {
+                        this.exit_reader(w, cx);
+                    } else if this.focus_mode {
+                        this.focus_mode = false;
+                        cx.notify();
+                    }
                 }
             }))
             .when_some(reading_doc.clone(), |d, doc| d.child(self.reader(&doc, cx)))

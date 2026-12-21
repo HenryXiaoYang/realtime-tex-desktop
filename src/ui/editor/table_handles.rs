@@ -599,8 +599,10 @@ impl Doc {
             if let Some((r, c)) = cell
                 && let Some(changes) = grid.paste(&t, &self.source, r, c)
             {
+                let Some(at) = self.caret.as_ref().map(|c| c.off) else {
+                    return;
+                };
                 let new = table::apply(&self.source, changes);
-                let at = self.caret.as_ref().unwrap().off;
                 self.checkpoint();
                 self.replace(0..self.source.len(), &new, cx);
                 self.run_now();

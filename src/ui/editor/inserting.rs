@@ -348,7 +348,7 @@ impl Doc {
                     self.status = format!("Couldn’t insert {name}: {e}");
                     self.notices.push(Notice::Failed {
                         what: format!("Couldn’t insert {name}"),
-                        why: e.to_string(),
+                        why: e,
                     });
                 }
             }
@@ -369,7 +369,7 @@ impl Doc {
                 self.status = format!("Couldn’t paste the picture: {e}");
                 self.notices.push(Notice::Failed {
                     what: "Couldn’t paste the picture".into(),
-                    why: e.to_string(),
+                    why: e,
                 });
             }
         }

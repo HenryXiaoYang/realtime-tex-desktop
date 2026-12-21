@@ -713,7 +713,7 @@ impl Workspace {
                             .child("No styles yet. Make one, then apply it to selected text."),
                     );
                 }
-                let (weak, popover) = (weak.clone(), popover.clone());
+                let (weak, popover) = (weak.clone(), popover);
                 list.child(
                     Button::new("style-new")
                         .ghost()
@@ -991,7 +991,7 @@ impl Workspace {
         });
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://"));
         let ok: Rc<OnOk> = {
-            let (doc, text, url) = (doc.clone(), text.clone(), url.clone());
+            let (doc, text, url) = (doc, text.clone(), url.clone());
             Rc::new(move |window, cx| {
                 let (t, u) = (
                     text.read(cx).value().to_string(),
@@ -1091,7 +1091,7 @@ impl Workspace {
                 })
                 .collect()
         };
-        let d = doc.clone();
+        let d = doc;
         self.open_picker(
             "Insert Cross-reference",
             "No labels yet: give a figure, table, heading or equation a label in the sidebar.",
@@ -1120,7 +1120,7 @@ impl Workspace {
                 })
                 .collect()
         };
-        let d = doc.clone();
+        let d = doc;
         self.open_picker(
             "Insert Citation",
             "No sources yet: put a .bib file beside the document, or name one with \\bibliography{…}.",

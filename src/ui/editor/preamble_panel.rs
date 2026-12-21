@@ -10,13 +10,15 @@ impl Doc {
     /// `\begin{document}`, which is not the editor's to delete.
     pub(super) fn preamble_range(&self) -> Option<Range<usize>> {
         let sp = self.spans.iter().find(|s| s.kind == "Preamble")?;
-        let mut r = document::trim(
-            &self.source,
-            sp.range.start..sp.range.end.min(self.source.len()),
-        );
+        let len = self.source.len();
+        let start = self.source.floor_char_boundary(sp.range.start.min(len));
+        let end = self.source.floor_char_boundary(sp.range.end.min(len));
+        if start > end {
+            return None;
+        }
+        let mut r = document::trim(&self.source, start..end);
         const BEGIN: &str = "\\begin{document}";
-        if self.source[r.clone()].ends_with(BEGIN) {
-            let body = &self.source[r.start..r.end - BEGIN.len()];
+        if let Some(body) = self.source.get(r.clone())?.strip_suffix(BEGIN) {
             r.end = r.start + body.trim_end().len();
         }
         Some(r)

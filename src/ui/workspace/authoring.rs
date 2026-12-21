@@ -163,8 +163,7 @@ impl Workspace {
         let weak = cx.entity().downgrade();
         type DialogFire = Rc<dyn Fn(&mut Window, &mut App)>;
         let run_submit: DialogFire = {
-            let (inputs, area, weak, submit) =
-                (inputs.clone(), area.clone(), weak.clone(), submit.clone());
+            let (inputs, area, weak, submit) = (inputs.clone(), area.clone(), weak, submit.clone());
             Rc::new(move |w: &mut Window, cx: &mut App| {
                 let mut values: Vec<_> = inputs
                     .iter()

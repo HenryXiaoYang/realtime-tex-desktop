@@ -468,7 +468,7 @@ impl Workspace {
                 })
         };
         let color_menu = {
-            let (pick, put) = (weak.clone(), weak.clone());
+            let (pick, put) = (weak.clone(), weak);
             widgets::color_palette(
                 st.color.clone(),
                 &self.last_color,

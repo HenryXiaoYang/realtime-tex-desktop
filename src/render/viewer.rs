@@ -49,8 +49,12 @@ pub fn open(file: &Path) -> Result<View, String> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
     let (doc, pages) = if pdf {
-        let parsed =
-            hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| "not a readable PDF".to_string())?;
+        let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            hayro::hayro_syntax::Pdf::new(bytes).ok()
+        }))
+        .ok()
+        .flatten()
+        .ok_or_else(|| "not a readable PDF".to_string())?;
         let pages = parsed
             .pages()
             .iter()
@@ -87,7 +91,11 @@ pub fn raster(
 ) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h, mut data) = if pdf {
         let p = match doc {
-            Some(parsed) => render::pdf_page_from(parsed, ix, w, h, true)?,
+            Some(parsed) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::draw_page(parsed, ix, w, h, true)
+            }))
+            .ok()
+            .flatten()?,
             None => render::pdf_page(file, ix, w, h, true)?,
         };
         (p.width(), p.height(), p.take())

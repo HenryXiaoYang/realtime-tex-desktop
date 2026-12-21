@@ -124,7 +124,7 @@ pub fn math_regions(src: &str) -> Vec<Range<usize>> {
 }
 
 /// Environments that are display formulas.
-const DISPLAYS: &[&str] = &[
+pub(super) const DISPLAYS: &[&str] = &[
     "equation",
     "align",
     "gather",
@@ -224,7 +224,7 @@ pub(super) fn tokens(src: &str) -> Vec<(usize, usize, Tok)> {
         }
         let rest = &src[i..];
         let env = |p: &str| {
-            let name = rest[p.len()..].split('}').next()?;
+            let (name, _) = rest[p.len()..].split_once('}')?;
             Some((name.to_string(), p.len() + name.len() + 1))
         };
         if rest.starts_with("\\begin{")
@@ -486,7 +486,7 @@ pub fn find_live_token(
         let rel = src[from..range.end].find(token)?;
         let abs = from + rel;
         let after = abs + token.len();
-        from = abs + 1;
+        from = src.ceil_char_boundary(abs + 1);
         if word_boundary
             && src
                 .as_bytes()

@@ -382,7 +382,7 @@ pub(super) fn table_grid(
                             .filter(|n| (1..=50).contains(n))
                     };
                     let (rows, cols, on_pick, popover) =
-                        (rows.clone(), cols.clone(), on_pick.clone(), popover.clone());
+                        (rows.clone(), cols.clone(), on_pick.clone(), popover);
                     div()
                         .flex()
                         .items_center()

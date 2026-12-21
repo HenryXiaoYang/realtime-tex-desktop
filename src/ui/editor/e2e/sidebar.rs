@@ -93,8 +93,7 @@ fn sidebar_everywhere(cx: &mut TestAppContext) {
                     let r = change.range.clone();
                     failures.push(format!(
                         "{what} → {status}\n    {:?} → {:?}",
-                        &base[r.clone()],
-                        change.text
+                        &base[r], change.text
                     ));
                 }
                 // read back: the element again where it now is

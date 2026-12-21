@@ -234,7 +234,9 @@ impl Workspace {
         let Some(doc) = self.review_doc(w, cx) else {
             return;
         };
-        let (file, source) = doc.read(cx).open_text().unwrap();
+        let Some((file, source)) = doc.read(cx).open_text() else {
+            return;
+        };
         let root = self.root.clone();
         let title = format!("{file} · HEAD → editor");
         self.git_job(
@@ -359,7 +361,9 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let (file, text) = d.open_text().unwrap();
+        let Some((file, text)) = d.open_text() else {
+            return;
+        };
         let ws = cx.entity().downgrade();
         w.open_dialog(cx, move |dialog, _, _| {
             let (ws, doc, file, text) = (ws.clone(), doc.clone(), file.clone(), text.clone());
@@ -564,29 +568,62 @@ impl Workspace {
         w: &mut Window,
         c: &mut Context<Self>,
     ) {
-        self.form("Local Branch",vec![("Branch name",name)],false,op,Rc::new(move|s,v,w,c|{
-            let name=v[0].trim().to_owned();
-            if op=="Switch"{
-                for doc in &s.tabs{
-                    doc.update(c,|d,c|d.leave(w,c));
-                    let d=doc.read(c);
-                    if d.dirty||d.conflict.is_some(){s.status="Save all tabs and resolve conflicts before switching".into();c.notify();return}
-                }
-            }
-            let root=s.root.clone();
-            s.git_job(w,c,move||branch_change(&root,op,&name),move|s,msg,w,c|{
-                s.status=msg;
-                if op=="Switch"{
-                    s.refresh_tree(c);
-                    for doc in &s.tabs{
-                        doc.update(c,|d,c|d.check_disk(w,c));
-                        if !s.root.join(&doc.read(c).path).exists(){s.status=format!("{} is absent on this branch. Close its old tab before saving.",doc.read(c).path);}
+        self.form(
+            "Local Branch",
+            vec![("Branch name", name)],
+            false,
+            op,
+            Rc::new(move |s, v, w, c| {
+                let name = v[0].trim().to_owned();
+                if op == "Switch" {
+                    for doc in &s.tabs {
+                        doc.update(c, |d, c| d.leave(w, c));
+                        let d = doc.read(c);
+                        if d.dirty || d.conflict.is_some() {
+                            s.status =
+                                "Save all tabs and resolve conflicts before switching".into();
+                            c.notify();
+                            return;
+                        }
                     }
-                    if let Some(doc)=s.doc().filter(|d|d.read(c).tex&&s.root.join(&d.read(c).path).is_file()){doc.update(c,|d,c|d.recompile(w,c))}
                 }
-                c.notify();
-            });
-        }),w,c);
+                let root = s.root.clone();
+                s.git_job(
+                    w,
+                    c,
+                    move || branch_change(&root, op, &name),
+                    move |s, msg, w, c| {
+                        s.status = msg;
+                        if op == "Switch" {
+                            s.refresh_tree(c);
+                            let mut missing = Vec::new();
+                            for doc in &s.tabs {
+                                doc.update(c, |d, c| d.check_disk(w, c));
+                                let path = doc.read(c).path.clone();
+                                if !s.root.join(&path).exists() {
+                                    missing.push(path);
+                                }
+                            }
+                            if !missing.is_empty() {
+                                s.status = format!(
+                                    "Absent on this branch: {}. Close old tabs before saving.",
+                                    missing.join(", ")
+                                );
+                            }
+                            if let Some(doc) = s
+                                .doc()
+                                .filter(|d| d.read(c).tex && s.root.join(&d.read(c).path).is_file())
+                            {
+                                doc.update(c, |d, c| d.recompile(w, c));
+                            }
+                        }
+                        c.notify();
+                    },
+                );
+            }),
+            w,
+            c,
+        );
     }
 }
 

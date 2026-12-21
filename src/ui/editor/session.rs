@@ -625,7 +625,7 @@ impl Doc {
             ],
             scale,
             clear: if pdf.is_some() { clear } else { vec![] },
-            pdf: pdf.map(|p| (p, n as usize - 1)),
+            pdf: pdf.zip(n.checked_sub(1).map(|i| i as usize)),
             dark,
         })
     }

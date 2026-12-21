@@ -225,7 +225,7 @@ impl Workspace {
                     .child(div().flex_1().min_w_0().h_full().child(doc.clone())),
             )
     }
-    fn exit_reader(&mut self, w: &mut Window, c: &mut Context<Self>) {
+    pub(super) fn exit_reader(&mut self, w: &mut Window, c: &mut Context<Self>) {
         self.with_doc(c, |d, c| {
             d.reading = None;
             d.take_focus(w, c);

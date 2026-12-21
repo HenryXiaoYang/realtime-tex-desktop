@@ -152,6 +152,9 @@ pub struct Resources {
     fonts: HashMap<String, Option<Loaded>>,
     /// By file, page and width in device pixels (0 for bitmaps, drawn at their own size).
     images: HashMap<(PathBuf, usize, u32), Option<Pixmap>>,
+    /// Insertion order and total decoded bytes for bounded FIFO eviction.
+    image_order: std::collections::VecDeque<(PathBuf, usize, u32)>,
+    image_bytes: usize,
     /// The layouts' PDFs last drawn from, the newest use last.
     layouts: Vec<LayoutPdf>,
     /// The font files TeX was asked for, and where each is.
@@ -396,23 +399,35 @@ impl Resources {
         let page = info.page.unwrap_or(1).max(1) - 1;
         let key = (file.clone(), page, if pdf { w } else { 0 });
         if !self.images.contains_key(&key) {
-            // only one size of a PDF figure is kept
-            self.images.retain(|k, _| k.0 != file || k.1 != page);
-            // Bound total decoded image cache memory (~96 MiB) so image-heavy sessions stay bounded.
-            const IMAGE_CACHE_BUDGET: usize = 96 * 1024 * 1024;
-            let total: usize = self
-                .images
-                .values()
-                .filter_map(|p| p.as_ref().map(|pm| pm.data().len()))
-                .sum();
-            if total > IMAGE_CACHE_BUDGET {
-                self.images.clear();
+            if pdf {
+                // Only one size of a PDF figure is kept.
+                let mut removed = 0;
+                self.images.retain(|k, v| {
+                    let drop = k.0 == file && k.1 == page;
+                    if drop && let Some(pm) = v {
+                        removed += pm.data().len();
+                    }
+                    !drop
+                });
+                self.image_bytes = self.image_bytes.saturating_sub(removed);
+                self.image_order.retain(|k| k.0 != file || k.1 != page);
             }
             let img = if pdf {
                 pdf_page(&file, page, w, h, false)
             } else {
                 bitmap(&file)
             };
+            let new_bytes = img.as_ref().map_or(0, |pm| pm.data().len());
+            const IMAGE_CACHE_BUDGET: usize = 96 * 1024 * 1024;
+            while self.image_bytes + new_bytes > IMAGE_CACHE_BUDGET
+                && let Some(old_key) = self.image_order.pop_front()
+            {
+                if let Some(Some(pm)) = self.images.remove(&old_key) {
+                    self.image_bytes = self.image_bytes.saturating_sub(pm.data().len());
+                }
+            }
+            self.image_bytes += new_bytes;
+            self.image_order.push_back(key.clone());
             self.images.insert(key.clone(), img);
         }
         self.images.get(&key).and_then(Option::as_ref)
@@ -431,21 +446,15 @@ pub fn pdf_sizes(file: &Path) -> Option<Vec<(f32, f32)>> {
     .flatten()
 }
 
-/// Page `page` (from 0) of an already-parsed PDF at `w`×`h` device pixels.
-pub fn pdf_page_from(
-    pdf: &hayro::hayro_syntax::Pdf,
-    page: usize,
-    w: u32,
-    h: u32,
-    white: bool,
-) -> Option<Pixmap> {
-    draw_page(pdf, page, w, h, white)
-}
-
 /// Page `page` (from 0) of a PDF at `w`×`h` device pixels, on white or transparent.
 pub fn pdf_page(file: &Path, page: usize, w: u32, h: u32, white: bool) -> Option<Pixmap> {
-    let pdf = hayro::hayro_syntax::Pdf::new(std::fs::read(file).ok()?).ok()?;
-    draw_page(&pdf, page, w, h, white)
+    let data = std::fs::read(file).ok()?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let pdf = hayro::hayro_syntax::Pdf::new(data).ok()?;
+        draw_page(&pdf, page, w, h, white)
+    }))
+    .ok()
+    .flatten()
 }
 
 /// Where a page's raster pictures show, in pixels of a `w`×`h` page: each one cut by the clips

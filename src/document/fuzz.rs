@@ -906,7 +906,7 @@ fn fuzz_formatting() {
         if mine.is_empty() {
             continue;
         }
-        let text = src[block.clone()].to_string();
+        let text = src[block].to_string();
         let (a, b) = (*r.pick(&mine), *r.pick(&mine));
         let sel = match r.below(4) {
             0 => a..a,
@@ -1685,9 +1685,7 @@ fn fuzz_review_styles_layout() {
             spell::words(&t, std::slice::from_ref(&whole))
         }) {
             for (w, r) in ws {
-                if !on_edges(&t, &r)
-                    || t[r.clone()].chars().filter(|c| c.is_alphabetic()).count() == 0
-                {
+                if !on_edges(&t, &r) || t[r].chars().filter(|c| c.is_alphabetic()).count() == 0 {
                     f.note(format!("words: {w:?} is not where the source has it"), &t);
                 }
             }

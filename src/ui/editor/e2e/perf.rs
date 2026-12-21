@@ -11,7 +11,7 @@ fn frame_costs(cx: &mut TestAppContext) {
     let (root, main) = rtd_type();
     let big = ten_times(&root.join(&main));
     for (name, dir, file) in [
-        ("document", root.clone(), main.clone()),
+        ("document", root, main),
         (
             "10x document",
             scratch("perf", &big),

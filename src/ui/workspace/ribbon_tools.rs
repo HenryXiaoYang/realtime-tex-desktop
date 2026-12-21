@@ -412,18 +412,41 @@ impl Workspace {
             return;
         };
         let weak = cx.entity().downgrade();
-        w.open_dialog(cx,move |dialog,_,cx|{
-            let dashboard=weak.update(cx,|s,c|s.dashboard(c)).ok();
-            let d=doc.read(cx);
+        w.open_dialog(cx, move |dialog, _, cx| {
+            let dashboard = weak.update(cx, |s, c| s.dashboard(c)).ok();
+            let d = doc.read(cx);
+            let buttons = [32, 64, 96, 192].map(|mb| {
+                let doc = doc.clone();
+                Button::new(("budget", mb))
+                    .small()
+                    .label(format!("{mb} MiB"))
+                    .selected(mb == d.performance.limit())
+                    .on_click(move |_, w, cx| {
+                        doc.update(cx, |d, cx| {
+                            d.performance.budget_mb = mb;
+                            cx.notify();
+                        });
+                        w.refresh();
+                    })
+            });
             dialog.title("Document Performance").w(px(630.)).child(
-                div().flex().flex_col().gap_2().text_sm().children(dashboard).children(d.metrics().into_iter().map(|s|div().child(s)))
-                .child(div().mt_3().child("Page image budget for this tab"))
-                .child(row().children([32,64,96,192].map(|mb|{
-                    let doc=doc.clone();
-                    Button::new(("budget",mb)).small().label(format!("{mb} MiB")).selected(mb==d.performance.limit())
-                    .on_click(move|_,w,cx|{doc.update(cx,|d,cx|{d.performance.budget_mb=mb;cx.notify();});w.refresh()})
-                })))
-                .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Visible pages take priority. The budget controls nearby page images."))
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .children(dashboard)
+                    .children(d.metrics().into_iter().map(|s| div().child(s)))
+                    .child(div().mt_3().child("Page image budget for this tab"))
+                    .child(row().children(buttons))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(
+                                "Visible pages take priority. The budget controls nearby page images.",
+                            ),
+                    ),
             )
         });
     }

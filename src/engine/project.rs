@@ -19,7 +19,11 @@ pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let text = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("{}-{seq}.tmp", std::process::id()));
-    let res = fs::create_dir_all(path.parent().unwrap())
+    let mk_dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), fs::create_dir_all);
+    let res = mk_dir
         .and_then(|_| fs::write(&tmp, text))
         .and_then(|_| fs::rename(&tmp, path));
     if res.is_err() {

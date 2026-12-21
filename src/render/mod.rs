@@ -163,7 +163,9 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
         ((w * job.scale).ceil() as u32).max(1),
         ((h * job.scale).ceil() as u32).max(1),
     );
-    let mut pix = Pixmap::new(pw, ph).unwrap();
+    let Some(mut pix) = Pixmap::new(pw, ph) else {
+        return (pw, ph, Vec::new());
+    };
     let paper = job.dark.map_or([255, 255, 255], |d| d.paper);
     pix.fill(tiny_skia::Color::from_rgba8(
         paper[0], paper[1], paper[2], 255,
@@ -519,7 +521,7 @@ mod tests {
         let (page, live) = (list(), list());
         let mut job = Job {
             rows: vec![],
-            other: Some(page.clone()),
+            other: Some(page),
             region: [0.0, 0.0, 1.0, 1.0],
             scale: 1.0,
             pdf: Some(("layout.pdf".into(), 0)),

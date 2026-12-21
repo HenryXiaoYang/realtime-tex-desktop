@@ -871,7 +871,7 @@ impl Doc {
                     this.status = format!("Couldn’t show {}: {e}", this.path);
                     this.notices.push(Notice::Failed {
                         what: format!("Couldn’t show {}", this.path),
-                        why: e.to_string(),
+                        why: e,
                     });
                 }
             }
@@ -1311,50 +1311,33 @@ impl Doc {
             let hi = view_top + 2.0 * view_h;
             let caret_page = spot.as_ref().map(|s| s.0);
             let mut y = PAGES_TOP;
-            let mut top_spacer = 0.0f32;
-            let mut bottom_spacer = 0.0f32;
-            let mut started = false;
+            let mut spacer = 0.0f32;
             let mut out = Vec::new();
+            let push_spacer = |out: &mut Vec<AnyElement>, h: f32| {
+                if h > 0.0 {
+                    out.push(
+                        div()
+                            .flex_none()
+                            .h(px((h - PAGE_GAP).max(0.0)))
+                            .into_any_element(),
+                    );
+                }
+            };
             for (&n, dl) in &self.preview.pages {
-                let h = page_px(dl.page_height.unwrap_or(52099686.0), self.zoom);
+                let h = page_px(dl.page_height.unwrap_or(52099153.0), self.zoom);
                 let visible =
                     (y + h > lo && y < hi) || box_page == Some(n) || caret_page == Some(n);
                 y += h + PAGE_GAP;
                 if visible {
-                    if !started && top_spacer > 0.0 {
-                        out.push(
-                            div()
-                                .flex_none()
-                                .h(px((top_spacer - PAGE_GAP).max(0.0)))
-                                .into_any_element(),
-                        );
-                    }
-                    started = true;
-                    if bottom_spacer > 0.0 {
-                        out.push(
-                            div()
-                                .flex_none()
-                                .h(px((bottom_spacer - PAGE_GAP).max(0.0)))
-                                .into_any_element(),
-                        );
-                        bottom_spacer = 0.0;
-                    }
+                    push_spacer(&mut out, spacer);
+                    spacer = 0.0;
                     let here = at.as_ref().filter(|_| box_page == Some(n));
                     out.push(self.render_page(n, dl, here, spot.as_ref(), window, cx));
-                } else if !started {
-                    top_spacer += h + PAGE_GAP;
                 } else {
-                    bottom_spacer += h + PAGE_GAP;
+                    spacer += h + PAGE_GAP;
                 }
             }
-            if bottom_spacer > 0.0 {
-                out.push(
-                    div()
-                        .flex_none()
-                        .h(px((bottom_spacer - PAGE_GAP).max(0.0)))
-                        .into_any_element(),
-                );
-            }
+            push_spacer(&mut out, spacer);
             out
         };
         let width = |dl: Option<&Arc<engine::DisplayList>>| {

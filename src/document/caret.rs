@@ -2068,8 +2068,7 @@ mod tests {
     #[test]
     fn an_emptied_heading_goes_alone_not_the_text_after_it() {
         let cut = |src: &str, blk: Range<usize>| {
-            empty_heading_cut(src, blk.clone())
-                .map(|r| format!("{}{}", &src[..r.start], &src[r.end..]))
+            empty_heading_cut(src, blk).map(|r| format!("{}{}", &src[..r.start], &src[r.end..]))
         };
         // the heading is the block: it goes with the blank line after it
         let a = "\\section{}\n\nText.";

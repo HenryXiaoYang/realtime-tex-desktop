@@ -140,8 +140,8 @@ impl Workspace {
                 header.clone(),
                 footer.clone(),
                 number.clone(),
-                doc.clone(),
-                old.clone(),
+                doc,
+                old,
                 err.clone(),
             );
             Rc::new(move |w: &mut Window, c: &mut App| {

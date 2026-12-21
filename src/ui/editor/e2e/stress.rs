@@ -681,7 +681,7 @@ fn dollar_stress(cx: &mut TestAppContext) {
         // (while the formula editor is open its text is raw TeX, as unfinished as typed)
         let mut err = bad.filter(|_| !open_ok);
         if err.is_none() && status.contains("LaTeX") && !open_ok {
-            err = Some(status.to_string());
+            err = Some(status);
         }
         if err.is_none() && !open_ok && dollars(&src) % 2 == 1 {
             err = Some("an odd number of dollar signs: a formula left open".into());

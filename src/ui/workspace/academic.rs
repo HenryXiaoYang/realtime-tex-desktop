@@ -150,8 +150,18 @@ impl Workspace {
             for r in &plan{
                 preview.push_str(&format!("{}   ·   {} matches\n",r.path,r.count));
                 let diff=similar::TextDiff::from_lines(&r.before,&r.after);
-                for change in diff.iter_all_changes().filter(|ch|ch.tag()!=similar::ChangeTag::Equal).take(18){
-                    preview.push_str(&format!("{} {}\n",if change.tag()==similar::ChangeTag::Delete{"−"}else{"+"},change.value().trim().chars().take(220).collect::<String>()));
+                for change in diff
+                    .iter_all_changes()
+                    .filter(|ch| ch.tag() != similar::ChangeTag::Equal)
+                    .take(18)
+                {
+                    let sign = if change.tag() == similar::ChangeTag::Delete {
+                        "−"
+                    } else {
+                        "+"
+                    };
+                    let line: String = change.value().trim().chars().take(220).collect();
+                    preview.push_str(&format!("{sign} {line}\n"));
                 }
                 preview.push('\n');
             }

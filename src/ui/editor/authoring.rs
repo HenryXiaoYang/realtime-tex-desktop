@@ -202,16 +202,12 @@ impl Doc {
             cx.notify();
             return;
         };
-        if self
-            .source
-            .get(sel.clone())
-            .is_none_or(|s| s.contains("\n\n"))
-        {
+        if self.source.get(sel).is_none_or(|s| s.contains("\n\n")) {
             return;
         }
         let old = self.ribbon_state();
         let before = self.source.clone();
-        let saved_undo = self.undo.clone();
+        let saved_undo = std::mem::take(&mut self.undo);
         for cmd in ["textbf", "textit", "underline", "sout", "textsc", "texttt"] {
             if old.has(cmd) != style.has(cmd) {
                 self.format(FormatOp::Inline(cmd), w, cx);

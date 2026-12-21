@@ -53,11 +53,7 @@ impl Projects {
         if cfg!(test) {
             return;
         }
-        let _ = std::fs::create_dir_all(support_dir());
-        let _ = std::fs::write(
-            file(),
-            serde_json::to_string_pretty(&self.list).unwrap_or_default(),
-        );
+        let _ = crate::engine::project::write(&file(), &self.list);
     }
 }
 

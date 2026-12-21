@@ -241,7 +241,7 @@ fn with_theme_colors(page: SettingPage, cx: &App) -> SettingPage {
             )
             .keywords([k.key.clone()])
         });
-        group(cx).title(g.title).items(items.collect::<Vec<_>>())
+        group(cx).title(g.title).items(items)
     });
     page.group(
         group(cx)

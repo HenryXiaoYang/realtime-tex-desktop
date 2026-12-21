@@ -325,7 +325,13 @@ pub fn export(cx: &App) -> std::io::Result<PathBuf> {
     let pages = (PAGES.iter().map(|(k, _)| *k).chain([ACCENT]))
         .filter_map(|k| Some((k.to_string(), palette::hex(page_color(k, cx)?))))
         .collect();
-    std::fs::write(&path, theme_file(&theme, &name, &pages))?;
+    let text = theme_file(&theme, &name, &pages);
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let res = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path));
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res?;
     Ok(path)
 }
 

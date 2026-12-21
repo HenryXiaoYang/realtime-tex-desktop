@@ -8,11 +8,13 @@
   from View → Performance.
 - Edit headers and footers, mix portrait and landscape sections, wrap figures,
   merge and resize table cells, and insert equation templates from the visual editor.
-
 - Browse the Git graph, inspect commit diffs and manage local branches from Review.
 - Read typeset pages with a folding outline and annotate passages using project threads.
 - Design PGFPlots charts and TikZ diagrams from Insert, including sampled functions,
   movable shapes and connected arrows. Reopen unchanged drawings for updates.
+- Virtualize page rendering, cache parsed PDFs and layout paths, bound decoded image memory,
+  shut down `rtex` off the UI thread, and make settings/projects/theme saves atomic. Polish
+  the right-side terminal, Reading Mode, Focus Mode, dialogs, and bottom panel controls.
 
 ### Long documents and academic writing
 

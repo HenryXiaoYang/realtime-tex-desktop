@@ -328,74 +328,166 @@ impl Workspace {
     }
     pub(super) fn profile_packages(&mut self, w: &mut Window, c: &mut Context<Self>) {
         let names = self.declared(c);
-        self.academic_job(w,c,move||packages::profile(&names),|_,report,w,c|{
-            w.open_dialog(c,move|d,_,_|d.title("Package startup · CPU time").w(px(540.)).child("Isolated LuaLaTeX article, default options, in declaration order. Includes dependencies first loaded by each package. Loads over 100 ms are marked.")
-            .child(div().id("slow-packages").max_h(px(330.)).overflow_y_scroll().children(report.iter().map(|r|div().py_1().child(r.clone())))));
-        })
+        self.academic_job(
+            w,
+            c,
+            move || packages::profile(&names),
+            |_, report, w, c| {
+                w.open_dialog(c, move |d, _, _| {
+                    let list = div()
+                        .id("slow-packages")
+                        .max_h(px(330.))
+                        .overflow_y_scroll()
+                        .children(report.iter().map(|r| div().py_1().child(r.clone())));
+                    d.title("Package startup · CPU time")
+                        .w(px(540.))
+                        .child(
+                            "Isolated LuaLaTeX article, default options, in declaration order. \
+                             Includes dependencies first loaded by each package. Loads over 100 ms are marked.",
+                        )
+                        .child(list)
+                });
+            },
+        );
     }
+
     pub(super) fn dependencies(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        self.dependencies_with_status(None, w, c);
+    }
+
+    fn dependencies_with_status(
+        &mut self,
+        note: Option<String>,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
         let names = self.declared(c);
         let root = self.root.clone();
-        self.academic_job(w,c,move||Ok(packages::inspect(&root,&names)),|_,(report,local),w,c|{
-            let weak=c.entity().downgrade();
-            w.open_dialog(c,move|d,_,c|{
-                let mut list=div().id("offline-files").max_h(px(325.)).overflow_y_scroll().text_sm();
-                for (i,file) in local.iter().enumerate(){
-                    let (file,weak)=(file.clone(),weak.clone());
-                    list=list.child(div().flex().items_center().gap_2().py_1().child(div().flex_1().child(file.trim_end_matches(".disabled").to_owned()))
-                    .child(Button::new(("package-toggle",i)).small().label(if file.ends_with(".disabled"){"Enable"}else{"Disable"}).on_click(move|_,w,c|{
-                        w.close_dialog(c);
-                        let _=weak.update(c,|s,c|{
-                            let root=s.root.clone();
-                            let file=file.clone();
-                            s.academic_job(w,c,move||packages::toggle(&root,&file),|s,msg,w,c|{
-                                s.reconfigure(w,c);
-                                s.status=msg;
-                                s.dependencies(w,c);
-                            });
-                        });
-                    })));
+        self.academic_job(
+            w,
+            c,
+            move || Ok(packages::inspect(&root, &names)),
+            move |s, (report, local), w, c| {
+                if let Some(msg) = note {
+                    s.status = msg;
                 }
-                list=list.child(div().py_2().text_color(c.theme().muted_foreground).child("Direct dependencies in the main file")).children(report.iter().map(|r|div().child(r.clone())));
-                let owner=weak.clone();
-                d.title("Offline Packages").w(px(560.)).child("Local copies are private to this project. Enable only trusted TeX files. Changes restart running engines.").child(list)
-                .child(div().flex().justify_end().gap_2()
-                    .child(Button::new("close-packages").outline().label("Close").on_click(|_,w,c|w.close_dialog(c)))
-                    .child(Button::new("import-package").primary().label("Install Local File…").on_click(move|_,w,c|{
-                        w.close_dialog(c);
-                        let rx = c.prompt_for_paths(PathPromptOptions {
-                            files: true,
-                            directories: false,
-                            multiple: false,
-                            prompt: Some("Choose a .sty, .cls, .def, .cfg, .ldf or .tex file".into()),
-                        });
-                        let owner = owner.clone();
-                        w.spawn(c, async move |cx| {
-                            if let Ok(Ok(Some(mut paths))) = rx.await
-                                && let Some(chosen) = paths.pop()
-                            {
-                                let _ = cx.update(|w, c| {
-                                    let _ = owner.update(c, |s, c| {
-                                        let root = s.root.clone();
-                                        s.academic_job(
-                                            w,
-                                            c,
-                                            move || packages::install(&root, &chosen),
-                                            |s, msg, w, c| {
-                                                s.reconfigure(w, c);
-                                                s.status = msg;
-                                                s.dependencies(w, c);
-                                            },
-                                        );
+                let weak = c.entity().downgrade();
+                w.open_dialog(c, move |d, _, c| {
+                    let mut list = div()
+                        .id("offline-files")
+                        .max_h(px(325.))
+                        .overflow_y_scroll()
+                        .text_sm();
+                    for (i, file) in local.iter().enumerate() {
+                        let (file, weak) = (file.clone(), weak.clone());
+                        let label = file.trim_end_matches(".disabled").to_owned();
+                        let action = if file.ends_with(".disabled") {
+                            "Enable"
+                        } else {
+                            "Disable"
+                        };
+                        let row = div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .py_1()
+                            .child(div().flex_1().child(label))
+                            .child(
+                                Button::new(("package-toggle", i))
+                                    .small()
+                                    .label(action)
+                                    .on_click(move |_, w, c| {
+                                        w.close_dialog(c);
+                                        let _ = weak.update(c, |s, c| {
+                                            let root = s.root.clone();
+                                            let file = file.clone();
+                                            s.academic_job(
+                                                w,
+                                                c,
+                                                move || packages::toggle(&root, &file),
+                                                |s, msg, w, c| {
+                                                    s.reconfigure(w, c);
+                                                    s.dependencies_with_status(Some(msg), w, c);
+                                                },
+                                            );
+                                        });
+                                    }),
+                            );
+                        list = list.child(row);
+                    }
+                    list = list
+                        .child(
+                            div()
+                                .py_2()
+                                .text_color(c.theme().muted_foreground)
+                                .child("Direct dependencies in the main file"),
+                        )
+                        .children(report.iter().map(|r| div().child(r.clone())));
+                    let owner = weak.clone();
+                    let footer = div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("close-packages")
+                                .outline()
+                                .label("Close")
+                                .on_click(|_, w, c| w.close_dialog(c)),
+                        )
+                        .child(
+                            Button::new("import-package")
+                                .primary()
+                                .label("Install Local File…")
+                                .on_click(move |_, w, c| {
+                                    w.close_dialog(c);
+                                    let rx = c.prompt_for_paths(PathPromptOptions {
+                                        files: true,
+                                        directories: false,
+                                        multiple: false,
+                                        prompt: Some(
+                                            "Choose a .sty, .cls, .def, .cfg, .ldf or .tex file"
+                                                .into(),
+                                        ),
                                     });
-                                });
-                            }
-                        })
-                        .detach();
-                    }))
-                )
-            });
-        })
+                                    let owner = owner.clone();
+                                    w.spawn(c, async move |cx| {
+                                        if let Ok(Ok(Some(mut paths))) = rx.await
+                                            && let Some(chosen) = paths.pop()
+                                        {
+                                            let _ = cx.update(|w, c| {
+                                                let _ = owner.update(c, |s, c| {
+                                                    let root = s.root.clone();
+                                                    s.academic_job(
+                                                        w,
+                                                        c,
+                                                        move || packages::install(&root, &chosen),
+                                                        |s, msg, w, c| {
+                                                            s.reconfigure(w, c);
+                                                            s.dependencies_with_status(
+                                                                Some(msg),
+                                                                w,
+                                                                c,
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                }),
+                        );
+                    d.title("Offline Packages")
+                        .w(px(560.))
+                        .child(
+                            "Local copies are private to this project. Enable only trusted TeX \
+                             files. Changes restart running engines.",
+                        )
+                        .child(list)
+                        .child(footer)
+                });
+            },
+        );
     }
 }
 

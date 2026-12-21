@@ -299,11 +299,7 @@ fn type_on_pages(cx: &mut TestAppContext) {
         d.set_caret(off, cx);
         d.extending(cx, |d, cx| d.move_word(1, cx));
         let r = d.selection_range().expect("a word selected");
-        assert!(
-            !d.source[r.clone()].contains(' '),
-            "{:?}",
-            &d.source[r.clone()]
-        );
+        assert!(!d.source[r.clone()].contains(' '), "{:?}", &d.source[r]);
         let on = d.blocks[d.block_of(off).unwrap()].rows[0].page;
         assert!(!d.render_selection(on, cx).is_empty(), "it is highlighted");
         assert!(d.copy_selection(cx));

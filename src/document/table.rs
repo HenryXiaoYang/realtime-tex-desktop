@@ -51,24 +51,8 @@ pub fn find(src: &str, block: Range<usize>) -> Option<Table> {
 
 /// The `}` closing the `{` at `open`.
 fn group_end(src: &str, open: usize) -> Option<usize> {
-    let mut depth = 0;
-    let mut chars = src.get(open..)?.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(open + i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    src.get(open..)?;
+    super::scan::group_close(src, open)
 }
 
 /// Where the rules at the start of `s` (`\\hline`…, white space between them) end; 0 with none.
@@ -961,7 +945,7 @@ mod tests {
         assert!(wide.contains("\\cline{3-3}"), "{wide}");
         // past the last is after the last column
         let wide = apply(T, t.insert_col(T, 2).unwrap());
-        assert_eq!(&wide[table(&wide).spec.clone()], "|l|c|l|");
+        assert_eq!(&wide[table(&wide).spec], "|l|c|l|");
     }
 
     #[test]
@@ -979,7 +963,7 @@ mod tests {
         assert_eq!(&narrow[t3.spec.clone()], "|l|");
         assert_eq!(cells(&narrow, &t3), vec![vec!["A"], vec!["c"]]);
         let narrow = apply(T, t.del_col(T, 0).unwrap());
-        assert_eq!(&narrow[table(&narrow).spec.clone()], "|c|");
+        assert_eq!(&narrow[table(&narrow).spec], "|c|");
         assert_eq!(
             cells(&narrow, &table(&narrow)),
             vec![vec!["B"], vec!["{d \\& e}"]]

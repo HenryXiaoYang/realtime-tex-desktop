@@ -231,9 +231,20 @@ impl Doc {
             .collect();
         let lo = edits.iter().map(|(r, _)| r.start).min().unwrap_or(0);
         let hi = edits.iter().map(|(r, _)| r.end).max().unwrap_or(lo);
-        let mut out = self.source[lo..hi].to_owned();
+        let Some(src_slice) = self.source.get(lo..hi) else {
+            return;
+        };
+        let mut out = src_slice.to_owned();
+        let mut prev_start = usize::MAX;
         for (r, text) in edits.into_iter().rev() {
-            out.replace_range(r.start - lo..r.end - lo, &text);
+            if r.end > prev_start || r.start < lo || r.end > hi {
+                continue;
+            }
+            let local = r.start - lo..r.end - lo;
+            if out.get(local.clone()).is_some() {
+                out.replace_range(local, &text);
+                prev_start = r.start;
+            }
         }
         self.replace(lo..hi, &out, cx);
         self.status = match matches.len() {

@@ -1,5 +1,6 @@
 // The document as editable blocks: rtex spans, with display formulas split out of paragraphs so
 // that only the formula under the cursor turns into source.
+use super::scan::{DISPLAYS, is_cmd};
 use super::{PlacedRow, Preview};
 use crate::engine::Span;
 use std::ops::Range;
@@ -12,20 +13,6 @@ pub struct Block {
     pub rows: Vec<PlacedRow>,
 }
 
-const MATH_ENVS: &[&str] = &[
-    "equation",
-    "equation*",
-    "align",
-    "align*",
-    "gather",
-    "gather*",
-    "multline",
-    "multline*",
-    "eqnarray",
-    "eqnarray*",
-    "displaymath",
-];
-
 /// A block that is a display formula (`\[…\]`, `$$…$$`, an equation environment).
 pub fn is_display_math(block: &str) -> bool {
     block.starts_with("\\[")
@@ -33,12 +20,7 @@ pub fn is_display_math(block: &str) -> bool {
         || block
             .strip_prefix("\\begin{")
             .and_then(|r| r.split('}').next())
-            .is_some_and(|name| MATH_ENVS.contains(&name))
-}
-
-/// Byte at `i` starts a command `\x` (not an escaped backslash `\\x`).
-fn is_cmd(s: &[u8], i: usize) -> bool {
-    s[i] == b'\\' && s[..i].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0
+            .is_some_and(|name| DISPLAYS.contains(&name.trim_end_matches('*')))
 }
 
 /// Split `r` of `src` into text and display-math pieces: (range, is_math), blank pieces dropped.
@@ -61,8 +43,8 @@ pub fn split_display_math(src: &str, r: Range<usize>) -> Vec<(Range<usize>, bool
                 Some("\\]".into())
             } else if is_cmd(s, i) && src[i..].starts_with("\\begin{") {
                 let name = src[i + 7..].split('}').next().unwrap_or("");
-                MATH_ENVS
-                    .contains(&name)
+                DISPLAYS
+                    .contains(&name.trim_end_matches('*'))
                     .then(|| format!("\\end{{{name}}}"))
             } else {
                 None

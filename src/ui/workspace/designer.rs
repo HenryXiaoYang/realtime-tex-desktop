@@ -303,7 +303,9 @@ fn pairs(d: &Drawing) -> String {
 
 // Only offer updates for our own unmodified output. Hand edits must survive.
 fn stored(d: &Drawing) -> String {
-    let meta = serde_json::to_string(d).unwrap().replace('^', "\\u005e");
+    let meta = serde_json::to_string(d)
+        .unwrap_or_default()
+        .replace('^', "\\u005e");
     format!("{}\n% RTD drawing {meta}", d.tex())
 }
 fn existing(src: &str, at: usize, plot: bool) -> Option<(Drawing, std::ops::Range<usize>)> {

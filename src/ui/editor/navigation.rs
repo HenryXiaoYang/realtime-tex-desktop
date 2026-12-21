@@ -221,7 +221,7 @@ impl Doc {
         let mut y = PAGES_TOP;
         for (&p, dl) in &self.preview.pages {
             page_tops.insert(p, y);
-            y += page_px(dl.page_height.unwrap_or(52099686.0), self.zoom) + PAGE_GAP;
+            y += page_px(dl.page_height.unwrap_or(52099153.0), self.zoom) + PAGE_GAP;
         }
         let top = |b: &document::Block| {
             b.rows.first().map(|r| {

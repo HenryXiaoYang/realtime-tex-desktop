@@ -277,19 +277,19 @@ impl Terminal {
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        if self.session.is_none() {
+        let Some(s) = &self.session else {
             // after the shell ended or failed: Enter starts another
             if (self.exited || self.error.is_some()) && ks.key == "enter" {
                 self.start(window, cx);
             }
             return;
-        }
-        let mode = *self.session.as_ref().unwrap().term.lock().mode();
+        };
+        let mode = *s.term.lock().mode();
         let Some(bytes) = encode(ks, mode) else {
             return;
         };
         // typing scrolls back to the bottom, and ends a selection
-        if let Some(s) = &self.session {
+        {
             let mut t = s.term.lock();
             t.scroll_display(Scroll::Bottom);
             t.selection = None;

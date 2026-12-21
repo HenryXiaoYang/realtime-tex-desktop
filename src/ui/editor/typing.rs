@@ -1006,9 +1006,13 @@ impl Doc {
             // at the block's edge: it joins the one beside it; elsewhere nothing is guessed at
             let b = self.blocks[bi].range.clone();
             let edge = if back {
-                !glyphmap::has_visible(&self.source[b.start.min(off)..off])
+                self.source
+                    .get(b.start.min(off)..off)
+                    .is_some_and(|s| !glyphmap::has_visible(s))
             } else {
-                !glyphmap::has_visible(&self.source[off..b.end.max(off)])
+                self.source
+                    .get(off..b.end.max(off))
+                    .is_some_and(|s| !glyphmap::has_visible(s))
             };
             if edge {
                 return self.join(bi, back, cx);
@@ -1020,15 +1024,25 @@ impl Doc {
         if back
             && let Some(bi) = self.block_of(off)
             && let b = self.blocks[bi].range.clone()
-            && !glyphmap::has_visible(&self.source[b.start.min(off)..off])
-            && glyphmap::has_visible(&self.source[off..b.end.max(off)])
+            && self
+                .source
+                .get(b.start.min(off)..off)
+                .is_some_and(|s| !glyphmap::has_visible(s))
+            && self
+                .source
+                .get(off..b.end.max(off))
+                .is_some_and(glyphmap::has_visible)
         {
             return self.join(bi, true, cx);
         }
         // between blocks (an empty new paragraph): back to the block before
         if back && let Some(i) = self.blocks.iter().rposition(|b| b.range.end <= off) {
             let end = self.blocks[i].range.end;
-            if self.source[end..off].trim().is_empty() {
+            if self
+                .source
+                .get(end..off)
+                .is_some_and(|s| s.trim().is_empty())
+            {
                 // (text right after the caret keeps a space from the text before it)
                 let glued = self.source[off..].starts_with(|c: char| !c.is_whitespace());
                 let e = Edit {
