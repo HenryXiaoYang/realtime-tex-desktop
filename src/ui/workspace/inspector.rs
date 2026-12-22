@@ -159,7 +159,7 @@ impl Workspace {
                             .xsmall()
                             .debug_selector(|| "inspector-close".into())
                             .tip("Hide the sidebar (⌘⌥\\)")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_right(cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_right(w, cx))),
                     ),
             )
             .child(

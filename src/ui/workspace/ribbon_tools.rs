@@ -220,6 +220,7 @@ impl Workspace {
             .child(
                 t.big("focus-mode", "icons/eye.svg", "Focus", |this, _, cx| {
                     this.focus_mode = true;
+                    this.terminal_open = false;
                     cx.notify()
                 }),
             )
@@ -249,11 +250,20 @@ impl Workspace {
                         "view-inspector",
                         "icons/panel-right.svg",
                         "Inspector",
-                        |this, _, cx| this.toggle_right(cx),
+                        |this, w, cx| this.toggle_right(w, cx),
                     )
                     .selected(self.fit.right),
                 )
             });
+        let panels = panels.child(
+            t.big(
+                "view-terminal",
+                "icons/terminal.svg",
+                "Terminal",
+                Self::toggle_terminal,
+            )
+            .selected(self.terminal_open),
+        );
         let browse = row()
             .child(pair(
                 t.small(

@@ -1,4 +1,4 @@
-// A terminal under the pages, for an agent (Claude Code, Codex…) to work on the project beside
+// A terminal beside the pages, for an agent (Claude Code, Codex…) to work on the project beside
 // the user: a shell in the project's folder, drawn from alacritty's terminal model. What the
 // agent writes to the files shows on the pages by the watch in `editor::disk`; nothing here
 // knows about it.

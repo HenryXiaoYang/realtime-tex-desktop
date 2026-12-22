@@ -56,7 +56,10 @@ impl Workspace {
             fit.right_anyway = false;
         }
         fit.left = !self.focus_mode && self.sidebar && (w >= LEFT_FROM || fit.left_anyway);
-        fit.right = !self.focus_mode && inspector && (w >= RIGHT_FROM || fit.right_anyway);
+        fit.right = !self.terminal_open
+            && !self.focus_mode
+            && inspector
+            && (w >= RIGHT_FROM || fit.right_anyway);
     }
 
     /// The project panel shown or hidden: one the window's width hid comes back first.
@@ -71,7 +74,15 @@ impl Workspace {
     }
 
     /// The sidebar shown or hidden, likewise (the choice to close it is remembered).
-    pub(super) fn toggle_right(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_right(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal_open {
+            self.close_terminal(w, cx);
+            self.fit.right_anyway = true;
+            if settings::AppSettings::get(cx).inspector_closed {
+                settings::AppSettings::set(cx, |s| s.inspector_closed = false);
+            }
+            return;
+        }
         let closed = settings::AppSettings::get(cx).inspector_closed;
         if !closed && !self.fit.right {
             self.fit.right_anyway = true;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies
   from View → Performance.

@@ -479,7 +479,7 @@ impl Workspace {
                             .icon(Icon::default().path("icons/terminal.svg"))
                             .ghost()
                             .xsmall()
-                            .selected(self.bottom == Some(Bottom::Terminal))
+                            .selected(self.terminal_open)
                             .tip("Show or Hide the Terminal (⌃`)")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx)),
@@ -524,7 +524,7 @@ impl Workspace {
                             .xsmall()
                             .selected(self.fit.right)
                             .tip("Show or Hide Sidebar (⌥⌘\\)")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_right(cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_right(w, cx))),
                     ),
             )
     }
@@ -616,24 +616,71 @@ impl Workspace {
         )
     }
 
-    /// The terminal under the pages, started in the project's folder the first time; a second
-    /// toggle hides it (the shell keeps running).
-    pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.bottom == Some(Bottom::Terminal) {
-            self.bottom = None;
-            cx.notify();
+    pub(super) fn close_terminal(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        self.terminal_open = false;
+        self.take_keys(w, c);
+        c.notify();
+    }
+    pub(super) fn toggle_terminal(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        if self.terminal_open {
+            self.close_terminal(w, c);
             return;
         }
-        if self.terminal.is_none() {
-            let root = self.root.clone();
-            self.terminal = Some(cx.new(|cx| crate::ui::terminal::Terminal::new(root, window, cx)));
-        }
-        self.bottom = Some(Bottom::Terminal);
-        if let Some(t) = &self.terminal {
-            let focus = t.read(cx).focus.clone();
-            window.focus(&focus, cx);
-        }
-        cx.notify();
+        self.focus_mode = false;
+        let t = self.terminal.get_or_insert_with(|| {
+            c.new(|c| crate::ui::terminal::Terminal::new(self.root.clone(), w, c))
+        });
+        w.focus(&t.read(c).focus.clone(), c);
+        self.terminal_open = true;
+        c.notify();
+    }
+
+    pub(super) fn render_terminal(&self, c: &mut Context<Self>) -> AnyElement {
+        let theme = c.theme().clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(theme.border)
+            .bg(crate::ui::palette::sidebar(&theme))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h_9()
+                    .items_center()
+                    .px_3()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Icon::default()
+                            .path("icons/terminal.svg")
+                            .size(px(14.))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .child("Terminal")
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("close-terminal")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/x.svg"))
+                            .tip("Hide Terminal (⌃ + backtick)")
+                            .on_click(c.listener(|s, _, w, c| s.close_terminal(w, c))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .children(self.terminal.clone()),
+            )
+            .into_any_element()
     }
 
     /// The problems or the log under the pages, or neither: a second click closes it.
@@ -803,11 +850,31 @@ impl Workspace {
 pub(super) enum Bottom {
     Problems,
     Logs,
-    Terminal,
 }
 
 #[cfg(test)]
 mod e2e {
+    #[gpui_kit::test]
+    #[ignore]
+    fn terminal_panel_keeps_the_shell(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let tex = "\\documentclass{article}\n\\begin{document}\nFirst.\n\\end{document}";
+        let root = project("terminal-panel", &[("main.tex", tex.as_bytes())]);
+        let (ws, cx) = untouched(&root, Some("main.tex"), cx);
+        ws.update_in(cx, |s, w, c| {
+            s.toggle_terminal(w, c);
+            let shell = s.terminal.clone();
+            assert!(s.terminal_open && s.bottom.is_none());
+            s.toggle_terminal(w, c);
+            assert!(!s.terminal_open);
+            s.toggle_terminal(w, c);
+            assert!(s.terminal == shell);
+            s.close_terminal(w, c);
+            assert!(!s.terminal_open);
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     use super::super::Workspace;
     use super::TRAFFIC_LIGHTS;
     use crate::engine;

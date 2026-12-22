@@ -151,7 +151,8 @@ pub struct Workspace {
     /// What shows under the pages (the problems or the rtex log); the log's scroll, and how
     /// long it was when last drawn (it follows new lines to the bottom).
     bottom: Option<chrome::Bottom>,
-    /// The terminal in the panel under the pages, kept (its shell too) while the panel is hidden.
+    terminal_open: bool,
+    /// Keep the shell running when the right panel switches or closes.
     terminal: Option<Entity<crate::ui::terminal::Terminal>>,
     log_scroll: ScrollHandle,
     log_seen: usize,
@@ -220,6 +221,7 @@ impl Workspace {
             table_cols: cx.new(|cx| InputState::new(window, cx).default_value("3")),
             status: String::new(),
             bottom: None,
+            terminal_open: false,
             terminal: None,
             log_scroll: ScrollHandle::new(),
             log_seen: 0,
@@ -417,11 +419,18 @@ impl Render for Workspace {
             };
         // the window's width decides which panels have room
         self.fit_panels(window, cx);
-        let inspector = if self.fit.right {
+        let show_terminal = self.terminal_open && !self.focus_mode;
+        let right = self.fit.right || show_terminal;
+        let inspector = if right {
+            let body = if show_terminal {
+                self.render_terminal(cx)
+            } else {
+                self.render_inspector(window, cx)
+            };
             div()
                 .relative()
                 .size_full()
-                .child(self.render_inspector(window, cx))
+                .child(body)
                 .children(self.tour_mark("sidebar"))
                 .child(layout::measure(self.fit.right_w.clone()))
                 .into_any_element()
@@ -431,10 +440,6 @@ impl Render for Workspace {
         let bottom = match self.bottom {
             Some(chrome::Bottom::Logs) => self.render_logs(cx).into_any_element(),
             Some(chrome::Bottom::Problems) => self.render_problems(cx).into_any_element(),
-            Some(chrome::Bottom::Terminal) => match &self.terminal {
-                Some(t) => div().size_full().child(t.clone()).into_any_element(),
-                None => div().into_any_element(),
-            },
             None => div().into_any_element(),
         };
         let bottom = div()
@@ -452,11 +457,7 @@ impl Render for Workspace {
             } else {
                 0.0
             };
-            let beside = if self.fit.right {
-                self.fit.right_w.get()
-            } else {
-                0.0
-            };
+            let beside = if right { self.fit.right_w.get() } else { 0.0 };
             let width = f32::from(window.viewport_size().width);
             notices::fit_notifications(below, beside, width, cx);
         }
@@ -489,15 +490,23 @@ impl Render for Workspace {
             .children(self.render_ruler(cx))
             .child(
                 div().flex_1().min_h_0().child(
-                    h_resizable("pages-sidebar")
-                        .child(resizable_panel().child(pages))
-                        .child(
-                            resizable_panel()
-                                .size(px(280.0))
-                                .size_range(px(220.0)..px(520.0))
-                                .visible(self.fit.right)
-                                .child(inspector),
-                        ),
+                    h_resizable(if show_terminal {
+                        "pages-terminal"
+                    } else {
+                        "pages-sidebar"
+                    })
+                    .child(resizable_panel().child(pages))
+                    .child(
+                        resizable_panel()
+                            .size(px(if show_terminal { 420. } else { 280. }))
+                            .size_range(if show_terminal {
+                                px(300.)..px(820.)
+                            } else {
+                                px(220.)..px(520.)
+                            })
+                            .visible(right)
+                            .child(inspector),
+                    ),
                 ),
             );
         div()
@@ -601,7 +610,7 @@ impl Render for Workspace {
             .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
             .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
-            .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| this.toggle_right(cx)))
+            .on_action(cx.listener(|this, _: &ToggleInspector, w, cx| this.toggle_right(w, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleTerminal, window, cx| {
                     this.toggle_terminal(window, cx)

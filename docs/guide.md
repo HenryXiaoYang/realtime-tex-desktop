@@ -34,6 +34,12 @@ This page lists what the app does and how to reach each feature. To build and ru
   keeps the spot under the pointer where it is, and a page wider than the window scrolls
   sideways to both of its edges.
 
+## Terminal
+
+Open **View → Terminal** (Control + backtick) in the resizable right panel.
+Closing the panel keeps the shell running and restores the inspector if it
+was visible. Problems and Logs can stay open below the pages.
+
 ## Navigate a project
 
 Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move, then press Return or click a result. Escape cancels.
