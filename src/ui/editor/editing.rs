@@ -496,16 +496,26 @@ impl Doc {
 
     /// Source mode: the flash on page `n`, over the lines of the blocks it lights.
     pub(super) fn render_flash(&self, n: u32, cx: &App) -> Vec<AnyElement> {
-        let Some(f) = self.flash.as_ref().filter(|f| !f.in_code) else {
+        let (r, opacity) = if let Some(r) = &self.reading {
+            // Don't scan every block for each offscreen page in long documents.
+            if r.is_empty() || !self.images.contains_key(&n) {
+                return vec![];
+            }
+            (r, 0.32)
+        } else if let Some(f) = self.flash.as_ref().filter(|f| !f.in_code) {
+            (&f.range, f.lit)
+        } else {
             return vec![];
         };
         let color = palette::marks(self.dark_pages(cx), cx)
             .match_current
-            .opacity(f.lit);
-        let r = &f.range;
+            .opacity(opacity);
         self.blocks
             .iter()
-            .filter(|b| b.range.start <= r.end && r.start < b.range.end)
+            .filter(|b| {
+                (b.range.start < r.end || (r.is_empty() && b.range.start == r.start))
+                    && r.start < b.range.end
+            })
             .flat_map(|b| &b.rows)
             .filter(|row| row.page == n)
             .map(|row| {
@@ -611,8 +621,15 @@ impl Doc {
             r.edit(start, end, text);
             self.edits_sent += 1;
             self.edited_at = Instant::now();
-            r.request_spans();
-            self.spans_pending += 1;
+            // One outstanding span query and one trailing query, regardless
+            // of typing rate. Edits themselves still reach rtex immediately.
+            if self.spans_pending == 0 {
+                r.request_spans();
+                self.spans_pending = 1;
+            } else {
+                self.performance.spans_again = true;
+                self.performance.coalesced += 1;
+            }
             self.refresh_saved_later(cx);
         }
         // the spans and the caret follow the edit until rtex's spans come back: the blocks stay

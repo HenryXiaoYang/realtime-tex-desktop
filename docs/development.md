@@ -61,7 +61,7 @@ src/
     about.rs           the About window
     app_icon.rs        the icon the system shows for the app
     tex_setup.rs       setting up LaTeX: TeX Live installed by the app, or found
-    terminal.rs        a terminal under the pages (alacritty's model)
+    terminal.rs        a terminal in the right panel (alacritty's model)
     unsaved.rs         closing or quitting with edits not saved: Save, Don't Save, Cancel
     workspace/         the window around the documents
       mod.rs           title bar, project panel and status bar, laid out like Zed

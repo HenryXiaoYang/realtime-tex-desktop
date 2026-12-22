@@ -73,10 +73,10 @@ impl Welcome {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
         search.update(cx, |s, cx| s.focus(window, cx));
-        let typed = cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| {
+        let typed = cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, window, cx| {
             match ev {
                 InputEvent::Change => this.selected = 0,
-                InputEvent::PressEnter { .. } => this.open_selected(cx),
+                InputEvent::PressEnter { .. } => this.open_selected(window, cx),
                 _ => {}
             }
             cx.notify();
@@ -218,10 +218,14 @@ impl Welcome {
         found.into_iter().map(|(_, r)| r).collect()
     }
 
-    fn open_selected(&mut self, cx: &mut Context<Self>) {
+    fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(r) = self.shown(cx).get(self.selected) {
             let root = r.root.clone();
-            cx.defer(move |cx| projects::open(&root, cx));
+            if !root.is_dir() {
+                self.ask_to_forget(root, window, cx);
+            } else {
+                cx.defer(move |cx| projects::open(&root, cx));
+            }
         }
     }
 
@@ -264,7 +268,12 @@ impl Welcome {
         let to_search = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.search.update(cx, |s, cx| s.focus(window, cx));
         };
-        if ks.modifiers.platform && ks.key == "backspace" {
+        let remove_mod = if cfg!(target_os = "macos") {
+            ks.modifiers.platform
+        } else {
+            ks.modifiers.control
+        };
+        if remove_mod && ks.key == "backspace" {
             if let Some(r) = shown.get(self.selected) {
                 projects::forget(&r.root, cx);
                 self.selected = self.selected.min(n.saturating_sub(2));
@@ -281,7 +290,7 @@ impl Welcome {
                 }
                 "up" if in_list && self.selected == 0 => to_search(self, window, cx),
                 "up" => self.selected = self.selected.saturating_sub(1),
-                "enter" if in_list => self.open_selected(cx),
+                "enter" if in_list => self.open_selected(window, cx),
                 "escape" if in_list => to_search(self, window, cx),
                 "escape" if !self.search.read(cx).value().is_empty() => {
                     self.search.update(cx, |s, cx| s.set_value("", window, cx));
@@ -426,7 +435,11 @@ impl Welcome {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 projects::forget(&forget, cx);
-                                this.selected = this.selected.saturating_sub(1);
+                                let left = this.shown(cx).len();
+                                if ix < this.selected {
+                                    this.selected = this.selected.saturating_sub(1);
+                                }
+                                this.selected = this.selected.min(left.saturating_sub(1));
                                 cx.notify();
                             })),
                     ),
@@ -563,8 +576,8 @@ fn avatar(name: &str, there: bool) -> impl IntoElement {
         .bytes()
         .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32))
         % 360;
-    // dark enough that white initials stand 4.5:1 on it
-    let bg = hsla(hue as f32 / 360.0, if there { 0.5 } else { 0.0 }, 0.38, 1.0);
+    // dark enough across all hues (including yellow/cyan) that white initials clear 4.5:1
+    let bg = hsla(hue as f32 / 360.0, if there { 0.5 } else { 0.0 }, 0.32, 1.0);
     div()
         .size(px(32.0))
         .flex_shrink_0()

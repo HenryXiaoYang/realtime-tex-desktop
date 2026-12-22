@@ -456,7 +456,7 @@ impl Doc {
             .filter_map(|(i, l)| {
                 let p = pts.get(l.anchor?)?;
                 let (x, y) = view.at(p.x, p.y);
-                let shown: String = text[l.text.clone()].chars().take(16).collect();
+                let shown: String = text[l.text].chars().take(16).collect();
                 let editing = ui.label.as_ref().is_some_and(|e| e.ix == i);
                 Some(
                     div()

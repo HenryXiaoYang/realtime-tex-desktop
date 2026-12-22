@@ -159,11 +159,12 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
                 }
                 // taken, not copied: a big document's pages are megabytes
                 let pages = v["pages_changed"].take();
+                let placements = v["placements"].take();
                 let conv = &v["convergence"];
                 Some(Msg::Layout {
                     pages: serde_json::from_value(pages).ok()?,
                     pages_total: v["pages_total"].as_u64()? as u32,
-                    placements: serde_json::from_value(v["placements"].clone()).ok()?,
+                    placements: serde_json::from_value(placements).ok()?,
                     layout_version: v["versions"]["layout_version"].as_u64().unwrap_or(0),
                     source_revision: rev(&v),
                     // A restored layout predates every edit in this session. Keep all
@@ -194,13 +195,13 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
             "ParagraphUpdate" => Some(Msg::Paragraph {
                 par_id: v["par_id"].as_u64()?,
                 removed: v["status"] == "removed",
-                dl: serde_json::from_value(v["dl"].clone()).ok()?,
-                fragments: serde_json::from_value(v["fragments"].clone()).unwrap_or_default(),
+                dl: serde_json::from_value(v["dl"].take()).ok()?,
+                fragments: serde_json::from_value(v["fragments"].take()).unwrap_or_default(),
                 source_revision: rev(&v),
             }),
             "BackgroundScheduled" => Some(Msg::Compiling),
             "Diagnostics" => Some(Msg::Diagnostics(
-                serde_json::from_value(v["items"].clone()).ok()?,
+                serde_json::from_value(v["items"].take()).ok()?,
             )),
             "PdfExported" => Some(Msg::Exported {
                 path: v["path"].as_str().map(String::from),
@@ -214,7 +215,7 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
         };
     }
     match v["reply"].as_str()? {
-        "spans" => Some(Msg::Spans(serde_json::from_value(v["spans"].clone()).ok()?)),
+        "spans" => Some(Msg::Spans(serde_json::from_value(v["spans"].take()).ok()?)),
         "edit" if v["result"]["routed"] != "fast" => Some(Msg::Compiling),
         "error" => Some(Msg::Status(format!(
             "rtex: {}",

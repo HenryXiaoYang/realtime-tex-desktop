@@ -245,7 +245,7 @@ impl Render for Picker {
 }
 
 /// The signs of the Symbol picker and the TeX each goes in as.
-const SYMBOLS: &[(&str, &str)] = &[
+pub(super) const SYMBOLS: &[(&str, &str)] = &[
     ("©", "\\textcopyright{}"),
     ("®", "\\textregistered{}"),
     ("™", "\\texttrademark{}"),
@@ -418,6 +418,42 @@ impl Workspace {
             ))
             .into_any_element();
         vec![
+            Self::group(
+                "Design",
+                vec![
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(
+                            widgets::big_button(
+                                "design-plot",
+                                "icons/chart-line.svg",
+                                "Graph",
+                                false,
+                                self.insert_compact(),
+                                true,
+                                cx,
+                            )
+                            .debug_selector(|| "design-plot".into())
+                            .on_click(cx.listener(|s, _, w, c| s.designer(true, w, c))),
+                        )
+                        .child(
+                            widgets::big_button(
+                                "design-tikz",
+                                "icons/shapes.svg",
+                                "TikZ Canvas",
+                                false,
+                                self.insert_compact(),
+                                true,
+                                cx,
+                            )
+                            .debug_selector(|| "design-tikz".into())
+                            .on_click(cx.listener(|s, _, w, c| s.designer(false, w, c))),
+                        )
+                        .into_any_element(),
+                ],
+                cx,
+            ),
             Self::group("Pages", vec![pages], cx),
             Self::group("Tables", vec![tables], cx),
             Self::group("Content", vec![content], cx),
@@ -677,7 +713,7 @@ impl Workspace {
                             .child("No styles yet. Make one, then apply it to selected text."),
                     );
                 }
-                let (weak, popover) = (weak.clone(), popover.clone());
+                let (weak, popover) = (weak.clone(), popover);
                 list.child(
                     Button::new("style-new")
                         .ghost()
@@ -856,7 +892,9 @@ impl Workspace {
                         .gap_2()
                         .child(div().text_xs().child("Name"))
                         .child(Input::new(&name))
-                        .when_some(problem, |d, p| d.child(div().text_xs().child(p)))
+                        .when_some(problem, |d, p| {
+                            d.child(div().text_xs().text_color(cx.theme().danger).child(p))
+                        })
                         .child(div().text_xs().child("Looks"))
                         .child(row)
                         .child(div().text_xs().child(
@@ -875,6 +913,7 @@ impl Workspace {
                             Button::new("style-ok")
                                 .label("Create")
                                 .primary()
+                                .disabled(problem.is_some())
                                 .on_click(move |_, window, cx| ok(window, cx)),
                         ),
                 )
@@ -952,7 +991,7 @@ impl Workspace {
         });
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://"));
         let ok: Rc<OnOk> = {
-            let (doc, text, url) = (doc.clone(), text.clone(), url.clone());
+            let (doc, text, url) = (doc, text.clone(), url.clone());
             Rc::new(move |window, cx| {
                 let (t, u) = (
                     text.read(cx).value().to_string(),
@@ -1052,7 +1091,7 @@ impl Workspace {
                 })
                 .collect()
         };
-        let d = doc.clone();
+        let d = doc;
         self.open_picker(
             "Insert Cross-reference",
             "No labels yet: give a figure, table, heading or equation a label in the sidebar.",
@@ -1081,7 +1120,7 @@ impl Workspace {
                 })
                 .collect()
         };
-        let d = doc.clone();
+        let d = doc;
         self.open_picker(
             "Insert Citation",
             "No sources yet: put a .bib file beside the document, or name one with \\bibliography{…}.",

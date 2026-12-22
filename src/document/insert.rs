@@ -223,7 +223,7 @@ pub fn tex_tree(path: &Path, text: &str, dir: &Path) -> Vec<(std::path::PathBuf,
         for name in includes(text) {
             // an absolute name is not one of the project's
             let named = dir.join(&name);
-            let found = [format!("{name}.tex"), name.clone()]
+            let found = [format!("{name}.tex"), name]
                 .into_iter()
                 .map(|n| dir.join(n))
                 .find(|p| p.is_file());

@@ -25,6 +25,9 @@ impl Workspace {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(1000))
                     .await;
+                if this.update_in(cx, |s, w, c| s.maintain_tabs(w, c)).is_err() {
+                    break;
+                }
                 let Ok((root, expanded)) =
                     this.read_with(cx, |this, _| (this.root.clone(), this.expanded.clone()))
                 else {
@@ -57,6 +60,15 @@ impl Workspace {
 
     /// Show `path` in a tab, opening it if needed. Binary files (images, PDFs) do not open.
     pub(crate) fn open(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(path, false, window, cx)
+    }
+    pub(super) fn open_tab(
+        &mut self,
+        path: String,
+        deferred: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(ix) = self.tabs.iter().position(|d| d.read(cx).path == path) {
             self.activate(ix, cx);
             return;
@@ -75,7 +87,13 @@ impl Workspace {
             return;
         }
         let (root, resources) = (self.root.clone(), self.resources.clone());
-        let doc = cx.new(|cx| Doc::new(root, path, resources, window, cx));
+        let doc = cx.new(|cx| {
+            if deferred {
+                Doc::load(root, path, resources, true, window, cx)
+            } else {
+                Doc::new(root, path, resources, window, cx)
+            }
+        });
         // the tour's files are what it explains: pages, whatever new files open in
         if self.root == tour::dir() {
             doc.update(cx, |d, cx| d.set_source_mode(false, window, cx));
@@ -101,12 +119,21 @@ impl Workspace {
                 }
             },
         ));
+        if self.runtime.profile.budget != 0 {
+            doc.update(cx, |d, c| {
+                d.apply_profile(self.runtime.profile.budget, false, window, c)
+            });
+        }
         self.tabs.push(doc);
         self.activate(self.tabs.len() - 1, cx);
     }
 
     pub(super) fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.active = ix;
+        if let Some(doc) = self.doc() {
+            doc.update(cx, |d, _| d.touch_tab());
+        }
+        self.checkpoint_tabs(cx);
         self.status.clear();
         if let Some(path) = self.doc().map(|d| d.read(cx).path.clone()) {
             self.reveal(&path, cx);
@@ -399,20 +426,33 @@ impl Workspace {
     pub(super) fn trash(&mut self, rel: String, window: &mut Window, cx: &mut Context<Self>) {
         self.close_under(&rel, false, window, cx);
         let path = self.root.join(&rel);
-        let failed = match trash_command(&path).output() {
-            Ok(o) if o.status.success() => None,
-            Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-            Err(e) => Some(e.to_string()),
-        };
-        self.status = match &failed {
-            None => format!("Moved {rel} to the Trash"),
-            Some(why) => format!("Couldn’t move {rel} to the Trash: {why}"),
-        };
-        if let Some(why) = failed {
-            self.notify_failed(format!("Couldn’t move {rel} to the Trash"), why, window, cx);
-        }
-        self.refresh_tree(cx);
-        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            match trash_command(&path).output() {
+                Ok(o) if o.status.success() => None,
+                Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                Err(e) => Some(e.to_string()),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.status = match &failed {
+                    None => format!("Moved {rel} to the Trash"),
+                    Some(why) => format!("Couldn’t move {rel} to the Trash: {why}"),
+                };
+                if let Some(why) = failed {
+                    this.notify_failed(
+                        format!("Couldn’t move {rel} to the Trash"),
+                        why,
+                        window,
+                        cx,
+                    );
+                }
+                this.refresh_tree(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A copy next to the file: “name copy.ext”, “name copy 2.ext”…

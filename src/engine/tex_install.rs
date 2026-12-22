@@ -87,7 +87,7 @@ struct JobGuard;
 
 impl JobGuard {
     fn start() -> Option<Self> {
-        let mut job = JOB.lock().unwrap();
+        let mut job = JOB.lock().unwrap_or_else(|e| e.into_inner());
         if job.is_some() {
             return None;
         }
@@ -98,14 +98,21 @@ impl JobGuard {
 
 impl Drop for JobGuard {
     fn drop(&mut self) {
-        *JOB.lock().unwrap() = None;
+        if let Some(pid) = JOB
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .and_then(|j| j.child)
+        {
+            kill_group(pid);
+        }
     }
 }
 
 /// Cancel pressed: the stage going on stops, and the program it runs is ended. Pressed before
 /// the install starts a program, it starts none.
 pub fn cancel_tex_install() {
-    if let Some(job) = JOB.lock().unwrap().as_mut() {
+    if let Some(job) = JOB.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         job.cancelled = true;
         if let Some(pid) = job.child.take() {
             kill_group(pid);

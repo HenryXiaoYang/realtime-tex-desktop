@@ -54,7 +54,10 @@ impl Workspace {
                             .relative()
                             .w(mm(width))
                             .h(mm(height))
-                            .bg(gpui::white())
+                            .bg(crate::ui::palette::paper(
+                                crate::ui::palette::dark_pages(cx),
+                                cx,
+                            ))
                             .border_1()
                             .border_color(theme.border)
                             .child(
@@ -66,8 +69,8 @@ impl Workspace {
                                     .bottom(mm(bottom))
                                     .border_1()
                                     .border_dashed()
-                                    .border_color(theme.muted_foreground)
-                                    .bg(theme.muted.opacity(0.4)),
+                                    .border_color(theme.muted_foreground.opacity(0.7))
+                                    .bg(theme.link.opacity(0.08)),
                             ),
                     )
                     .child(

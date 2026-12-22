@@ -2,7 +2,10 @@
 // like the typeset pages. PDF pages are rasterized with hayro (render::pdf_page), images decoded
 // with the image crate, both off the main thread.
 use crate::render;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Files the viewer shows.
 pub const EXTENSIONS: &[&str] = &["pdf", "png", "jpg", "jpeg"];
@@ -16,6 +19,8 @@ pub fn can_view(path: &str) -> bool {
 pub struct View {
     pub file: PathBuf,
     pub pdf: bool,
+    /// Parsed PDF cached once on open so rendering pages avoids re-reading & re-parsing from disk.
+    pub doc: Option<Arc<hayro::hayro_syntax::Pdf>>,
     /// Page sizes in points (an image: its pixels, one point each).
     pub pages: Vec<(f32, f32)>,
 }
@@ -43,17 +48,26 @@ pub fn open(file: &Path) -> Result<View, String> {
     let pdf = file
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    let pages = if pdf {
-        let doc =
-            hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| "not a readable PDF".to_string())?;
-        doc.pages().iter().map(|p| p.render_dimensions()).collect()
+    let (doc, pages) = if pdf {
+        let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            hayro::hayro_syntax::Pdf::new(bytes).ok()
+        }))
+        .ok()
+        .flatten()
+        .ok_or_else(|| "not a readable PDF".to_string())?;
+        let pages = parsed
+            .pages()
+            .iter()
+            .map(|p| p.render_dimensions())
+            .collect();
+        (Some(Arc::new(parsed)), pages)
     } else {
         let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|e| e.to_string())?
             .into_dimensions()
             .map_err(|e| e.to_string())?;
-        vec![(w as f32, h as f32)]
+        (None, vec![(w as f32, h as f32)])
     };
     if pages.is_empty() {
         return Err("the PDF has no pages".into());
@@ -61,14 +75,29 @@ pub fn open(file: &Path) -> Result<View, String> {
     Ok(View {
         file: file.to_path_buf(),
         pdf,
+        doc,
         pages,
     })
 }
 
 /// Page `ix` at `w`×`h` device pixels, as BGRA for a RenderImage.
-pub fn raster(file: &Path, pdf: bool, ix: usize, w: u32, h: u32) -> Option<(u32, u32, Vec<u8>)> {
+pub fn raster(
+    file: &Path,
+    pdf: bool,
+    doc: Option<&hayro::hayro_syntax::Pdf>,
+    ix: usize,
+    w: u32,
+    h: u32,
+) -> Option<(u32, u32, Vec<u8>)> {
     let (w, h, mut data) = if pdf {
-        let p = render::pdf_page(file, ix, w, h, true)?;
+        let p = match doc {
+            Some(parsed) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                super::draw_page(parsed, ix, w, h, true)
+            }))
+            .ok()
+            .flatten()?,
+            None => render::pdf_page(file, ix, w, h, true)?,
+        };
         (p.width(), p.height(), p.take())
     } else {
         let img = image::open(file).ok()?;
@@ -98,7 +127,7 @@ mod tests {
         let v = open(&file).unwrap();
         assert!(!v.pdf);
         assert_eq!(v.pages, vec![(4.0, 2.0)]);
-        let (w, h, data) = raster(&file, false, 0, 8, 4).unwrap();
+        let (w, h, data) = raster(&file, false, None, 0, 8, 4).unwrap();
         assert_eq!((w, h), (8, 4));
         // red comes out as BGRA
         assert_eq!(&data[..4], &[0, 0, 255, 255]);
@@ -114,7 +143,7 @@ mod tests {
         let v = open(&file).unwrap();
         assert!(v.pdf && !v.pages.is_empty());
         let (w, h) = v.pages[0];
-        let (pw, ph, data) = raster(&file, true, 0, w as u32, h as u32).unwrap();
+        let (pw, ph, data) = raster(&file, true, v.doc.as_deref(), 0, w as u32, h as u32).unwrap();
         assert_eq!(data.len(), (pw * ph * 4) as usize);
     }
 }

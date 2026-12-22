@@ -55,12 +55,22 @@ impl Workspace {
         if w >= RIGHT_FROM {
             fit.right_anyway = false;
         }
-        fit.left = self.sidebar && (w >= LEFT_FROM || fit.left_anyway);
-        fit.right = inspector && (w >= RIGHT_FROM || fit.right_anyway);
+        fit.left = !self.focus_mode && self.sidebar && (w >= LEFT_FROM || fit.left_anyway);
+        fit.right = !self.terminal_open
+            && !self.focus_mode
+            && inspector
+            && (w >= RIGHT_FROM || fit.right_anyway);
     }
 
     /// The project panel shown or hidden: one the window's width hid comes back first.
     pub(super) fn toggle_left(&mut self, cx: &mut Context<Self>) {
+        if self.focus_mode {
+            self.focus_mode = false;
+            self.sidebar = true;
+            self.fit.left_anyway = true;
+            cx.notify();
+            return;
+        }
         if self.sidebar && !self.fit.left {
             self.fit.left_anyway = true;
         } else {
@@ -71,7 +81,16 @@ impl Workspace {
     }
 
     /// The sidebar shown or hidden, likewise (the choice to close it is remembered).
-    pub(super) fn toggle_right(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_right(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus_mode = false;
+        if self.terminal_open {
+            self.close_terminal(w, cx);
+            self.fit.right_anyway = true;
+            if settings::AppSettings::get(cx).inspector_closed {
+                settings::AppSettings::set(cx, |s| s.inspector_closed = false);
+            }
+            return;
+        }
         let closed = settings::AppSettings::get(cx).inspector_closed;
         if !closed && !self.fit.right {
             self.fit.right_anyway = true;

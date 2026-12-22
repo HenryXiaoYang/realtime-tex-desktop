@@ -33,6 +33,31 @@ const TABS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Templates",
+        &[
+            ("Fraction", r"\frac{‸}{b}"),
+            ("Nested fraction", r"\frac{1}{1+\frac{‸}{b}}"),
+            (
+                "2×2",
+                r"\left(\begin{array}{cc}‸ & b \\ c & d\end{array}\right)",
+            ),
+            (
+                "3×3",
+                r"\left[\begin{array}{ccc}‸ & b & c \\ d & e & f \\ g & h & i\end{array}\right]",
+            ),
+            (
+                "Vector",
+                r"\left(\begin{array}{c}‸ \\ y \\ z\end{array}\right)",
+            ),
+            ("Integral", r"\int ‸\,\mathrm{d}x"),
+            ("Definite", r"\int_{a}^{b} ‸\,\mathrm{d}x"),
+            (
+                "Double",
+                r"\int_{a}^{b}\int_{c}^{d} ‸\,\mathrm{d}y\,\mathrm{d}x",
+            ),
+        ],
+    ),
+    (
         "Greek",
         &[
             ("α", r"\alpha"),
@@ -198,7 +223,9 @@ impl Doc {
     /// `$` typed on the pages: an empty formula at the caret, open in the formula editor until
     /// the next `$`.
     pub(super) fn type_dollar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.delete_selection(cx);
+        if self.delete_selection_checked(cx).is_none() {
+            return;
+        }
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };

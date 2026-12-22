@@ -51,7 +51,7 @@ impl RibbonState {
 
 impl Doc {
     /// The selection, or the caret as an empty one; with whole blocks selected, their text.
-    fn format_target(&self) -> Option<Range<usize>> {
+    pub(super) fn format_target(&self) -> Option<Range<usize>> {
         let Some(c) = self.caret.as_ref() else {
             let (lo, hi) = self.selection()?;
             return Some(self.blocks.get(lo)?.range.start..self.blocks.get(hi)?.range.end);
@@ -110,7 +110,7 @@ impl Doc {
             size: format::size_at(&self.source, blocks.clone(), t.start),
             align: Some(format::alignment_of(&self.source, blocks.clone())),
             list: item.map(|it| it.env),
-            style: Some(format::style_of(&self.source, blocks.clone())),
+            style: Some(format::style_of(&self.source, blocks)),
             headings,
             enabled: true,
         }
@@ -164,18 +164,18 @@ impl Doc {
         let inline_block = blocks.clone().unwrap_or(t.clone());
         let fmt: Option<Fmt> = match &op {
             FormatOp::Inline(cmd) if attributed => {
-                format::toggle_inline(src, inline_block, t.clone(), &format!("{cmd}[id={id}]")).map(
+                format::toggle_inline(src, inline_block, t, &format!("{cmd}[id={id}]")).map(
                     |mut f| {
                         f.packages.push("changes");
                         f
                     },
                 )
             }
-            FormatOp::Inline(cmd) => format::toggle_inline(src, inline_block, t.clone(), cmd),
-            FormatOp::Size(s) => format::set_size(src, inline_block, t.clone(), *s),
-            FormatOp::Grow(step) => format::step_size(src, inline_block, t.clone(), *step),
-            FormatOp::Font(f) => format::set_font(src, inline_block, t.clone(), f),
-            FormatOp::Color(c) => format::set_color(src, inline_block, t.clone(), c),
+            FormatOp::Inline(cmd) => format::toggle_inline(src, inline_block, t, cmd),
+            FormatOp::Size(s) => format::set_size(src, inline_block, t, *s),
+            FormatOp::Grow(step) => format::step_size(src, inline_block, t, *step),
+            FormatOp::Font(f) => format::set_font(src, inline_block, t, f),
+            FormatOp::Color(c) => format::set_color(src, inline_block, t, c),
             FormatOp::List(env) => blocks.and_then(|b| format::toggle_list(src, b, t.start, env)),
             FormatOp::Align(a) => blocks.and_then(|b| format::align(src, b, *a)),
             FormatOp::Style(s) => format::set_style_each(src, &self.target_block_ranges(&t), *s),

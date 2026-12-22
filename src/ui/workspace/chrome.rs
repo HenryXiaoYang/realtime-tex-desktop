@@ -2,10 +2,13 @@
 // and Export), the status bar.
 use super::*;
 use crate::ui::Tip;
-use gpui_kit::component::progress::Progress;
+use gpui_kit::component::{
+    progress::Progress,
+    scroll::{Scrollbar, ScrollbarAxis},
+};
 
 /// The title bar's left inset, clear of the traffic lights (gpui-component's own padding).
-const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
+pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
     80.0
 } else {
     12.0
@@ -51,6 +54,14 @@ impl Workspace {
             .when(self.fit.left, |d| {
                 d.pr_2()
                     .child(Icon::default().path("icons/folder-open.svg").small())
+                    .child(div().min_w_0().truncate().child(project.clone()))
+            })
+            .when(!self.fit.left, |d| {
+                d.w_auto()
+                    .max_w(px(180.0))
+                    .pr_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
                     .child(div().min_w_0().truncate().child(project))
             });
         let divider = self.fit.left.then(|| {
@@ -427,6 +438,12 @@ impl Workspace {
                                     .flex_none()
                                     .cursor_pointer()
                                     .hover(|d| d.text_color(theme.link))
+                                    .tooltip(|window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            "Go to Page (⌥⌘G)",
+                                        )
+                                        .build(window, cx)
+                                    })
                                     .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
                                     .child(p)
                             })),
@@ -479,7 +496,7 @@ impl Workspace {
                             .icon(Icon::default().path("icons/terminal.svg"))
                             .ghost()
                             .xsmall()
-                            .selected(self.bottom == Some(Bottom::Terminal))
+                            .selected(self.terminal_open)
                             .tip("Show or Hide the Terminal (⌃`)")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.toggle_terminal(window, cx)),
@@ -516,16 +533,22 @@ impl Workspace {
                             )
                             .children(self.tour_mark("settings")),
                     )
-                    .child(
+                    .child({
+                        let visual = self.visual(cx);
                         Button::new("toggle-inspector")
                             .debug_selector(|| "toggle-inspector".into())
                             .icon(Icon::default().path("icons/panel-right.svg"))
                             .ghost()
                             .xsmall()
-                            .selected(self.fit.right)
-                            .tip("Show or Hide Sidebar (⌥⌘\\)")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_right(cx))),
-                    ),
+                            .disabled(!visual)
+                            .selected(visual && self.fit.right)
+                            .tip(if visual {
+                                "Show or Hide Sidebar (⌥⌘\\)"
+                            } else {
+                                "Sidebar is available in Visual mode"
+                            })
+                            .on_click(cx.listener(|this, _, w, cx| this.toggle_right(w, cx)))
+                    }),
             )
     }
 
@@ -616,24 +639,87 @@ impl Workspace {
         )
     }
 
-    /// The terminal under the pages, started in the project's folder the first time; a second
-    /// toggle hides it (the shell keeps running).
-    pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.bottom == Some(Bottom::Terminal) {
-            self.bottom = None;
-            cx.notify();
+    pub(super) fn close_terminal(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        self.terminal_open = false;
+        self.take_keys(w, c);
+        c.notify();
+    }
+    pub(super) fn toggle_terminal(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        if self.terminal_open {
+            self.close_terminal(w, c);
             return;
         }
-        if self.terminal.is_none() {
-            let root = self.root.clone();
-            self.terminal = Some(cx.new(|cx| crate::ui::terminal::Terminal::new(root, window, cx)));
-        }
-        self.bottom = Some(Bottom::Terminal);
-        if let Some(t) = &self.terminal {
-            let focus = t.read(cx).focus.clone();
-            window.focus(&focus, cx);
-        }
-        cx.notify();
+        self.focus_mode = false;
+        let t = self.terminal.get_or_insert_with(|| {
+            c.new(|c| crate::ui::terminal::Terminal::new(self.root.clone(), w, c))
+        });
+        w.focus(&t.read(c).focus.clone(), c);
+        self.terminal_open = true;
+        c.notify();
+    }
+
+    pub(super) fn render_terminal(&self, c: &mut Context<Self>) -> AnyElement {
+        let theme = c.theme().clone();
+        let title = self
+            .terminal
+            .as_ref()
+            .and_then(|t| t.read(c).title().map(str::to_owned))
+            .unwrap_or_else(|| "Terminal".into());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(theme.border)
+            .bg(crate::ui::palette::sidebar(&theme))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h_9()
+                    .items_center()
+                    .px_3()
+                    .gap_1p5()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Icon::default()
+                            .path("icons/terminal.svg")
+                            .size(px(14.))
+                            .text_color(theme.muted_foreground),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .child(
+                        Button::new("restart-terminal")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/refresh-cw.svg"))
+                            .tip("Restart Terminal")
+                            .on_click(c.listener(|s, _, w, c| {
+                                if let Some(t) = &s.terminal {
+                                    t.update(c, |t, c| t.restart(w, c));
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("close-terminal")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/x.svg"))
+                            .tip("Hide Terminal (⌃`)")
+                            .on_click(c.listener(|s, _, w, c| s.close_terminal(w, c))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .children(self.terminal.clone()),
+            )
+            .into_any_element()
     }
 
     /// The problems or the log under the pages, or neither: a second click closes it.
@@ -750,21 +836,66 @@ impl Workspace {
                     )
             });
         let rows: Vec<_> = rows.collect();
+        let count = rows.len();
         div()
-            .id("problems")
             .size_full()
-            .overflow_y_scroll()
-            .p_1()
+            .flex()
+            .flex_col()
             .bg(crate::ui::palette::panel(&theme))
             .border_t_1()
             .border_color(theme.border)
-            .text_xs()
-            .when(rows.is_empty(), |d| {
-                d.p_2()
-                    .text_color(theme.muted_foreground)
-                    .child("No problems in the last LaTeX run")
-            })
-            .children(rows)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h_8()
+                    .items_center()
+                    .px_3()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if count == 0 {
+                        "Problems".to_string()
+                    } else {
+                        format!("Problems ({count})")
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("close-problems")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/x.svg"))
+                            .tip("Close Problems")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.bottom = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("problems")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.problems_scroll)
+                            .p_1()
+                            .text_xs()
+                            .when(rows.is_empty(), |d| {
+                                d.p_2()
+                                    .text_color(theme.muted_foreground)
+                                    .child("No problems in the last LaTeX run")
+                            })
+                            .children(rows),
+                    )
+                    .child(Scrollbar::new(&self.problems_scroll).axis(ScrollbarAxis::Vertical)),
+            )
     }
 
     /// The open file's rtex log (its events and stderr), kept scrolled to its end as lines come in.
@@ -778,23 +909,74 @@ impl Workspace {
             self.log_seen = log.len();
             self.log_scroll.scroll_to_bottom();
         }
+        let log_copy = log.clone();
         div()
-            .id("rtex-log")
             .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.log_scroll)
-            .p_2()
+            .flex()
+            .flex_col()
             .bg(crate::ui::palette::panel(&theme))
             .border_t_1()
             .border_color(theme.border)
-            .font_family(crate::ui::editor::MONO)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child(if log.is_empty() {
-                "rtex has written nothing yet".to_string()
-            } else {
-                log
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h_8()
+                    .items_center()
+                    .px_3()
+                    .gap_1p5()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("rtex Log")
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("copy-rtex-log")
+                            .ghost()
+                            .xsmall()
+                            .disabled(log_copy.is_empty())
+                            .icon(Icon::default().path("icons/copy.svg"))
+                            .tip("Copy Log")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(log_copy.clone()));
+                            }),
+                    )
+                    .child(
+                        Button::new("close-logs")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::default().path("icons/x.svg"))
+                            .tip("Close rtex Log")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.bottom = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("rtex-log")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.log_scroll)
+                            .p_2()
+                            .font_family(crate::ui::editor::MONO)
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(if log.is_empty() {
+                                "rtex has written nothing yet".to_string()
+                            } else {
+                                log
+                            }),
+                    )
+                    .child(Scrollbar::new(&self.log_scroll).axis(ScrollbarAxis::Vertical)),
+            )
     }
 }
 
@@ -803,11 +985,31 @@ impl Workspace {
 pub(super) enum Bottom {
     Problems,
     Logs,
-    Terminal,
 }
 
 #[cfg(test)]
 mod e2e {
+    #[gpui_kit::test]
+    #[ignore]
+    fn terminal_panel_keeps_the_shell(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let tex = "\\documentclass{article}\n\\begin{document}\nFirst.\n\\end{document}";
+        let root = project("terminal-panel", &[("main.tex", tex.as_bytes())]);
+        let (ws, cx) = untouched(&root, Some("main.tex"), cx);
+        ws.update_in(cx, |s, w, c| {
+            s.toggle_terminal(w, c);
+            let shell = s.terminal.clone();
+            assert!(s.terminal_open && s.bottom.is_none());
+            s.toggle_terminal(w, c);
+            assert!(!s.terminal_open);
+            s.toggle_terminal(w, c);
+            assert!(s.terminal == shell);
+            s.close_terminal(w, c);
+            assert!(!s.terminal_open);
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     use super::super::Workspace;
     use super::TRAFFIC_LIGHTS;
     use crate::engine;

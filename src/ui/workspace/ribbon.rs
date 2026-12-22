@@ -14,6 +14,9 @@ pub(super) enum RibbonTab {
     #[default]
     Home,
     Insert,
+    Layout,
+    References,
+    Contextual,
     Review,
     View,
 }
@@ -69,11 +72,49 @@ impl Workspace {
     /// Keep file review available in source mode, including during merge conflicts.
     pub(super) fn render_ribbon(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use RibbonTab::*;
+        if self.focus_mode {
+            return Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Focus mode · Esc to exit"),
+                    )
+                    .child(
+                        Button::new("exit-focus")
+                            .small()
+                            .ghost()
+                            .label("Exit Focus")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.focus_mode = false;
+                                cx.notify()
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
         let doc = self.doc()?.read(cx);
         let available: &[_] = if self.visual(cx) {
             &[
                 ("Home", Home),
                 ("Insert", Insert),
+                ("Layout", Layout),
+                ("References", References),
+                ("Review", Review),
+                ("View", View),
+            ]
+        } else if doc.path.to_lowercase().ends_with(".bib") {
+            &[
+                ("References", References),
                 ("Review", Review),
                 ("View", View),
             ]
@@ -82,6 +123,23 @@ impl Workspace {
         } else {
             &[("View", View)]
         };
+        let mut available = available.to_vec();
+        if self.visual(cx) {
+            use crate::document::element::Kind;
+            let name = if doc.tabular_range().is_some() {
+                Some("Table")
+            } else {
+                match doc.element().kind {
+                    Kind::Table => Some("Table"),
+                    Kind::Figure | Kind::Image => Some("Picture"),
+                    Kind::Equation => Some("Equation"),
+                    _ => None,
+                }
+            };
+            if let Some(name) = name {
+                available.push((name, Contextual));
+            }
+        }
         let theme = cx.theme().clone();
         let collapsed = settings::AppSettings::get(cx).ribbon_collapsed;
         let tab_ix = available
@@ -96,7 +154,7 @@ impl Workspace {
             .small()
             .flex_1()
             .selected_index(tab_ix);
-        for &(name, t) in available {
+        for &(name, t) in &available {
             bar = bar.child(
                 Tab::new()
                     .label(name)
@@ -145,12 +203,16 @@ impl Workspace {
                 let state = doc.ribbon_state();
                 vec![
                     self.clipboard_group(cx),
+                    self.paint_tools(cx),
                     self.font_group(&state, cx),
                     self.paragraph_group(&state, cx),
                     self.styles_group(&state, cx),
                 ]
             }
             Insert => self.insert_body(doc.can_format(), cx),
+            Layout => self.layout_body(cx),
+            References => self.references_body(cx),
+            Contextual => self.context_body(doc, cx),
             Review => self.review_body(doc, cx),
             View => self.view_body(doc, cx),
         };
@@ -406,7 +468,7 @@ impl Workspace {
                 })
         };
         let color_menu = {
-            let (pick, put) = (weak.clone(), weak.clone());
+            let (pick, put) = (weak.clone(), weak);
             widgets::color_palette(
                 st.color.clone(),
                 &self.last_color,

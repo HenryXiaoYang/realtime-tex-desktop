@@ -7,11 +7,28 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The process groups of the rtex runs going now (each rtex with the LaTeX runs it starts).
 static RUNNING: Mutex<Vec<u32>> = Mutex::new(vec![]);
+
+/// The build folders whose rtex is shutting down: no other starts there until it has ended.
+static CLOSING: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+static CLOSED: Condvar = Condvar::new();
+
+/// A folder in `CLOSING`, out of it once dropped.
+struct Closing(PathBuf);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        let mut closing = CLOSING.lock().unwrap();
+        if let Some(i) = closing.iter().position(|b| *b == self.0) {
+            closing.swap_remove(i);
+        }
+        CLOSED.notify_all();
+    }
+}
 
 /// Every rtex stopped, with its LaTeX runs (the app is quitting, and its documents may not be
 /// dropped before it exits).
@@ -30,6 +47,22 @@ pub(super) fn kill_group(pgid: u32) {
         .status();
 }
 
+/// Whether anything in process group `pgid` still runs.
+#[cfg(unix)]
+fn group_alive(pgid: u32) -> bool {
+    Command::new("/bin/kill")
+        .args(["-0", "--", &format!("-{pgid}")])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// (taskkill has ended the whole tree by the time it returns)
+#[cfg(windows)]
+fn group_alive(_: u32) -> bool {
+    false
+}
+
 /// Windows has no process groups to signal: rtex's process tree ended instead.
 #[cfg(windows)]
 pub(super) fn kill_group(pid: u32) {
@@ -40,9 +73,23 @@ pub(super) fn kill_group(pid: u32) {
         .status();
 }
 
+fn write_command(stdin: &mut ChildStdin, v: &Value) {
+    if std::env::var_os("RTD_LOG").is_some() {
+        eprintln!("-> {v}");
+    }
+    let _ = writeln!(stdin, "{v}");
+}
+
+enum Proc {
+    /// An older rtex is still ending in the build folder: the commands for when this one starts.
+    Waiting(Vec<Value>),
+    Running(Child, ChildStdin),
+    Ended,
+}
+
 pub struct Rtex {
-    child: Child,
-    stdin: ChildStdin,
+    proc: Arc<Mutex<Proc>>,
+    build: PathBuf,
     /// The file edited (relative to the root): the main file, or one it \input's.
     file: String,
 }
@@ -57,8 +104,85 @@ impl Rtex {
         file: &str,
         tx: futures::channel::mpsc::UnboundedSender<Msg>,
     ) -> Result<Self, String> {
+        Self::launch(root, main, file, tx, &build_dir(root, file), None)
+    }
+
+    /// While an older rtex is shutting down in `build`, this one starts (on a thread) once that
+    /// has ended; what it is sent until then waits, and a failure to start comes as `Exited`.
+    pub fn launch(
+        root: &Path,
+        main: &str,
+        file: &str,
+        tx: futures::channel::mpsc::UnboundedSender<Msg>,
+        build: &Path,
+        inputs: Option<&Path>,
+    ) -> Result<Self, String> {
+        let proc = if CLOSING.lock().unwrap().iter().any(|b| b == build) {
+            let proc = Arc::new(Mutex::new(Proc::Waiting(vec![])));
+            let (root, main, build) = (root.to_owned(), main.to_owned(), build.to_owned());
+            let (inputs, shared) = (inputs.map(Path::to_owned), proc.clone());
+            std::thread::spawn(move || {
+                let closing = CLOSING.lock().unwrap();
+                drop(CLOSED.wait_while(closing, |c| c.contains(&build)).unwrap());
+                let mut proc = shared.lock().unwrap();
+                // stopped before it started: nothing to run
+                let Proc::Waiting(queued) = &*proc else {
+                    return;
+                };
+                match Self::spawn(&root, &main, tx.clone(), &build, inputs.as_deref()) {
+                    Ok((child, mut stdin)) => {
+                        for v in queued {
+                            write_command(&mut stdin, v);
+                        }
+                        *proc = Proc::Running(child, stdin);
+                    }
+                    Err(e) => {
+                        *proc = Proc::Ended;
+                        let _ = tx.unbounded_send(Msg::Exited(e));
+                    }
+                }
+            });
+            proc
+        } else {
+            let (child, stdin) = Self::spawn(root, main, tx, build, inputs)?;
+            Arc::new(Mutex::new(Proc::Running(child, stdin)))
+        };
+        Ok(Self {
+            proc,
+            build: build.to_owned(),
+            file: file.to_string(),
+        })
+    }
+
+    /// The process itself, started now.
+    fn spawn(
+        root: &Path,
+        main: &str,
+        tx: futures::channel::mpsc::UnboundedSender<Msg>,
+        build: &Path,
+        inputs: Option<&Path>,
+    ) -> Result<(Child, ChildStdin), String> {
         let bin = find_binary().ok_or("rtex isn’t downloaded yet: the app gets it when it starts and is online. Or choose an rtex binary in Settings › Typesetting")?;
         let mut cmd = Command::new(&bin);
+        let project = inputs.unwrap_or(root);
+        let settings = super::project::Profile::load(project);
+        let deps = super::project::directory(project).join("packages");
+        if inputs.is_some() || deps.is_dir() {
+            // A chapter wrapper lives outside the user's project. Keep the original
+            // search path for packages, graphics and nested inputs.
+            let mut paths = vec![PathBuf::from("."), project.to_owned()];
+            if deps.is_dir() {
+                paths.push(deps)
+            }
+            paths.extend(std::env::split_paths(
+                &std::env::var_os("TEXINPUTS").unwrap_or_default(),
+            ));
+            paths.push(PathBuf::new());
+            cmd.env(
+                "TEXINPUTS",
+                std::env::join_paths(paths).map_err(|e| e.to_string())?,
+            );
+        }
         // its own process group, so that rtex and its LaTeX runs end together
         #[cfg(unix)]
         cmd.process_group(0);
@@ -67,8 +191,8 @@ impl Rtex {
             .arg(root)
             .args(["--main", main])
             .arg("--build")
-            .arg(build_dir(root, file))
-            .args(SERVE_ARGS.read().unwrap().iter())
+            .arg(build)
+            .args(settings.args(SERVE_ARGS.read().unwrap().clone()))
             .current_dir(root)
             .env("PATH", tex_path())
             .stdin(Stdio::piped())
@@ -112,18 +236,20 @@ impl Rtex {
             }
             let _ = tx.unbounded_send(Msg::Exited(tail.lock().unwrap().clone()));
         });
-        Ok(Self {
-            child,
-            stdin,
-            file: file.to_string(),
-        })
+        Ok((child, stdin))
+    }
+
+    /// Whether it has yet to start, the older rtex in its build folder still ending.
+    pub fn waiting(&self) -> bool {
+        matches!(*self.proc.lock().unwrap(), Proc::Waiting(_))
     }
 
     fn send(&mut self, v: Value) {
-        if std::env::var_os("RTD_LOG").is_some() {
-            eprintln!("-> {v}");
+        match &mut *self.proc.lock().unwrap() {
+            Proc::Waiting(queued) => queued.push(v),
+            Proc::Running(_, stdin) => write_command(stdin, &v),
+            Proc::Ended => {}
         }
-        let _ = writeln!(self.stdin, "{v}");
     }
 
     /// Replace bytes [start, end) of the main file.
@@ -152,21 +278,48 @@ impl Rtex {
         let path = self.file.clone();
         self.send(json!({"cmd": "spans", "path": path}));
     }
+
+    /// Shut down an `Rtex` session off the UI thread so its 300ms graceful-quit wait never stalls
+    /// rendering. Its build folder is `CLOSING` from now until it and its LaTeX runs are gone.
+    pub fn shutdown_async(rtex: Option<Self>) {
+        let Some(rtex) = rtex else { return };
+        CLOSING.lock().unwrap().push(rtex.build.clone());
+        let closing = Closing(rtex.build.clone());
+        let _ = std::thread::Builder::new()
+            .name("rtex-shutdown".into())
+            .spawn(move || {
+                let _closing = closing;
+                let pgid = match &*rtex.proc.lock().unwrap() {
+                    Proc::Running(child, _) => Some(child.id()),
+                    _ => None,
+                };
+                drop(rtex);
+                // a killed LaTeX run can take a moment to go
+                let until = Instant::now() + Duration::from_secs(1);
+                while pgid.is_some_and(group_alive) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+    }
 }
 
 impl Drop for Rtex {
     /// rtex asked to quit, given a moment to, then ended with whatever it started (a killed rtex
     /// used to leave its lualatex runs behind).
     fn drop(&mut self) {
-        self.send(json!({"cmd": "quit"}));
+        let proc = std::mem::replace(&mut *self.proc.lock().unwrap(), Proc::Ended);
+        let Proc::Running(mut child, mut stdin) = proc else {
+            return;
+        };
+        write_command(&mut stdin, &json!({"cmd": "quit"}));
         let until = Instant::now() + Duration::from_millis(300);
-        while Instant::now() < until && matches!(self.child.try_wait(), Ok(None)) {
+        while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let pgid = self.child.id();
+        let pgid = child.id();
         kill_group(pgid);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child.kill();
+        let _ = child.wait();
         RUNNING.lock().unwrap().retain(|p| *p != pgid);
     }
 }

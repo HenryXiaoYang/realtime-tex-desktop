@@ -1,4 +1,4 @@
-// A terminal under the pages, for an agent (Claude Code, Codex…) to work on the project beside
+// A terminal beside the pages, for an agent (Claude Code, Codex…) to work on the project beside
 // the user: a shell in the project's folder, drawn from alacritty's terminal model. What the
 // agent writes to the files shows on the pages by the watch in `editor::disk`; nothing here
 // knows about it.
@@ -14,8 +14,9 @@ use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedSender;
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Copy, Paste};
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::borrow::Cow;
@@ -260,21 +261,35 @@ impl Terminal {
         }
     }
 
+    pub fn title(&self) -> Option<&str> {
+        (!self.title.is_empty()).then_some(self.title.as_str())
+    }
+
+    pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session = None;
+        self.exited = false;
+        self.error = None;
+        self.title = SharedString::default();
+        self.start(window, cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
-        if self.session.is_none() {
-            // after the shell ended: Enter starts another
-            if self.exited && ks.key == "enter" {
+        let Some(s) = &self.session else {
+            // after the shell ended or failed: Enter starts another
+            if (self.exited || self.error.is_some()) && ks.key == "enter" {
                 self.start(window, cx);
             }
             return;
-        }
-        let mode = *self.session.as_ref().unwrap().term.lock().mode();
+        };
+        let mode = *s.term.lock().mode();
         let Some(bytes) = encode(ks, mode) else {
             return;
         };
         // typing scrolls back to the bottom, and ends a selection
-        if let Some(s) = &self.session {
+        {
             let mut t = s.term.lock();
             t.scroll_display(Scroll::Bottom);
             t.selection = None;
@@ -289,10 +304,8 @@ impl Terminal {
             .session
             .as_ref()
             .and_then(|s| s.term.lock().selection_to_string());
-        match text.filter(|t| !t.is_empty()) {
-            Some(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
-            // nothing selected: ⌘C is the program's Ctrl-C
-            None => self.write(vec![3u8]),
+        if let Some(t) = text.filter(|t| !t.is_empty()) {
+            cx.write_to_clipboard(ClipboardItem::new_string(t));
         }
     }
 
@@ -398,7 +411,7 @@ impl Terminal {
 /// What a key sends to the program: `None` for the app's own shortcuts.
 fn encode(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
     let m = &ks.modifiers;
-    if m.platform || m.function && ks.key.len() > 1 && ks.key_char.is_none() && false {
+    if m.platform {
         return None;
     }
     // xterm's modifier number: 1 + shift + alt×2 + ctrl×4
@@ -467,7 +480,7 @@ fn encode(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
                     ']' => 0x1d,
                     '2' | '@' => 0,
                     '6' | '^' => 0x1e,
-                    '-' | '_' => 0x1f,
+                    '-' | '_' | '/' => 0x1f,
                     _ => return None,
                 };
                 return Some(with_alt(vec![b]));
@@ -562,10 +575,12 @@ impl Render for Terminal {
         let (fg, bg) = (theme.foreground, theme.background);
         let focused = self.focus.is_focused(window);
         let mut rows: Vec<AnyElement> = vec![];
+        let mut display_offset = 0usize;
         if let Some(s) = &self.session {
             let term = s.term.lock();
             let content = term.renderable_content();
-            let offset = content.display_offset as i32;
+            display_offset = content.display_offset;
+            let offset = display_offset as i32;
             let cursor = (content.cursor.point, content.cursor.shape);
             let shown = content.mode.contains(TermMode::SHOW_CURSOR);
             let selection = content.selection;
@@ -678,7 +693,7 @@ impl Render for Terminal {
         let bounds = self.bounds.clone();
         let note = self.error.clone().or_else(|| {
             self.exited
-                .then(|| "The shell ended. Press Enter to start another.".into())
+                .then(|| "The shell ended. Press Enter or click Restart to start another.".into())
         });
         div()
             .id("terminal")
@@ -686,6 +701,7 @@ impl Render for Terminal {
             .track_focus(&self.focus)
             .size_full()
             .relative()
+            .cursor_text()
             .bg(bg)
             .text_color(fg)
             .font_family(family)
@@ -709,23 +725,64 @@ impl Render for Terminal {
                     .relative()
                     .size_full()
                     .child(
-                        canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                            .absolute()
-                            .size_full(),
+                        canvas(
+                            move |b, window, _| {
+                                let prev = bounds.get().size;
+                                let changed = (f32::from(prev.width) - f32::from(b.size.width))
+                                    .abs()
+                                    > 1.0
+                                    || (f32::from(prev.height) - f32::from(b.size.height)).abs()
+                                        > 1.0;
+                                bounds.set(b);
+                                if changed {
+                                    window.refresh();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
                     )
                     .children(rows),
             )
+            .when(display_offset > 0 && self.session.is_some(), |d| {
+                d.child(
+                    div().absolute().bottom_2().right_2().child(
+                        Button::new("terminal-scroll-bottom")
+                            .xsmall()
+                            .outline()
+                            .label("Jump to bottom")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(s) = &this.session {
+                                    s.term.lock().scroll_display(Scroll::Bottom);
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+                )
+            })
             .when_some(note, |d, n| {
                 d.child(
                     div()
                         .absolute()
-                        .bottom_1()
-                        .right_2()
-                        .px_2()
-                        .rounded_md()
-                        .bg(theme.popover)
-                        .text_color(theme.muted_foreground)
-                        .child(n),
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .px_4()
+                        .bg(bg.opacity(0.92))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(n))
+                        .child(
+                            Button::new("terminal-restart-inline")
+                                .small()
+                                .primary()
+                                .label("Restart Shell")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.restart(window, cx);
+                                })),
+                        ),
                 )
             })
     }
@@ -761,6 +818,7 @@ mod tests {
         assert_eq!(key("ctrl-up"), b"\x1b[1;5A");
         assert_eq!(key("ctrl-c"), vec![3]);
         assert_eq!(key("ctrl-d"), vec![4]);
+        assert_eq!(key("ctrl-/"), vec![0x1f]);
         assert_eq!(key("alt-b"), b"\x1bb");
         assert_eq!(key("alt-enter"), b"\x1b\r");
         assert_eq!(key("delete"), b"\x1b[3~");

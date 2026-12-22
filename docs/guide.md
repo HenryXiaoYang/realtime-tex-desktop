@@ -19,18 +19,26 @@ This page lists what the app does and how to reach each feature. To build and ru
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
   Insert, Review and View shorten to icons with tooltips when space is tight. View → Fit Width (or the
   zoom menu) sizes the pages to the column.
-- The ribbon has four tabs in Visual mode. **Home** formats text. **Insert** adds content,
-  including **Paste Cells**, **Content Library** and **Save Block**. **Review** groups tracked
+- The ribbon has six main tabs in Visual mode. **Home** formats text. **Insert** adds content,
+  including **Paste Cells**, **Content Library** and **Save Block**. **Layout** adjusts pages and the ruler.
+  **References** manages citations, labels, equations and commands. **Review** groups tracked
   changes, comment threads, document health, version history and Git. **View** has page
   thumbnails, bookmarks, navigation, panels and zoom. Source files show Review and View.
+  BibTeX files also have a References tab.
   PDFs and images show View. Double-click a tab to fold or expand the ribbon.
-- The menu bar holds every command (Edit → Find, Insert, Format, View, Window), each with its
+- The menu bar holds common commands (Edit → Find, Insert, Format, View, Window), each with its
   shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), the
   ribbon, the sidebar and the pickers work from the keyboard (↑/↓ in the cross-reference and
   citation lists, a typed size for a table), and each page exposes its text to VoiceOver.
 - Zoom: pinch on the trackpad, ⌘= / ⌘- / ⌘0, or the controls at the right of the tab bar. A pinch
   keeps the spot under the pointer where it is, and a page wider than the window scrolls
   sideways to both of its edges.
+
+## Terminal
+
+Open **View → Terminal** (Control + backtick) in the resizable right panel.
+Closing the panel keeps the shell running and restores the inspector if it
+was visible. Problems and Logs can stay open below the pages.
 
 ## Navigate a project
 
@@ -47,6 +55,74 @@ Choose **View → Page Thumbnails** to browse a typeset document or an open PDF.
 page to jump to it. Previous and Next move between groups of six pages. Choose Files to
 return to the project tree. Thumbnails use the latest available PDF, so recent edits can
 take until the next full compile to appear.
+
+## Write and reorganize a long document
+
+- Use **Layout** on the main file to change margins, orientation, paper size, columns,
+  page numbers or line spacing. Turn on **Ruler** and drag a margin or the paragraph
+  indent to a tick. Ticks are 5 mm apart. These settings affect the whole document.
+- In the outline, drag a heading onto a sibling to move the section with its subsections.
+  Drag up to insert before the target or down to insert after it. Moves stay within a file.
+- On **Home**, use **Copy Format**, select destination text and choose **Apply Format**.
+  This copies common inline styles and explicit size, font and colour settings.
+  Select a table, figure, image or display formula to reveal its contextual tab.
+- **Review → Track Changes** marks ordinary visual typing, deletion and replacement
+  within a paragraph. It uses the changes package. For an included file, set up the
+  package and reviewer in the main file first. Use manual review tools for structured
+  TeX. Source edits, formatting and bulk operations bypass automatic tracking.
+- **View → Focus** hides the panels and tools. Use the exit control above the pages to return.
+
+## Work with references and project text
+
+- **References → Bibliography** searches project BibTeX records and edits the complete
+  entry. **New Entry** can create a project-relative file. Link a new file from your
+  main document. **Print Bibliography** uses biblatex.
+- **Import DOI** runs curl when you choose **Look Up**. It sends the DOI to doi.org
+  and follows HTTPS redirects to retrieve BibTeX. Review the returned TeX and the
+  destination file before adding the entry. Imported metadata can contain TeX commands.
+- **Equations** searches display math by expression, file, label and number. Numbers
+  come from the last available LaTeX auxiliary file and can be stale. “Display” gives
+  the position within the source file when a printed number is unavailable.
+- **Symbols** shows glyphs and their TeX. **Commands** edits common command definitions
+  such as \newcommand and \renewcommand. Create new commands from the main file.
+- **Rename Label** updates a unique label and standard references across the project.
+  Custom reference commands and dynamically built keys may need manual edits.
+  **View → Replace Project** finds case-sensitive printed text. Both show a preview
+  with up to 18 changed lines per file. Review the file list before applying. Changed
+  files open in tabs, normal auto-save applies and each tab has its own undo.
+
+## Read and annotate
+
+Choose **View → Reading** in a visual TeX tab. Toggle **Outline** to show or hide
+the list. Fold headings with the chevrons or click a title to jump. Use plus and
+minus to zoom. Click a passage to highlight its block and choose **Annotate**, or
+select text before entering Reading. **Notes** lists comment threads for this file.
+Select one to revisit a passage, reply or resolve it. Annotations use the project's
+discussion storage and stay out of the printed document. **Exit Reading** returns
+to editing.
+
+## Design graphs and diagrams
+
+**Insert → Graph** opens a PGFPlots preview. Choose Line, Scatter or Bars. Drag
+points or click to append them. Enter pairs such as `0,1; 1,3; 2,2` and choose
+**Apply**. Points connect in entry order. X and Y label the axes. Use up to 250 points.
+
+Choose **Function** and try `y=sin(x); -6; 6` or `y=x^2-1; -2; 2`. Apply turns
+the formula into 81 editable points. Use explicit multiplication, parentheses,
+pi, sin and cos in radians, exp, sqrt, ln or abs. Choose a continuous domain with
+finite coordinates within ±10000. Lines join adjacent samples across discontinuities.
+
+**Insert → TikZ Canvas** offers rectangles, rounded boxes and circles. Type a label,
+choose a shape and click to place it. Drag to move it or select it and use **Apply**
+to relabel it. Choose **Connect** and click two shapes in order for an arrow.
+Continue to another shape or click empty space to end the chain. Removing a node
+also removes its connectors. **Undo** reverses canvas edits.
+
+**Insert** writes ordinary TeX plus a `% RTD drawing` comment for reopening.
+Place the caret inside an unchanged generated picture and open the same designer
+to update it. If the picture or comment has changed, the designer starts a new
+picture. Edit custom pictures in source. The preview approximates TeX spacing,
+fonts and ticks. Check the typeset pages for the final result.
 
 ## Type on the pages
 
@@ -156,13 +232,21 @@ Images and linked files still need to be available in the destination project.
   the formula typeset in place and redraws it with each keystroke; the paragraph around it is
   not turned into source. A second `$` or Escape closes the panel with the caret after the
   formula (a formula left blank goes). `\$` in the source box still prints a dollar sign.
-- Tables have a cell editor: right-click a table → Edit Table (or double-click the table beside
-  its text) and a grid of inputs opens under it, one per cell, written into the `tabular` as you
-  type. Tab and Enter move between cells (past the last, a new row), ⇧Tab and ⇧Enter back, ↑ ↓
-  between rows; + Row, − Row, + Column and − Column act next to the focused cell, and Merge → joins the focused cell with the one to its right (a `\multicolumn`) while Split makes a merged cell separate cells again. A cell keeps
-  its TeX (a `\multicolumn`, `\&`), and one holding an unescaped `&`, a `\\` or an open brace
-  waits until it is whole. Rows with a `\multicolumn` are left as they are when columns change.
-  Escape closes it.
+- In the main file, choose **Layout → Header & Footer** to edit the centred header,
+  left footer and page number position. Enter LaTeX text and escape special characters.
+  **Layout → Section Breaks** toggles a page break, an odd-page break or landscape
+  pages for a heading. Landscape includes its subsections up to the next peer or
+  higher heading. Use headings on their own lines. For a separate chapter file,
+  load `pdflscape` in the main preamble.
+- In the formula editor, choose **Templates** to insert a fraction, nested fraction,
+  matrix, vector or integral. Type at the insertion point and replace the example entries.
+- Select a figure and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
+  picture between paragraphs or to the other side of the page. **No Wrap** returns
+  it to normal figure placement. LaTeX determines the final page position.
+- Select a standard `tabular` and open **Table → Edit Cells**. Select a cell in
+  the grid. **Merge →** combines it with its right neighbour and **Split** undoes
+  that span. **Wider** and **Narrower** affect the column. **Taller** and **Shorter**
+  adjust spacing under the row. Choose **Apply** to write the changes.
 - A selected table has a handle on each column's right line and each row's bottom line, on the
   page. Dragging a column's line sets that column's width (`p{…}`); dragging a row's sets the room
   under it (`\\[…pt]`). The table is typeset as it is dragged, and one drag is one undo step.
@@ -294,6 +378,14 @@ IDs are labels chosen by each reviewer. The app does not verify identity.
 
 ### Git on the Review tab
 
+**Branches** shows up to 150 recent commits across refs with merge paths. Select
+a commit for its repository-wide diff. Create a branch at HEAD, switch to a local
+branch, rename the current branch or delete a merged branch. Creating leaves the
+current branch active. Save tabs and commit or stash changes before switching.
+Untracked files also block switching. Local branch operations skip Git hooks.
+These controls do not push to a remote.
+
+
 Git must be available on the application’s PATH. Open the project in a local working tree.
 **Git Diff** compares the active editor text, including unsaved changes, against HEAD.
 Green lines are additions and red lines are deletions. **File History** lists up to
@@ -372,3 +464,38 @@ out of date. Pending edits remain in the editor and export waits for fresh outpu
 The engine may keep source text and PDF files under `bg/restore` in the build folder.
 Exclude that folder when sharing a project. Treat local history, discussion files and
 saved blocks as copies of potentially sensitive text.
+
+## Keep large projects responsive
+
+**View → Chapter Only** previews an included TeX file with the main file’s saved preamble.
+It creates a temporary wrapper in the build folder. Numbering, cross-references and
+commands defined in other chapters can differ. Turn it off to check the whole project
+and export. The source file you edit is the same in both modes.
+
+**View → Performance** shows timings, page rendering and cache use. The per-tab image
+budget adjusts how many nearby pages are prepared. Visible pages take priority and
+can exceed the budget. It does not cap total app or engine memory. The app caches
+rasters for up to four saved pages locally and adapts its idle refresh delay to the
+last full run. Project search reuses indexed paragraphs that have not changed.
+
+### Project settings and recovery
+
+Reopening a project restores up to 100 existing tabs, their source or visual mode,
+and the active tab. Opening a specific file takes precedence. The app keeps session
+information locally alongside project settings. Use the draft recovery history
+to review unsaved text after an interruption.
+
+**View → Performance** keeps up to 30 full compile times per open document. After
+three earlier runs it flags a slowdown exceeding both 25% and 100 ms above the
+previous median. Compare similar runs, since a longer document may take more time.
+
+- **Project Engine** overrides the fast layout budget and picture cache. Choose
+  zero to four inactive engines to keep warm (one by default) and a page image
+  budget of 32–512 MiB per tab. Idle tabs release page images.
+- **Offline Packages** checks declared packages and accepts the absolute path to a
+  trusted local `.sty`, `.cls`, `.def`, `.cfg`, `.ldf` or `.tex` file. Enable or disable
+  copies for this project. Add required companion files individually.
+- **Profile Packages** runs a separate LuaLaTeX probe on demand. Only run it on
+  trusted packages. It flags slow loads around 100 ms. The probe uses a minimal
+  article with default package options. The first package to load a shared
+  dependency includes that cost, so timings can differ from your actual document.

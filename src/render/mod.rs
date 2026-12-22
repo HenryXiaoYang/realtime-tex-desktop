@@ -163,8 +163,11 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
         ((w * job.scale).ceil() as u32).max(1),
         ((h * job.scale).ceil() as u32).max(1),
     );
-    let mut pix = Pixmap::new(pw, ph).unwrap();
     let paper = job.dark.map_or([255, 255, 255], |d| d.paper);
+    // an impossible size: blank paper, one pixel stretched over the page
+    let Some(mut pix) = Pixmap::new(pw, ph) else {
+        return (1, 1, vec![paper[2], paper[1], paper[0], 255]);
+    };
     pix.fill(tiny_skia::Color::from_rgba8(
         paper[0], paper[1], paper[2], 255,
     ));
@@ -302,12 +305,16 @@ impl Painter<'_> {
     }
 
     fn draw(&mut self, dl: &DisplayList, items: &[Value], dx: f64, dy: f64) {
+        let font_by_id: HashMap<i64, &FontDesc> = dl
+            .fonts
+            .iter()
+            .filter_map(|(k, v)| k.parse::<i64>().ok().map(|id| (id, v)))
+            .collect();
         for it in items {
             let Some(a) = it.as_array() else { continue };
             match a.first().and_then(Value::as_str) {
                 Some("g") if a.len() >= 6 => {
-                    let Some(desc) = a[1].as_i64().and_then(|id| dl.fonts.get(&id.to_string()))
-                    else {
+                    let Some(&desc) = a[1].as_i64().and_then(|id| font_by_id.get(&id)) else {
                         continue;
                     };
                     let size = desc.size.unwrap_or(655360.0);
@@ -508,6 +515,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_impossible_page_is_blank_paper() {
+        let job = Job {
+            rows: vec![],
+            other: None,
+            region: [0.0, 0.0, 1e9, 1e9],
+            scale: 1e3,
+            pdf: None,
+            clear: vec![],
+            dark: None,
+        };
+        let (w, h, px) = render(&mut Resources::default(), &job);
+        assert_eq!((w, h, px), (1, 1, vec![255; 4]));
+    }
+
+    #[test]
     fn a_page_from_the_pdf_asks_for_no_fonts_of_its_own() {
         let list = || -> Arc<DisplayList> {
             Arc::new(serde_json::from_value(serde_json::json!({"lines": []})).unwrap())
@@ -515,7 +537,7 @@ mod tests {
         let (page, live) = (list(), list());
         let mut job = Job {
             rows: vec![],
-            other: Some(page.clone()),
+            other: Some(page),
             region: [0.0, 0.0, 1.0, 1.0],
             scale: 1.0,
             pdf: Some(("layout.pdf".into(), 0)),

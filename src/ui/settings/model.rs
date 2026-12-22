@@ -303,7 +303,7 @@ impl AppSettings {
         }
         // tests change settings too: never the real file
         if !cfg!(test) {
-            let _ = std::fs::write(&path, serde_json::to_string_pretty(s).unwrap_or_default());
+            let _ = crate::engine::project::write(&path, s);
         }
         Self::apply(cx);
         cx.refresh_windows();

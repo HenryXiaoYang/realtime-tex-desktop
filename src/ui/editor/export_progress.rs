@@ -99,7 +99,15 @@ impl Doc {
     /// The pages caught up with the source: the full run that did it is timed.
     pub(super) fn full_run_done(&mut self) {
         if let Some(since) = self.full_since.take() {
-            self.last_full = Some(since.elapsed());
+            let duration = since.elapsed();
+            self.last_full = Some(duration);
+            if !self.chapter_only() {
+                let samples = &mut self.performance.samples;
+                if samples.len() >= 30 {
+                    samples.pop_front();
+                }
+                samples.push_back(duration.as_millis().max(1) as u64);
+            }
         }
     }
 

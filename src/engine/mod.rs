@@ -1,6 +1,8 @@
 // The realtime-tex engine, run as `rtex serve`.
 mod download;
+pub mod packages;
 mod process;
+pub mod project;
 mod protocol;
 mod tex_install;
 

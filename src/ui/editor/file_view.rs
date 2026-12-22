@@ -13,7 +13,7 @@ impl Doc {
         let Some(v) = self.view.as_ref() else {
             return div().into_any_element();
         };
-        let (file, pdf, pages) = (v.file.clone(), v.pdf, v.pages.clone());
+        let (file, pdf, pdf_doc, pages) = (v.file.clone(), v.pdf, v.doc.clone(), v.pages.clone());
         let scale = self.zoom * window.scale_factor();
         let key = (scale * 1000.0) as u64;
         let settling = self.settling.is_some();
@@ -34,14 +34,19 @@ impl Doc {
             }
             let stale = self.view_images.get(&ix).is_none_or(|(k, _)| *k != key);
             let id = (u32::MAX, key, (ix as u32, None));
-            if !near || !stale || self.inflight.contains(&id) {
+            if !near || !stale || self.inflight.contains(&id) || self.inflight.len() >= 4 {
                 continue;
             }
             self.inflight.insert(id);
-            let (file, pw, ph) = (file.clone(), (w * scale) as u32, (h * scale) as u32);
-            let task = cx
-                .background_executor()
-                .spawn(async move { viewer::raster(&file, pdf, ix, pw.max(1), ph.max(1)) });
+            let (file, pdf_doc, pw, ph) = (
+                file.clone(),
+                pdf_doc.clone(),
+                (w * scale) as u32,
+                (h * scale) as u32,
+            );
+            let task = cx.background_executor().spawn(async move {
+                viewer::raster(&file, pdf, pdf_doc.as_deref(), ix, pw.max(1), ph.max(1))
+            });
             cx.spawn_in(window, async move |this, cx| {
                 let out = task.await;
                 let _ = this.update_in(cx, |this, window, cx| {

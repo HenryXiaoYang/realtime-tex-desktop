@@ -65,7 +65,13 @@ impl Doc {
         }
     }
 
-    fn set_field_of(&mut self, el: &Element, key: &str, value: &str, cx: &mut Context<Self>) {
+    pub(super) fn set_field_of(
+        &mut self,
+        el: &Element,
+        key: &str,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.apply_field(el, key, value, true, cx);
     }
 
@@ -240,6 +246,13 @@ impl Doc {
     }
 
     pub fn review_anchor(&self, cx: &App) -> Range<usize> {
+        if let Some(r) = &self.reading {
+            if r.is_empty() && r.start == 0 {
+                let at = self.reading_offset().unwrap_or(0);
+                return at..at;
+            }
+            return r.clone();
+        }
         if !self.tex || self.source_mode {
             return self.code.read(cx).selected_range();
         }

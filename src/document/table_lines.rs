@@ -351,7 +351,7 @@ mod tests {
             .iter()
             .map(|&(r, c, x, w, y)| {
                 let cell = t.rows[r].cells[c].clone();
-                assert!(cell.end > cell.start, "{}", &src[cell.clone()]);
+                assert!(cell.end > cell.start, "{}", &src[cell]);
                 Char {
                     ch: 'x',
                     src: Some(cell.start..cell.start + 1),

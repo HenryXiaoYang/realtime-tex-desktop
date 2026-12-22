@@ -123,21 +123,7 @@ pub fn outline(src: &str) -> Vec<Heading> {
             i = j;
             continue;
         };
-        let mut depth = 0;
-        let mut end = open;
-        for (n, b) in s[open..].iter().enumerate() {
-            match b {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = open + n;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
+        let end = super::scan::group_close(src, open).unwrap_or(open);
         i = end.max(j) + 1;
         if commented || end == open {
             continue;
@@ -188,20 +174,8 @@ struct TocEntry {
 fn brace_group(s: &str, from: usize) -> Option<(&str, usize)> {
     let rest = s.get(from..)?;
     let open = from + rest.find('{').filter(|n| rest[..*n].trim().is_empty())?;
-    let mut depth = 0;
-    for (n, b) in s.as_bytes()[open..].iter().enumerate() {
-        match b {
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((&s[open + 1..open + n], open + n + 1));
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    let end = super::scan::group_close(s, open)?;
+    Some((&s[open + 1..end], end + 1))
 }
 
 /// The entries of a `.toc` file, in order: `\contentsline {section}{\numberline {1}Title}{3}{..}`,

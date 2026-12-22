@@ -308,3 +308,122 @@ Centred text.
 Last paragraph.
 \end{document}
 ";
+
+const TIKZ: &str = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nOne.\n\n\
+    \\begin{tikzpicture}\\draw (0,0) circle (1);\\end{tikzpicture}\n\nSome more words.\n\\end{document}\n";
+
+/// A page drawn from the layout's PDF keeps its text while a new rtex, which deletes that PDF,
+/// makes its first layout. `cargo test --release a_restart_keeps_the_text -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn a_restart_keeps_the_text_of_tikz_pages(cx: &mut TestAppContext) {
+    let dir = scratch("restart-tikz", TIKZ);
+    let (doc, cx) = open(cx, dir.clone(), "main.tex", 0);
+    wait(cx, &doc, "the page's PDF", |d| {
+        d.preview.inexact.contains(&1) && d.layout_pdf().is_some()
+    });
+    let dark = |d: &Doc| {
+        let job = d.page_job(1, 1.0 / super::SP_PER_BP, None).unwrap();
+        let (_, _, px) = crate::render::render(&mut d.resources.lock().unwrap(), &job);
+        px.chunks(4).filter(|p| p[1] < 128).count()
+    };
+    let before = cx.read(|cx| dark(doc.read(cx)));
+    let old = cx.read(|cx| doc.read(cx).layout_pdf()).unwrap();
+    doc.update_in(cx, |d, window, cx| d.restart_engine(window, cx));
+    let until = Instant::now() + Duration::from_secs(30);
+    while old.exists() {
+        assert!(Instant::now() < until, "rtex left the old PDF");
+        cx.read(|cx| assert!(doc.read(cx).layout_pdf().is_none()));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let gap = cx.read(|cx| dark(doc.read(cx)));
+    println!("dark pixels: {before}, then {gap} until the new layout");
+    assert!(gap * 4 > before, "the text went: {before} → {gap}");
+    calm(cx, &doc);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One rtex at a time in a build folder, its LaTeX runs with it, however soon the next is asked
+/// for; the UI waits for none of it, and an edit made meanwhile is typeset once.
+/// `cargo test --release a_new_rtex_waits -- --ignored --nocapture`.
+#[cfg(unix)]
+#[gpui_kit::test]
+#[ignore]
+fn a_new_rtex_waits_for_the_old_one(cx: &mut TestAppContext) {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = scratch("restart-overlap", TIKZ);
+    let (doc, cx) = open(cx, dir.clone(), "main.tex", 0);
+    let build = engine::build_dir(&dir, "main.tex");
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let stop = done.clone();
+    // every group an rtex on this folder led, and the most of them alive at once
+    let watch = std::thread::spawn(move || {
+        let (mut groups, mut most) = (BTreeSet::new(), 0);
+        while !stop.load(Ordering::Relaxed) {
+            let out = std::process::Command::new("ps")
+                .args(["-axo", "pgid=,stat=,command="])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            let mut alive = BTreeSet::new();
+            for l in text.lines() {
+                let mut words = l.split_whitespace();
+                let (Some(group), Some(stat)) = (words.next(), words.next()) else {
+                    continue;
+                };
+                if !stat.starts_with('Z') {
+                    alive.insert(group.to_string());
+                    if l.contains(" serve ") && l.contains(&*build.to_string_lossy()) {
+                        groups.insert(group.to_string());
+                    }
+                }
+            }
+            most = most.max(groups.intersection(&alive).count());
+        }
+        (groups.len(), most)
+    });
+    let quick =
+        |cx: &mut gpui_kit::VisualTestContext,
+         f: &mut dyn FnMut(&mut Doc, &mut Window, &mut gpui_kit::Context<Doc>)| {
+            doc.update_in(cx, |d, w, cx| {
+                let t = Instant::now();
+                f(d, w, cx);
+                let took = t.elapsed();
+                assert!(took < Duration::from_millis(200), "the UI waited {took:?}");
+            });
+        };
+    // in the middle of a run, twice over, with an edit before the last can have started
+    quick(cx, &mut |d, w, cx| d.recompile(w, cx));
+    std::thread::sleep(Duration::from_millis(300));
+    quick(cx, &mut |d, w, cx| {
+        d.restart_engine(w, cx);
+        d.restart_engine(w, cx);
+        assert!(d.rtex.as_ref().unwrap().waiting());
+        let at = d.source.find("One.").unwrap();
+        d.replace(at..at + 4, "Two.", cx);
+        d.save(cx);
+    });
+    calm(cx, &doc);
+    let page = cx.read(|cx| doc.read(cx).text_of_page(1).to_string());
+    assert!(page.contains("Two.") && !page.contains("One."), "{page}");
+    // new project engine settings
+    quick(cx, &mut |d, w, cx| d.recompile(w, cx));
+    std::thread::sleep(Duration::from_millis(300));
+    quick(cx, &mut |d, w, cx| d.apply_profile(0, true, w, cx));
+    calm(cx, &doc);
+    // paused, and shown again at once
+    quick(cx, &mut |d, w, cx| {
+        d.park(false, w, cx);
+        assert!(!d.engine_live());
+        d.resume_warm(w, cx);
+        assert!(d.rtex.as_ref().unwrap().waiting());
+    });
+    calm(cx, &doc);
+    done.store(true, Ordering::Relaxed);
+    let (seen, most) = watch.join().unwrap();
+    println!("{seen} engines, at most {most} at once");
+    assert!(seen >= 4, "{seen} engines seen");
+    assert_eq!(most, 1, "engines overlapped");
+    let _ = std::fs::remove_dir_all(&dir);
+}

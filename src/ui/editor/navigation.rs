@@ -217,17 +217,21 @@ impl Doc {
     /// first block, that one.
     pub fn reading_offset(&self) -> Option<usize> {
         let line = -f32::from(self.scroll.offset().y) + MARGIN + 1.0;
+        let mut page_tops = HashMap::with_capacity(self.preview.pages.len());
+        let mut y = PAGES_TOP;
+        for (&p, dl) in &self.preview.pages {
+            page_tops.insert(p, y);
+            y += page_px(dl.page_height.unwrap_or(52099153.0), self.zoom) + PAGE_GAP;
+        }
         let top = |b: &document::Block| {
-            b.rows
-                .first()
-                .map(|r| self.page_y(r.page) + page_px(r.bbox[1], self.zoom))
+            b.rows.first().map(|r| {
+                page_tops.get(&r.page).copied().unwrap_or(y) + page_px(r.bbox[1], self.zoom)
+            })
         };
-        let mut begun = self
-            .blocks
+        self.blocks
             .iter()
-            .filter(|b| top(b).is_some_and(|t| t <= line));
-        begun
-            .next_back()
+            .rev()
+            .find(|b| top(b).is_some_and(|t| t <= line))
             .or_else(|| self.blocks.iter().find(|b| top(b).is_some()))
             .map(|b| b.range.start)
     }
@@ -412,16 +416,24 @@ pub(super) fn zoom_offset(
     let (old, new) = zoom;
     let ratio = new / old;
     let (ax, ay) = (p.0 - off.0, p.1 - off.1);
-    let top = |n: usize, z: f32| {
-        let above = pages[..n].iter().map(|p| snap(p.1 * z) + PAGE_GAP);
-        PAGES_TOP + above.sum::<f32>()
-    };
     let wide = |z: f32| view.0.max(snap(column_width(pages, z)));
-    // the page the point is over: the last one that starts above it
-    let n = (0..pages.len())
-        .rev()
-        .find(|&n| top(n, old) <= ay)
-        .unwrap_or(0);
+    // the page the point is over: the last one that starts above it (O(P) single pass)
+    let mut n = 0usize;
+    let mut old_top = PAGES_TOP;
+    let mut new_top = PAGES_TOP;
+    let mut cur_old = PAGES_TOP;
+    let mut cur_new = PAGES_TOP;
+    for (i, &(_, h)) in pages.iter().enumerate() {
+        if cur_old <= ay {
+            n = i;
+            old_top = cur_old;
+            new_top = cur_new;
+        } else {
+            break;
+        }
+        cur_old += snap(h * old) + PAGE_GAP;
+        cur_new += snap(h * new) + PAGE_GAP;
+    }
     let (nx, ny) = match pages.get(n) {
         Some(&(w, h)) => {
             // along the page, scaled; past its ends (a gap, the desk) the distance stays
@@ -431,11 +443,11 @@ pub(super) fn zoom_offset(
             };
             let [(w0, h0), (w1, h1)] = [old, new].map(|z| (snap(w * z), snap(h * z)));
             let (ix, ex) = along(ax, (wide(old) - w0) / 2.0, w0);
-            let (iy, ey) = along(ay, top(n, old), h0);
+            let (iy, ey) = along(ay, old_top, h0);
             // (a page rtex gave no height is 0 px tall: not divided by)
             (
                 (wide(new) - w1) / 2.0 + ix * w1 / w0.max(1.0) + ex,
-                top(n, new) + iy * h1 / h0.max(1.0) + ey,
+                new_top + iy * h1 / h0.max(1.0) + ey,
             )
         }
         None => (ax * ratio, (ay - PAGES_TOP) * ratio + PAGES_TOP),

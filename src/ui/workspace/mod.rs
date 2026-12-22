@@ -1,9 +1,15 @@
 // The window: title bar (with the tabs of open files), project panel (files and outline) and
 // status bar, laid out like Zed.
+mod academic;
+mod authoring;
+mod cells;
 mod chrome;
 mod files;
 mod insert_tab;
 mod inspector;
+mod layout_edit;
+mod reader;
+mod runtime;
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod insets;
@@ -12,6 +18,7 @@ mod notices;
 mod page_setup;
 pub use layout::MIN_WINDOW;
 pub use notices::place_notifications;
+mod designer;
 mod discussions;
 mod git_review;
 mod library;
@@ -116,6 +123,13 @@ pub struct Workspace {
     tabs: Vec<Entity<Doc>>,
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
+    project_index: Arc<Mutex<crate::document::search::Index>>,
+    runtime: runtime::Runtime,
+    reader_outline: bool,
+    folded: std::collections::BTreeSet<usize>,
+    focus_mode: bool,
+    ruler: bool,
+    painter: Option<crate::ui::editor::RibbonState>,
     sidebar: bool,
     thumbs: thumbnails::Panel,
     /// The sidebar on the right, for the element at the caret.
@@ -137,9 +151,11 @@ pub struct Workspace {
     /// What shows under the pages (the problems or the rtex log); the log's scroll, and how
     /// long it was when last drawn (it follows new lines to the bottom).
     bottom: Option<chrome::Bottom>,
-    /// The terminal in the panel under the pages, kept (its shell too) while the panel is hidden.
+    terminal_open: bool,
+    /// Keep the shell running when the right panel switches or closes.
     terminal: Option<Entity<crate::ui::terminal::Terminal>>,
     log_scroll: ScrollHandle,
+    problems_scroll: ScrollHandle,
     log_seen: usize,
     /// Folders open in the project panel (paths): only they are read from disk, so a large
     /// folder (node_modules) costs nothing until it is opened.
@@ -187,6 +203,13 @@ impl Workspace {
             tabs: vec![],
             active: 0,
             resources,
+            project_index: Default::default(),
+            runtime: Default::default(),
+            reader_outline: true,
+            folded: Default::default(),
+            focus_mode: false,
+            ruler: false,
+            painter: None,
             sidebar: true,
             thumbs: Default::default(),
             inspector: Default::default(),
@@ -199,8 +222,10 @@ impl Workspace {
             table_cols: cx.new(|cx| InputState::new(window, cx).default_value("3")),
             status: String::new(),
             bottom: None,
+            terminal_open: false,
             terminal: None,
             log_scroll: ScrollHandle::new(),
+            problems_scroll: ScrollHandle::new(),
             log_seen: 0,
             rename: None,
             rename_error: None,
@@ -244,9 +269,41 @@ impl Workspace {
                 if v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()) {
                     this.pick_color(v.to_ascii_uppercase(), window, cx);
                     input.update(cx, |s, cx| s.set_value("", window, cx));
+                    this.take_keys(window, cx);
+                } else if !v.is_empty() {
+                    this.status = "Enter a 6-digit hex colour such as 1A2B3C".into();
+                    cx.notify();
                 }
             },
         ));
+        for field in [this.table_rows.clone(), this.table_cols.clone()] {
+            this._subs.push(cx.subscribe_in(
+                &field,
+                window,
+                |this, _, ev: &InputEvent, window, cx| {
+                    if !matches!(ev, InputEvent::PressEnter { .. }) {
+                        return;
+                    }
+                    let parse = |i: &Entity<InputState>, cx: &App| {
+                        i.read(cx)
+                            .value()
+                            .trim()
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|&n| (1..=50).contains(&n))
+                    };
+                    if let (Some(r), Some(c)) =
+                        (parse(&this.table_rows, cx), parse(&this.table_cols, cx))
+                    {
+                        this.with_doc(cx, |d, cx| d.insert_table(r, c, cx));
+                        this.take_keys(window, cx);
+                    } else {
+                        this.status = "Enter table dimensions between 1 and 50".into();
+                        cx.notify();
+                    }
+                },
+            ));
+        }
         let sub = cx.subscribe(&this.tree, |this, _, ev: &TreeEvent, cx| {
             match ev {
                 TreeEvent::Expanded(id) => this.expanded.insert(id.to_string()),
@@ -328,13 +385,19 @@ impl Workspace {
 
     /// The app is quitting: every TeX document saved and compiled `runs` times (none when 0),
     /// then its PDF exported if `export`; whether any has work to wait for.
-    pub fn prepare_quit(&mut self, runs: u32, export: bool, cx: &mut Context<Self>) -> bool {
+    pub fn prepare_quit(
+        &mut self,
+        runs: u32,
+        export: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut any = false;
         for d in &self.tabs {
             any |= d.update(cx, |d, cx| {
-                let mut busy = runs > 0 && d.compile_for_quit(runs, cx);
+                let mut busy = runs > 0 && d.compile_for_quit(runs, window, cx);
                 if export {
-                    busy |= d.export_for_quit(cx);
+                    busy |= d.export_for_quit(window, cx);
                 }
                 busy
             });
@@ -386,6 +449,10 @@ impl Render for Workspace {
             self.backdrop = Some(backdrop);
         }
         window.set_window_edited(self.tabs.iter().any(|d| d.read(cx).dirty));
+        let reading_doc = self
+            .doc()
+            .filter(|doc| doc.read(cx).reading.is_some())
+            .cloned();
         // a click outside the page view (project panel, tabs, status bar) closes the source box
         let leave =
             |this: &mut Self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
@@ -393,11 +460,18 @@ impl Render for Workspace {
             };
         // the window's width decides which panels have room
         self.fit_panels(window, cx);
-        let inspector = if self.fit.right {
+        let show_terminal = self.terminal_open && !self.focus_mode;
+        let right = self.fit.right || show_terminal;
+        let inspector = if right {
+            let body = if show_terminal {
+                self.render_terminal(cx)
+            } else {
+                self.render_inspector(window, cx)
+            };
             div()
                 .relative()
                 .size_full()
-                .child(self.render_inspector(window, cx))
+                .child(body)
                 .children(self.tour_mark("sidebar"))
                 .child(layout::measure(self.fit.right_w.clone()))
                 .into_any_element()
@@ -407,10 +481,6 @@ impl Render for Workspace {
         let bottom = match self.bottom {
             Some(chrome::Bottom::Logs) => self.render_logs(cx).into_any_element(),
             Some(chrome::Bottom::Problems) => self.render_problems(cx).into_any_element(),
-            Some(chrome::Bottom::Terminal) => match &self.terminal {
-                Some(t) => div().size_full().child(t.clone()).into_any_element(),
-                None => div().into_any_element(),
-            },
             None => div().into_any_element(),
         };
         let bottom = div()
@@ -428,11 +498,7 @@ impl Render for Workspace {
             } else {
                 0.0
             };
-            let beside = if self.fit.right {
-                self.fit.right_w.get()
-            } else {
-                0.0
-            };
+            let beside = if right { self.fit.right_w.get() } else { 0.0 };
             let width = f32::from(window.viewport_size().width);
             notices::fit_notifications(below, beside, width, cx);
         }
@@ -462,17 +528,30 @@ impl Render for Workspace {
                     .children(self.render_ribbon(cx))
                     .children(self.tour_mark("ribbon")),
             )
+            .children(self.render_ruler(cx))
             .child(
                 div().flex_1().min_h_0().child(
-                    h_resizable("pages-sidebar")
-                        .child(resizable_panel().child(pages))
-                        .child(
-                            resizable_panel()
-                                .size(px(280.0))
-                                .size_range(px(220.0)..px(520.0))
-                                .visible(self.fit.right)
-                                .child(inspector),
-                        ),
+                    h_resizable(if show_terminal {
+                        "pages-terminal"
+                    } else {
+                        "pages-sidebar"
+                    })
+                    .child(
+                        resizable_panel()
+                            .size_range(px(320.)..px(f32::MAX))
+                            .child(pages),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size(px(if show_terminal { 420. } else { 280. }))
+                            .size_range(if show_terminal {
+                                px(300.)..px(820.)
+                            } else {
+                                px(220.)..px(520.)
+                            })
+                            .visible(right)
+                            .child(inspector),
+                    ),
                 ),
             );
         div()
@@ -576,62 +655,81 @@ impl Render for Workspace {
             .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
             .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
-            .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| this.toggle_right(cx)))
+            .on_action(cx.listener(|this, _: &ToggleInspector, w, cx| this.toggle_right(w, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleTerminal, window, cx| {
                     this.toggle_terminal(window, cx)
                 }),
             )
-            .child(self.render_title_bar(window, cx))
-            // the project panel the window's full height under the title bar, as glass; the
-            // bottom panel and the status bar beside it, under the pages only
-            .child(
-                div().flex_1().min_h_0().child(
-                    h_resizable("workspace")
-                        .child(
-                            resizable_panel()
-                                .size(px(260.0))
-                                .size_range(px(160.0)..px(640.0))
-                                .visible(self.fit.left)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, w, cx| {
+                if ev.keystroke.key == "escape" {
+                    if this.doc().is_some_and(|d| d.read(cx).reading.is_some()) {
+                        this.exit_reader(w, cx);
+                    } else if this.focus_mode {
+                        this.focus_mode = false;
+                        cx.notify();
+                    }
+                }
+            }))
+            .when_some(reading_doc.clone(), |d, doc| d.child(self.reader(&doc, cx)))
+            .when(reading_doc.is_none(), |d| {
+                d.child(self.render_title_bar(window, cx))
+                    // the project panel the window's full height under the title bar, as glass; the
+                    // bottom panel and the status bar beside it, under the pages only
+                    .child(
+                        div().flex_1().min_h_0().child(
+                            h_resizable("workspace")
                                 .child(
-                                    div()
-                                        .relative()
-                                        .size_full()
-                                        .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                                        .child(self.render_sidebar(window, cx))
-                                        .children(self.tour_mark("files"))
-                                        .child(layout::measure(self.fit.left_w.clone())),
-                                ),
-                        )
-                        .child(
-                            resizable_panel().child(
-                                div()
-                                    .size_full()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div().flex_1().min_h_0().child(
-                                            v_resizable("workspace-logs")
-                                                .child(resizable_panel().child(center))
-                                                .child(
-                                                    resizable_panel()
-                                                        .size(px(200.0))
-                                                        .size_range(px(80.0)..px(800.0))
-                                                        .visible(self.bottom.is_some())
-                                                        .child(bottom),
-                                                ),
+                                    resizable_panel()
+                                        .size(px(260.0))
+                                        .size_range(px(160.0)..px(640.0))
+                                        .visible(self.fit.left)
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .size_full()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(leave),
+                                                )
+                                                .child(self.render_sidebar(window, cx))
+                                                .children(self.tour_mark("files"))
+                                                .child(layout::measure(self.fit.left_w.clone())),
                                         ),
-                                    )
-                                    .child(
+                                )
+                                .child(
+                                    resizable_panel().child(
                                         div()
-                                            .on_mouse_down(MouseButton::Left, cx.listener(leave))
-                                            .child(self.render_status_bar(cx)),
+                                            .size_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div().flex_1().min_h_0().child(
+                                                    v_resizable("workspace-logs")
+                                                        .child(resizable_panel().child(center))
+                                                        .child(
+                                                            resizable_panel()
+                                                                .size(px(200.0))
+                                                                .size_range(px(80.0)..px(800.0))
+                                                                .visible(self.bottom.is_some())
+                                                                .child(bottom),
+                                                        ),
+                                                ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        cx.listener(leave),
+                                                    )
+                                                    .child(self.render_status_bar(cx)),
+                                            ),
                                     ),
-                            ),
+                                ),
                         ),
-                ),
-            )
-            .children(self.render_tour(window, cx))
+                    )
+                    .children(self.render_tour(window, cx))
+            })
     }
 }
 

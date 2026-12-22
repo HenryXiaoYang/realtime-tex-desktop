@@ -89,7 +89,7 @@ impl Doc {
             .when(window.is_a11y_active(), |d| {
                 d.aria_description(self.text_of_page(n))
             });
-        if self.source_mode {
+        if self.source_mode || self.reading.is_some() {
             // a preview of the code editor's text: a click jumps there, nothing is edited here
             return div()
                 .id(("page", n as usize))
@@ -117,7 +117,14 @@ impl Doc {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        this.jump_to_source(n, ev.position, window, cx);
+                        if this.reading.is_some() {
+                            if let Some((_, _, Some(i))) = this.hit(n, ev.position) {
+                                this.reading = Some(this.blocks[i].range.clone());
+                                cx.notify();
+                            }
+                        } else {
+                            this.jump_to_source(n, ev.position, window, cx);
+                        }
                         cx.stop_propagation();
                     }),
                 )

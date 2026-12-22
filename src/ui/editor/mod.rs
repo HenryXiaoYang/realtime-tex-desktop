@@ -1,6 +1,7 @@
 // One open file: for a .tex file, its typeset pages from `rtex serve`, where the block under the
 // cursor (a paragraph, a heading, a display formula) turns into its TeX source in place and every
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
+mod authoring;
 mod autoscroll;
 mod complete;
 mod disk;
@@ -25,6 +26,7 @@ mod navigation;
 mod references;
 pub use references::Follow;
 mod pages;
+mod performance;
 mod preamble_panel;
 mod saved_pages;
 mod selection;
@@ -449,6 +451,8 @@ pub struct Doc {
     pub path: String,
     /// Typeset with rtex (a .tex file); otherwise edited as plain source.
     pub tex: bool,
+    deferred: bool,
+    pub tracking: Option<String>,
     pub source: String,
     pub dirty: bool,
     recovery_due: Option<Instant>,
@@ -474,6 +478,8 @@ pub struct Doc {
     last_full: Option<Duration>,
     /// rtex's events and stderr, oldest first.
     pub log: String,
+    /// The redraw that shows the latest log lines, while one is due.
+    log_redraw: Option<Task<()>>,
     /// The last full run's errors and warnings.
     pub problems: Vec<engine::Diagnostic>,
     /// What the workspace is to show as notifications (it takes them).
@@ -488,6 +494,7 @@ pub struct Doc {
     rtex: Option<engine::Rtex>,
     spans: Vec<engine::Span>,
     spans_pending: usize,
+    pub(crate) performance: performance::Performance,
     preview: document::Preview,
     blocks: Vec<document::Block>,
     pub outline: Vec<document::Heading>,
@@ -507,6 +514,7 @@ pub struct Doc {
     spell_seen: bool,
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
+    cached_layout_pdf: std::cell::RefCell<Option<(u64, Option<PathBuf>, PathBuf)>>,
     /// The last typeset pages, up until rtex's first layout (see `saved_pages`).
     saved: Option<saved_pages::Saved>,
     /// The source revision of the last layout kept for the next opening, since rtex started.
@@ -563,6 +571,7 @@ pub struct Doc {
     /// The whole file as source in a code editor: a .tex file's Source mode, any other text file.
     code: Entity<EditorState>,
     /// A .tex file shown as its source instead of its pages.
+    pub reading: Option<std::ops::Range<usize>>,
     pub source_mode: bool,
     flash: Option<editing::Flash>,
     /// A press reached the code editor's text: the scrollbar and fold chevrons keep theirs.
@@ -637,6 +646,16 @@ impl Doc {
         root: PathBuf,
         path: String,
         resources: Arc<Mutex<render::Resources>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::load(root, path, resources, false, window, cx)
+    }
+    pub(super) fn load(
+        root: PathBuf,
+        path: String,
+        resources: Arc<Mutex<render::Resources>>,
+        deferred: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -738,6 +757,7 @@ impl Doc {
             full_since: None,
             last_full: None,
             log: String::new(),
+            log_redraw: None,
             problems: vec![],
             notices: vec![],
             typeset_failed: false,
@@ -747,6 +767,10 @@ impl Doc {
             rtex: None,
             spans: vec![],
             spans_pending: 0,
+            reading: None,
+            deferred: false,
+            tracking: None,
+            performance: Default::default(),
             preview: Default::default(),
             blocks: vec![],
             outline: vec![],
@@ -760,6 +784,7 @@ impl Doc {
             spell_seen: true,
             resources,
             layout_version: 0,
+            cached_layout_pdf: Default::default(),
             saved: None,
             kept_revision: None,
             refresh_task: None,
@@ -847,7 +872,7 @@ impl Doc {
                     this.status = format!("Couldn’t show {}: {e}", this.path);
                     this.notices.push(Notice::Failed {
                         what: format!("Couldn’t show {}", this.path),
-                        why: e.to_string(),
+                        why: e,
                     });
                 }
             }
@@ -876,6 +901,10 @@ impl Doc {
         if !tex {
             return this;
         }
+        if deferred {
+            this.deferred = true;
+            return this;
+        }
         this.start_engine(window, cx);
         this.load_saved(window, cx);
         this
@@ -885,18 +914,40 @@ impl Doc {
     fn start_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let main = document::main_for(&self.root, &self.path);
-        match engine::Rtex::start(&self.root, &main, &self.path, tx) {
+        let result = if let Some(folder) = &self.performance.chapter {
+            engine::Rtex::launch(
+                folder,
+                "preview.tex",
+                "chapter.tex",
+                tx,
+                &folder.join("build"),
+                Some(&self.root),
+            )
+        } else {
+            engine::Rtex::start(&self.root, &main, &self.path, tx)
+        };
+        let first_start = std::mem::take(&mut self.deferred);
+        self.performance.suspended = false;
+        self.performance.spans_again = false;
+        match result {
             Ok(mut r) => {
                 // rtex read the file itself: its offsets must be those of the text here
                 // (which has Unix line endings whatever the file has)
                 let file = self.root.join(&self.path);
-                if std::fs::read_to_string(file).is_ok_and(|t| t != self.source) {
+                // (one that has yet to start would read the edits made until then, and be sent them)
+                if self.chapter_only()
+                    || r.waiting()
+                    || std::fs::read_to_string(file).is_ok_and(|t| t != self.source)
+                {
                     r.set_document(&self.source);
                 }
                 r.request_spans();
                 self.spans_pending = 1;
                 (self.edits_sent, self.first_revision) = (0, None);
                 self.kept_revision = None;
+                // it deletes the layout PDFs of the one before, and counts its own from the start
+                self.layout_version = 0;
+                self.cached_layout_pdf.take();
                 self.rtex = Some(r);
                 self.full_run_started();
                 self.status = "Typesetting…".into();
@@ -921,6 +972,10 @@ impl Doc {
                 }
             }
         })];
+        // a tab restored in the background was opened without them
+        if first_start {
+            self.load_saved(window, cx);
+        }
     }
 
     /// Free the page images in the window's texture atlas (when the tab closes).
@@ -1002,9 +1057,19 @@ impl Doc {
     }
 
     /// The app is quitting: the file saved, then `runs` full LaTeX runs made one after another
-    /// (a failed run ends them). False when there is no engine to run them.
-    pub fn compile_for_quit(&mut self, runs: u32, cx: &mut Context<Self>) -> bool {
-        if !self.tex || self.rtex.is_none() {
+    /// (a failed run ends them). A paused tab, or one not shown yet, starts its engine for them.
+    /// False when there is no engine to run them.
+    pub fn compile_for_quit(
+        &mut self,
+        runs: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.tex {
+            return false;
+        }
+        self.resume_warm(window, cx);
+        if self.rtex.is_none() {
             return false;
         }
         self.save(cx);
@@ -1022,8 +1087,12 @@ impl Doc {
     /// The app is quitting: this document's PDF exported beside its file, after the quit's
     /// compile runs if there are any. False for what is not a whole TeX document (an included
     /// chapter) or has no engine to typeset it.
-    pub fn export_for_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.tex || self.rtex.is_none() || !self.source.contains("\\begin{document}") {
+    pub fn export_for_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.chapter_only() || !self.tex || !self.source.contains("\\begin{document}") {
+            return false;
+        }
+        self.resume_warm(window, cx);
+        if self.rtex.is_none() {
             return false;
         }
         self.save(cx);
@@ -1088,7 +1157,7 @@ impl Doc {
             return;
         }
         self.save(cx);
-        self.rtex = None;
+        engine::Rtex::shutdown_async(self.rtex.take());
         // the old rtex's export never answers
         self.export_ended(false);
         self.start_if_stopped(window, cx);
@@ -1105,6 +1174,12 @@ impl Doc {
     /// Ask where (from `into`, else the file's folder), then have rtex typeset the whole
     /// document into a PDF there.
     pub fn export(&mut self, into: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.chapter_only() {
+            self.status =
+                "Switch off Chapter Only in View before exporting the full document".into();
+            cx.notify();
+            return;
+        }
         if self.rtex.is_none() {
             return;
         }
@@ -1119,6 +1194,9 @@ impl Doc {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(out))) = rx.await {
                 let _ = this.update(cx, |this, cx| {
+                    if this.chapter_only() {
+                        return;
+                    }
                     if let Some(r) = this.rtex.as_mut() {
                         r.export_pdf(&out);
                         this.export_started(&out, cx);
@@ -1137,6 +1215,9 @@ impl Doc {
 
 impl Render for Doc {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.deferred || self.performance.suspended {
+            self.start_if_stopped(window, cx);
+        }
         if self.view.is_some() {
             return self.render_view(window, cx);
         }
@@ -1244,14 +1325,40 @@ impl Doc {
         let mut pages: Vec<AnyElement> = if saved {
             self.render_saved_pages(cx)
         } else {
-            self.preview
-                .pages
-                .iter()
-                .map(|(&n, dl)| {
+            let view_top = -f32::from(self.scroll.offset().y);
+            let view_h = f32::from(self.scroll.bounds().size.height).max(1000.0);
+            let lo = view_top - view_h;
+            let hi = view_top + 2.0 * view_h;
+            let caret_page = spot.as_ref().map(|s| s.0);
+            let mut y = PAGES_TOP;
+            let mut spacer = 0.0f32;
+            let mut out = Vec::new();
+            let push_spacer = |out: &mut Vec<AnyElement>, h: f32| {
+                if h > 0.0 {
+                    out.push(
+                        div()
+                            .flex_none()
+                            .h(px((h - PAGE_GAP).max(0.0)))
+                            .into_any_element(),
+                    );
+                }
+            };
+            for (&n, dl) in &self.preview.pages {
+                let h = page_px(dl.page_height.unwrap_or(52099153.0), self.zoom);
+                let visible =
+                    (y + h > lo && y < hi) || box_page == Some(n) || caret_page == Some(n);
+                y += h + PAGE_GAP;
+                if visible {
+                    push_spacer(&mut out, spacer);
+                    spacer = 0.0;
                     let here = at.as_ref().filter(|_| box_page == Some(n));
-                    self.render_page(n, dl, here, spot.as_ref(), window, cx)
-                })
-                .collect()
+                    out.push(self.render_page(n, dl, here, spot.as_ref(), window, cx));
+                } else {
+                    spacer += h + PAGE_GAP;
+                }
+            }
+            push_spacer(&mut out, spacer);
+            out
         };
         let width = |dl: Option<&Arc<engine::DisplayList>>| {
             page_px(
@@ -1263,7 +1370,11 @@ impl Doc {
         let tail = if saved {
             Below::Nothing
         } else {
-            below_pages(!pages.is_empty(), self.source_mode, self.tex)
+            below_pages(
+                !pages.is_empty(),
+                self.source_mode || self.reading.is_some(),
+                self.tex,
+            )
         };
         if tail == Below::Trailer {
             // the preamble is edited in the Document panel; only the end strip is on the desk
@@ -1310,6 +1421,28 @@ impl Doc {
                     )
                     .into_any_element(),
             );
+        }
+        if self.reading.is_some() {
+            return div()
+                .id("reading-pages")
+                .size_full()
+                .bg(palette::desk(&theme))
+                .overflow_scroll()
+                .track_scroll(&self.scroll)
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(PAGE_GAP))
+                        .pt(px(PAGES_TOP))
+                        .pb(px(48.))
+                        .px_8()
+                        .min_w(px(self.column_min_width()))
+                        .children(pages),
+                )
+                .into_any_element();
         }
         // the selected blocks' keys; with no selection (or a box open) the key goes on
         type SelAct = fn(&mut Doc, usize, usize, &mut Window, &mut Context<Doc>);
@@ -1552,6 +1685,41 @@ mod tests {
     use crate::engine;
     use crate::ui::settings::AppSettings;
     use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+
+    #[gpui_kit::test]
+    fn the_last_log_lines_of_a_burst_are_redrawn(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "One").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(dir.clone(), "a.txt".into(), Default::default(), window, cx)
+        });
+        cx.run_until_parked();
+        let shown = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = shown.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.observe(&doc, move |d, cx| {
+                seen.borrow_mut().push(d.read(cx).log.clone())
+            })
+        });
+        doc.update_in(cx, |d, window, cx| {
+            for l in ["one", "two", "three"] {
+                d.on_msg(engine::Msg::Log(l.into()), window, cx);
+            }
+        });
+        cx.executor().advance_clock(super::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(
+            *shown.borrow(),
+            ["one\ntwo\nthree\n"],
+            "one redraw, with all"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[gpui_kit::test]
     fn source_modes_split_drags_and_stays_through_visual_mode(cx: &mut TestAppContext) {

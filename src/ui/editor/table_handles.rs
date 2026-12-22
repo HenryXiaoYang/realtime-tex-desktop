@@ -69,6 +69,13 @@ pub(super) struct LineDrag {
 
 impl Doc {
     /// The block whose table has its handles out: the one block selected, else the caret's.
+    pub fn tabular_range(&self) -> Option<std::ops::Range<usize>> {
+        let range = self.blocks.get(self.table_block()?)?.range.clone();
+        self.source
+            .get(range.clone())?
+            .contains("\\begin{tabular}")
+            .then_some(range)
+    }
     fn table_block(&self) -> Option<usize> {
         if self.active.is_some() {
             return None;
@@ -592,8 +599,10 @@ impl Doc {
             if let Some((r, c)) = cell
                 && let Some(changes) = grid.paste(&t, &self.source, r, c)
             {
+                let Some(at) = self.caret.as_ref().map(|c| c.off) else {
+                    return;
+                };
                 let new = table::apply(&self.source, changes);
-                let at = self.caret.as_ref().unwrap().off;
                 self.checkpoint();
                 self.replace(0..self.source.len(), &new, cx);
                 self.run_now();

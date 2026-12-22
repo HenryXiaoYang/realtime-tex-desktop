@@ -160,7 +160,7 @@ fn segments(src: &str, sel: Range<usize>) -> Vec<Range<usize>> {
                 continue;
             }
         }
-        if s[i] == b'\\' && (i == 0 || s[i - 1] != b'\\') {
+        if super::scan::is_cmd(s, i) {
             let rest = &src[i..sel.end];
             let token = ["\\item", "\\begin{", "\\end{", "\\\\", "\\par"]
                 .into_iter()
@@ -173,7 +173,7 @@ fn segments(src: &str, sel: Range<usize>) -> Vec<Range<usize>> {
                     // an environment's arguments
                     while let Some(&c) = s.get(j).filter(|_| t == "\\begin{") {
                         let k = match c {
-                            b'[' => src[j..].find(']').map(|k| j + k + 1),
+                            b'[' => super::scan::opts_close(src, j).map(|k| k + 1),
                             b'{' => group_close(src, j).map(|k| k + 1),
                             _ => None,
                         };
@@ -191,16 +191,15 @@ fn segments(src: &str, sel: Range<usize>) -> Vec<Range<usize>> {
             continue;
         }
         match s[i] {
-            b'{' => {
-                if group_close(src, i).is_none_or(|c| c >= sel.end) {
+            b'{' => match group_close(src, i) {
+                Some(c) if c < sel.end => i = c,
+                _ => {
                     // a group that goes on past the selection: wrap up to it, then inside it
                     let (cmd, _) = group_command(src, i);
                     cut(&mut out, start, cmd.max(start));
                     start = i + 1;
-                } else {
-                    i = group_close(src, i).unwrap_or(i);
                 }
-            }
+            },
             // the end of a group that began before the selection
             b'}' => {
                 cut(&mut out, start, i);
@@ -239,7 +238,7 @@ fn wrap_with(
     close: &str,
     inside: impl Fn(&str) -> String,
 ) -> Option<(Range<usize>, String, Range<usize>)> {
-    let segs = segments(src, sel.clone());
+    let segs = segments(src, sel);
     let (first, last) = (segs.first()?.start, segs.last()?.end);
     let mut text = String::new();
     let mut at = first;
@@ -282,7 +281,7 @@ fn word_at(src: &str, off: usize) -> Option<Range<usize>> {
 pub fn toggle_inline(src: &str, block: Range<usize>, sel: Range<usize>, cmd: &str) -> Option<Fmt> {
     let same = |n: &str| n == cmd || (cmd == "textit" && n == "emph");
     let packages: Vec<&'static str> = inline_package(cmd).into_iter().collect();
-    if let Some((start, open, close)) = enclosing(src, block.clone(), sel.clone(), same) {
+    if let Some((start, open, close)) = enclosing(src, block, sel.clone(), same) {
         let prefix = &src[start..=open];
         let (before, mid, after) = (
             &src[open + 1..sel.start],
@@ -453,7 +452,7 @@ pub fn set_font(src: &str, block: Range<usize>, sel: Range<usize>, font: &Font) 
     } else {
         sel
     };
-    if let Some((start, open, close)) = enclosing(src, block.clone(), sel.clone(), families)
+    if let Some((start, open, close)) = enclosing(src, block, sel.clone(), families)
         && !has_visible(&src[open + 1..sel.start])
         && !has_visible(&src[sel.end..close])
     {
@@ -554,8 +553,7 @@ pub fn set_color(src: &str, block: Range<usize>, sel: Range<usize>, color: &str)
     } else {
         sel
     };
-    if let Some((start, open, close)) =
-        enclosing(src, block.clone(), sel.clone(), |n| n == "textcolor")
+    if let Some((start, open, close)) = enclosing(src, block, sel.clone(), |n| n == "textcolor")
         && !has_visible(&src[open + 1..sel.start])
         && !has_visible(&src[sel.end..close])
     {
@@ -728,7 +726,7 @@ pub fn align(src: &str, blocks: Range<usize>, a: Align) -> Option<Fmt> {
     let around = alignment_env(src, blocks.clone());
     if let Some((outer, _, inner)) = around {
         // an alignment set inside it would still win
-        let body = strip_alignment(&src[inner.clone()]);
+        let body = strip_alignment(&src[inner]);
         let text = match env {
             Some(e) => format!("\\begin{{{e}}}{body}\\end{{{e}}}"),
             None => body.trim().to_string(),
@@ -847,7 +845,7 @@ pub fn heading_levels(src: &str) -> Vec<&'static str> {
 
 /// The style of block `block`.
 pub fn style_of(src: &str, block: Range<usize>) -> Style {
-    let t = &src[block.clone()];
+    let t = &src[block];
     if t.starts_with("\\begin{quote}") || t.starts_with("\\begin{quotation}") {
         return Style::Quote;
     }
@@ -1098,7 +1096,7 @@ mod tests {
             (src.replacen('|', "", 1), a..a)
         };
         let e = f(&s, 0..s.len(), sel).expect("an edit");
-        let mut out = s.clone();
+        let mut out = s;
         out.replace_range(e.range.clone(), &e.text);
         out.insert(e.select.end, ']');
         out.insert(e.select.start, '[');
@@ -1233,7 +1231,7 @@ mod tests {
             e.text,
             "\\begin{itemize}\n  \\item First para.\n  \\item Second para.\n\\end{itemize}"
         );
-        let list = e.text.clone();
+        let list = e.text;
         let mid = list.find("Second").unwrap();
         let back = toggle_list(&list, 0..list.len(), mid, "itemize").unwrap();
         assert_eq!(back.text, "First para.\n\nSecond para.");
@@ -1306,7 +1304,7 @@ mod tests {
             "Intro text"
         );
         assert_eq!(
-            set_style(&s, hb.clone(), Style::Heading("subsection"))
+            set_style(&s, hb, Style::Heading("subsection"))
                 .unwrap()
                 .text,
             "\\subsection{Intro text}"

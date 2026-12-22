@@ -7,6 +7,9 @@ const TYPESET_NOTICE_AFTER: Duration = Duration::from_secs(2);
 /// How long the pages stay as they are before the words on them are counted again.
 const WORDS_AFTER: Duration = Duration::from_millis(500);
 
+/// How long log lines wait to be shown together.
+const LOG_REDRAW_AFTER: Duration = Duration::from_millis(120);
+
 /// The most of rtex's log a Doc keeps (bytes); past it the older half goes.
 const LOG_MAX: usize = 256 * 1024;
 
@@ -32,10 +35,19 @@ impl Doc {
             engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
         );
         match msg {
-            // these change nothing on the pages: kept, without redoing the blocks below
+            // these change nothing on the pages: kept, without redoing the blocks below.
+            // One redraw for a burst of lines, after it: hundreds would each redraw everything.
             engine::Msg::Log(l) => {
                 push_log(&mut self.log, &l, LOG_MAX);
-                cx.notify();
+                if self.log_redraw.is_none() {
+                    self.log_redraw = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(LOG_REDRAW_AFTER).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.log_redraw = None;
+                            cx.notify();
+                        });
+                    }));
+                }
                 return;
             }
             // underfull boxes and the like (info) would drown the errors
@@ -52,6 +64,12 @@ impl Doc {
                 layout_version,
                 source_revision,
             } => {
+                self.performance.answer(
+                    self.edited_at,
+                    self.edits_sent,
+                    self.expected_revision(),
+                    source_revision,
+                );
                 self.note_revision(source_revision);
                 self.layout_version = layout_version;
                 let first = self.preview.pages.is_empty();
@@ -102,6 +120,12 @@ impl Doc {
                 fragments,
                 source_revision,
             } => {
+                self.performance.answer(
+                    self.edited_at,
+                    self.edits_sent,
+                    self.expected_revision(),
+                    source_revision,
+                );
                 let dirty = self.preview.apply_paragraph(
                     par_id,
                     dl,
@@ -116,6 +140,12 @@ impl Doc {
                 self.image_typeset(source_revision);
             }
             engine::Msg::Spans(spans) => {
+                if std::mem::take(&mut self.performance.spans_again)
+                    && let Some(r) = self.rtex.as_mut()
+                {
+                    r.request_spans();
+                    return;
+                }
                 self.spans_pending = self.spans_pending.saturating_sub(1);
                 // a reply older than the last edit has stale ranges; the last request will answer
                 if self.spans_pending != 0 {
@@ -232,7 +262,7 @@ impl Doc {
                 );
                 self.engine_failed = true;
                 self.notices.push(Notice::EngineStopped(tail));
-                self.rtex = None;
+                engine::Rtex::shutdown_async(self.rtex.take());
                 self.compiling = false;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
@@ -334,6 +364,9 @@ impl Doc {
     /// The `.toc` of the newest pass, if the document has a contents page: only the main file
     /// has one, named after it (a chapter is typeset through its main file: that one's).
     fn read_toc(&mut self, cx: &mut Context<Self>) {
+        if self.chapter_only() {
+            return;
+        }
         let (root, path) = (self.root.clone(), self.path.clone());
         let edits = self.edits_sent;
         let read = cx.background_executor().spawn(async move {
@@ -377,9 +410,21 @@ impl Doc {
     }
 
     /// rtex copies each installed layout to bg/layout-<version>.pdf; one still being written
-    /// does not end with %%EOF yet.
+    /// does not end with %%EOF yet. Once verified for `(layout_version, chapter)`, cache it so
+    /// per-frame renders (e.g. thumbnails) avoid synchronous disk I/O.
     pub(super) fn layout_pdf(&self) -> Option<PathBuf> {
-        let p = engine::build_dir(&self.root, &self.path)
+        if let Some((v, ch, p)) = &*self.cached_layout_pdf.borrow()
+            && *v == self.layout_version
+            && *ch == self.performance.chapter
+        {
+            return Some(p.clone());
+        }
+        let p = self
+            .performance
+            .chapter
+            .as_ref()
+            .map(|dir| dir.join("build"))
+            .unwrap_or_else(|| engine::build_dir(&self.root, &self.path))
             .join(format!("bg/layout-{}.pdf", self.layout_version));
         // only its end is read: this is on the UI thread, and a guide's PDF is tens of MB
         use std::io::{Read, Seek, SeekFrom};
@@ -388,7 +433,16 @@ impl Doc {
         file.seek(SeekFrom::Start(len.saturating_sub(1024))).ok()?;
         let mut tail = vec![];
         file.read_to_end(&mut tail).ok()?;
-        tail.windows(5).any(|w| w == b"%%EOF").then_some(p)
+        if tail.windows(5).any(|w| w == b"%%EOF") {
+            *self.cached_layout_pdf.borrow_mut() = Some((
+                self.layout_version,
+                self.performance.chapter.clone(),
+                p.clone(),
+            ));
+            Some(p)
+        } else {
+            None
+        }
     }
 
     pub(super) fn bump(&mut self, pages: BTreeSet<u32>) {
@@ -406,6 +460,7 @@ impl Doc {
         let dark = self.dark_pages(cx).then(|| palette::dark_paper(cx));
         // the key holds the paper too, so a theme switch or a colour changed redraws every page
         let zkey = ((scale * 1e6) as u32, dark);
+        self.performance.raster_key = Some(zkey);
         if self.live.as_ref().is_some_and(|l| l.2 != dark) {
             if let Some((old, ..)) = self.live.take() {
                 let _ = window.drop_image(old);
@@ -415,9 +470,22 @@ impl Doc {
         let mut y = PAGES_TOP;
         let saved = self.saved_up().map(|s| s.pdf().to_path_buf());
         let preview_page = self.reference_page();
+        let generation = self.performance.generation;
+        let scale_factor = window.scale_factor();
+        let mut wanted = BTreeSet::new();
         for (n, height) in self.page_heights() {
             let h = page_px(height, self.zoom);
-            let (near, kept) = self.near_view(y, h);
+            let page_width = self
+                .preview
+                .pages
+                .get(&n)
+                .and_then(|dl| dl.page_width)
+                .map(|v| page_px(v, self.zoom))
+                .unwrap_or(h);
+            let (near, kept) = self.page_window(y, h, page_width, scale_factor);
+            if kept || preview_page == Some(n) {
+                wanted.insert(n);
+            }
             let pin = preview_page == Some(n);
             y += h + PAGE_GAP;
             // one job a page, whatever its zoom: the zoom is another on every frame
@@ -441,19 +509,45 @@ impl Doc {
             {
                 continue;
             }
+            // Cap raster jobs waiting for the shared renderer. Retire stale jobs
+            // before admitting more, including during rapid scrolling.
+            if self.inflight.len() > 4 {
+                self.inflight.remove(&(n, v, zkey));
+                continue;
+            }
             let job = match &saved {
                 Some(pdf) => self.saved_job(n, pdf, scale, dark),
                 None => self.page_job(n, scale, dark),
             };
-            let Some(job) = job else { continue };
+            let Some(job) = job else {
+                self.inflight.remove(&(n, v, zkey));
+                continue;
+            };
+            let key = saved
+                .as_ref()
+                .and_then(|path| self.saved_up().map(|s| (path.clone(), s.fingerprint)));
             let fonts = self.resources.clone();
             let task = cx.background_executor().spawn(async move {
-                render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
+                performance::raster(key, n, &job, || {
+                    render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
+                })
             });
             cx.spawn_in(window, async move |this, cx| {
-                let (w, h, data) = task.await;
+                let ((w, h, data), hit) = task.await;
                 let _ = this.update_in(cx, |this, window, cx| {
+                    if generation != this.performance.generation {
+                        return;
+                    }
                     this.inflight.remove(&(n, v, zkey));
+                    if !this.performance.wanted.contains(&n)
+                        || this.performance.raster_key != Some(zkey)
+                    {
+                        cx.notify();
+                        return;
+                    }
+                    if hit {
+                        this.performance.hits += 1;
+                    }
                     if this.versions.get(&n).copied().unwrap_or(0) != v {
                         // outdated: redraw, so the next frame asks for the current version
                         cx.notify();
@@ -474,6 +568,29 @@ impl Doc {
             })
             .detach();
         }
+        self.performance.wanted = wanted;
+    }
+
+    /// Like `near_view`, further bounded by the page-raster memory budget at high zoom/DPI
+    /// while always keeping currently visible pages eligible.
+    pub(super) fn page_window(
+        &self,
+        y: f32,
+        h: f32,
+        page_width: f32,
+        scale_factor: f32,
+    ) -> (bool, bool) {
+        let (near, kept) = self.near_view(y, h);
+        let view_h = f32::from(self.scroll.bounds().size.height).max(1000.);
+        let top = -f32::from(self.scroll.offset().y);
+        let estimate = h * page_width * scale_factor.powi(2) * 4.;
+        let band = (self.performance.budget() as f32 / estimate.max(1.) * h - view_h).max(0.) / 2.;
+        let inside = |extra: f32| y + h > top - extra && y < top + view_h + extra;
+        let visible = inside(0.);
+        (
+            (near && inside(band * 0.6)) || visible,
+            (kept && inside(band)) || visible,
+        )
     }
 
     /// For a page `h` px tall at `y` in the scrolled pages: whether it is near enough to the
@@ -487,7 +604,12 @@ impl Doc {
     }
 
     /// What draws live page `n`.
-    fn page_job(&self, n: u32, scale: f64, dark: Option<render::DarkPaper>) -> Option<render::Job> {
+    pub(super) fn page_job(
+        &self,
+        n: u32,
+        scale: f64,
+        dark: Option<render::DarkPaper>,
+    ) -> Option<render::Job> {
         let dl = self.preview.pages.get(&n)?;
         let (mut rows, live, clear) = self.preview.page_parts(n);
         // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
@@ -512,7 +634,7 @@ impl Doc {
             ],
             scale,
             clear: if pdf.is_some() { clear } else { vec![] },
-            pdf: pdf.map(|p| (p, n as usize - 1)),
+            pdf: pdf.zip(n.checked_sub(1).map(|i| i as usize)),
             dark,
         })
     }

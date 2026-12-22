@@ -2,10 +2,33 @@
 
 ## Unreleased
 
+- Move Terminal into a resizable right panel. The shell keeps running while hidden.
+- Restore project tabs and editing modes, manage idle engines and limit page image
+  memory. Track compile regressions, profile packages and enable local TeX dependencies
+  from View → Performance.
+- Edit headers and footers, mix portrait and landscape sections, wrap figures,
+  merge and resize table cells, and insert equation templates from the visual editor.
+- Browse the Git graph, inspect commit diffs and manage local branches from Review.
+- Read typeset pages with a folding outline and annotate passages using project threads.
+- Design PGFPlots charts and TikZ diagrams from Insert, including sampled functions,
+  movable shapes and connected arrows. Reopen unchanged drawings for updates.
+- Virtualize page rendering, cache parsed PDFs and layout paths, bound decoded image memory,
+  shut down `rtex` off the UI thread, and make settings/projects/theme saves atomic. Polish
+  the right-side terminal, Reading Mode, Focus Mode, dialogs, and bottom panel controls.
+
+### Long documents and academic writing
+
+- Preview an included chapter, adjust the page image budget and inspect performance.
+  Reuse saved page images and unchanged search paragraphs between edits.
+- Use Layout, References and contextual ribbon tabs, drag sections in the outline,
+  copy formatting, adjust a ruler, track visual typing and switch to Focus.
+- Manage BibTeX and custom commands, import a DOI, find equations and symbols,
+  and preview project-wide label renames and prose replacements.
+
 ### Editing and navigation
 
 - Jump to a page, bookmark a location, retrace navigation and preview references. Use the
-  command palette, quick file picker or the Home, Insert, Review and View tabs.
+  command palette, quick file picker or the Home, Insert, Layout, References, Review and View tabs.
 - Browse page thumbnails, reuse saved TeX blocks, paste spreadsheet ranges and snap TikZ points.
 - Follow system appearance changes while the app is open. Command-H hides the app on macOS.
 - Reduce typing work in long files by applying smaller source changes, indexing placed lines,
