@@ -135,3 +135,32 @@ fn reopening_shows_the_saved_pages(cx: &mut TestAppContext) {
     assert_eq!(saved, serde_json::to_value(r).unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A tab restored in the background shows its saved pages once it is shown, as opening it does.
+#[gpui_kit::test]
+#[ignore]
+fn a_restored_tab_shows_its_saved_pages(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n";
+    let dir = scratch("saved-restored", tex);
+    let note = engine::build_dir(&dir, "main.tex")
+        .join(DIR)
+        .join("pages.json");
+    let _ = std::fs::remove_file(&note);
+    let (doc, first) = open(cx, dir.clone(), "main.tex", 0);
+    wait(first, &doc, "the layout kept", |_| note.is_file());
+    first.update(|window, _| window.remove_window());
+    // an rtex that does not run, so the saved pages stay to be looked at
+    engine::configure("/no/such/rtex", "/Library/TeX/texbin");
+    let (doc, cx) = cx.add_window_view(|window: &mut Window, cx| {
+        Doc::load(
+            dir.clone(),
+            "main.tex".into(),
+            Default::default(),
+            true,
+            window,
+            cx,
+        )
+    });
+    wait(cx, &doc, "the saved pages", |d| d.saved_up().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

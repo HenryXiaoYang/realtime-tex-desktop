@@ -290,7 +290,7 @@ impl Workspace {
                             .trim()
                             .parse::<usize>()
                             .ok()
-                            .filter(|&n| (1..=30).contains(&n))
+                            .filter(|&n| (1..=50).contains(&n))
                     };
                     if let (Some(r), Some(c)) =
                         (parse(&this.table_rows, cx), parse(&this.table_cols, cx))
@@ -298,7 +298,7 @@ impl Workspace {
                         this.with_doc(cx, |d, cx| d.insert_table(r, c, cx));
                         this.take_keys(window, cx);
                     } else {
-                        this.status = "Enter table dimensions between 1 and 30".into();
+                        this.status = "Enter table dimensions between 1 and 50".into();
                         cx.notify();
                     }
                 },
@@ -385,13 +385,19 @@ impl Workspace {
 
     /// The app is quitting: every TeX document saved and compiled `runs` times (none when 0),
     /// then its PDF exported if `export`; whether any has work to wait for.
-    pub fn prepare_quit(&mut self, runs: u32, export: bool, cx: &mut Context<Self>) -> bool {
+    pub fn prepare_quit(
+        &mut self,
+        runs: u32,
+        export: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut any = false;
         for d in &self.tabs {
             any |= d.update(cx, |d, cx| {
-                let mut busy = runs > 0 && d.compile_for_quit(runs, cx);
+                let mut busy = runs > 0 && d.compile_for_quit(runs, window, cx);
                 if export {
-                    busy |= d.export_for_quit(cx);
+                    busy |= d.export_for_quit(window, cx);
                 }
                 busy
             });

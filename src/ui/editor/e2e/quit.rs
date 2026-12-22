@@ -17,7 +17,7 @@ fn quitting_compiles(cx: &mut TestAppContext) {
     });
     calm(cx, &doc);
     let before = cx.read(|cx| doc.read(cx).layout_version);
-    assert!(doc.update(cx, |d, cx| d.compile_for_quit(3, cx)));
+    assert!(doc.update_in(cx, |d, w, cx| d.compile_for_quit(3, w, cx)));
     assert!(cx.read(|cx| doc.read(cx).quit_compiling()));
     wait(cx, &doc, "the three runs", |d| !d.quit_compiling());
     let after = cx.read(|cx| doc.read(cx).layout_version);
@@ -30,7 +30,7 @@ fn quitting_compiles(cx: &mut TestAppContext) {
         let end = d.source.find("Hello.").unwrap();
         d.replace(end..end, "\\notamacro ", cx);
     });
-    assert!(doc.update(cx, |d, cx| d.compile_for_quit(5, cx)));
+    assert!(doc.update_in(cx, |d, w, cx| d.compile_for_quit(5, w, cx)));
     wait(cx, &doc, "the failed run to end them", |d| {
         !d.quit_compiling()
     });
@@ -54,8 +54,8 @@ fn quitting_exports(cx: &mut TestAppContext) {
     });
     calm(cx, &doc);
     // two compile runs, then the export
-    assert!(doc.update(cx, |d, cx| d.compile_for_quit(2, cx)));
-    assert!(doc.update(cx, |d, cx| d.export_for_quit(cx)));
+    assert!(doc.update_in(cx, |d, w, cx| d.compile_for_quit(2, w, cx)));
+    assert!(doc.update_in(cx, |d, w, cx| d.export_for_quit(w, cx)));
     assert!(cx.read(|cx| doc.read(cx).quit_compiling()));
     wait(cx, &doc, "the export to start", |d| {
         d.export_progress().is_some()
@@ -78,7 +78,7 @@ fn quitting_exports(cx: &mut TestAppContext) {
     assert!(disk.contains("Unsaved. Hello."), "saved first");
     // the export alone, with no compile runs asked for
     std::fs::remove_file(&pdf).unwrap();
-    assert!(doc.update(cx, |d, cx| d.export_for_quit(cx)));
+    assert!(doc.update_in(cx, |d, w, cx| d.export_for_quit(w, cx)));
     // timed by the export before it
     let (part, _) = cx
         .read(|cx| doc.read(cx).export_progress())
@@ -100,7 +100,7 @@ fn quitting_exports_no_fragment(cx: &mut TestAppContext) {
         let at = d.source.find("\\begin{document}").unwrap();
         d.replace(at..at + "\\begin{document}".len(), "", cx);
     });
-    assert!(!doc.update(cx, |d, cx| d.export_for_quit(cx)));
+    assert!(!doc.update_in(cx, |d, w, cx| d.export_for_quit(w, cx)));
     assert!(!cx.read(|cx| doc.read(cx).quit_compiling()));
     assert!(!dir.join("main.pdf").exists());
 }

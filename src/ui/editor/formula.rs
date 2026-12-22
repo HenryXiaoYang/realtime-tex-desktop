@@ -223,7 +223,9 @@ impl Doc {
     /// `$` typed on the pages: an empty formula at the caret, open in the formula editor until
     /// the next `$`.
     pub(super) fn type_dollar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.delete_selection(cx);
+        if self.delete_selection_checked(cx).is_none() {
+            return;
+        }
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };

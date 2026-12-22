@@ -58,36 +58,43 @@ fn project_path(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The project's files and their text. A file that cannot be read safely is an error, or with
+/// `skip` (a list only looked at) left out.
 fn read_project(
     root: &Path,
     s: &settings::AppSettings,
     mut open: BTreeMap<String, String>,
     bib: bool,
+    skip: bool,
 ) -> Result<Vec<(String, String)>, String> {
     let (files, stopped) = if bib {
         search::project_files(root, s, |p| p.to_ascii_lowercase().ends_with(".bib"))
     } else {
         search::tex_files(root, s)
     };
-    if stopped {
+    if stopped && !skip {
         return Err("Project scan incomplete. Open a smaller project folder.".into());
     }
     let mut result = vec![];
     let mut seen = HashSet::new();
     for path in files {
-        let file = project_path(root, &path)?;
-        if !seen.insert(file.canonicalize().map_err(|e| e.to_string())?) {
-            return Err(format!("Duplicate path to {path}"));
-        }
-        let text = match open.remove(&path) {
-            Some(text) => text,
-            None => {
-                read_text(&file, path.ends_with(".tex"))
-                    .map_err(|e| format!("Cannot read {path}. {e}"))?
-                    .0
+        let text = (|| {
+            let file = project_path(root, &path)?;
+            if !seen.insert(file.canonicalize().map_err(|e| e.to_string())?) {
+                return Err(format!("Duplicate path to {path}"));
             }
-        };
-        result.push((path, text));
+            match open.remove(&path) {
+                Some(text) => Ok(text),
+                None => read_text(&file, path.ends_with(".tex"))
+                    .map(|t| t.0)
+                    .map_err(|e| format!("Cannot read {path}. {e}")),
+            }
+        })();
+        match text {
+            Ok(text) => result.push((path, text)),
+            Err(_) if skip => {}
+            Err(e) => return Err(e),
+        }
     }
     Ok(result)
 }
@@ -144,7 +151,7 @@ impl Workspace {
             self.snapshots(cx),
         );
         self.academic_job(w,cx,move||{
-            let files=read_project(&root,&settings,open,false)?;
+            let files=read_project(&root,&settings,open,false,false)?;
             let plan=op.plan(files)?;
             let mut preview=String::new();
             for r in &plan{
@@ -252,7 +259,9 @@ impl Workspace {
             MatchMode::Words,
             move || {
                 let mut list = vec![];
-                for (path, src) in read_project(&root, &settings, open, false).unwrap_or_default() {
+                for (path, src) in
+                    read_project(&root, &settings, open, false, true).unwrap_or_default()
+                {
                     for (def, r) in academic::label_keys(&src) {
                         if def {
                             list.push(row(
@@ -294,7 +303,9 @@ impl Workspace {
             MatchMode::Words,
             move || {
                 let mut list = vec![];
-                for (path, src) in read_project(&root, &settings, open, false).unwrap_or_default() {
+                for (path, src) in
+                    read_project(&root, &settings, open, false, true).unwrap_or_default()
+                {
                     let numbers = equation_numbers(&root, &path);
                     let mut regions = scan::display_math_regions(&src);
                     regions.sort_by_key(|r| r.start);
@@ -654,7 +665,7 @@ impl Workspace {
                     String::new(),
                     "new".into(),
                 )];
-                for (path, src) in read_project(&root, &settings, open, bib)? {
+                for (path, src) in read_project(&root, &settings, open, bib, false)? {
                     if bib {
                         for (e, r) in academic::entries(&src) {
                             items.push(row(
@@ -714,6 +725,25 @@ mod tests {
             src.replace("{A}", "{C}")
         );
         assert!(revise("", 0..0, "\\newcommand{\\abc}{x} extra", false).is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_or_unreadable_file_is_only_left_out_of_lists() {
+        use super::read_project;
+        let root = std::env::temp_dir().join(format!("rtd-lists-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.tex"), "\\label{a}").unwrap();
+        std::fs::write(root.join("bad.tex"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        std::os::unix::fs::symlink(root.join("main.tex"), root.join("link.tex")).unwrap();
+        let read = |skip| read_project(&root, &Default::default(), Default::default(), false, skip);
+        assert_eq!(
+            read(true).unwrap(),
+            [("main.tex".into(), "\\label{a}".into())]
+        );
+        // what edits the files still stops
+        assert!(read(false).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     #[ignore]

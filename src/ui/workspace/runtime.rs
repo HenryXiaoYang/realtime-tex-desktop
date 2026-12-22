@@ -536,4 +536,57 @@ mod tests {
         assert!(dir.join("packages/rtdtest.sty.disabled").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// ⌘Q with "Compile when quitting" and "Export the PDF when quitting" on: a paused tab and
+    /// one restored but never shown are compiled and exported like the one on screen.
+    #[gpui_kit::test]
+    #[ignore]
+    fn quitting_compiles_paused_and_unshown_tabs(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::{projects, settings::AppSettings, workspace::Quit};
+        let tex = b"\\documentclass{article}\n\\begin{document}\nA test.\n\\end{document}\n";
+        let names = ["shown", "paused", "unshown"];
+        let files = names.map(|n| format!("{n}.tex"));
+        let root = fixture("quit-tabs", &files.each_ref().map(|f| (&f[..], &tex[..])));
+        let (ws, cx) = untouched(&root, Some("paused.tex"), cx);
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let wait = |cx: &mut gpui_kit::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&super::Workspace, &gpui_kit::App) -> bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !cx.read(|c| done(ws.read(c), c)) {
+                assert!(std::time::Instant::now() < until, "timed out: {what}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                cx.run_until_parked();
+            }
+        };
+        wait(cx, "the first layout", &|s, c| {
+            s.tabs[0].read(c).can_pause() && s.tabs[0].read(c).status_position().1 > 0
+        });
+        ws.update_in(cx, |s, w, c| {
+            s.open_tab("unshown.tex".into(), true, w, c);
+            s.open_tab("shown.tex".into(), false, w, c);
+            s.tabs[0].update(c, |d, c| d.park(false, w, c));
+            let live = s.tabs.iter().map(|d| d.read(c).engine_live());
+            assert_eq!(live.collect::<Vec<_>>(), [false, false, true]);
+        });
+        cx.update(|window, cx| {
+            AppSettings::set(cx, |s| {
+                (s.compile_on_quit, s.export_on_quit, s.compile_runs) = (true, true, 1);
+            });
+            cx.set_global(projects::Projects::default());
+            cx.on_action(|_: &Quit, cx| projects::quit(cx));
+            projects::track(root.clone(), window.window_handle(), ws.downgrade(), cx);
+        });
+        // through the window, as the menu and ⌘Q send it
+        cx.dispatch_action(Quit);
+        ws.read_with(cx, |s, c| {
+            assert!(s.tabs.iter().all(|d| d.read(c).quit_compiling()));
+        });
+        wait(cx, "the runs and exports", &|s, c| !s.quit_compiling(c));
+        for name in names {
+            let pdf = std::fs::read(root.join(format!("{name}.pdf"))).unwrap_or_default();
+            assert!(pdf.starts_with(b"%PDF"), "{name} was not exported");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

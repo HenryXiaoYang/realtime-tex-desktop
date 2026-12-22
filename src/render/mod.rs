@@ -163,10 +163,11 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
         ((w * job.scale).ceil() as u32).max(1),
         ((h * job.scale).ceil() as u32).max(1),
     );
-    let Some(mut pix) = Pixmap::new(pw, ph) else {
-        return (pw, ph, Vec::new());
-    };
     let paper = job.dark.map_or([255, 255, 255], |d| d.paper);
+    // an impossible size: blank paper, one pixel stretched over the page
+    let Some(mut pix) = Pixmap::new(pw, ph) else {
+        return (1, 1, vec![paper[2], paper[1], paper[0], 255]);
+    };
     pix.fill(tiny_skia::Color::from_rgba8(
         paper[0], paper[1], paper[2], 255,
     ));
@@ -512,6 +513,21 @@ fn pdf_color(data: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_impossible_page_is_blank_paper() {
+        let job = Job {
+            rows: vec![],
+            other: None,
+            region: [0.0, 0.0, 1e9, 1e9],
+            scale: 1e3,
+            pdf: None,
+            clear: vec![],
+            dark: None,
+        };
+        let (w, h, px) = render(&mut Resources::default(), &job);
+        assert_eq!((w, h, px), (1, 1, vec![255; 4]));
+    }
 
     #[test]
     fn a_page_from_the_pdf_asks_for_no_fonts_of_its_own() {

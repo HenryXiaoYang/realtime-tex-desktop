@@ -229,23 +229,30 @@ fn quit_now(cx: &mut App) {
     if !(compile || export) || again {
         return cx.quit();
     }
+    // once the action is over: the window it came through is not free until then
+    cx.defer(move |cx| work_then_quit(runs, export, cx));
+}
+
+/// Every document's compile runs and export for the quit, then the quit itself.
+fn work_then_quit(runs: u32, export: bool, cx: &mut App) {
     let windows: Vec<_> = cx
         .global::<Projects>()
         .windows
         .iter()
         .filter(|w| w.0 != tour::dir())
-        .map(|w| w.2.clone())
+        .map(|w| (w.1, w.2.clone()))
         .collect();
     let mut busy = false;
-    for ws in &windows {
-        busy |= ws
-            .update(cx, |ws, cx| ws.prepare_quit(runs, export, cx))
-            .unwrap_or(false);
+    for (handle, ws) in &windows {
+        busy |= handle
+            .update(cx, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.prepare_quit(runs, export, window, cx))
+            })
+            .is_ok_and(|r| r.unwrap_or(false));
     }
     if !busy {
         return cx.quit();
     }
-    let ws = windows;
     cx.spawn(async move |cx| {
         let until = Instant::now() + QUIT_RUN_LIMIT * (runs + u32::from(export));
         while Instant::now() < until {
@@ -253,7 +260,7 @@ fn quit_now(cx: &mut App) {
                 .timer(Duration::from_millis(100))
                 .await;
             let busy = cx.update(|cx| {
-                ws.iter().any(|w| {
+                windows.iter().any(|(_, w)| {
                     w.read_with(cx, |w, cx| w.quit_compiling(cx))
                         .unwrap_or(false)
                 })

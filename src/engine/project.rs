@@ -16,7 +16,10 @@ pub fn directory(root: &Path) -> PathBuf {
         .join(key.iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    let text = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    let text = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    // a linked file (settings kept with dotfiles) stays a link: what it points to is replaced
+    let target = fs::canonicalize(path);
+    let path = target.as_deref().unwrap_or(path);
     let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("{}-{seq}.tmp", std::process::id()));
     let mk_dir = path
@@ -98,5 +101,26 @@ mod tests {
             ["--debug-dir", "logs", "--fast-budget-ms", "42"]
         );
         assert_ne!(directory(Path::new("/a")), directory(Path::new("/b")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_stays_a_link_and_is_written_indented() {
+        let dir = std::env::temp_dir().join(format!("rtd-linked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let (real, link) = (
+            dir.join("dotfiles/settings.json"),
+            dir.join("settings.json"),
+        );
+        fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write(&link, &serde_json::json!({"theme": "dark"})).unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(
+            fs::read_to_string(&real).unwrap(),
+            "{\n  \"theme\": \"dark\"\n}"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

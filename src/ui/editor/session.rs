@@ -7,6 +7,9 @@ const TYPESET_NOTICE_AFTER: Duration = Duration::from_secs(2);
 /// How long the pages stay as they are before the words on them are counted again.
 const WORDS_AFTER: Duration = Duration::from_millis(500);
 
+/// How long log lines wait to be shown together.
+const LOG_REDRAW_AFTER: Duration = Duration::from_millis(120);
+
 /// The most of rtex's log a Doc keeps (bytes); past it the older half goes.
 const LOG_MAX: usize = 256 * 1024;
 
@@ -33,16 +36,17 @@ impl Doc {
         );
         match msg {
             // these change nothing on the pages: kept, without redoing the blocks below.
-            // Throttle notifications so compilation log bursts don't trigger hundreds of full redraws.
+            // One redraw for a burst of lines, after it: hundreds would each redraw everything.
             engine::Msg::Log(l) => {
                 push_log(&mut self.log, &l, LOG_MAX);
-                let now = Instant::now();
-                if self
-                    .log_notified
-                    .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(120))
-                {
-                    self.log_notified = Some(now);
-                    cx.notify();
+                if self.log_redraw.is_none() {
+                    self.log_redraw = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(LOG_REDRAW_AFTER).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.log_redraw = None;
+                            cx.notify();
+                        });
+                    }));
                 }
                 return;
             }
@@ -600,7 +604,12 @@ impl Doc {
     }
 
     /// What draws live page `n`.
-    fn page_job(&self, n: u32, scale: f64, dark: Option<render::DarkPaper>) -> Option<render::Job> {
+    pub(super) fn page_job(
+        &self,
+        n: u32,
+        scale: f64,
+        dark: Option<render::DarkPaper>,
+    ) -> Option<render::Job> {
         let dl = self.preview.pages.get(&n)?;
         let (mut rows, live, clear) = self.preview.page_parts(n);
         // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it

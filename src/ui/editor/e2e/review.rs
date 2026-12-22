@@ -120,3 +120,32 @@ fn chapter_round_trip(cx: &mut TestAppContext) {
         assert_eq!(cx.read(|c| doc.read(c).preview.pages.len()), pages);
     }
 }
+
+/// A deletion Track Changes refuses (the selection holds markup) stops what was to replace it.
+#[gpui_kit::test]
+#[ignore]
+fn track_visual_typing_refused_changes_nothing(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler;
+    let tex = DOC.replace("One two three.", "One \\textbf{two} three.");
+    let (doc, cx) = open(cx, scratch("tracking-refused", &tex), "main.tex", 0);
+    doc.update_in(cx, |d, w, c| d.toggle_tracking("Alex", w, c));
+    calm(cx, &doc);
+    for key in ["enter", "shift-enter", "\\", "$"] {
+        doc.update_in(cx, |d, w, c| {
+            let before = d.source.clone();
+            d.status.clear();
+            d.set_caret(before.find("three").unwrap(), c);
+            d.caret.as_mut().unwrap().anchor = before.find("One");
+            let steps = d.undo.len();
+            match key {
+                "enter" => d.enter(false, c),
+                "shift-enter" => d.enter(true, c),
+                text => d.replace_text_in_range(None, text, w, c),
+            }
+            assert!(d.status.contains("Track Changes"), "{key}: {}", d.status);
+            assert_eq!(d.source, before, "{key}");
+            assert_eq!(d.undo.len(), steps, "{key}");
+            assert!(d.active.is_none(), "{key} opened a box");
+        });
+    }
+}

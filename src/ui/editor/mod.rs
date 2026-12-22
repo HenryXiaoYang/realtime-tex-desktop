@@ -478,7 +478,8 @@ pub struct Doc {
     last_full: Option<Duration>,
     /// rtex's events and stderr, oldest first.
     pub log: String,
-    log_notified: Option<Instant>,
+    /// The redraw that shows the latest log lines, while one is due.
+    log_redraw: Option<Task<()>>,
     /// The last full run's errors and warnings.
     pub problems: Vec<engine::Diagnostic>,
     /// What the workspace is to show as notifications (it takes them).
@@ -756,7 +757,7 @@ impl Doc {
             full_since: None,
             last_full: None,
             log: String::new(),
-            log_notified: None,
+            log_redraw: None,
             problems: vec![],
             notices: vec![],
             typeset_failed: false,
@@ -925,7 +926,7 @@ impl Doc {
         } else {
             engine::Rtex::start(&self.root, &main, &self.path, tx)
         };
-        self.deferred = false;
+        let first_start = std::mem::take(&mut self.deferred);
         self.performance.suspended = false;
         self.performance.spans_again = false;
         match result {
@@ -933,7 +934,9 @@ impl Doc {
                 // rtex read the file itself: its offsets must be those of the text here
                 // (which has Unix line endings whatever the file has)
                 let file = self.root.join(&self.path);
+                // (one that has yet to start would read the edits made until then, and be sent them)
                 if self.chapter_only()
+                    || r.waiting()
                     || std::fs::read_to_string(file).is_ok_and(|t| t != self.source)
                 {
                     r.set_document(&self.source);
@@ -942,6 +945,9 @@ impl Doc {
                 self.spans_pending = 1;
                 (self.edits_sent, self.first_revision) = (0, None);
                 self.kept_revision = None;
+                // it deletes the layout PDFs of the one before, and counts its own from the start
+                self.layout_version = 0;
+                self.cached_layout_pdf.take();
                 self.rtex = Some(r);
                 self.full_run_started();
                 self.status = "Typesetting…".into();
@@ -966,6 +972,10 @@ impl Doc {
                 }
             }
         })];
+        // a tab restored in the background was opened without them
+        if first_start {
+            self.load_saved(window, cx);
+        }
     }
 
     /// Free the page images in the window's texture atlas (when the tab closes).
@@ -1047,9 +1057,19 @@ impl Doc {
     }
 
     /// The app is quitting: the file saved, then `runs` full LaTeX runs made one after another
-    /// (a failed run ends them). False when there is no engine to run them.
-    pub fn compile_for_quit(&mut self, runs: u32, cx: &mut Context<Self>) -> bool {
-        if !self.tex || self.rtex.is_none() {
+    /// (a failed run ends them). A paused tab, or one not shown yet, starts its engine for them.
+    /// False when there is no engine to run them.
+    pub fn compile_for_quit(
+        &mut self,
+        runs: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.tex {
+            return false;
+        }
+        self.resume_warm(window, cx);
+        if self.rtex.is_none() {
             return false;
         }
         self.save(cx);
@@ -1067,12 +1087,12 @@ impl Doc {
     /// The app is quitting: this document's PDF exported beside its file, after the quit's
     /// compile runs if there are any. False for what is not a whole TeX document (an included
     /// chapter) or has no engine to typeset it.
-    pub fn export_for_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.chapter_only()
-            || !self.tex
-            || self.rtex.is_none()
-            || !self.source.contains("\\begin{document}")
-        {
+    pub fn export_for_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.chapter_only() || !self.tex || !self.source.contains("\\begin{document}") {
+            return false;
+        }
+        self.resume_warm(window, cx);
+        if self.rtex.is_none() {
             return false;
         }
         self.save(cx);
@@ -1195,7 +1215,7 @@ impl Doc {
 
 impl Render for Doc {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.deferred) || self.performance.suspended {
+        if self.deferred || self.performance.suspended {
             self.start_if_stopped(window, cx);
         }
         if self.view.is_some() {
@@ -1665,6 +1685,41 @@ mod tests {
     use crate::engine;
     use crate::ui::settings::AppSettings;
     use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+
+    #[gpui_kit::test]
+    fn the_last_log_lines_of_a_burst_are_redrawn(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "One").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(dir.clone(), "a.txt".into(), Default::default(), window, cx)
+        });
+        cx.run_until_parked();
+        let shown = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let seen = shown.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.observe(&doc, move |d, cx| {
+                seen.borrow_mut().push(d.read(cx).log.clone())
+            })
+        });
+        doc.update_in(cx, |d, window, cx| {
+            for l in ["one", "two", "three"] {
+                d.on_msg(engine::Msg::Log(l.into()), window, cx);
+            }
+        });
+        cx.executor().advance_clock(super::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(
+            *shown.borrow(),
+            ["one\ntwo\nthree\n"],
+            "one redraw, with all"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[gpui_kit::test]
     fn source_modes_split_drags_and_stays_through_visual_mode(cx: &mut TestAppContext) {

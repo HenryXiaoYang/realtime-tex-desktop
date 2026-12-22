@@ -1110,7 +1110,10 @@ impl Doc {
     /// Enter: a new list item, or a paragraph break (two line breaks, `\\\\`, by the settings);
     /// Shift-Enter (`line`): a line break. Not in a table's cells (rows come with table editing).
     pub(super) fn enter(&mut self, line: bool, cx: &mut Context<Self>) {
-        let replaced = self.delete_selection(cx);
+        // (Track Changes can refuse the deletion: then nothing changes)
+        let Some(replaced) = self.delete_selection_checked(cx) else {
+            return;
+        };
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
@@ -1495,7 +1498,9 @@ impl EntityInputHandler for Doc {
         // a backslash starts a command: nobody types one to print it, so TeX it is, in the
         // paragraph's source box (with its completions) at the caret
         if text.starts_with('\\') && AppSettings::get(cx).backslash_opens_source {
-            self.delete_selection(cx);
+            if self.delete_selection_checked(cx).is_none() {
+                return;
+            }
             let text = format!("{text}{}", complete::MARK);
             return self.edit_tex_at_caret(&text, window, cx);
         }
