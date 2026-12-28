@@ -120,6 +120,13 @@ pub fn packages(src: &str) -> Vec<String> {
     uses(src).into_iter().flat_map(|(_, names)| names).collect()
 }
 
+/// Whether the preamble loads package `name`.
+pub fn loads(src: &str, name: &str) -> bool {
+    uses(src)
+        .iter()
+        .any(|(_, names)| names.iter().any(|n| n == name))
+}
+
 /// The edit that stops the preamble loading `name`: its `\usepackage` line, or just its name out
 /// of a list.
 pub fn remove_package(src: &str, name: &str) -> Option<Change> {

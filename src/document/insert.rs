@@ -459,7 +459,7 @@ pub fn link_bibliography(
         added.push("\\printbibliography".into());
     } else {
         if !set && !texts.iter().any(|t| is_live(t, "\\bibliographystyle")) {
-            let natbib = package("natbib").is_some()
+            let natbib = super::preamble::loads(main, "natbib")
                 // (mnras loads it only when asked)
                 || house.contains("{natbib}") && (class != "mnras" || options.contains("natbib"));
             let own = BIB_STYLES.iter().find(|(name, ..)| *name == class);

@@ -669,7 +669,12 @@ pub fn toggle_list(src: &str, blocks: Range<usize>, at: usize, env: &str) -> Opt
         );
         let body = &src[list.start + b.len()..list.end - e.len()];
         if it.env != env {
-            let text = format!("\\begin{{{env}}}{body}\\end{{{env}}}");
+            use super::element::{Element, Kind};
+            let el = Element {
+                kind: Kind::List,
+                range: list.clone(),
+            };
+            let text = super::element::list_as(src, &el, env)?;
             let select = list.start..list.start + text.len();
             return Some(Fmt {
                 range: list,
@@ -1216,6 +1221,18 @@ mod tests {
                 it
             ),
             "\\begin{itemize}\n  \\item \\textit{[one}\n  \\item \\textit{two]}\n\\end{itemize}"
+        );
+    }
+
+    #[test]
+    fn numbers_made_bullets_leave_their_label() {
+        let src = "\\begin{enumerate}[label=(\\alph*), nosep]\n  \\item one\n\\end{enumerate}";
+        let at = src.find("one").unwrap();
+        let fmt = toggle_list(src, 0..src.len(), at, "itemize").unwrap();
+        assert_eq!(fmt.range, 0..src.len());
+        assert_eq!(
+            fmt.text,
+            "\\begin{itemize}[nosep]\n  \\item one\n\\end{itemize}"
         );
     }
 
