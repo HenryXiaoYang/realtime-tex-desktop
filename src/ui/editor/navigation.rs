@@ -153,23 +153,29 @@ impl Doc {
         }
     }
 
-    /// Where in this file a problem is: the start of its line, when it names this file (LaTeX
-    /// says `./main.tex`) or none.
-    pub fn problem_offset(&self, p: &engine::Diagnostic) -> Option<usize> {
+    /// The file of the project a problem is in, and its line there (from 0): LaTeX names files
+    /// from the folder it runs in, the project's, or as the main file does (`./parts/one.tex`);
+    /// with no name it is this one.
+    pub fn problem_place(&self, p: &engine::Diagnostic) -> Option<(String, usize)> {
         let line = p.line?.checked_sub(1)?;
-        if p.file
-            .as_deref()
-            .is_some_and(|f| f.trim_start_matches("./") != self.path)
-        {
-            return None;
-        }
-        let off = self
-            .source
+        let Some(file) = p.file.as_deref() else {
+            return Some((self.path.clone(), line));
+        };
+        // (an absolute name stays one)
+        let file = [self.root.clone(), self.dir()]
+            .iter()
+            .find_map(|dir| dir.join(file).canonicalize().ok())?;
+        let inside = file.strip_prefix(self.root.canonicalize().ok()?).ok()?;
+        Some((crate::ui::slashed(inside), line))
+    }
+
+    /// Where `line` (from 0) starts, or the last one when the file has fewer now.
+    pub fn line_start(&self, line: usize) -> usize {
+        self.source
             .split_inclusive('\n')
             .take(line)
             .map(str::len)
-            .sum();
-        (off <= self.source.len()).then_some(off)
+            .sum()
     }
 
     /// The files this one \input's or \include's, when its own body typesets nothing (a main

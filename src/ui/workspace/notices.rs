@@ -1,5 +1,5 @@
 // What must not be missed (a failed save, rtex stopping, an export done) as notifications in
-// the pages' bottom-right corner, each with the one action that answers it, and taken back once
+// the pages' bottom-right corner, each with the action that answers it, and taken back once
 // it is no longer so; the status bar keeps showing the same message, where it is easily missed.
 // They never take focus from typing, except a file's first failed save: the edits are then only
 // in the window, so it asks, as a Mac document app does.
@@ -113,8 +113,12 @@ impl Workspace {
             }
         };
         let note = match n {
-            Notice::Recovery => note(ToastStatus::Warning, "Open File → Version History to compare and restore the draft.")
-                .title(format!("Recovered edits for {file}")).id(key("recovery")),
+            Notice::Recovery => note(
+                ToastStatus::Warning,
+                "Open File → Version History to compare and restore the draft.",
+            )
+            .title(format!("Recovered edits for {file}"))
+            .id(key("recovery")),
             Notice::SaveFailed(_) | Notice::Deleted => {
                 type Run = fn(&mut Doc, &mut Context<Doc>);
                 let (why, label, run) = match n {
@@ -131,9 +135,10 @@ impl Workspace {
                     return save_alert(doc, &file, &why, (label, run), window, cx);
                 }
                 with_action(
-                    note(ToastStatus::Error, format!(
-                        "{why}. Your edits are only in this window until the file saves."
-                    ))
+                    note(
+                        ToastStatus::Error,
+                        format!("{why}. Your edits are only in this window until the file saves."),
+                    )
                     .title(format!("Couldn’t save {file}"))
                     .id(key("save")),
                     label,
@@ -165,21 +170,29 @@ impl Workspace {
                     },
                 )
             }
-            Notice::TypesetFailed(why) => with_action(
-                note(ToastStatus::Warning, match why {
-                    Some(why) => format!(
-                        "{why} The pages still show the document from before it. Undo it, or fix the TeX."
-                    ),
-                    None => "The pages still show the document from before it. Undo it, or fix the TeX."
-                        .to_string(),
-                })
-                .title("LaTeX couldn’t typeset your last change")
-                .id(key("typeset")),
-                "Undo",
-                move |window, cx| {
-                    let _ = doc.update(cx, |d, cx| d.undo(window, cx));
-                },
-            ),
+            Notice::TypesetFailed(why) => {
+                let known = why.is_some();
+                let why = why.map_or(String::new(), |why| format!("{why} "));
+                let note = with_action(
+                    note(
+                        ToastStatus::Warning,
+                        format!(
+                            "{why}The pages still show the document from before it. Undo it, or fix the TeX."
+                        ),
+                    )
+                    .title("LaTeX couldn’t typeset your last change")
+                    .id(key("typeset")),
+                    "Undo",
+                    move |window, cx| {
+                        let _ = doc.update(cx, |d, cx| d.undo(window, cx));
+                    },
+                );
+                if known {
+                    with_action(note, "Show Problems", problems)
+                } else {
+                    note
+                }
+            }
             // no longer so: what said it goes by itself (and a later failed save asks again)
             Notice::Typeset => return Toast::dismiss(key("typeset"), cx),
             Notice::EngineRunning => return Toast::dismiss(key("engine"), cx),
@@ -216,7 +229,8 @@ impl Workspace {
                 }
             }
             Notice::Exported { path: None, .. } => with_action(
-                note(ToastStatus::Error,
+                note(
+                    ToastStatus::Error,
                     "LaTeX made none. Fix the errors in Problems, then export again.",
                 )
                 .title("Couldn’t export the PDF")
@@ -321,7 +335,7 @@ struct Note {
     title: SharedString,
     message: SharedString,
     duration: std::time::Duration,
-    action: Option<Answer>,
+    actions: Vec<Answer>,
 }
 
 type Answer = (&'static str, Rc<dyn Fn(&mut Window, &mut App)>);
@@ -339,7 +353,7 @@ fn note(status: ToastStatus, message: impl Into<SharedString>) -> Note {
         } else {
             DONE
         },
-        action: None,
+        actions: vec![],
     }
 }
 
@@ -360,7 +374,7 @@ impl Note {
     }
 
     fn toast(self, stack: Rc<Stack>) -> Toast {
-        let (id, status, action) = (self.id.clone(), self.status, self.action);
+        let (id, status, actions) = (self.id.clone(), self.status, self.actions);
         let (title, message) = (self.title.clone(), self.message.clone());
         // (its title and description are what VoiceOver announces)
         Toast::custom(move |window, cx| {
@@ -369,7 +383,7 @@ impl Note {
             let scroll = window.use_keyed_state("message", cx, |_, _| ScrollHandle::new());
             let scroll = scroll.read(cx).clone();
             let words = (title.clone(), message.clone());
-            face(&id, status, words, &action, scroll, stack.clone(), cx).w(width)
+            face(&id, status, words, &actions, scroll, stack.clone(), cx).w(width)
         })
         .id(self.id)
         .status(status)
@@ -379,12 +393,12 @@ impl Note {
     }
 }
 
-/// What a notice looks like: beui's toast, as tall as its words need, its button under them.
+/// What a notice looks like: beui's toast, as tall as its words need, its buttons under them.
 fn face(
     id: &ToastId,
     status: ToastStatus,
     (title, message): (SharedString, SharedString),
-    action: &Option<Answer>,
+    actions: &[Answer],
     scroll: ScrollHandle,
     stack: Rc<Stack>,
     cx: &App,
@@ -399,17 +413,24 @@ fn face(
         let id = id.clone();
         move |cx: &mut App| Toast::dismiss(&id, cx)
     };
-    let button = action.clone().map(|(label, run)| {
-        let close = close(id);
-        Button::new("notice-action")
-            .debug_selector(|| "notice-action".into())
-            .small()
-            .label(label)
-            .on_click(move |_, window, cx| {
-                run(window, cx);
-                close(cx);
-            })
-    });
+    let buttons = actions
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, (label, run))| {
+            let close = close(id);
+            Button::new(("notice-action", i))
+                .debug_selector(move || match i {
+                    0 => "notice-action".into(),
+                    i => format!("notice-action-{i}"),
+                })
+                .small()
+                .label(label)
+                .on_click(move |_, window, cx| {
+                    run(window, cx);
+                    close(cx);
+                })
+        });
     let close = close(id);
     let selector = format!("notice: {title}");
     let (long, highest) = (scroll.clone(), stack.clone());
@@ -474,7 +495,16 @@ fn face(
                 .gap_0p5()
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
                 .child(message)
-                .children(button.map(|button| div().flex().pt_1p5().child(button))),
+                .when(!actions.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1p5()
+                            .pt_1p5()
+                            .children(buttons),
+                    )
+                }),
         )
         .child(
             Button::new("notice-close")
@@ -486,16 +516,15 @@ fn face(
         )
 }
 
-/// `note` with one button that runs `run` and closes it. It stays until answered or closed.
+/// `note` with a button (one more) that runs `run` and closes it. It stays until answered or closed.
 fn with_action(
     note: Note,
     label: &'static str,
     run: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Note {
-    Note {
-        action: Some((label, Rc::new(run))),
-        ..note.duration(std::time::Duration::ZERO)
-    }
+    let mut note = note.duration(std::time::Duration::ZERO);
+    note.actions.push((label, Rc::new(run)));
+    note
 }
 
 /// The name of a window's notice about `key`: a new one replaces the last.
@@ -671,6 +700,145 @@ mod tests {
         assert!(!asked(cx));
         let shown = cx.update(|_, cx| beui::animated_toast_stack::Toast::all(cx).len());
         assert_eq!(shown, 1, "the corner offers it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The notice that LaTeX failed leads to the list of problems.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn a_failure_leads_to_the_problems(cx: &mut TestAppContext) {
+        // (a file no rtex typesets, which would have its own say)
+        let dir = project("failure", &[("notes.txt", b"words")]);
+        let (ws, cx) = untouched(&dir, Some("notes.txt"), cx);
+        ws.update_in(cx, |ws, window, cx| {
+            let doc = ws.doc().unwrap().clone();
+            let failed = Notice::TypesetFailed(Some("one.tex, line 4: Missing $.".into()));
+            doc.update(cx, |d, _| d.notices.push(failed));
+            ws.show_notices(&doc, window, cx);
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("notice-action-1").unwrap().center();
+        cx.simulate_click(at, Default::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("close-problems").is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An error in another file of the paper is named, and opens that file at its line, also from
+    /// a chapter to the main file, in a folder of the project.
+    #[gpui_kit::test]
+    fn a_problem_opens_the_file_it_is_in(cx: &mut TestAppContext) {
+        let main =
+            "\\documentclass{report}\n\\begin{document}\n\\include{parts/one}\n\\end{document}\n";
+        let dir = project(
+            "problems",
+            &[
+                ("paper/main.tex", main.as_bytes()),
+                (
+                    "paper/parts/one.tex",
+                    b"% !TEX root = ../main.tex\nOne\n\nTwo \\nosuch\n",
+                ),
+            ],
+        );
+        let [main, one] = ["paper/main.tex", "paper/parts/one.tex"];
+        for (shown, file, line, path, text, said) in [
+            (
+                main,
+                "./parts/one.tex",
+                4,
+                one,
+                "Two",
+                "paper/parts/one.tex, line 4: Bad.",
+            ),
+            (
+                main,
+                "./paper/parts/one.tex",
+                2,
+                one,
+                "One",
+                "paper/parts/one.tex, line 2: Bad.",
+            ),
+            (main, "./main.tex", 3, main, "", "Line 3: Bad."),
+            (
+                one,
+                "./main.tex",
+                2,
+                main,
+                "\\begin",
+                "paper/main.tex, line 2: Bad.",
+            ),
+        ] {
+            let (ws, cx) = untouched(&dir, Some(shown), cx);
+            let problem = crate::engine::Diagnostic {
+                severity: "error".into(),
+                file: Some(file.into()),
+                line: Some(line),
+                message: "Bad.".into(),
+                context: None,
+            };
+            ws.update_in(cx, |ws, window, cx| {
+                let doc = ws.doc().unwrap().clone();
+                doc.update(cx, |d, _| {
+                    d.problems = vec![problem.clone()];
+                    assert_eq!(d.first_error().as_deref(), Some(said));
+                });
+                ws.show_problem(&problem, window, cx);
+                let d = ws.doc().unwrap().read(cx);
+                assert_eq!(d.path, path);
+                // (one already shown only scrolls there)
+                let at = d.review_anchor(cx).start;
+                assert!(d.source[at..].starts_with(text), "{at}");
+            });
+        }
+        // a class of TeX's own is no file of the paper
+        let (ws, cx) = untouched(&dir, Some(main), cx);
+        ws.update_in(cx, |ws, window, cx| {
+            let elsewhere = crate::engine::Diagnostic {
+                severity: "error".into(),
+                file: Some("/usr/share/x.cls".into()),
+                line: Some(1),
+                message: "Bad.".into(),
+                context: None,
+            };
+            ws.show_problem(&elsewhere, window, cx);
+            assert_eq!(ws.status, "/usr/share/x.cls is not a file of this project");
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// With rtex: the names LaTeX gives are found. `cargo test the_names_latex -- --ignored`.
+    #[gpui_kit::test]
+    #[ignore]
+    fn the_names_latex_gives_are_found(cx: &mut TestAppContext) {
+        let main = "\\documentclass{report}\n\\begin{document}\nText.\n\n\\input{parts/one}\n\\end{document}\n";
+        let dir = project(
+            "names",
+            &[
+                ("paper/main.tex", main.as_bytes()),
+                (
+                    "paper/parts/one.tex",
+                    b"% !TEX root = ../main.tex\nOne\n\nTwo \\nosuch\n",
+                ),
+            ],
+        );
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let (ws, cx) = untouched(&dir, Some("paper/main.tex"), cx);
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while cx.read(|cx| doc.read(cx).problems.is_empty()) {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            assert_eq!(
+                d.problem_place(&d.problems[0]),
+                Some(("paper/parts/one.tex".into(), 3)),
+                "{:?}",
+                d.problems
+            );
+        });
         std::fs::remove_dir_all(dir).unwrap();
     }
 
