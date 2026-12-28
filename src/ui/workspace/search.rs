@@ -157,20 +157,19 @@ fn indexed_search(
 
 /// What the view says under the query.
 fn summary(found: &Found) -> String {
-    let n = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut said = match found.total {
         0 => "No matches".to_string(),
         t if t > MOST => format!("The first {MOST} of {t} matches"),
         t => format!(
             "{} in {}",
-            n(t, "match", "matches"),
-            n(found.files.len(), "file", "files")
+            count(t, "match", "matches"),
+            count(found.files.len(), "file", "files")
         ),
     };
     if found.unreadable > 0 {
         said += &format!(
             " · {} could not be read",
-            n(found.unreadable, "file", "files")
+            count(found.unreadable, "file", "files")
         );
     }
     if found.stopped {

@@ -210,14 +210,14 @@ impl Workspace {
                         )
                     })
                     .collect();
-                preview.push((r.path.clone(), format!("{} matches", r.count), lines));
+                preview.push((r.path.clone(), count(r.count, "match", "matches"), lines));
             }
             Ok((plan,preview))
         },|s,(plan,preview),w,cx|{
             let weak=cx.entity().downgrade();let plan=Rc::new(plan);
             widgets::open_dialog(w,cx,move |dialog,w,cx|{
                 let (weak,plan)=(weak.clone(),plan.clone());
-                dialog.title(format!("Review Changes · {} files",plan.len())).w(px(660.))
+                dialog.title(format!("Review Changes · {}", count(plan.len(), "file", "files"))).w(px(660.))
                 .description("Excerpts show up to 18 changed lines per file. Each tab has its own undo. Auto-save settings apply.")
                 .child(
                     div()
@@ -280,7 +280,10 @@ impl Workspace {
         if let Some(ix) = self.tabs.iter().position(|d| Some(d) == original.as_ref()) {
             self.activate(ix, cx);
         }
-        self.status = format!("Updated {done} of {} files · Undo in each tab", plan.len());
+        self.status = format!(
+            "Updated {done} of {} · Undo in each tab",
+            count(plan.len(), "file", "files")
+        );
         cx.notify()
     }
 

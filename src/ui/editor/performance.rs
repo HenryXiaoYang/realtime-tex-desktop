@@ -193,7 +193,11 @@ impl Doc {
             })
         };
         vec![
-            format!("{}   ·   {} pages", self.name(), self.status_position().1),
+            format!(
+                "{}   ·   {}",
+                self.name(),
+                crate::ui::count(self.status_position().1 as usize, "page", "pages")
+            ),
             format!("Last full compile    {}", time(self.last_full)),
             format!(
                 "Last edit to engine reply    {}",

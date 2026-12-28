@@ -38,7 +38,7 @@ use crate::render::viewer;
 use crate::ui::controls::{Button, small_input, text_input};
 use crate::ui::dialog::{self, WindowExt};
 use crate::ui::editor::{Doc, ZOOMS};
-use crate::ui::settings;
+use crate::ui::{count, settings};
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
 use beui::field::{Field as TextField, FieldEvent};
 use gpui_kit::component::input::{Redo, Undo};

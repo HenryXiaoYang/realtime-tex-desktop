@@ -233,7 +233,10 @@ impl Doc {
                                         ok,
                                     });
                                     if ok {
-                                        format!("Exported {name} · {n} pages")
+                                        format!(
+                                            "Exported {name} · {}",
+                                            crate::ui::count(n, "page", "pages")
+                                        )
                                     } else {
                                         format!("Exported {name} with LaTeX errors (see Problems)")
                                     }

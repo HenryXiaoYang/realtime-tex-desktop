@@ -32,8 +32,8 @@ fn comparison(current: &str, old: &str) -> (String, Option<[(String, String); 2]
         text
     };
     let side = |name, lines: &[&str]| {
-        let count = lines.len();
-        (format!("{name} · {count} lines"), excerpt(lines))
+        let lines_in = count(lines.len(), "line", "lines");
+        (format!("{name} · {lines_in}"), excerpt(lines))
     };
     (
         format!("First change at line {}", start + 1),
@@ -344,7 +344,7 @@ mod tests {
         assert!(summary.contains("line 2"));
         assert_eq!(
             sides.unwrap()[1],
-            ("Selected · 1 lines".into(), "d\n".into())
+            ("Selected · 1 line".into(), "d\n".into())
         );
     }
 }

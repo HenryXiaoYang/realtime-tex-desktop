@@ -93,6 +93,11 @@ pub fn plain_error(e: &std::io::Error) -> String {
     }
 }
 
+/// How many of something there are: "1 line", "2 lines".
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// `text` cut to `max` characters (not bytes: CJK and emoji are safe), with an ellipsis.
 pub fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
