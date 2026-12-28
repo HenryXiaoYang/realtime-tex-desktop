@@ -111,6 +111,15 @@ impl Workspace {
             c.notify();
             return;
         };
+        Self::open_cells(doc, range, w, c)
+    }
+
+    pub(super) fn open_cells(
+        doc: Entity<Doc>,
+        range: Range<usize>,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
         let original = doc.read(c).source.clone();
         let text = original[range.clone()].to_string();
         let grid = c.new(|_| Grid {
@@ -128,16 +137,26 @@ impl Workspace {
         });
     }
 }
+/// Between two cells.
+const GAP: f32 = 2.;
+
 impl Render for Grid {
-    fn render(&mut self, _: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
         let theme = c.theme();
-        let mut view = div().id("cell-view").max_h(px(315.)).overflow_scroll();
+        let mut view = div()
+            .id("cell-view")
+            .max_h((w.viewport_size().height - px(280.)).clamp(px(96.), px(315.)))
+            .overflow_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(GAP));
         let mut info = String::new();
         if let Some(t) = table::find(&self.text, 0..self.text.len()) {
             for (r, row) in t.rows.iter().enumerate() {
                 let mut line = div()
                     .flex()
                     .flex_none()
+                    .gap(px(GAP))
                     .h(px(32. + t.row_space(&self.text, r).clamp(0., 60.) as f32));
                 for (i, cell) in row.cells.iter().enumerate() {
                     let selected = (r, i) == self.selected;
@@ -145,7 +164,9 @@ impl Render for Grid {
                     let (n, body) = table::multicolumn(value).unwrap_or((1, value.into()));
                     let col = t.col_of(&self.text, r, i);
                     let width = |j| t.col_width(&self.text, j).unwrap_or(72.).clamp(32., 350.);
-                    let size = (0..n.min(256)).map(|k| width(col + k)).sum::<f64>() as f32 * 1.45;
+                    let size = (0..n.min(256)).map(|k| width(col + k)).sum::<f64>() as f32 * 1.45
+                        // a merged cell spans the gaps too
+                        + n.saturating_sub(1).min(255) as f32 * GAP;
                     if selected {
                         info = format!(
                             "Row {} · Column {} · Width {} · Extra row space {:.0} pt",
@@ -165,12 +186,15 @@ impl Render for Grid {
                             .h_full()
                             .w(px(size))
                             .px_2()
+                            .rounded(px(8.))
                             .border_1()
                             .border_color(theme.border)
                             .cursor_pointer()
-                            .hover(|d| d.bg(theme.secondary))
-                            .when(selected, |d| {
-                                d.bg(theme.sidebar_accent).border_color(theme.link)
+                            .map(|d| match selected {
+                                true => d
+                                    .bg(theme.foreground.opacity(0.09))
+                                    .border_color(theme.foreground),
+                                false => d.hover(|d| d.bg(theme.foreground.opacity(0.04))),
                             })
                             .child(div().truncate().child(body.replace("\\quad ", " ")))
                             .on_click(c.listener(move |s, _, _, c| {
@@ -183,7 +207,7 @@ impl Render for Grid {
                 view = view.child(line)
             }
         }
-        let mut controls = div().flex().items_center().gap_1();
+        let mut controls = div().flex().flex_wrap().items_center().gap_1p5();
         for label in ["Merge →", "Split", "Wider", "Narrower", "Taller", "Shorter"] {
             let allowed = change(&self.text, self.selected.0, self.selected.1, label).is_some();
             controls = controls.child(
@@ -191,6 +215,7 @@ impl Render for Grid {
                     .small()
                     .disabled(!allowed)
                     .label(label)
+                    .debug_selector(|| label.into())
                     .on_click(c.listener(move |s, _, _, c| {
                         if let Some((text, array)) =
                             change(&s.text, s.selected.0, s.selected.1, label)
@@ -224,10 +249,10 @@ impl Render for Grid {
             .text_sm()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .child(controls)
             .child(view)
-            .child(info)
+            .child(div().px_1().text_xs().child(info))
             .child(
                 div()
                     .flex()
@@ -236,6 +261,8 @@ impl Render for Grid {
                     .child(
                         div()
                             .flex_1()
+                            .px_1()
+                            .text_xs()
                             .text_color(if self.error {
                                 theme.danger
                             } else {
@@ -247,32 +274,57 @@ impl Render for Grid {
                                 "Merge joins the next cell. Sizes affect the column or row."
                             }),
                     )
+                    .child(dialog::cancel("cancel-grid"))
                     .child(
-                        Button::new("cancel-grid")
-                            .outline()
-                            .label("Cancel")
-                            .on_click(|_, w, c| w.close_dialog(c)),
-                    )
-                    .child(Button::new("apply-grid").primary().label("Apply").on_click(
-                        c.listener(|s, _, w, c| {
-                            let mut new = s.original.clone();
-                            new.replace_range(s.range.clone(), &s.text);
-                            if s.array
-                                && let Some((at, pkg)) = format::add_package(&new, "array")
-                            {
-                                new.insert_str(at, &pkg)
-                            }
-                            s.doc
-                                .update(c, |d, c| d.review_edit(&s.original, &new, w, c));
-                            w.close_dialog(c)
-                        }),
-                    )),
+                        Button::new("apply-grid")
+                            .primary()
+                            .label("Apply")
+                            .debug_selector(|| "apply-grid".into())
+                            .on_click(c.listener(|s, _, w, c| {
+                                let mut new = s.original.clone();
+                                new.replace_range(s.range.clone(), &s.text);
+                                if s.array
+                                    && let Some((at, pkg)) = format::add_package(&new, "array")
+                                {
+                                    new.insert_str(at, &pkg)
+                                }
+                                s.doc
+                                    .update(c, |d, c| d.review_edit(&s.original, &new, w, c));
+                                w.close_dialog(c)
+                            })),
+                    ),
             )
     }
 }
 #[cfg(test)]
 mod tests {
     use super::change;
+    /// Merge, Taller, then Apply, in the dialog itself: what the document then holds.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn the_dialog_writes_the_table(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let src = "\\documentclass{article}\n\\begin{document}\n\\begin{tabular}{lc}\nA & B \\\\\n1 & 2 \\\\\n\\end{tabular}\n\\end{document}\n";
+        let dir = project("cells", &[("main.tex", src.as_bytes())]);
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        ws.update_in(cx, |s, w, c| {
+            let doc = s.doc().unwrap().clone();
+            let end = "\\end{tabular}";
+            let range = src.find("\\begin{tabular}").unwrap()..src.find(end).unwrap() + end.len();
+            super::Workspace::open_cells(doc, range, w, c)
+        });
+        for id in ["Merge →", "Taller", "apply-grid"] {
+            cx.run_until_parked();
+            let at = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_click(at, Default::default());
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|c| ws.read(c).doc().unwrap().read(c).source.clone()),
+            src.replace("A & B \\\\", "\\multicolumn{2}{c}{{A}\\quad {B}} \\\\[3pt]")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn grid_preserves_both_values() {
         let src = r"\begin{tabular}{lcr}A & \textbf{B} & C \\ 1 & 2 & 3 \\ \end{tabular}";

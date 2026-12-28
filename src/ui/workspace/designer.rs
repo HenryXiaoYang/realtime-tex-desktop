@@ -1,5 +1,6 @@
 use super::*;
 use crate::document::scan::escape;
+use crate::ui::controls::keep_focus;
 use crate::ui::dialog::WindowExt;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -515,26 +516,31 @@ impl Render for Designer {
     fn render(&mut self, _: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
         let d = &self.model;
         let theme = c.theme();
-        let mut actions = div().flex().items_center().gap_1();
         let tools: &[Tool] = if d.plot {
             &[Line, Scatter, Bars]
         } else {
             &[Box, Circle, Round, Arrow]
         };
-        for &tool in tools {
-            actions = actions.child(
-                Button::new(tool.name())
-                    .small()
-                    .selected(tool == d.tool)
-                    .label(tool.name())
-                    .on_click(c.listener(move |s, _, _, c| {
-                        s.model.tool = tool;
-                        s.selected = None;
-                        s.drag = None;
-                        c.notify()
-                    })),
-            );
-        }
+        let names: Vec<_> = tools.iter().map(|t| (t.name(), None, t.name())).collect();
+        let weak = c.entity().downgrade();
+        let pick = move |name, _: &mut Window, c: &mut App| {
+            let _ = weak.update(c, |s, c| {
+                let Some(tool) = tools.iter().find(|t| t.name() == name) else {
+                    return;
+                };
+                s.model.tool = *tool;
+                s.selected = None;
+                s.drag = None;
+                c.notify()
+            });
+        };
+        let tools = widgets::segmented("drawing-tool", &names, d.tool.name(), Rc::new(pick));
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1p5()
+            .child(keep_focus(div().child(tools)));
         if d.plot {
             actions = actions.child(Button::new("function").small().label("Function").on_click(
                 c.listener(|s, _, _, c| {
@@ -574,9 +580,11 @@ impl Render for Designer {
             })
             .child(div().flex_1())
             .child(
+                // icons: the row has to fit the smallest window
                 Button::new("drawing-undo")
                     .small()
-                    .label("Undo")
+                    .icon(Icon::default().path("icons/undo.svg"))
+                    .tip("Undo")
                     .disabled(self.past.is_empty())
                     .on_click(c.listener(|s, _, _, c| {
                         if let Some(m) = s.past.pop() {
@@ -595,7 +603,8 @@ impl Render for Designer {
             .child(
                 Button::new("drawing-delete")
                     .small()
-                    .label("Remove")
+                    .icon(Icon::default().path("icons/trash.svg"))
+                    .tip("Remove")
                     .disabled(self.selected.is_none())
                     .on_click(c.listener(|s, _, _, c| {
                         if let Some(i) = s.selected.take() {
@@ -654,7 +663,8 @@ impl Render for Designer {
             }
         }
         let bounds = self.bounds.clone();
-        let (accent, grid, axis) = (theme.link, theme.border, theme.muted_foreground);
+        let (line, grid, axis) = (theme.foreground, theme.border, theme.muted_foreground);
+        let picked = crate::ui::palette::marks(theme.mode.is_dark(), c).accent;
         let weight = if d.tool == Bars { 8. } else { 2. };
         let mut sheet = div()
             .id("drawing-sheet")
@@ -671,7 +681,7 @@ impl Render for Designer {
                         for (lines, color, stroke) in [
                             (background, grid, 1.),
                             (axes, axis, 1.),
-                            (segments, accent, weight),
+                            (segments, line, weight),
                         ] {
                             if lines.is_empty() {
                                 continue;
@@ -743,25 +753,40 @@ impl Render for Designer {
                     .items_center()
                     .justify_center()
                     .border_2()
-                    .border_color(if selected { theme.primary } else { accent })
-                    .bg(if d.plot { accent } else { theme.secondary })
+                    .border_color(if selected { picked } else { line })
+                    .bg(match (d.plot, selected) {
+                        (true, true) => picked,
+                        (true, false) => line,
+                        _ => theme.secondary,
+                    })
                     .when(d.plot || n.kind == Circle, |v| v.rounded_full())
                     .when(n.kind == Round, |v| v.rounded_lg())
                     .child(div().text_xs().truncate().child(n.label.clone())),
             );
         }
-        let mut fields = div()
-            .flex()
-            .gap_2()
-            .items_center()
-            .child(if d.plot { "x,y" } else { "Label" })
-            .child(div().flex_1().min_w_0().child(text_input(&self.entry)));
+        let mut fields =
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .child(if d.plot { "x,y" } else { "Label" })
+                .child(div().flex_1().min_w_0().child(
+                    text_input(&self.entry).aria_label(if d.plot { "Points" } else { "Label" }),
+                ));
         if d.plot {
             fields = fields
                 .child("X")
-                .child(div().w(px(84.)).child(text_input(&self.x)))
+                .child(
+                    div()
+                        .w(px(84.))
+                        .child(text_input(&self.x).aria_label("X axis")),
+                )
                 .child("Y")
-                .child(div().w(px(84.)).child(text_input(&self.y)))
+                .child(
+                    div()
+                        .w(px(84.))
+                        .child(text_input(&self.y).aria_label("Y axis")),
+                )
         }
         fields = fields.child(
             Button::new("drawing-apply")
@@ -800,11 +825,11 @@ impl Render for Designer {
                     .bg(theme.background)
                     .border_1()
                     .border_color(theme.border)
-                    .rounded_lg()
+                    .rounded(px(14.))
                     .child(sheet),
             )
             .when(d.plot, |v| {
-                v.child(div().text_xs().text_color(axis).child(format!(
+                v.child(div().px_1().text_xs().text_color(axis).child(format!(
                     "{}   {a:.2} … {b:.2}        {}   {l:.2} … {h:.2}",
                     d.x, d.y
                 )))
@@ -818,6 +843,7 @@ impl Render for Designer {
                     .child(
                         div()
                             .flex_1()
+                            .px_1()
                             .text_xs()
                             .text_color(if self.error.is_empty() {
                                 axis
@@ -826,12 +852,7 @@ impl Render for Designer {
                             })
                             .child(hint),
                     )
-                    .child(
-                        Button::new("drawing-cancel")
-                            .outline()
-                            .label("Cancel")
-                            .on_click(|_, w, c| w.close_dialog(c)),
-                    )
+                    .child(dialog::cancel("drawing-cancel"))
                     .child(
                         Button::new("drawing-save")
                             .debug_selector(|| "drawing-save".into())

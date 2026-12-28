@@ -1,4 +1,8 @@
-use super::{insert_tab::MatchMode, navigate::row, *};
+use super::{
+    insert_tab::{MatchMode, field_label},
+    navigate::row,
+    *,
+};
 use crate::ui::controls::text_area;
 use std::{fs, io};
 
@@ -55,13 +59,26 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(text_input(&name))
-                        .child("LaTeX")
-                        .child(text_area(&tex, 6))
-                        .child(text_input(&packages))
-                        .child(div().text_color(cx.theme().danger).child(message)),
+                        .child(text_input(&name).label("Name"))
+                        .child(field_label("LaTeX").mt_2())
+                        .child(
+                            div()
+                                .font_family(crate::ui::editor::MONO)
+                                .child(text_area(&tex, 6)),
+                        )
+                        .child(text_input(&packages).label("Packages").mt_2())
+                        .when(!message.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .px_1()
+                                    .text_xs()
+                                    .text_color(cx.theme().danger)
+                                    .child(message),
+                            )
+                        }),
                 )
-                .child(
+                .action(dialog::cancel("cancel-content"))
+                .action(
                     Button::new("save-content")
                         .primary()
                         .label("Save to Library")
