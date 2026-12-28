@@ -126,7 +126,7 @@ pub fn commands() -> Vec<Command> {
             "cmd-shift-g",
             FindPrev
         ),
-        cmd!("math", "Edit", "Insert Formula", PAGES, "cmd-m", InsertMath),
+        cmd!("math", "Insert", "Formula", PAGES, "cmd-m", InsertMath),
         cmd!(
             "add-block",
             "Insert",

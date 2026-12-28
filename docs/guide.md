@@ -61,11 +61,10 @@ take until the next full compile to appear.
 - Use **Layout** on the main file to change margins, orientation, paper size, columns,
   page numbers or line spacing. Turn on **Ruler** and drag a margin or the paragraph
   indent to a tick. Ticks are 5 mm apart. These settings affect the whole document.
-- In the outline, drag a heading onto a sibling to move the section with its subsections.
-  Drag up to insert before the target or down to insert after it. Moves stay within a file.
+- In the outline, drag a heading to move its section: see [The outline](#the-outline).
 - On **Home**, use **Copy Format**, select destination text and choose **Apply Format**.
   This copies common inline styles and explicit size, font and color settings.
-  Select a table, figure, image or display formula to reveal its contextual tab.
+  Select a table, a picture or a formula to show its own tab.
 - **Review → Track Changes** marks ordinary visual typing, deletion and replacement
   within a paragraph. It uses the changes package. For an included file, set up the
   package and reviewer in the main file first. Use manual review tools for structured
@@ -216,8 +215,8 @@ fonts and ticks. Check the typeset pages for the final result.
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
   beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, BMP, WebP and, on a Mac, HEIC converted to PNG) and goes in as a figure with
-  its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
-  list offers its settings, and shows them in the sidebar (in the terminal's place when that is open).
+  its caption and label, graphicx added. Right-click a picture or a table for its settings, which the sidebar shows
+  (in the terminal's place when that is open).
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
   of what the caret is in or what is selected — a figure (its file from the project's
   pictures, with a warning when it is not there; its width as a number, or the width of a column or
@@ -274,14 +273,14 @@ Images and linked files still need to be available in the destination project.
   load `pdflscape` in the main preamble.
 - In the formula editor, choose **Templates** to insert a fraction, nested fraction,
   matrix, vector or integral. Type at the insertion point and replace the example entries.
-- Select a figure and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
+- Select a picture and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
   picture between paragraphs or to the other side of the page. **No Wrap** returns
   it to normal figure placement. LaTeX determines the final page position.
 - The other tools of the **Picture** and **Table** tabs put the keys into their field in the
-  sidebar. In a paper of two columns, **Across** sets a figure or a table over both (`figure*`,
+  sidebar. In a paper of two columns, **Across** sets a picture or a table over both (`figure*`,
   `table*`).
 - Select a standard `tabular` and open **Table → Edit Cells**. Select a cell in
-  the grid. **Merge →** combines it with its right neighbour and **Split** undoes
+  the grid. **Merge →** combines it with its right neighbor and **Split** undoes
   that span. **Wider** and **Narrower** affect the column. **Taller** and **Shorter**
   adjust spacing under the row. Choose **Apply** to write the changes.
 - A selected table has a handle on each column's right line and each row's bottom line, on the
@@ -317,7 +316,7 @@ Images and linked files still need to be available in the destination project.
 
 - Macros' text, references and citations are edited as source: double-click one to edit its
   block's source, with the caret at the clicked character; Up on the first line or Down on the
-  last moves to the neighbouring block; Escape leaves it. Escape on the caret selects its block
+  last moves to the neighboring block; Escape leaves it. Escape on the caret selects its block
   instead. Right-click → More → Edit LaTeX opens any block this way.
 - The source box shows the source in the font the document sets that text in (Latin Modern,
   Times, whatever fontspec loaded), at its size and the zoom; Settings → Source box font can name
@@ -410,7 +409,7 @@ Images and linked files still need to be available in the destination project.
   level up or down with everything under it, ⌥⇧↑ and ⌥⇧↓ move its section past the one before or
   after, and so does dragging it. Chapters in files of their own change places by their `\include`
   lines. Each is one step for ⌘Z.
-- The picture button lists figures, tables and equations with a caption or a label too.
+- The picture button lists pictures, tables and equations with a caption or a label too.
 - Right-click a heading for these and Go to Section, Edit Heading, Show in Source and Copy Title.
 
 ### Tabs and typesetting
@@ -489,7 +488,7 @@ Green lines are additions and red lines are deletions. **File History** lists up
 
 **Resolve Conflicts** lists textual conflict blocks in the open file. Choose the current
 (top) text, incoming (bottom) text or both, then review the result. For a custom resolution,
-edit the source directly. The editor recognises standard and diff3 markers. Once all conflicts
+edit the source directly. The editor recognizes standard and diff3 markers. Once all conflicts
 are resolved, save the file and choose **Mark Resolved**. Confirming stages the entire
 saved file, including other edits in that file. Git commits and pushes remain manual.
 
@@ -535,7 +534,7 @@ changes are saved, under `shortcuts` in the settings file.
 - **Return** in a one-line field presses the main button. In a field of several lines it starts a
   new line; **⌘Return** presses the main button from anywhere in a dialog.
 - In an open list, ↑ and ↓ choose and Tab takes what is highlighted and moves on.
-- A row of tools, a group of the ribbon, a grid of colours is one stop: the arrow keys go
+- A row of tools, a group of the ribbon, a grid of colors is one stop: the arrow keys go
   through it, and Space or Return presses. Buttons that only help, such as − and + beside a number,
   are not stops.
 - A dialog, and each part of the window, keeps Tab to itself. **F6** goes to the next part: the

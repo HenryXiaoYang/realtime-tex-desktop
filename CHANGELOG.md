@@ -8,7 +8,7 @@
   caption and size kept. Paste beside a block goes in as text, not as raw LaTeX.
 - Draw the app with [beui](https://github.com/HenryXiaoYang/beui-for-gpui): its light and dark
   themes, Inter, the document on a rounded card, and its motion. Drag a file's tab to move it.
-  The other themes, theme files, accent and page colours are gone.
+  The other themes, theme files, accent and page colors are gone.
 - Tab goes from field to field, then to a dialog's main button, and stays in the dialog or panel;
   F6 goes to the next part of the window and Escape back to the page. ⌘Return presses the main
   button from a field of several lines.
@@ -17,7 +17,7 @@
   that the TeX names asks before it changes those names. Rows show unsaved edits, LaTeX errors and
   the state in Git, and a filter finds files by name.
 - See the whole paper in the outline, also when it is in several files. Fold sections, filter them,
-  rename, promote, demote and move them, and list figures, tables and equations.
+  rename, promote, demote and move them, and list pictures, tables and equations.
 - Add a paragraph, equation, picture, table, section or list from a + beside the text, with ⌘↩,
   or with / in an empty paragraph, and type it on the page. Click under the text to go on writing.
   A document with no text opens as an empty page.
@@ -38,7 +38,7 @@
 ### Nothing fails without a word
 
 - Keep a dialog open, with what was typed and the reason at its field, when a BibTeX entry, a
-  command, a DOI, a label, a branch or a figure's setting cannot be used.
+  command, a DOI, a label, a branch or a picture's setting cannot be used.
 - Rename a label together with its references from the side panel, on Enter or as the field is
   left. A key in use, or one that references still need, is refused.
 - Link the .bib file a paper cites from, in the main file and as its class or biblatex asks.
@@ -51,6 +51,13 @@
 
 ### Long documents and academic writing
 
+- Cite by author, year or title, several sources at once, and refer to any heading, picture, table
+  or equation, with a label or without. Its number comes to the page by itself.
+- Graph a function as you type it, or points typed or pasted into a table.
+- Set pictures and tables in the side panel: the file from the project, the width by a number or a
+  column, across both columns, where it goes, and a table's lines.
+- Set the page from menus, in the main file whichever chapter is open. Packages are found by name.
+- Choose a color by eye, by its code or from those the paper has, and a list's numbers as they print.
 - Show the latest text of every file of a document on its pages and in the exported PDF, typed in
   any tab or changed on disk.
 - Go on typesetting after a run that failed on a half-typed `\label`.

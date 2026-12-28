@@ -849,7 +849,7 @@ impl Workspace {
                 let go = match entry.what {
                     "Table" => "Go to Table",
                     "Equation" => "Go to Equation",
-                    _ => "Go to Figure",
+                    _ => "Go to Picture",
                 };
                 let go = item(go, |this, w, cx| {
                     on(this, w, cx, |d, at, _, cx| d.show_at(at, cx))

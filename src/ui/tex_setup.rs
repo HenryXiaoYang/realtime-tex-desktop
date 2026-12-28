@@ -287,10 +287,10 @@ impl Render for TexSetup {
             (TexInstall::Running(p), _) => self.progress(p, cx).into_any_element(),
             (TexInstall::Cancelling, _) => card("tex-cancelling")
                 .child(CardHeader::new().child(
-                    CardTitle::new("Cancelling: removing what was installed…").icon(
+                    CardTitle::new("Canceling: removing what was installed…").icon(
                         Loader::new("tex-removing")
                             .size(px(16.0))
-                            .aria_label("Cancelling"),
+                            .aria_label("Canceling"),
                     ),
                 ))
                 .into_any_element(),

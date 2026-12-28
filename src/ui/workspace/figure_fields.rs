@@ -67,7 +67,7 @@ impl Workspace {
         };
         let (_, fields) = doc.read(cx).element_fields();
         let Some(field) = fields.iter().find(|f| f.key == key) else {
-            self.status = "Put the caret in a figure or a table first".into();
+            self.status = "Click in a picture or a table first".into();
             cx.notify();
             return;
         };

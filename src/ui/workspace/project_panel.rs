@@ -162,8 +162,8 @@ impl Workspace {
 
     fn outline_tools(&mut self, cx: &mut Context<Self>) -> Div {
         let floats = match self.headings.floats {
-            true => "Hide Figures, Tables and Equations",
-            false => "Show Figures, Tables and Equations",
+            true => "Hide Pictures, Tables and Equations",
+            false => "Show Pictures, Tables and Equations",
         };
         let fold = match self.headings.unfolded() {
             true => ("icons/list-collapse.svg", "Collapse All"),
