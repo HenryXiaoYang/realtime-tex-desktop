@@ -41,7 +41,8 @@ impl Dialog {
         self
     }
 
-    /// No padding and no close button: the content is the whole panel.
+    /// No padding, heading or close button: the content is the whole panel, and the title only
+    /// names it for VoiceOver.
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
@@ -173,26 +174,26 @@ fn modal(id: usize, dialog: Dialog, open: bool) -> CenterMorphModal {
                 .line_height(px(20.0))
                 .when(!bare, |d| d.gap_4().p_6())
                 .children(
-                    (dialog.title.is_some() || dialog.description.is_some()).then(|| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            // clear of the close button
-                            .pr_8()
-                            .children(dialog.title.map(|title| {
-                                div()
-                                    .text_size(px(17.0))
-                                    .line_height(px(24.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title)
-                            }))
-                            .children(
-                                dialog.description.map(|text| {
+                    (!bare && (dialog.title.is_some() || dialog.description.is_some())).then(
+                        || {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                // clear of the close button
+                                .pr_8()
+                                .children(dialog.title.map(|title| {
+                                    div()
+                                        .text_size(px(17.0))
+                                        .line_height(px(24.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title)
+                                }))
+                                .children(dialog.description.map(|text| {
                                     div().text_color(theme.muted_foreground).child(text)
-                                }),
-                            )
-                    }),
+                                }))
+                        },
+                    ),
                 )
                 .children(dialog.children)
                 .when(!dialog.actions.is_empty(), |d| {
