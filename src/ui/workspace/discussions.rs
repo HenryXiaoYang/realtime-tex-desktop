@@ -131,7 +131,7 @@ pub(super) fn decision(
     cx: &mut App,
 ) {
     let choices = Rc::new(options);
-    w.open_dialog(cx, move |dialog, _, _| {
+    widgets::open_dialog(w, cx, move |dialog, _, _| {
         let mut buttons = div().flex().gap_2();
         for (i, (label, _)) in choices.iter().enumerate() {
             let (doc, source, choices) = (doc.clone(), source.clone(), choices.clone());

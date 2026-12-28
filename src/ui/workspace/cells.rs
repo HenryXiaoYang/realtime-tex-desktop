@@ -123,7 +123,7 @@ impl Workspace {
             array: false,
             error: false,
         });
-        w.open_dialog(c, move |d, _, _| {
+        widgets::open_dialog(w, c, move |d, _, _| {
             d.w(px(710.)).title("Table Cells").child(grid.clone())
         });
     }

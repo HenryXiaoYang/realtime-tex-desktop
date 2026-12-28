@@ -372,7 +372,7 @@ impl Workspace {
             error: String::new(),
             hint: String::new(),
         });
-        w.open_dialog(c, move |dialog, _, _| {
+        widgets::open_dialog(w, c, move |dialog, _, _| {
             dialog
                 .title(if plot {
                     "Graph · PGFPlots"

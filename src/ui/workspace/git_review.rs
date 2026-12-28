@@ -209,7 +209,7 @@ impl Workspace {
     }
 
     fn show_patch(title: String, text: String, w: &mut Window, cx: &mut App) {
-        w.open_dialog(cx, move |d, _, cx| {
+        widgets::open_dialog(w, cx, move |d, _, cx| {
             let mut list = div()
                 .id("git-patch")
                 .max_h(px(430.))
@@ -365,7 +365,7 @@ impl Workspace {
             return;
         };
         let ws = cx.entity().downgrade();
-        w.open_dialog(cx, move |dialog, _, _| {
+        widgets::open_dialog(w, cx, move |dialog, _, _| {
             let (ws, doc, file, text) = (ws.clone(), doc.clone(), file.clone(), text.clone());
             let message = format!(
                 "Stage all saved edits in {file} with git add? Other files stay untouched."
@@ -460,7 +460,7 @@ impl Workspace {
             },
             |_, (current, names, graph), w, c| {
                 let ws = c.entity().downgrade();
-                w.open_dialog(c, move |dialog, _, cx| {
+                widgets::open_dialog(w, c, move |dialog, _, cx| {
                     let mut buttons = div().flex().gap_2();
                     for op in ["Create", "Switch", "Rename current", "Delete merged"] {
                         let (weak, names, current) = (ws.clone(), names.clone(), current.clone());

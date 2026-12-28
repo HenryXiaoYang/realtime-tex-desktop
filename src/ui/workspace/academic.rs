@@ -175,7 +175,7 @@ impl Workspace {
             Ok((plan,preview))
         },|s,(plan,preview),w,cx|{
             let weak=cx.entity().downgrade();let plan=Rc::new(plan);
-            w.open_dialog(cx,move |dialog,_,_|{
+            widgets::open_dialog(w,cx,move |dialog,_,_|{
                 let (weak,plan)=(weak.clone(),plan.clone());
                 dialog.title(format!("Review Changes · {} files",plan.len())).w(px(660.))
                 .child("Excerpts show up to 18 changed lines per file. Each tab has its own undo. Auto-save settings apply.")

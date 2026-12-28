@@ -3,6 +3,7 @@
 use super::*;
 use crate::ui::Tip;
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{WindowExt, dialog::Dialog};
 
 /// What a widget calls with the value picked.
 pub(super) type OnPick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
@@ -412,6 +413,22 @@ pub(super) fn table_grid(
         })
 }
 
+/// A dialog with buttons and no field to type in. The kit hands a new dialog's keys to its first
+/// control, and Enter would press it (Restore, Stage, Apply to All…): here they stay with the
+/// dialog, so Enter closes it until Tab or a click picks a control.
+pub(super) fn open_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
+) {
+    let keys = cx.focus_handle();
+    let at = keys.clone();
+    window.open_dialog(cx, move |dialog, window, cx| {
+        build(dialog.child(div().absolute().track_focus(&at)), window, cx)
+    });
+    keys.focus(window, cx);
+}
+
 /// A choice among a few options as one row of buttons (an icon or a label each), the current
 /// one pressed.
 pub(super) fn segmented(
@@ -439,7 +456,45 @@ pub(super) fn segmented(
 
 #[cfg(test)]
 mod tests {
+    use super::super::search::tests::{project, untouched};
     use super::{color_of, color_spec};
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::{WindowExt, button::Button};
+    use gpui_kit::prelude::*;
+    use gpui_kit::test::TestWindowExt;
+    use std::{cell::Cell, rc::Rc};
+
+    /// Enter closes a dialog of buttons without pressing one; after Tab it presses the first.
+    #[gpui_kit::test]
+    fn a_dialog_of_buttons_waits_for_a_choice(cx: &mut TestAppContext) {
+        let dir = project("buttons", &[("notes.txt", b"words")]);
+        let (_, cx) = untouched(&dir, Some("notes.txt"), cx);
+        let pressed = Rc::new(Cell::new(0));
+        for (keys, want) in [(&["enter"][..], 0), (&["tab", "enter"], 1)] {
+            let pressed_in = pressed.clone();
+            cx.update(|window, cx| {
+                super::open_dialog(window, cx, move |dialog, _, _| {
+                    let pressed = pressed_in.clone();
+                    dialog.title("Restore?").child(
+                        Button::new("restore")
+                            .label("Restore")
+                            .on_click(move |_, window, cx| {
+                                pressed.set(pressed.get() + 1);
+                                window.close_dialog(cx);
+                            }),
+                    )
+                })
+            });
+            cx.run_until_parked();
+            for key in keys {
+                cx.update(|window, cx| window.press(key, cx));
+                cx.run_until_parked();
+            }
+            assert_eq!(pressed.get(), want, "{keys:?}");
+            assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn shades_have_names() {

@@ -98,7 +98,7 @@ impl Workspace {
             let identical = current == old;
             let preview = comparison(&current, &old);
             let doc = doc.clone();
-            w.open_dialog(cx, move |dialog, _, _| {
+            widgets::open_dialog(w, cx, move |dialog, _, _| {
                 let (doc, current, old) = (doc.clone(), current.clone(), old.clone());
                 dialog
                     .title("Compare Version")

@@ -333,7 +333,7 @@ impl Workspace {
             c,
             move || packages::profile(&names),
             |_, report, w, c| {
-                w.open_dialog(c, move |d, _, _| {
+                widgets::open_dialog(w, c, move |d, _, _| {
                     let list = div()
                         .id("slow-packages")
                         .max_h(px(330.))
@@ -372,7 +372,7 @@ impl Workspace {
                     s.status = msg;
                 }
                 let weak = c.entity().downgrade();
-                w.open_dialog(c, move |d, _, c| {
+                widgets::open_dialog(w, c, move |d, _, c| {
                     let mut list = div()
                         .id("offline-files")
                         .max_h(px(325.))

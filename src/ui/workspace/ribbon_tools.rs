@@ -1,7 +1,6 @@
 // Review and View use the same workspace commands as the menus and command palette.
 // Pair related secondary commands vertically so the ribbon stays one tool high.
 use super::*;
-use gpui_kit::component::WindowExt;
 
 struct Tools<'a, 'b> {
     compact: bool,
@@ -412,7 +411,7 @@ impl Workspace {
             return;
         };
         let weak = cx.entity().downgrade();
-        w.open_dialog(cx, move |dialog, _, cx| {
+        widgets::open_dialog(w, cx, move |dialog, _, cx| {
             let dashboard = weak.update(cx, |s, c| s.dashboard(c)).ok();
             let d = doc.read(cx);
             let buttons = [32, 64, 96, 192].map(|mb| {
