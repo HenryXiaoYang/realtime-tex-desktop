@@ -969,6 +969,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("Missing {id}"));
             cx.simulate_click(b.center(), Default::default());
             cx.run_until_parked();
+            // the frame that hands a dialog the keys
+            cx.update(|window, cx| window.simulate_next_frame(cx));
         };
         ws.update_in(cx, |s, w, c| s.read_mode(w, c));
         click(cx, "reader-outline");
