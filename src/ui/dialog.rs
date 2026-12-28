@@ -435,15 +435,14 @@ fn edit<A: Action>(root: Div, key: &'static str) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{WindowExt as _, layers, toaster, toaster_of, window_root};
-    use crate::ui::controls::{Button, focus, text_area, text_input};
-    use beui::animated_toast_stack::{Toast, ToastContent};
+    use super::{WindowExt as _, layers, toaster, window_root};
+    use crate::ui::controls::{focus, text_input};
     use beui::field::Field;
     use gpui_kit::component::Root;
     use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
     use gpui_kit::{
         Action, Context, Edges, Entity, IntoElement, Render, TestAppContext, VisualTestContext,
-        Window, div, prelude::*, px, size,
+        Window, prelude::*, px, size,
     };
 
     /// A window with a text field, which draws dialogs and notifications as the workspace does.
@@ -534,8 +533,10 @@ mod tests {
 
     /// Tab brings a control under the fold of a small window's dialog into sight, and the
     /// buttons at its foot never leave it.
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn tab_scrolls_a_dialog(cx: &mut TestAppContext) {
+        use crate::ui::controls::{Button, text_area};
         const ROWS: [&str; 16] = [
             "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13",
             "r14", "r15",
@@ -581,8 +582,12 @@ mod tests {
     }
 
     /// A notification waits for a dialog to close: it could lie on the dialog's buttons.
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn a_notification_waits_for_dialogs(cx: &mut TestAppContext) {
+        use super::toaster_of;
+        use beui::animated_toast_stack::{Toast, ToastContent};
+        use gpui_kit::div;
         let (_, cx) = form(cx);
         cx.update(|window, cx| {
             let words = || div().debug_selector(|| "words".into()).child("Not saved");

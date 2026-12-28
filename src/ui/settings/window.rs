@@ -365,7 +365,8 @@ impl Render for SettingsView {
     }
 }
 
-#[cfg(test)]
+// it finds elements by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::SettingsView;
     use crate::ui::controls::focus;

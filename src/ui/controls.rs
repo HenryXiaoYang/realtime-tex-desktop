@@ -773,35 +773,36 @@ impl RenderOnce for Progress {
 mod tests {
     use super::{MenuEntry, context_menu};
     use beui::dropdown_menu::MenuItem;
-    use gpui_kit::component::Root;
     use gpui_kit::{
-        App, Context, IntoElement, Modifiers, MouseButton, Render, TestAppContext, Window, div,
-        point, prelude::*, px,
+        Context, IntoElement, Modifiers, MouseButton, Render, TestAppContext, Window, div, point,
+        prelude::*, px,
     };
-    use std::{cell::Cell, rc::Rc};
-
-    struct Area(Rc<Cell<bool>>);
-
-    impl Render for Area {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let picked = self.0.clone();
-            let entries = move |_: &mut Window, _: &mut App| {
-                let row = MenuItem::new("open")
-                    .child(div().debug_selector(|| "open".into()).child("Open"))
-                    .on_select(move |_, _| picked.set(true));
-                vec![row.into()]
-            };
-            div()
-                .relative()
-                .size(px(300.0))
-                .child(context_menu("menu", entries))
-                .child(div().size_full().child("over it"))
-        }
-    }
 
     /// A right-click anywhere in the box opens its menu, under what lies over it too.
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn a_right_click_opens_the_menu(cx: &mut TestAppContext) {
+        use gpui_kit::{App, component::Root};
+        use std::{cell::Cell, rc::Rc};
+        struct Area(Rc<Cell<bool>>);
+
+        impl Render for Area {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let picked = self.0.clone();
+                let entries = move |_: &mut Window, _: &mut App| {
+                    let row = MenuItem::new("open")
+                        .child(div().debug_selector(|| "open".into()).child("Open"))
+                        .on_select(move |_, _| picked.set(true));
+                    vec![row.into()]
+                };
+                div()
+                    .relative()
+                    .size(px(300.0))
+                    .child(context_menu("menu", entries))
+                    .child(div().size_full().child("over it"))
+            }
+        }
+
         cx.update(crate::ui::init);
         let picked = Rc::new(Cell::new(false));
         let area = picked.clone();

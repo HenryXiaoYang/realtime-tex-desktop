@@ -1134,6 +1134,7 @@ mod e2e {
     use std::time::{Duration, Instant};
 
     /// More tabs than a small window holds scroll: they do not push the tools out of it.
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn many_tabs_leave_the_tools_in_the_window(cx: &mut TestAppContext) {
         use super::super::search::tests::{project, untouched};
@@ -1235,7 +1236,8 @@ mod e2e {
     }
 }
 
-#[cfg(test)]
+// it finds elements by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::super::search::tests::{project, untouched};
     use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};

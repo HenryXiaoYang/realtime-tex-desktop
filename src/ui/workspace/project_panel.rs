@@ -726,7 +726,8 @@ mod e2e {
     }
 }
 
-#[cfg(test)]
+// it finds elements by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::super::search::tests::{project, untouched};
     use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};

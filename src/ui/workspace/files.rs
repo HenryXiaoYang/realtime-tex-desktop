@@ -753,7 +753,6 @@ fn trash_command(path: &Path) -> std::process::Command {
 #[cfg(test)]
 mod tests {
     use super::{NOT_TEXT, PLACEHOLDER, hidden, list_dir, unreadable};
-    use crate::ui::dialog::WindowExt as _;
     use crate::ui::workspace::Workspace;
     use gpui_kit::component::Root;
     use gpui_kit::test::TestWindowExt as _;
@@ -826,8 +825,10 @@ mod tests {
 
     /// Cancel is the third button; whatever else closes the question cancels too, and asking
     /// again while it waits asks nothing new.
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn nothing_but_save_and_dont_save_closes_a_tab_with_edits(cx: &mut TestAppContext) {
+        use crate::ui::dialog::WindowExt as _;
         let (dir, ws, cx) = window_on("cancel", "a.txt", "words\n", asking(), cx);
         type_in(&ws, "more ", cx);
         let keys: [&[&str]; 3] = [
