@@ -1614,6 +1614,13 @@ impl Doc {
                     .px_8()
                     .relative()
                     .min_w(px(self.column_min_width()))
+                    // a right-click is about what it hits, which a page tells next: not about
+                    // the block of the one before
+                    .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                        if ev.button == MouseButton::Right {
+                            this.menu_target.set(None);
+                        }
+                    }))
                     .child(context_menu("page-menu", self.page_menu(cx)))
                     .children(pages),
             );

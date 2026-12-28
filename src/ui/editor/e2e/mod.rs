@@ -418,3 +418,39 @@ fn a_new_rtex_waits_for_the_old_one(cx: &mut TestAppContext) {
     assert_eq!(most, 1, "engines overlapped");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A right-click beside a page is about nothing: no menu, though one on a block came before.
+/// `cargo test a_right_click_beside -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn a_right_click_beside_a_page_finds_no_block(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point, px, size};
+    let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("beside", tex), "main.tex", 0);
+    cx.simulate_resize(size(px(1400.0), px(900.0)));
+    calm(cx, &doc);
+    let (page, line) = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        let page = bounds[0].1;
+        d.page_bounds.set(bounds);
+        let row = d.blocks.iter().flat_map(|b| &b.rows).next().unwrap().bbox;
+        let middle = super::page_px((row[1] + row[3]) / 2.0, d.zoom);
+        (page, page.top() + px(middle))
+    });
+    let mut press = |x| {
+        let at = point(x, line);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        let block = cx.read(|cx| doc.read(cx).menu_target.get().and_then(|t| t.3));
+        // an open menu has the keys
+        let menu = cx.update(|window, cx| !doc.read(cx).focus.is_focused(window));
+        cx.simulate_keystrokes("escape");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        (block.is_some(), menu)
+    };
+    assert_eq!(press(page.center().x), (true, true));
+    assert_eq!(press(page.left() - px(20.0)), (false, false));
+}
