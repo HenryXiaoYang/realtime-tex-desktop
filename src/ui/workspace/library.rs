@@ -63,7 +63,7 @@ impl Workspace {
                         .child(field_label("LaTeX").mt_2())
                         .child(
                             div()
-                                .font_family(crate::ui::editor::MONO)
+                                .font_family(beui::font::MONO)
                                 .child(text_area(&tex, 6, "LaTeX")),
                         )
                         .child(text_input(&packages).label("Packages").mt_2())

@@ -1,4 +1,9 @@
-use super::{insert_tab::MatchMode, navigate::row, *};
+use super::{
+    git_review::{code_box, patch_line},
+    insert_tab::MatchMode,
+    navigate::row,
+    *,
+};
 use crate::document::{
     academic::{self, Operation, Revision},
     insert, preamble, scan,
@@ -123,23 +128,10 @@ fn excerpt(path: &str, count: &str, lines: &[(bool, String)], cx: &App) -> Div {
                 )
                 .child(div().flex_none().text_color(muted).child(count.to_owned())),
         )
-        .children(lines.iter().map(|(added, line)| {
-            let (sign, color) = match added {
-                true => ("+", theme.success),
-                false => ("−", theme.danger),
-            };
-            div()
-                .flex()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .rounded(px(8.))
-                .bg(color.opacity(0.1))
-                .font_family(crate::ui::editor::MONO)
-                .text_xs()
-                .child(div().flex_none().child(sign))
-                .child(div().flex_1().min_w_0().child(line.clone()))
-        }))
+        .child(code_box(cx).children(lines.iter().map(|(added, line)| {
+            let sign = if *added { '+' } else { '-' };
+            patch_line(format!("{sign}{line}").into(), theme)
+        })))
 }
 
 impl Workspace {

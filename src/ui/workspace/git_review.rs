@@ -212,7 +212,6 @@ impl Workspace {
     /// right edge, where a paragraph of LaTeX is often one line, and has no place for the commit
     /// and the several files that a patch can hold.)
     fn show_patch(title: String, text: String, w: &mut Window, cx: &mut App) {
-        const LINE: f32 = 20.;
         let lines: Rc<[SharedString]> = text.lines().map(|l| l.to_owned().into()).collect();
         let state = ListState::new(lines.len(), ListAlignment::Top, px(400.));
         widgets::open_dialog(w, cx, move |d, w, cx| {
@@ -222,26 +221,12 @@ impl Workspace {
             let count = lines.len();
             let row = move |i: usize| {
                 let line = &lines[i];
-                let (bar, fill) = match line.as_bytes() {
-                    [b'+', ..] => (theme.success, theme.success.opacity(0.12)),
-                    [b'-', ..] => (theme.danger, theme.danger.opacity(0.1)),
-                    [b'@', b'@', ..] => (transparent_black(), theme.muted),
-                    _ => (transparent_black(), transparent_black()),
-                };
-                div()
-                    .w_full()
-                    .min_h(px(LINE))
-                    .px_3()
-                    .border_l_2()
-                    .border_color(bar)
-                    .bg(fill)
-                    .when(line.starts_with("diff --git "), |d| {
-                        d.font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .child(line.clone())
+                patch_line(line.clone(), &theme).when(line.starts_with("diff --git "), |d| {
+                    d.font_weight(FontWeight::SEMIBOLD)
+                })
             };
             // only a patch longer than the box is worth a list that draws what is in view
-            let rows = if px(count as f32 * LINE) > height {
+            let rows = if px(count as f32 * PATCH_LINE) > height {
                 list(state.clone(), move |i, _, _| row(i).into_any_element())
                     .h(height)
                     .into_any_element()
@@ -253,12 +238,9 @@ impl Workspace {
                     .children((0..count).map(row))
                     .into_any_element()
             };
-            d.title(title.clone()).w(px(740.)).child(
-                code_box(cx)
-                    .text_size(px(12.))
-                    .line_height(px(LINE))
-                    .child(rows),
-            )
+            d.title(title.clone())
+                .w(px(740.))
+                .child(code_box(cx).child(rows))
         });
     }
     pub(super) fn git_diff(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -445,14 +427,36 @@ fn room(w: &Window, most: f32) -> Pixels {
         .max(px(120.))
 }
 
+const PATCH_LINE: f32 = 20.;
+
+/// A line of a patch, tinted as put in or taken out by the sign it starts with.
+pub(super) fn patch_line(line: SharedString, theme: &gpui_kit::component::Theme) -> Div {
+    let (bar, fill) = match line.as_bytes() {
+        [b'+', ..] => (theme.success, theme.success.opacity(0.12)),
+        [b'-', ..] => (theme.danger, theme.danger.opacity(0.1)),
+        [b'@', b'@', ..] => (transparent_black(), theme.muted),
+        _ => (transparent_black(), transparent_black()),
+    };
+    div()
+        .w_full()
+        .min_h(px(PATCH_LINE))
+        .px_3()
+        .border_l_2()
+        .border_color(bar)
+        .bg(fill)
+        .child(line)
+}
+
 /// A soft-edged box for lines of code.
-fn code_box(cx: &App) -> Div {
+pub(super) fn code_box(cx: &App) -> Div {
     div()
         .py_2()
         .rounded_xl()
         .border_1()
         .border_color(cx.theme().border)
         .font_family(beui::font::MONO)
+        .text_size(px(12.))
+        .line_height(px(PATCH_LINE))
         // -> and --- as they are typed
         .font_features(FontFeatures::disable_ligatures())
 }
@@ -606,7 +610,7 @@ impl Workspace {
                                              its diff",
                                         ),
                                 )
-                                .child(code_box(cx).px_2().text_size(px(12.)).child(list)),
+                                .child(code_box(cx).px_2().child(list)),
                         )
                 });
             },
