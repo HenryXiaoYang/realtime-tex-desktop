@@ -355,18 +355,28 @@ impl Doc {
             return false;
         };
         let s = m.stops[i];
-        // In a mixed block (prose with \lipsum, a code listing or a picture), a click on an
-        // unmapped line several rows away from any prose stop selects the block instead of
-        // teleporting the caret across the macro output.
-        let on_unmapped_row = self.blocks[bi]
+        // In a mixed block (prose with \lipsum, a code listing or a picture), a click on a line
+        // without a stop of its own selects the block instead of teleporting the caret across
+        // the macro output.
+        let beside = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+        let row = self.blocks[bi]
             .rows
             .iter()
-            .filter(|r| r.page == page)
-            .any(|r| {
-                let base = r.bbox[3] - r.row.dl.lines[r.row.line].d;
-                (base - y).abs() < s.size && (s.y - base).abs() > 1.5 * s.size
+            .filter(|r| r.page == page && !r.row.dl.lines[r.row.line].items.is_empty())
+            .min_by(|a, b| {
+                let far = |r: &document::PlacedRow| {
+                    let [x0, y0, x1, y1] = r.bbox;
+                    (beside(y, y0, y1), beside(x, x0, x1))
+                };
+                let (a, b) = (far(a), far(b));
+                a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
             });
-        if on_unmapped_row {
+        if row.is_some_and(|r| {
+            let [x0, y0, x1, y1] = r.bbox;
+            !m.stops
+                .iter()
+                .any(|s| beside(s.y, y0, y1) < 0.1 * s.size && beside(s.x, x0, x1) < s.size)
+        }) {
             return false;
         }
         self.set_caret(s.off, cx);
@@ -1633,7 +1643,7 @@ fn is_cjk(ch: char) -> bool {
 }
 
 /// Word-wrap `full` starting at `start_x` on line 0 and `margin_left` on subsequent lines so no
-/// line extends past `margin_right`. Returns `(lines, caret_line, caret_x)`.
+/// line's text extends past `margin_right`. Returns `(lines, caret_line, caret_x)`.
 fn wrap_overlay(
     full: &str,
     caret_byte: usize,
@@ -1655,8 +1665,8 @@ fn wrap_overlay(
         let mut last_break: Option<usize> = None;
         for (rel_i, ch) in full[pos..].char_indices() {
             let next = pos + rel_i + ch.len_utf8();
-            let w = measure(&full[pos..next]);
-            if w > avail {
+            // a space at the line's end takes no room: TeX drops it and keeps the word before
+            if !ch.is_whitespace() && measure(&full[pos..next]) > avail {
                 if let Some(brk) = last_break {
                     end = brk;
                 } else if line_idx == 0 && start_x > margin_left + 1.0 {
@@ -1969,10 +1979,156 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 
 #[cfg(test)]
 mod tests {
-    use super::Doc;
+    use super::{Doc, Overlay};
+    use crate::document;
     use crate::ui::settings::AppSettings;
     use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
+    use std::path::Path;
     use std::time::Duration;
+
+    const PT: f64 = 65536.0;
+
+    /// A document with `body`, the file alone: no rtex.
+    fn doc_of<'a>(
+        dir: &Path,
+        body: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("main.tex"),
+            format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"),
+        )
+        .unwrap();
+        crate::engine::configure("/nonexistent/rtex", "");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let dir = dir.to_path_buf();
+        cx.add_window_view(|window, cx| {
+            Doc::new(dir, "main.tex".into(), Default::default(), window, cx)
+        })
+    }
+
+    /// Page 1 as if typeset: `lines` of 10pt text (baseline in pt), each glyph 5pt wide, all of
+    /// one block with the source `block`.
+    fn typeset(d: &mut Doc, block: &str, lines: &[(&str, f64)]) {
+        let json: Vec<_> = lines
+            .iter()
+            .map(|(text, y)| {
+                let items: Vec<_> = text
+                    .char_indices()
+                    .filter(|(_, c)| *c != ' ')
+                    .map(|(i, c)| {
+                        let x = (72.0 + 5.0 * i as f64) * PT;
+                        serde_json::json!(["g", 1, c as u32, 1, x, y * PT, 5.0 * PT, 0])
+                    })
+                    .collect();
+                serde_json::json!({"unit": 1, "x": 72.0 * PT, "y": y * PT, "w": 200.0 * PT,
+                    "h": 7.0 * PT, "d": 2.0 * PT, "items": items})
+            })
+            .collect();
+        let page = serde_json::json!({"page": 1, "dl": {
+            "fonts": {"1": {"id": 1, "size": 10.0 * PT}}, "lines": json}});
+        let page = serde_json::from_value(page).unwrap();
+        d.preview.apply_layout(vec![page], 1, vec![], None);
+        let start = d.source.find(block).unwrap();
+        d.blocks = vec![document::Block {
+            span: 1,
+            range: start..start + block.len(),
+            rows: d.preview.unplaced_rows(),
+        }];
+        d.maps.borrow_mut().clear();
+    }
+
+    #[gpui_kit::test]
+    fn a_click_between_wide_lines_places_the_caret(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-wide-click-{}", std::process::id()));
+        let body = "first words second words third words";
+        let (doc, cx) = doc_of(&dir, body, cx);
+        doc.update(cx, |d, cx| {
+            // \linespread{1.3}: 15.6pt from line to line of 10pt text
+            let lines = [
+                ("first words", 100.0),
+                ("second words", 115.6),
+                ("third words", 131.2),
+            ];
+            typeset(d, body, &lines);
+            for i in 0..=62 {
+                let y = 100.0 + 0.5 * i as f64;
+                assert!(
+                    d.caret_click(0, 1, 90.0 * PT, y * PT, cx),
+                    "a click at {y}pt"
+                );
+            }
+            // the last two lines print what is not in the source, as \lipsum does
+            let lines = [
+                ("first words second words third words", 100.0),
+                ("Quisque ullamcorper", 115.6),
+                ("Vestibulum", 131.2),
+            ];
+            typeset(d, body, &lines);
+            for (y, placed) in [(98.0, true), (104.0, true), (112.0, false), (128.0, false)] {
+                assert_eq!(
+                    d.caret_click(0, 1, 90.0 * PT, y * PT, cx),
+                    placed,
+                    "at {y}pt"
+                );
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn settling_drops_the_typed_text_already_on_the_page(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-settle-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Hello new", cx);
+        doc.update(cx, |d, _| {
+            // "new" was typed a letter at a time; the page has the first two
+            typeset(d, "Hello new", &[("Hello ne", 100.0)]);
+            let key = (0, (0, None));
+            let img = crate::ui::editor::to_image(1, 1, vec![0; 4]);
+            d.images
+                .insert(1, crate::ui::editor::PageImage { img, key });
+            d.versions.insert(1, 0);
+            d.compiling = true;
+            let end = d.source.find("new").unwrap() + 3;
+            d.overlay = Some(Overlay {
+                page: 1,
+                x: 102.0 * PT,
+                y: 100.0 * PT,
+                size: 10.0 * PT,
+                font: None,
+                margin_left: 72.0 * PT,
+                margin_right: 272.0 * PT,
+                line_step: 12.0 * PT,
+                units: vec![("n".into(), 1, 1), ("e".into(), 1, 2), ("w".into(), 1, 3)],
+                end,
+                seen: false,
+                need: 3,
+                acked_rev: 0,
+            });
+            d.settle_overlay();
+            assert_eq!(
+                d.overlay.as_ref().unwrap().units.len(),
+                3,
+                "none on the page"
+            );
+            d.overlay_seen(2);
+            d.settle_overlay();
+            let o = d
+                .overlay
+                .as_ref()
+                .expect("the last letter is not on the page yet");
+            assert_eq!(o.units, [("w".to_string(), 1, 3)]);
+            assert_eq!((o.x, o.y, o.end), (112.0 * PT, 100.0 * PT, end));
+            d.overlay_seen(3);
+            d.settle_overlay();
+            assert!(d.overlay.is_none(), "all on the page");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// How often the caret turns on or off over ten blinks.
     fn flips(doc: &Entity<Doc>, cx: &mut VisualTestContext) -> usize {
@@ -2003,27 +2159,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_caret_blinks_only_on_focused_pages_in_the_active_window(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-blink-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("main.tex"),
-            "\\documentclass{article}\n\\begin{document}\nWords\n\\end{document}\n",
-        )
-        .unwrap();
-        // no rtex: the file alone
-        crate::engine::configure("/nonexistent/rtex", "");
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(AppSettings::default());
-        });
-        let (doc, cx) = cx.add_window_view(|window, cx| {
-            Doc::new(
-                dir.clone(),
-                "main.tex".into(),
-                Default::default(),
-                window,
-                cx,
-            )
-        });
+        let (doc, cx) = doc_of(&dir, "Words", cx);
         cx.update(|window, _| window.activate_window());
         doc.update(cx, |d, cx| d.set_caret(d.source.find("Words").unwrap(), cx));
         cx.run_until_parked();
@@ -2087,7 +2223,7 @@ mod tests {
         for line in &lines {
             let slice = &full[line.range.clone()];
             assert!(
-                line.x + measure(slice) <= 260.0 + 0.01,
+                line.x + measure(slice.trim_end()) <= 260.0 + 0.01,
                 "wrapped line {slice:?} overflowed right margin"
             );
             rebuilt.push_str(slice);
@@ -2128,5 +2264,26 @@ mod tests {
                 .all(|l| l.x + measure(&cjk[l.range.clone()]) <= 220.0)
         );
         assert!(caret_x <= 220.0);
+
+        // A word that just fits stays when a space is typed after it, the caret at the margin;
+        // what comes after the space goes on the next line.
+        let lines_of = |full: &str| {
+            let (lines, line, x) = wrap_overlay(full, full.len(), 180.0, 60.0, 260.0, measure);
+            let text: Vec<_> = lines
+                .iter()
+                .map(|l| full[l.range.clone()].to_string())
+                .collect();
+            (text, line, x)
+        };
+        assert_eq!(lines_of("it fits"), (vec!["it fits".into()], 0, 250.0));
+        assert_eq!(
+            lines_of("it fit up"),
+            (vec!["it fit ".into(), "up".into()], 1, 80.0)
+        );
+        assert_eq!(lines_of("now fits "), (vec!["now fits ".into()], 0, 260.0));
+        assert_eq!(
+            lines_of("now fits x"),
+            (vec!["now fits ".into(), "x".into()], 1, 70.0)
+        );
     }
 }

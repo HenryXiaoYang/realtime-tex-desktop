@@ -1399,3 +1399,88 @@ fn custom_template_visual_clicks_and_edits(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// Clicks all the way down a widely spaced paragraph place the caret: `cargo test
+/// clicks_between_wide_lines -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn clicks_between_wide_lines(cx: &mut TestAppContext) {
+    let par = "Plain words that run on for a few lines of the page. ".repeat(8);
+    for spread in ["1", "1.3", "1.67"] {
+        let tex = format!(
+            "\\documentclass{{article}}\n\\linespread{{{spread}}}\n\\begin{{document}}\n{par}\n\\end{{document}}\n"
+        );
+        let (doc, cx) = open(cx, scratch("wide-lines", &tex), "main.tex", 0);
+        doc.update(cx, |d, cx| {
+            let rows = d.blocks[0].rows.clone();
+            let base = |i: usize| rows[i].bbox[3] - rows[i].row.dl.lines[rows[i].row.line].d;
+            let refused = (0..200)
+                .filter(|i| {
+                    let y = base(0) + (base(2) - base(0)) * *i as f64 / 199.0;
+                    !d.caret_click(0, rows[0].page, rows[0].bbox[0] + 50.0 * 65536.0, y, cx)
+                })
+                .count();
+            assert_eq!(refused, 0, "of 200 clicks at \\linespread{{{spread}}}");
+        });
+    }
+}
+
+/// Typing in a paragraph that goes on in the right column leaves the left column where it is:
+/// `cargo test typing_across_columns_moves_one_column -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn typing_across_columns_moves_one_column(cx: &mut TestAppContext) {
+    let par = "Plain words that run on for a few lines of the column. ".repeat(9);
+    let body = format!("{par}\n\n").repeat(12);
+    // the count at the end keeps the full pass busy, so the live paragraph is seen before it
+    let tex = format!(
+        "\\documentclass[twocolumn]{{article}}\n\\newcount\\n\n\\begin{{document}}\n{body}\
+         \\loop\\advance\\n1 \\ifnum\\n<9000000 \\repeat\n\\end{{document}}\n"
+    );
+    let (doc, cx) = open(cx, scratch("two-columns", &tex), "main.tex", 6);
+    let rows = |d: &Doc| -> Vec<(usize, f64, f64)> {
+        let on_first = |r: &&document::PlacedRow| r.page == 1;
+        let at = |(b, r): (usize, &document::PlacedRow)| (b, r.bbox[0], r.bbox[1]);
+        let blocks = d.blocks.iter().enumerate();
+        blocks
+            .flat_map(|(i, b)| b.rows.iter().filter(on_first).map(move |r| at((i, r))))
+            .collect()
+    };
+    let (before, bi, left) = cx.read(|cx| {
+        let before = rows(doc.read(cx));
+        let left = before.iter().map(|r| r.1).fold(f64::INFINITY, f64::min);
+        let both = |b: usize| {
+            let own = || before.iter().filter(move |r| r.0 == b);
+            own().any(|r| r.1 == left) && own().any(|r| r.1 > left)
+        };
+        let bi = (0..12)
+            .find(|b| both(*b))
+            .expect("a paragraph in both columns");
+        (before, bi, left)
+    });
+    doc.update(cx, |d, cx| {
+        let at = d.blocks[bi].range.end;
+        d.set_caret(at, cx);
+        d.type_text(
+            &"More words typed at its end to make it longer. ".repeat(3),
+            false,
+            cx,
+        );
+    });
+    // the live paragraph, before the full pass
+    wait(cx, &doc, "the live paragraph", |d| {
+        rows(d).len() > before.len()
+    });
+    cx.read(|cx| {
+        let after = rows(doc.read(cx));
+        let column = |all: &[(usize, f64, f64)]| -> Vec<_> {
+            all.iter().filter(|r| r.1 == left).copied().collect()
+        };
+        assert_eq!(column(&after), column(&before), "the left column stays");
+        let next = |all: &[(usize, f64, f64)]| all.iter().find(|r| r.0 == bi + 1).unwrap().2;
+        assert!(
+            next(&after) > next(&before),
+            "the paragraph after it moves down"
+        );
+    });
+}
