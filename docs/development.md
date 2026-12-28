@@ -97,7 +97,9 @@ src/
       image_move.rs    moving a figure by dragging its picture
       image_resize.rs  resizing and turning a figure's picture by its handles
       autoscroll.rs    the pages scroll while a drag nears their top or bottom
-      editing.rs       opening, typing in and leaving the box; insert spots; undo
+      blank.rs         adding a block: the + beside the text, the empty block typed into, its room
+      insert_menu.rs   what can be added as a block, and the menu that offers it
+      editing.rs       opening, typing in and leaving the box; undo
       selection.rs     block selection and block commands
       navigation.rs    hit-testing, clicks, scrolling, zoom
       menu.rs          the right-click menu and Insert templates

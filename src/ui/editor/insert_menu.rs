@@ -1107,6 +1107,25 @@ mod tests {
         assert_eq!(source(cx), base);
     }
 
+    /// An input method composes in an empty block: nothing is written until it is done.
+    #[gpui_kit::test]
+    fn an_input_method_composes_in_an_empty_block(cx: &mut TestAppContext) {
+        let (doc, cx) = sheet("compose", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            for typed in ["n", "ni", ""] {
+                d.replace_and_mark_text_in_range(None, typed, None, window, cx);
+                assert_eq!(d.source, base, "{typed:?}");
+                assert!(d.in_blank());
+            }
+            d.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            d.replace_text_in_range(None, "你", window, cx);
+            assert_eq!(d.source, format!("{HEAD}你{TAIL}"));
+            d.undo(window, cx);
+            assert_eq!(d.source, base, "one step");
+        });
+    }
+
     /// The size of a table by the keys alone: rows, columns, Insert.
     #[gpui_kit::test]
     fn a_tables_size_is_walked_with_tab(cx: &mut TestAppContext) {

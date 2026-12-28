@@ -84,6 +84,7 @@ launch.
 | ⌘Z / ⌘⇧Z | Undo / redo |
 | ⌘B ⌘I ⌘U | Bold, italic, underline |
 | ⌘M | Insert a formula |
+| ⌘↩ | Add a paragraph, table, picture… below |
 | ⌘F | Find (⌘⌥F with the replace row) |
 | ⌘⇧E | Switch between Visual and Source |
 | ⌘⇧R | Recompile (full LaTeX run) |

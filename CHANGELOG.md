@@ -5,6 +5,9 @@
 - Draw the app with [beui](https://github.com/HenryXiaoYang/beui-for-gpui): its light and dark
   themes, Inter, the document on a rounded card, and its motion. Drag a file's tab to move it.
   The other themes, theme files, accent and page colours are gone.
+- Add a paragraph, equation, picture, table, section or list from a + beside the text, with ⌘↩,
+  or with / in an empty paragraph, and type it on the page. Click under the text to go on writing.
+  A document with no text opens as an empty page.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies
