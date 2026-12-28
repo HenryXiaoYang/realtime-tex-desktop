@@ -22,7 +22,7 @@ pub fn valid_key(k: &str) -> bool {
             .all(|c| c.is_alphanumeric() || "-_:.+/".contains(c))
 }
 
-fn live(src: &str, at: usize, verbatim: &[Range<usize>]) -> bool {
+pub(super) fn live(src: &str, at: usize, verbatim: &[Range<usize>]) -> bool {
     !verbatim.iter().any(|r| r.contains(&at))
         && !preamble::commented(src, at)
         && src[..at]
@@ -33,11 +33,11 @@ fn live(src: &str, at: usize, verbatim: &[Range<usize>]) -> bool {
             .is_multiple_of(2)
 }
 
-fn skip(s: &str, i: usize) -> usize {
+pub(super) fn skip(s: &str, i: usize) -> usize {
     s.len() - s[i..].trim_start().len()
 }
 
-fn command(src: &str, at: usize) -> (&str, usize) {
+pub(super) fn command(src: &str, at: usize) -> (&str, usize) {
     let word = &src[at + 1..];
     let end = word.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
     (&word[..end], at + 1 + end)

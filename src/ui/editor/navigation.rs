@@ -215,6 +215,19 @@ impl Doc {
         self.scroll_to(offset, false, cx);
     }
 
+    /// Brings `offset` into view and leaves the keys where they are; the pages of a file just
+    /// opened are not there yet, and go to it once they are.
+    pub fn show_at(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.source_mode {
+            let at = offset..offset;
+            self.code.update(cx, |s, cx| s.set_selected_range(at, cx));
+        } else if self.blocks.iter().any(|b| !b.rows.is_empty()) {
+            self.jump_to(offset, cx);
+        } else {
+            self.reveal = Some(offset);
+        }
+    }
+
     /// Where the reader is in the source: the start of the last block that has begun by the top of
     /// the view (a block an outline jump put there counts, as it sits `MARGIN` down); above the
     /// first block, that one.

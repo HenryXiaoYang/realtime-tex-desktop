@@ -4,17 +4,23 @@ mod academic;
 mod authoring;
 mod cells;
 mod chrome;
+mod file_ops;
 mod files;
+mod files_panel;
 mod insert_tab;
 mod inspector;
 mod layout_edit;
 mod reader;
+mod rows;
 mod runtime;
 // it finds elements by `debug_selector`, which gpui records in debug builds only
+mod headings;
 #[cfg(all(test, debug_assertions))]
 mod insets;
 mod layout;
+mod marks;
 mod notices;
+mod outline_panel;
 mod page_setup;
 #[cfg(all(test, debug_assertions))]
 mod tab_walk;
@@ -34,6 +40,11 @@ pub mod tour;
 mod widgets;
 
 use files::*;
+pub use files_panel::{DuplicateFiles, FILES, TrashFiles};
+pub use outline_panel::{
+    DemoteHeading, HEADINGS as OUTLINE_ROWS, MoveSectionDown, MoveSectionUp, PromoteHeading,
+};
+pub use rows::{FilterRows, ROWS, RenameRow, bind_keys as bind_row_keys};
 
 use crate::render;
 use crate::render::viewer;
@@ -45,7 +56,6 @@ use crate::ui::{count, settings};
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
 use beui::field::{Field as TextField, FieldEvent};
 use gpui_kit::component::input::{Redo, Undo};
-use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState};
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, TitleBar, h_resizable, resizable_panel, v_resizable,
 };
@@ -131,7 +141,9 @@ const PAGES: &str = "pages";
 
 pub struct Workspace {
     root: PathBuf,
-    tree: Entity<TreeState>,
+    /// The project panel's two lists.
+    files: files_panel::Files,
+    headings: outline_panel::Headings,
     tabs: Vec<Entity<Doc>>,
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
@@ -168,25 +180,6 @@ pub struct Workspace {
     problems_scroll: ScrollHandle,
     reader_scroll: ScrollHandle,
     log_seen: usize,
-    /// Folders open in the project panel (paths): only they are read from disk, so a large
-    /// folder (node_modules) costs nothing until it is opened.
-    expanded: std::collections::HashSet<String>,
-    /// The project panel's file tree and outline, scrolled sideways to names too long for it.
-    files_scroll: ScrollHandle,
-    outline_scroll: ScrollHandle,
-    /// Which of the project panel's two sections are open (a closed one shows its title only).
-    files_open: bool,
-    outline_open: bool,
-    /// The heading the outline last marked as the one the pages are under (its offset).
-    outline_seen: Option<usize>,
-    /// The tree entry being renamed in place (its path) and its name field, and why the name
-    /// typed cannot be (shown under the field, which stays open).
-    rename: Option<(String, Entity<TextField>)>,
-    rename_error: Option<String>,
-    /// What was right-clicked in the file tree (its path, and whether it is a folder) and in the
-    /// outline (its place and title).
-    tree_target: Rc<RefCell<Option<(String, bool)>>>,
-    outline_target: Rc<RefCell<Option<(usize, String)>>>,
     /// Files whose failed save was asked about already (later failures only notify).
     save_alerted: std::collections::HashSet<String>,
     /// The tour, in its scratch project's window.
@@ -198,7 +191,6 @@ pub struct Workspace {
     /// Where the keys go while no file takes them: none open, or a picture or PDF in view.
     focus: FocusHandle,
     _subs: Vec<Subscription>,
-    _rename_sub: Option<Subscription>,
     _tree_watch: Task<()>,
     _dialog_subs: Vec<Subscription>,
 }
@@ -213,7 +205,8 @@ impl Workspace {
         let resources: Arc<Mutex<render::Resources>> = Default::default();
         resources.lock().unwrap().root = root.clone();
         let mut this = Self {
-            tree: cx.new(|cx| TreeState::new(cx)),
+            files: files_panel::Files::new(window, cx),
+            headings: outline_panel::Headings::new(window, cx),
             root,
             tabs: vec![],
             active: 0,
@@ -242,24 +235,13 @@ impl Workspace {
             problems_scroll: ScrollHandle::new(),
             reader_scroll: ScrollHandle::new(),
             log_seen: 0,
-            rename: None,
-            rename_error: None,
-            tree_target: Default::default(),
-            outline_target: Default::default(),
             save_alerted: Default::default(),
             tour: None,
             search: None,
             nav: Default::default(),
             reviewer: String::new(),
             focus: cx.focus_handle(),
-            expanded: Default::default(),
-            files_scroll: ScrollHandle::new(),
-            outline_scroll: ScrollHandle::new(),
-            files_open: true,
-            outline_open: true,
-            outline_seen: None,
             _subs: vec![],
-            _rename_sub: None,
             _tree_watch: Task::ready(()),
             _dialog_subs: vec![],
         };
@@ -321,17 +303,6 @@ impl Workspace {
                 },
             ));
         }
-        let sub = cx.subscribe(&this.tree, |this, _, ev: &TreeEvent, cx| {
-            match ev {
-                TreeEvent::Expanded(id) => this.expanded.insert(id.to_string()),
-                TreeEvent::Collapsed(id) => this.expanded.remove(id.as_ref()),
-            };
-            // an opened folder is read now
-            if matches!(ev, TreeEvent::Expanded(_)) {
-                this.refresh_tree(cx);
-            }
-        });
-        this._subs.push(sub);
         // the tree again when the settings change what it hides
         let filter = |cx: &App| {
             let s = settings::AppSettings::get(cx);

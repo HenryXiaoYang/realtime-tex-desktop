@@ -4,6 +4,7 @@ pub mod academic;
 mod blocks;
 pub mod caret;
 pub mod element;
+pub mod file_refs;
 pub mod find;
 pub mod format;
 #[cfg(test)]

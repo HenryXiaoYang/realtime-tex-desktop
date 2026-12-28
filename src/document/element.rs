@@ -1412,7 +1412,7 @@ fn is_length(s: &str) -> bool {
 /// Text typed for TeX (a caption, a short title): its braces must balance; `%`, `#` and `&`
 /// (which would end or break the argument) are escaped, and so are `$` when they do not pair
 /// up and `_`/`^` outside a formula.
-fn tex_text(v: &str) -> Option<String> {
+pub(super) fn tex_text(v: &str) -> Option<String> {
     // a backslash at the end would escape the brace that closes the argument
     let trailing = v.chars().rev().take_while(|&c| c == '\\').count();
     if !super::scan::balanced(v) || trailing % 2 == 1 {

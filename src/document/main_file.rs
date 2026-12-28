@@ -25,7 +25,7 @@ fn is_document(path: &Path) -> bool {
 /// Whether `text` has a `\documentclass` at the start of a line or after other commands on it
 /// (`\RequirePackage{nag} \documentclass{beamer}`): not one in a comment (a chapter that has its
 /// standalone setup commented out), in a sentence or in a command's argument.
-fn has_documentclass(text: &str) -> bool {
+pub(super) fn has_documentclass(text: &str) -> bool {
     const NAME: &str = "\\documentclass";
     if !text.contains(NAME) {
         return false;

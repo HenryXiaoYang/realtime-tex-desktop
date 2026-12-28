@@ -546,7 +546,7 @@ mod tests {
             draw(cx);
         };
         scroll(-20000.0, cx);
-        assert_eq!(at(&view, cx), (5, Some(5)), "the last group with a title");
+        assert_eq!(at(&view, cx), (5, Some(6)), "the last group with a title");
         scroll(40000.0, cx);
         assert_eq!(at(&view, cx), (5, Some(0)));
         // a group keeps its mark while the search still shows it

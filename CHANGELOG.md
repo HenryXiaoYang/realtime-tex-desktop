@@ -12,6 +12,12 @@
 - Tab goes from field to field, then to a dialog's main button, and stays in the dialog or panel;
   F6 goes to the next part of the window and Escape back to the page. ⌘Return presses the main
   button from a field of several lines.
+- Work with files in the project panel as in a file manager: keys, several files selected, drag into
+  folders and from Finder or Explorer, cut, copy, paste, duplicate and undo. Moving or renaming a file
+  that the TeX names asks before it changes those names. Rows show unsaved edits, LaTeX errors and
+  the state in Git, and a filter finds files by name.
+- See the whole paper in the outline, also when it is in several files. Fold sections, filter them,
+  rename, promote, demote and move them, and list figures, tables and equations.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies

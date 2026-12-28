@@ -72,6 +72,11 @@ impl Doc {
         Some((r.clone(), self.source.get(r)?.to_string()))
     }
 
+    /// Whether the text at source offset `off` is on the pages yet.
+    pub fn box_ready(&self, off: usize) -> bool {
+        self.block_at(off).is_some()
+    }
+
     /// Edit the block at source offset `off` (an outline heading).
     pub fn edit_at(&mut self, off: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.block_at(off) {

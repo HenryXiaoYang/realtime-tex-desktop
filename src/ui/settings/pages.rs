@@ -494,7 +494,15 @@ mod tests {
     fn every_command_group_has_a_shortcuts_group() {
         assert_eq!(
             shortcut_groups(&crate::ui::keymap::commands()),
-            ["File", "Edit", "Insert", "Format", "View", "Go"],
+            [
+                "File",
+                "Edit",
+                "Insert",
+                "Format",
+                "View",
+                "Go",
+                "Project Panel"
+            ],
             "Insert's commands (Link, Picture, Page Break…) can be rebound too"
         );
     }

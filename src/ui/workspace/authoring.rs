@@ -6,10 +6,19 @@ use crate::document::{
 };
 use crate::ui::controls::text_area;
 
-pub(super) struct DragLabel(String);
+/// What a drag has beside the pointer, which is this far into what is dragged.
+pub(super) struct DragLabel(String, Point<Pixels>);
+
+impl DragLabel {
+    /// Below the pointer and to its right, clear of the row it points at.
+    pub fn beside(label: String, pointer: Point<Pixels>) -> Self {
+        Self(label, pointer + point(px(10.0), px(rows::ROW)))
+    }
+}
+
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let label = div()
             .rounded_full()
             .bg(cx.theme().popover)
             .border_1()
@@ -20,23 +29,14 @@ impl Render for DragLabel {
             .font_family(beui::font::SANS)
             .text_size(px(13.0))
             .text_color(cx.theme().foreground)
-            .child(self.0.clone())
+            .child(self.0.clone());
+        div().pl(self.1.x).pt(self.1.y).child(label)
     }
-}
-
-pub(super) struct Section(pub EntityId, pub usize, pub String);
-pub(super) fn section_drag(
-    s: &Section,
-    _: Point<Pixels>,
-    _: &mut Window,
-    cx: &mut App,
-) -> Entity<DragLabel> {
-    cx.new(|_| DragLabel(s.2.clone()))
 }
 
 // Move the complete subtree before an earlier sibling or after a later one.
 // Never cross a parent boundary, the appendix or the document terminator.
-fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
+pub(super) fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
     let hs = document::outline(src);
     let a = hs.iter().position(|h| h.offset == from)?;
     let b = hs.iter().position(|h| h.offset == to)?;
@@ -95,38 +95,6 @@ fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
 pub(super) type Submit =
     Rc<dyn Fn(&mut Workspace, Vec<String>, &mut Window, &mut Context<Workspace>)>;
 impl Workspace {
-    pub(super) fn move_section(
-        &mut self,
-        drag: &Section,
-        to: usize,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(doc) = self.doc().cloned().filter(|d| d.entity_id() == drag.0) else {
-            return;
-        };
-        doc.update(cx, |d, cx| {
-            d.leave(w, cx);
-            if !d
-                .outline
-                .iter()
-                .any(|h| h.offset == drag.1 && h.title == drag.2)
-            {
-                return;
-            }
-            if let Some((new, at)) = reorder(&d.source, drag.1, to) {
-                let old = d.source.clone();
-                d.review_edit(&old, &new, w, cx);
-                if d.source == new {
-                    d.visit_offset(at, w, cx);
-                }
-            } else {
-                d.status = "Drop onto a different heading at the same level in this section".into();
-                cx.notify();
-            }
-        });
-    }
-
     /// Hand focus back before dispatch so a submit action can open a preview.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn form(
@@ -392,7 +360,7 @@ impl Workspace {
                                     .cursor_pointer()
                                     .child(if name == "Indent" { "◆" } else { "▲" })
                                     .on_drag(RulerDrag(name), |h, _, _, cx| {
-                                        cx.new(|_| DragLabel(h.0.to_owned()))
+                                        cx.new(|_| DragLabel(h.0.to_owned(), Point::default()))
                                     }),
                             );
                         }

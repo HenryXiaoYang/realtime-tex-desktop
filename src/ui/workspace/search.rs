@@ -82,19 +82,19 @@ fn walk(
         .into_iter()
         .flatten()
         .flatten()
+        .map(|e| (e.path(), e.file_name().to_string_lossy().to_string()))
+        .map(|(path, name)| (path.is_dir(), name, path))
         .collect();
-    entries.sort_by_key(|e| (!e.path().is_dir(), e.file_name()));
-    for e in entries {
+    entries.sort_by(|a, b| files_panel::in_order((a.0, &a.1), (b.0, &b.1)));
+    for (folder, name, path) in entries {
         *seen += 1;
         if *seen > MOST_ENTRIES {
             break;
         }
-        let name = e.file_name().to_string_lossy().to_string();
         if files::hidden(&name, s) || ["target", "node_modules"].contains(&name.as_str()) {
             continue;
         }
-        let path = e.path();
-        if path.is_dir() {
+        if folder {
             walk(root, &path, s, inside, seen, out, accept);
         } else if path.is_file() && accept(&name) {
             out.push(crate::ui::slashed(path.strip_prefix(root).unwrap_or(&path)));
