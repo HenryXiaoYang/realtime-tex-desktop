@@ -611,7 +611,6 @@ impl Doc {
     ) -> Option<render::Job> {
         let dl = self.preview.pages.get(&n)?;
         let (mut rows, live, clear) = self.preview.page_parts(n);
-        let (shifts, footer_y) = self.preview.reflow_for_page(n);
         // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
         let pdf = self
             .preview
@@ -637,7 +636,7 @@ impl Doc {
             clear: if from_pdf { clear } else { vec![] },
             pdf: pdf.zip(n.checked_sub(1).map(|i| i as usize)),
             dark,
-            other_reflow: (!from_pdf && !shifts.is_empty()).then_some((shifts, footer_y)),
+            other_reflow: self.preview.reflow_for_page(n).to_vec(),
         })
     }
 
@@ -668,7 +667,7 @@ impl Doc {
             pdf: None,
             clear: vec![],
             dark,
-            other_reflow: None,
+            other_reflow: vec![],
         };
         let fonts = self.resources.clone();
         let task = cx.background_executor().spawn(async move {

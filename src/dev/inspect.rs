@@ -170,7 +170,7 @@ fn inspect() {
             pdf: None,
             clear: vec![],
             dark: None,
-            other_reflow: None,
+            other_reflow: vec![],
         };
         let (w, h, mut px) = render::render(&mut res, &job);
         px.chunks_mut(4).for_each(|c| c.swap(0, 2));

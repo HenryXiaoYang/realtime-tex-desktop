@@ -65,9 +65,9 @@ pub struct Job {
     /// Dark paper with light ink, for the dark theme; included graphics keep their colours.
     /// None: white paper, black ink.
     pub dark: Option<DarkPaper>,
-    /// Optional vertical reflow shifts for `other` items (images, rules) below a live-edited
+    /// Vertical reflow shifts for `other` items (images, rules) below a live-edited
     /// paragraph whose line count changed before the background pass caught up.
-    pub other_reflow: Option<(Vec<crate::document::ReflowShift>, f64)>,
+    pub other_reflow: Vec<crate::document::ReflowShift>,
 }
 
 /// Dark pages' paper, and the ink black text turns into on it.
@@ -246,15 +246,13 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
         dark: job.dark,
     };
     match job.other.as_ref() {
-        Some(dl) if from_pdf.is_none() => {
-            p.draw_items(dl, &dl.other, 0.0, 0.0, job.other_reflow.as_ref())
-        }
+        Some(dl) if from_pdf.is_none() => p.draw_items(dl, &dl.other, 0.0, 0.0, &job.other_reflow),
         // included graphics keep their colours on dark paper: the inversion flipped them
-        Some(dl) if job.dark.is_some() => p.draw_items(dl, &pictures(dl), 0.0, 0.0, None),
+        Some(dl) if job.dark.is_some() => p.draw_items(dl, &pictures(dl), 0.0, 0.0, &[]),
         _ => {}
     }
     for r in &job.rows {
-        p.draw_items(&r.dl, &r.dl.lines[r.line].items, r.dx, r.dy, None);
+        p.draw_items(&r.dl, &r.dl.lines[r.line].items, r.dx, r.dy, &[]);
     }
     let mut data = pix.take();
     for px in data.as_chunks_mut::<4>().0 {
@@ -315,17 +313,16 @@ impl Painter<'_> {
         items: &[Value],
         dx: f64,
         dy: f64,
-        reflow: Option<&(Vec<crate::document::ReflowShift>, f64)>,
+        shifts: &[crate::document::ReflowShift],
     ) {
         let shift_mat = |cur: Mat, x0: f64, x1: f64, y: f64| -> Mat {
-            let Some((shifts, footer_y)) = reflow else {
+            if shifts.is_empty() {
                 return cur;
-            };
+            }
             let px0 = cur[0] * x0 + cur[2] * y + cur[4];
             let px1 = cur[0] * x1 + cur[2] * y + cur[4];
             let py = cur[1] * x0 + cur[3] * y + cur[5];
-            let extra =
-                crate::document::reflow_dy(shifts, px0.min(px1), px0.max(px1), py, *footer_y);
+            let extra = crate::document::reflow_dy(shifts, px0.min(px1), px0.max(px1), py);
             if extra == 0.0 {
                 cur
             } else {
@@ -546,7 +543,7 @@ mod tests {
             pdf: None,
             clear: vec![],
             dark: None,
-            other_reflow: None,
+            other_reflow: vec![],
         };
         let (w, h, px) = render(&mut Resources::default(), &job);
         assert_eq!((w, h, px), (1, 1, vec![255; 4]));
@@ -566,7 +563,7 @@ mod tests {
             pdf: Some(("layout.pdf".into(), 0)),
             clear: vec![],
             dark: None,
-            other_reflow: None,
+            other_reflow: vec![],
         };
         assert!(glyph_lists(&job).is_empty());
         // a line typed on it is drawn from glyphs, its list once however many rows it has
@@ -643,7 +640,7 @@ mod tests {
                 pdf: Some((file.to_path_buf(), 0)),
                 clear: vec![],
                 dark: Some(DARK),
-                other_reflow: None,
+                other_reflow: vec![],
             };
             let (w, _, px) = render(&mut Resources::default(), &job);
             let i = (10 * w as usize + x) * 4;
@@ -684,7 +681,7 @@ mod tests {
             pdf: None,
             clear: vec![],
             dark,
-            other_reflow: None,
+            other_reflow: vec![],
         };
         // BGRA
         let at = |dark, x: usize, y: usize| {
