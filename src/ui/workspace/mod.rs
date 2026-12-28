@@ -16,7 +16,7 @@ mod insets;
 mod layout;
 mod notices;
 mod page_setup;
-pub use layout::MIN_WINDOW;
+pub use layout::{MIN_WINDOW, bare_split, round_corners};
 mod designer;
 mod discussions;
 mod git_review;
@@ -116,7 +116,7 @@ pub const TITLE_BAR_H: f32 = 40.0;
 /// The bar under the document's card.
 const STATUS_BAR_H: f32 = 32.0;
 /// The corners of the document's card, and the backdrop beside and under it.
-const CARD_RADIUS: f32 = 16.0;
+pub const CARD_RADIUS: f32 = 16.0;
 const CARD_GAP: f32 = 8.0;
 
 pub struct Workspace {

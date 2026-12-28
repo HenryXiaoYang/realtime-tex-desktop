@@ -49,10 +49,9 @@ src/
     settings/          settings and the Settings window
       model.rs         the settings, their defaults and settings.json; applying them
       fields.rs        the controls: switch, number, dropdown, text, path, font
+      rows.rs          a page's groups and rows: a title and its control, matching and reset
       pages.rs         the pages and the settings each lists
-      window.rs        the Settings window
-    setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)
-                       so a group can hold groups
+      window.rs        the Settings window: the search, the pages' names and the page picked
     keymap.rs          the shortcuts you can change: commands, defaults, overrides, recording
     palette.rs         the editor's colours: marks on the pages, dark paper and ink
     themes.rs          beui's light and dark colours, and the kit's theme made from them
