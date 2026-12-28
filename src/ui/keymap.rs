@@ -1,7 +1,7 @@
 // The keyboard shortcuts you can change: every command with its default key and where it
 // works, the overrides from the settings applied over them, and recording a new key from the
 // Settings window. Plain editing keys (arrows, Enter, Backspace, Delete, Tab, Escape, ⌘C ⌘X
-// ⌘V ⌘A) stay fixed; they are bound with the editor.
+// ⌘V ⌘A) stay fixed; they are bound with the editor, and with the project panel's lists.
 use crate::ui::editor::*;
 use crate::ui::projects::{NewProject, OpenProject};
 use crate::ui::settings::AppSettings;
@@ -28,10 +28,13 @@ pub const WINDOW: &str = "Workspace";
 /// Anywhere too, but a text field's own use of the key comes first (⌘[ and ⌘] indent there).
 const UNDER_FIELDS: &[Option<&str>] = &[Some(WINDOW)];
 const PAGES: &[Option<&str>] = &[Some("Caret")];
+/// The project panel's file tree and outline, and the file tree alone.
+const LISTS: &[Option<&str>] = &[Some(ROWS)];
+const TREE: &[Option<&str>] = &[Some(FILES)];
 const BOTH: &[Option<&str>] = &[Some("Caret"), Some("Pages")];
 
 macro_rules! cmd {
-    ($id:literal, $group:literal, $label:literal, $ctx:expr, $key:literal, $action:expr) => {
+    ($id:literal, $group:literal, $label:literal, $ctx:expr, $key:expr, $action:expr) => {
         Command {
             id: $id,
             group: $group,
@@ -441,6 +444,43 @@ pub fn commands() -> Vec<Command> {
             ANY,
             "cmd-alt-shift-b",
             ShowBookmarks
+        ),
+        cmd!(
+            "panel-filter",
+            "Project Panel",
+            "Find a File or Heading",
+            LISTS,
+            "cmd-f",
+            FilterRows
+        ),
+        cmd!(
+            "panel-rename",
+            "Project Panel",
+            "Rename",
+            LISTS,
+            "f2",
+            RenameRow
+        ),
+        cmd!(
+            "files-duplicate",
+            "Project Panel",
+            "Duplicate Files",
+            TREE,
+            "cmd-d",
+            DuplicateFiles
+        ),
+        cmd!(
+            "files-trash",
+            "Project Panel",
+            "Move Files to Trash",
+            TREE,
+            // as Finder, and as Explorer and the Linux file managers
+            if cfg!(target_os = "macos") {
+                "cmd-backspace"
+            } else {
+                "delete"
+            },
+            TrashFiles
         ),
     ];
     // (the spelling command is for where there is a checker to ask)

@@ -1,470 +1,32 @@
-// The project panel: the file tree and the section outline, one above the other.
+// The project panel: the file tree and the section outline, one above the other, each under a title
+// that folds it.
+use super::rows::Side;
 use super::*;
-use crate::ui::controls::context_menu;
-use gpui_kit::component::scroll::{ScrollableElement, Scrollbar, ScrollbarAxis};
 
 impl Workspace {
-    /// Scroll the outline so row `i` is in view, moving it only as far as it must.
-    fn show_outline_row(&self, i: usize) {
-        let (top, bottom) = (i as f32 * OUTLINE_ROW, (i + 1) as f32 * OUTLINE_ROW);
-        let (offset, height) = (
-            self.outline_scroll.offset(),
-            f32::from(self.outline_scroll.bounds().size.height),
-        );
-        let from = -f32::from(offset.y);
-        let to = if top < from {
-            top
-        } else if bottom > from + height {
-            bottom - height
-        } else {
-            return;
-        };
-        self.outline_scroll.set_offset(point(offset.x, px(-to)));
-    }
-
     pub(super) fn render_sidebar(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let icon_button = |id: &'static str, icon: &'static str, tip: &'static str| {
-            Button::new(id)
-                .icon(Icon::default().path(icon))
-                .ghost()
-                .xsmall()
-                .tip(tip)
-                .debug_selector(move || id.into())
-        };
-        let weak = cx.entity().downgrade();
-        let weak_menu = weak.clone();
-        let (target, menu_target) = (self.tree_target.clone(), self.tree_target.clone());
-        let renaming = self.rename.clone();
-        let rename_error = self.rename_error.clone();
-        // (the kit's own tree puts a menu of the kit's on each row)
-        let file_tree = base::Tree::new(&self.tree).item(move |ix, entry, state, _, cx| {
-            let theme = cx.theme();
-            let (lit, hovered) = (theme.list_active, theme.list_hover);
-            let row = div()
-                .id(ix)
-                .relative()
-                .w_full()
-                .rounded(px(8.0))
-                .px(px(TREE_PAD))
-                .py(px(TREE_PAD_Y))
-                .line_height(rems(1.25))
-                .when(state.is_selected(), |d| d.bg(lit))
-                .when(!state.is_selected(), |d| d.hover(move |d| d.bg(hovered)));
-            let item = entry.item();
-            let id = item.id.to_string();
-            let guides = indent_guides(entry.depth(), cx);
-            if id.ends_with(PLACEHOLDER) {
-                return row
-                    .children(guides)
-                    .child(
-                        div()
-                            .text_size(rems(0.8125))
-                            .whitespace_nowrap()
-                            .text_color(cx.theme().muted_foreground)
-                            .pl(px(entry.depth() as f32 * TREE_INDENT + TREE_INDENT))
-                            .child(item.label.clone()),
-                    )
-                    .into_any_element();
-            }
-            let field = renaming
-                .as_ref()
-                .filter(|(r, _)| *r == id)
-                .map(|(_, state)| state.clone());
-            // why the name typed cannot be, under the field (which stays open with it)
-            let field_error = field.as_ref().and_then(|_| rename_error.clone());
-            // as VS Code: a folder's arrow in the column a file's icon is in, no folder icon
-            let icon = if entry.is_folder() {
-                if entry.is_expanded() {
-                    "icons/chevron-down.svg"
-                } else {
-                    "icons/chevron-right.svg"
-                }
-            } else if id.ends_with(".pdf") || id.ends_with(".png") || id.ends_with(".jpg") {
-                "icons/file-image.svg"
-            } else if id.ends_with(".tex") {
-                "icons/file-text.svg"
-            } else {
-                "icons/file.svg"
-            };
-            let weak = weak.clone();
-            // the row under a right-click, which its menu is about
-            let (target, pressed) = (target.clone(), (id.clone(), entry.is_folder()));
-            row.children(guides)
-                .on_mouse_down(MouseButton::Right, move |_, _, _| {
-                    *target.borrow_mut() = Some(pressed.clone())
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(TREE_INDENT - 12.0))
-                        .text_size(rems(0.8125))
-                        .whitespace_nowrap()
-                        .pl(px(entry.depth() as f32 * TREE_INDENT))
-                        .child(
-                            Icon::default()
-                                .path(icon)
-                                .xsmall()
-                                .flex_shrink_0()
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                        .map(|row| match &field {
-                            // Escape cancels before the field's own bindings see it
-                            Some(state) => row.child({
-                                let weak = weak.clone();
-                                div()
-                                    .flex_1()
-                                    .capture_key_down(move |ev, _, cx| {
-                                        if ev.keystroke.key == "escape" {
-                                            let _ =
-                                                weak.update(cx, |this, cx| this.cancel_rename(cx));
-                                            cx.stop_propagation();
-                                        }
-                                    })
-                                    .flex()
-                                    .flex_col()
-                                    .child(small_input(state))
-                                    .children(field_error.clone().map(|e| {
-                                        div()
-                                            .pt_0p5()
-                                            .text_xs()
-                                            .text_color(cx.theme().danger)
-                                            .child(e)
-                                    }))
-                            }),
-                            None => row.child(item.label.clone()),
-                        }),
-                )
-                .on_click(move |_, window, cx| {
-                    if field.is_none() && !id.ends_with('/') {
-                        let id = id.clone();
-                        let _ = weak.update(cx, |this, cx| {
-                            if this.root.join(&id).is_file() {
-                                this.remember(cx);
-                                this.open(id, window, cx)
-                            }
-                        });
-                    }
-                })
-                .into_any_element()
-        });
-        let tree_scroll = self.tree.read(cx).scroll_handle().clone();
-        let file_tree = file_tree
-            .list_style(StyleRefinement::default().flex_grow_1().size_full())
-            .relative()
-            .size_full();
-        let file_tree = base::ScrollBounce::new("tree-bounce", &tree_scroll, file_tree);
-        let file_tree = div()
-            .size_full()
-            .child(file_tree)
-            .vertical_scrollbar(&tree_scroll);
-        let (menu_weak, root) = (weak_menu, self.root.clone());
-        let tree_menu = context_menu("tree-menu", move |_, _| match &*menu_target.borrow() {
-            Some((rel, folder)) => Self::tree_menu(&menu_weak, &root, rel, *folder),
-            None => vec![],
-        });
-        // the tree's list cannot measure its rows, so a hidden copy of their names, each
-        // indented as its row is (its padding on both sides, its depth, an icon and a gap), sets
-        // how wide the rows are
-        // shortcut: lays out every row's name each frame, fine for a LaTeX project's tree;
-        // measure only the longest if trees get large
-        let tree_state = self.tree.read(cx);
-        let row_widths: Vec<Div> = (0..)
-            .map_while(|ix| tree_state.entry(ix))
-            .map(|e| {
-                div()
-                    .pl(px(2.0 * TREE_PAD + (e.depth() + 1) as f32 * TREE_INDENT))
-                    .child(e.item().label.clone())
-            })
-            .collect();
-        let depth = settings::AppSettings::get(cx).outline_depth;
-        let outline: Vec<_> = self
-            .doc()
-            .map(|d| {
-                d.read(cx)
-                    .outline
-                    .iter()
-                    .filter(|h| depth.shows(h.depth))
-                    .map(|h| (h.offset, h.level, h.number.clone(), h.title.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        // the heading the pages are under is marked, and the outline scrolls to it when the
-        // reader moves on to another
-        let reading = self.doc().and_then(|d| d.read(cx).reading_offset());
-        let current =
-            reading.and_then(|at| crate::document::heading_at(outline.iter().map(|h| h.0), at));
-        if current != self.outline_seen {
-            self.outline_seen = current;
-            if let Some(i) = current.and_then(|c| outline.iter().position(|h| h.0 == c)) {
-                self.show_outline_row(i);
-            }
-        }
-        // each heading's line runs down beside the headings under it, at the start of its
-        // number, as the file tree's do under a folder
-        let mut open: Vec<usize> = vec![];
-        let outline_target = self.outline_target.clone();
-        let outline = outline.into_iter().map(|(off, level, number, title)| {
-            let title_copy = title.clone();
-            while open.last().is_some_and(|l| *l >= level) {
-                open.pop();
-            }
-            let guides: Vec<Div> = open
-                .iter()
-                .map(|l| guide_line(12.0 + *l as f32 * OUTLINE_INDENT + 3.5, cx))
-                .collect();
-            open.push(level);
-            div()
-                .id(("heading", off))
-                .relative()
-                .children(guides)
-                .flex()
-                .whitespace_nowrap()
-                .gap_2()
-                .text_size(rems(0.8125))
-                .pl(px(12.0 + level as f32 * OUTLINE_INDENT))
-                .h(px(OUTLINE_ROW))
-                .items_center()
-                .rounded(px(8.0))
-                .hover(|s| s.bg(theme.sidebar_accent))
-                .when(current == Some(off), |d| {
-                    d.bg(theme.sidebar_accent).font_weight(FontWeight::MEDIUM)
-                })
-                .cursor_pointer()
-                .children(number.map(|n| div().text_color(theme.muted_foreground).child(n)))
-                .when_some(self.doc(), |row, doc| {
-                    row.on_drag(
-                        authoring::Section(doc.entity_id(), off, title.clone()),
-                        authoring::section_drag,
-                    )
-                    .drag_over::<authoring::Section>(|s, _, _, cx| {
-                        s.bg(cx.theme().sidebar_accent)
-                            .border_t_2()
-                            .border_color(cx.theme().link)
-                    })
-                    .on_drop(cx.listener(
-                        move |this, drag: &authoring::Section, w, cx| {
-                            this.move_section(drag, off, w, cx)
-                        },
-                    ))
-                })
-                .child(title)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.remember(cx);
-                    this.with_doc(cx, |d, cx| d.jump_to(off, cx))
-                }))
-                .on_mouse_down(MouseButton::Right, {
-                    let (target, title) = (outline_target.clone(), title_copy);
-                    move |_, _, _| *target.borrow_mut() = Some((off, title.clone()))
-                })
-        });
-        let outline = outline.collect::<Vec<_>>();
-        let outline_menu = {
-            let (weak, target) = (cx.entity().downgrade(), self.outline_target.clone());
-            context_menu("outline-menu", move |_, _| {
-                let Some((off, title)) = target.borrow().clone() else {
-                    return vec![];
-                };
-                type Act = fn(&mut Doc, usize, &mut Window, &mut Context<Doc>);
-                let item = |label: &'static str, f: Act| {
-                    let weak = weak.clone();
-                    MenuItem::new(label)
-                        .label(label)
-                        .on_select(move |window, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.remember(cx);
-                                this.with_doc(cx, |d, cx| f(d, off, window, cx));
-                            });
-                        })
-                        .into()
-                };
-                vec![
-                    item("Go to Section", |d, off, _, cx| d.jump_to(off, cx)),
-                    item("Edit Heading", |d, off, w, cx| d.edit_at(off, w, cx)),
-                    item("Show in Source", |d, off, w, cx| d.source_at(off, w, cx)),
-                    MenuSeparator::new().into(),
-                    MenuItem::new("Copy Title")
-                        .label("Copy Title")
-                        .on_select(move |_, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(title.clone()))
-                        })
-                        .into(),
-                ]
-            })
-        };
-        let (files_open, outline_open) = (self.files_open, self.outline_open);
-        // a section's title bar: the arrow and the title fold it, the buttons beside are its own
-        let header = |id: &'static str, title: &'static str, open: bool, cx: &mut Context<Self>| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .h_8()
-                .px_1p5()
-                .debug_selector(move || format!("{id}-header"))
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.muted_foreground)
-                .child(
-                    div()
-                        .id(id)
-                        .debug_selector(move || id.into())
-                        .role(Role::Button)
-                        .aria_label(format!(
-                            "{} {title}",
-                            if open { "Collapse" } else { "Expand" }
-                        ))
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .gap_1()
-                        .h_6()
-                        .px_1()
-                        .cursor_pointer()
-                        .child(
-                            Icon::default()
-                                .path(if open {
-                                    "icons/chevron-down.svg"
-                                } else {
-                                    "icons/chevron-right.svg"
-                                })
-                                .size_3(),
-                        )
-                        .child(title)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if id == "fold-files" {
-                                this.files_open = !this.files_open;
-                            } else {
-                                this.outline_open = !this.outline_open;
-                            }
-                            cx.notify();
-                        })),
-                )
-        };
+        let (files_open, outline_open) = (self.files.open, self.headings.open);
         let files = div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                header("fold-files", "Project", files_open, cx).when(files_open, |h| {
-                    h.child(
-                        div()
-                            .flex()
-                            .gap_0p5()
-                            .child(
-                                icon_button("new-file", "icons/file-plus.svg", "New File")
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        this.new_entry("", false, w, cx)
-                                    })),
-                            )
-                            .child(
-                                icon_button("new-folder", "icons/folder-plus.svg", "New Folder")
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        this.new_entry("", true, w, cx)
-                                    })),
-                            )
-                            .child(
-                                icon_button("collapse", "icons/list-collapse.svg", "Collapse All")
-                                    .on_click(cx.listener(|this, _, _, cx| this.collapse_tree(cx))),
-                            ),
-                    )
-                }),
-            )
+            .child(self.panel_header(Side::Files, cx))
             .when(files_open, |d| {
-                d.child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        // (a press beside the rows is on none)
-                        .capture_any_mouse_down({
-                            let target = self.tree_target.clone();
-                            move |_, _, _| *target.borrow_mut() = None
-                        })
-                        .child(tree_menu)
-                        .child(
-                            div()
-                                .id("files-scroll")
-                                .size_full()
-                                .flex()
-                                .overflow_x_scroll()
-                                // a wheel's vertical turn scrolls the list in it, not this sideways
-                                .restrict_scroll_to_axis()
-                                .track_scroll(&self.files_scroll)
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .min_w_full()
-                                        .h_full()
-                                        .px_1()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .h_0()
-                                                .overflow_hidden()
-                                                .text_size(rems(0.8125))
-                                                .whitespace_nowrap()
-                                                .children(row_widths),
-                                        )
-                                        .child(file_tree),
-                                ),
-                        )
-                        .horizontal_scrollbar(&self.files_scroll),
-                )
+                let list = self.render_files(window, cx);
+                d.child(div().flex_1().min_h_0().child(list))
             });
         let outline = div()
             .size_full()
             .flex()
             .flex_col()
-            .child(header("fold-outline", "Outline", outline_open, cx))
+            .child(self.panel_header(Side::Outline, cx))
             .when(outline_open, |d| {
-                d.child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .capture_any_mouse_down({
-                            let target = self.outline_target.clone();
-                            move |_, _, _| *target.borrow_mut() = None
-                        })
-                        .child(outline_menu)
-                        .child(
-                            div()
-                                .id("outline")
-                                .size_full()
-                                .flex()
-                                .items_start()
-                                .overflow_scroll()
-                                .track_scroll(&self.outline_scroll)
-                                // one column as wide as the longest heading, so each row's hover
-                                // spans it
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .min_w_full()
-                                        .px_1()
-                                        .flex()
-                                        .flex_col()
-                                        .children(outline),
-                                ),
-                        )
-                        // a clear track: the theme's is opaque and would cut off the headings
-                        .child(
-                            div().absolute().inset_0().child(
-                                Scrollbar::new(&self.outline_scroll)
-                                    .axis(ScrollbarAxis::Both)
-                                    .viewport_from_layout()
-                                    .styles(|s| s.track(|t| t.bg(transparent_black()))),
-                            ),
-                        ),
-                )
+                let list = self.render_headings(window, cx);
+                d.child(div().flex_1().min_h_0().child(list))
             });
         // files above, outline below, with a divider to drag between them; when one is folded
         // the other takes the room (its title alone stays)
@@ -504,154 +66,104 @@ impl Workspace {
         let sections = self.render_search(cx).or(pages).unwrap_or(sections);
         div()
             .size_full()
-            .text_color(theme.sidebar_foreground)
+            .text_color(cx.theme().sidebar_foreground)
             .child(sections)
+    }
+
+    /// A list's title bar: the arrow and the title fold it, the buttons beside are its own.
+    fn panel_header(&mut self, side: Side, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme().clone();
+        let (id, title, open) = match side {
+            Side::Files => ("fold-files", "Project", self.files.open),
+            Side::Outline => ("fold-outline", "Outline", self.headings.open),
+        };
+        let fold = div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .role(Role::Button)
+            .aria_label(format!(
+                "{} {title}",
+                if open { "Collapse" } else { "Expand" }
+            ))
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .h_6()
+            .px_1()
+            .cursor_pointer()
+            .child(
+                Icon::default()
+                    .path(if open {
+                        "icons/chevron-down.svg"
+                    } else {
+                        "icons/chevron-right.svg"
+                    })
+                    .flex_none()
+                    .size_3(),
+            )
+            .child(div().min_w_0().truncate().child(title))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let open = match side {
+                    Side::Files => &mut this.files.open,
+                    Side::Outline => &mut this.headings.open,
+                };
+                *open = !*open;
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h_8()
+            .px_1p5()
+            .debug_selector(move || format!("{id}-header"))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.muted_foreground)
+            .child(fold)
+            .when(open && side == Side::Files, |d| {
+                d.child(self.file_tools(cx))
+            })
+    }
+
+    fn file_tools(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .flex_none()
+            .gap_0p5()
+            .child(
+                tool("new-file", "icons/file-plus.svg", "New File")
+                    .on_click(cx.listener(|this, _, w, cx| this.new_entry("", false, w, cx))),
+            )
+            .child(
+                tool("new-folder", "icons/folder-plus.svg", "New Folder")
+                    .on_click(cx.listener(|this, _, w, cx| this.new_entry("", true, w, cx))),
+            )
+            .child(
+                tool("collapse", "icons/list-collapse.svg", "Collapse All")
+                    .on_click(cx.listener(|this, _, _, cx| this.collapse_tree(cx))),
+            )
     }
 }
 
-/// How much deeper each level of the file tree sits, in px: an icon's column (12) and the gap
-/// after it (6), so a folder's files start under its name.
-const TREE_INDENT: f32 = 18.0;
-
-/// A file tree row's padding on its left and right, in px.
-const TREE_PAD: f32 = 8.0;
-
-/// A file tree row's padding above and below its line (1.25 rem, 20 px at the default 16 px UI
-/// font), in px.
-const TREE_PAD_Y: f32 = 3.0;
-
-/// A tree row's indent guides: a thin line under each folder it is in, from that folder's
-/// arrow down, running the row's height so the rows' lines join up (as VS Code draws them).
-fn indent_guides(depth: usize, cx: &App) -> Vec<AnyElement> {
-    (0..depth)
-        .map(|level| {
-            // from the row's content (an absolute child sits in its parent, inside the row's
-            // padding): under the middle of the folder's arrow (12 px wide); through the row's
-            // padding above and below
-            guide_line(level as f32 * TREE_INDENT + 5.5, cx)
-                .top(px(-TREE_PAD_Y))
-                .bottom(px(-TREE_PAD_Y))
-                .into_any_element()
-        })
-        .collect()
-}
-
-/// How tall each outline row is, in px.
-const OUTLINE_ROW: f32 = 26.0;
-
-/// How much deeper each level of the outline sits, in px.
-const OUTLINE_INDENT: f32 = 20.0;
-
-/// An indent guide `left` px into its row, its full height: the panel's text, faint, so it
-/// shows on any panel (the theme's border is the dark panel's own gray).
-fn guide_line(left: f32, cx: &App) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(left))
-        .w(px(1.0))
-        .bg(cx.theme().sidebar_foreground.opacity(0.2))
+fn tool(id: &'static str, icon: &'static str, tip: &'static str) -> Button {
+    Button::new(id)
+        .icon(Icon::default().path(icon))
+        .ghost()
+        .xsmall()
+        .tip(tip)
+        .debug_selector(move || id.into())
 }
 
 #[cfg(test)]
 mod e2e {
     use super::super::Workspace;
+    use super::super::rows::ROW;
     use crate::engine;
     use crate::ui::settings::AppSettings;
-    use gpui_kit::{Pixels, TestAppContext, Window, px, size};
-
-    /// How far the file tree and the outline scroll sideways, how wide the tree's list is
-    /// against the panel, and how far the list and the outline scroll down, for a folder of `files`.
-    fn panel_scroll(cx: &mut TestAppContext, name: &str, files: &[(&str, &str)]) -> [Pixels; 6] {
-        let dir = std::env::temp_dir().join(format!("rtd-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (f, text) in files {
-            std::fs::write(dir.join(f), text).unwrap();
-        }
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            crate::ui::init(cx);
-            cx.set_global(AppSettings::default());
-        });
-        engine::configure("", "/Library/TeX/texbin");
-        let (ws, cx) = cx.add_window_view(|window: &mut Window, cx| {
-            Workspace::new(dir.clone(), Some("main.tex".into()), window, cx)
-        });
-        cx.simulate_resize(size(px(1460.0), px(900.0)));
-        for _ in 0..3 {
-            cx.run_until_parked();
-        }
-        let r = cx.read(|cx| {
-            let ws = ws.read(cx);
-            let list = ws
-                .tree
-                .read(cx)
-                .scroll_handle()
-                .0
-                .borrow()
-                .base_handle
-                .clone();
-            [
-                ws.files_scroll.max_offset().x,
-                ws.outline_scroll.max_offset().x,
-                list.bounds().size.width,
-                ws.files_scroll.bounds().size.width,
-                list.max_offset().y,
-                ws.outline_scroll.max_offset().y,
-            ]
-        });
-        let _ = std::fs::remove_dir_all(&dir);
-        r
-    }
-
-    /// A long file name and a long section title scroll their lists sideways, the tree's rows
-    /// as wide as the longest, and both still scroll down. `cargo test --release
-    /// long_names_scroll_sideways -- --ignored --nocapture`.
-    #[gpui_kit::test]
-    #[ignore]
-    fn long_names_scroll_sideways(cx: &mut TestAppContext) {
-        let long_title = "A section title far too long for the project panel to show in full";
-        let main = format!(
-            "\\documentclass{{article}}\n\\begin{{document}}\n\\section{{{long_title}}}\nText.\n{}\\end{{document}}\n",
-            "\\section{Short}\n".repeat(60)
-        );
-        let many: Vec<String> = (0..60).map(|i| format!("f{i:02}.tex")).collect();
-        let mut files = vec![
-            ("main.tex", main.as_str()),
-            (
-                "a_file_name_far_too_long_for_the_project_panel_to_show.tex",
-                "",
-            ),
-        ];
-        files.extend(many.iter().map(|f| (f.as_str(), "")));
-        let [tree_x, outline_x, list_w, panel_w, list_y, outline_y] =
-            panel_scroll(cx, "long", &files);
-        println!(
-            "long: tree x {tree_x:?}, outline x {outline_x:?}, list w {list_w:?}, panel w {panel_w:?}, list y {list_y:?}, outline y {outline_y:?}"
-        );
-        assert!(tree_x > px(0.0), "the tree scrolls sideways");
-        assert!(outline_x > px(0.0), "the outline scrolls sideways");
-        assert!(
-            list_w > panel_w,
-            "the tree's rows run as wide as the longest"
-        );
-        assert!(list_y > px(0.0), "the tree still scrolls down");
-        assert!(outline_y > px(0.0), "the outline still scrolls down");
-    }
-
-    /// Short names: the tree fits, nothing to scroll sideways.
-    #[gpui_kit::test]
-    #[ignore]
-    fn short_names_do_not_scroll(cx: &mut TestAppContext) {
-        let main = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nText.\n\\end{document}\n";
-        let [tree_x, outline_x, ..] =
-            panel_scroll(cx, "short", &[("main.tex", main), ("a.tex", "")]);
-        println!("short: tree x {tree_x:?}, outline x {outline_x:?}");
-        assert_eq!(tree_x, px(0.0));
-        assert_eq!(outline_x, px(0.0));
-    }
+    use gpui_kit::{TestAppContext, Window, px, size};
 
     /// The outline marks the heading the pages are under and scrolls to it as they move: a
     /// jump to a section far down brings its row into view. `cargo test --release
@@ -699,26 +211,35 @@ mod e2e {
         let heading = |cx: &mut gpui_kit::VisualTestContext, i: usize| {
             cx.read(|cx| doc.read(cx).outline[i].offset)
         };
+        let seen = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.read(|cx| {
+                let headings = &ws.read(cx).headings;
+                headings
+                    .shown
+                    .iter()
+                    .position(|r| Some(&r.id) == headings.seen.as_ref())
+            })
+            .expect("a heading marked")
+        };
         for _ in 0..3 {
             cx.run_until_parked();
         }
-        let first = heading(cx, 0);
-        assert_eq!(cx.read(|cx| ws.read(cx).outline_seen), Some(first));
+        assert_eq!(seen(cx), 0);
 
         let target = heading(cx, 30);
         doc.update(cx, |d, cx| d.jump_to(target, cx));
         for _ in 0..3 {
             cx.run_until_parked();
         }
+        assert_eq!(seen(cx), 30, "marked");
         cx.read(|cx| {
-            let ws = ws.read(cx);
-            assert_eq!(ws.outline_seen, Some(target), "marked");
+            let scroll = &ws.read(cx).headings.list.scroll;
             let (y, h) = (
-                -f32::from(ws.outline_scroll.offset().y),
-                f32::from(ws.outline_scroll.bounds().size.height),
+                -f32::from(scroll.offset().y),
+                f32::from(scroll.bounds().size.height),
             );
             assert!(
-                y <= 30.0 * super::OUTLINE_ROW && 31.0 * super::OUTLINE_ROW <= y + h,
+                y <= 30.0 * ROW && 31.0 * ROW <= y + h,
                 "row 30 in view: scrolled {y} of {h}"
             );
         });
@@ -729,8 +250,13 @@ mod e2e {
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod tests {
+    use super::super::Workspace;
+    use super::super::rows::ROW;
     use super::super::search::tests::{project, untouched};
-    use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
+    use crate::ui::keymap::platform_key;
+    use gpui_kit::{
+        Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
+    };
 
     /// A right-click on a file opens the menu about that file.
     #[gpui_kit::test]
@@ -738,18 +264,18 @@ mod tests {
         let dir = project("tree-menu", &[("a.txt", b"one"), ("b.txt", b"two")]);
         let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
         let header = cx.debug_bounds("fold-files-header").unwrap();
-        let first = point(header.left() + px(60.0), header.bottom() + px(13.0));
-        for (y, want) in [(0.0, Some("a.txt")), (26.0, Some("b.txt")), (200.0, None)] {
+        let first = point(header.left() + px(60.0), header.bottom() + px(ROW / 2.0));
+        for (y, want) in [(0.0, Some("a.txt")), (ROW, Some("b.txt")), (200.0, None)] {
             let at = first + point(px(0.0), px(y));
             cx.simulate_mouse_move(at, None, Modifiers::default());
             cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
             cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
-            let on = cx.read(|cx| ws.read(cx).tree_target.borrow().clone());
-            assert_eq!(on.map(|t| t.0).as_deref(), want);
+            let on = cx.read(|cx| ws.read(cx).files.target.borrow().clone());
+            assert_eq!(on.map(|t| t.paths), want.map(|p| vec![p.to_string()]));
             cx.simulate_keystrokes("escape");
         }
         // its first command, by the keys
-        let at = first + point(px(0.0), px(26.0));
+        let at = first + point(px(0.0), px(ROW));
         cx.simulate_mouse_move(at, None, Modifiers::default());
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
@@ -763,6 +289,253 @@ mod tests {
         cx.simulate_keystrokes("home enter");
         let shown = cx.read(|cx| ws.read(cx).doc().map(|d| d.read(cx).name().to_string()));
         assert_eq!(shown.as_deref(), Some("b.txt"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn press(keys: &str, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    /// The tree with folders, files enough to scroll, and `main.tex` open, the keys on the tree.
+    fn tree<'a>(
+        name: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        std::path::PathBuf,
+        Entity<Workspace>,
+        &'a mut VisualTestContext,
+    ) {
+        let mut files: Vec<(String, &[u8])> = (0..40)
+            .map(|i| (format!("note {i}.txt"), &b"words"[..]))
+            .collect();
+        for f in [
+            "chapters/intro.txt",
+            "chapters/end.txt",
+            "figures/rod.png",
+            "a.txt",
+        ] {
+            files.push((f.into(), b"words"));
+        }
+        let files: Vec<_> = files.iter().map(|(f, t)| (f.as_str(), *t)).collect();
+        let dir = project(name, &files);
+        let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
+        ws.update_in(cx, |ws, window, cx| {
+            // (leaving a field is told in a window that is in front)
+            window.activate_window();
+            ws.files.list.focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+        (dir, ws, cx)
+    }
+
+    /// The row with the keys and those selected.
+    fn state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, Vec<String>) {
+        cx.read(|cx| {
+            let files = &ws.read(cx).files;
+            let cursor = files.list.cursor.clone().unwrap_or_default();
+            (cursor.to_string(), files.picked())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_go_through_the_tree(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = tree("tree-keys", cx);
+        let at = |cx: &mut VisualTestContext| state(&ws, cx).0;
+        let shown = |cx: &mut VisualTestContext| cx.read(|cx| ws.read(cx).shown_file(cx).unwrap());
+        assert_eq!(at(cx), "a.txt", "the open file has them first");
+        press("home", cx);
+        assert_eq!(at(cx), "chapters");
+        press("right", cx);
+        press("right", cx);
+        assert_eq!(at(cx), "chapters/end.txt", "unfolded, then into it");
+        press("space", cx);
+        assert_eq!(shown(cx), "chapters/end.txt");
+        press("left", cx);
+        assert_eq!(at(cx), "chapters", "to the folder: the keys had stayed");
+        press("left", cx);
+        assert!(
+            cx.read(|cx| ws.read(cx).files.expanded.is_empty()),
+            "folded"
+        );
+        press("end", cx);
+        assert_eq!(at(cx), "note 39.txt");
+        cx.read(|cx| {
+            let list = &ws.read(cx).files.list.scroll;
+            assert!(list.offset().y < px(0.0), "scrolled to it");
+        });
+        press("n o t e space 1 2", cx);
+        assert_eq!(at(cx), "note 12.txt");
+        assert_eq!(
+            shown(cx),
+            "chapters/end.txt",
+            "a space in a name opens nothing"
+        );
+        press("shift-down shift-down shift-up", cx);
+        assert_eq!(state(&ws, cx).1, ["note 12.txt", "note 13.txt"]);
+        press("escape", cx);
+        assert_eq!(state(&ws, cx).1, ["note 13.txt"]);
+        press("enter", cx);
+        assert_eq!(shown(cx), "note 13.txt");
+        // Enter gave the file the keys: they are no longer the tree's
+        press("up", cx);
+        assert_eq!(at(cx), "note 13.txt");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn clicks_select_one_a_range_or_each(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = tree("tree-select", cx);
+        let list = cx.debug_bounds("files").unwrap();
+        let click = |row: usize, m: Modifiers, cx: &mut VisualTestContext| {
+            let y = (row as f32 + 0.5) * ROW;
+            cx.simulate_click(list.origin + point(px(60.0), px(y)), m);
+            cx.run_until_parked();
+        };
+        let only = Modifiers::default();
+        let each = cx.update(|_, cx| Modifiers::secondary_key(cx));
+        // chapters, figures, a.txt, note 0.txt…
+        click(3, only, cx);
+        assert_eq!(state(&ws, cx).1, ["note 0.txt"]);
+        click(5, Modifiers::shift(), cx);
+        assert_eq!(state(&ws, cx).1, ["note 0.txt", "note 1.txt", "note 2.txt"]);
+        let open = cx.read(|cx| ws.read(cx).tabs.len());
+        click(4, each, cx);
+        click(2, each, cx);
+        assert_eq!(state(&ws, cx).1, ["a.txt", "note 0.txt", "note 2.txt"]);
+        assert_eq!(
+            cx.read(|cx| ws.read(cx).tabs.len()),
+            open,
+            "selecting opens nothing"
+        );
+        press(&platform_key("cmd-a"), cx);
+        assert_eq!(state(&ws, cx).1.len(), 43);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The tree's keys while a file, or the field of a name, has them.
+    #[gpui_kit::test]
+    fn the_trees_keys_are_not_taken_from_a_file_or_a_field(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = tree("tree-not", cx);
+        let before = std::fs::read_dir(&dir).unwrap().count();
+        let keys = [
+            "down",
+            "home",
+            "enter",
+            "f2",
+            "delete",
+            "backspace",
+            "cmd-backspace",
+            "cmd-d",
+            "n",
+        ];
+        let keys = keys.map(platform_key).join(" ");
+        ws.update_in(cx, |ws, window, cx| ws.take_keys(window, cx));
+        press(&keys, cx);
+        assert_eq!(state(&ws, cx), ("a.txt".into(), vec!["a.txt".to_string()]));
+        assert!(cx.read(|cx| ws.read(cx).files.rename.is_none()));
+        // in the field of a name: the same row, and the keys are the field's
+        ws.update_in(cx, |ws, window, cx| ws.files.list.focus.focus(window, cx));
+        press("f2", cx);
+        press("home delete z end", cx);
+        cx.read(|cx| {
+            let field = &ws.read(cx).files.rename.as_ref().expect("the field").field;
+            assert_eq!(field.read(cx).text(), "z.txt");
+        });
+        press("escape", cx);
+        assert!(cx.read(|cx| ws.read(cx).files.rename.is_none()));
+        press("down", cx);
+        assert_eq!(
+            state(&ws, cx).0,
+            "note 0.txt",
+            "the list has the keys again"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Tab takes a new name as Enter does; one that cannot be stays with why, and lets go.
+    #[gpui_kit::test]
+    fn tab_takes_a_new_name_and_goes_on_to_the_list(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = tree("tree-tab", cx);
+        let on_list = |cx: &mut VisualTestContext| {
+            let focus = cx.read(|cx| ws.read(cx).files.list.focus.clone());
+            cx.update(|window, _| focus.is_focused(window))
+        };
+        let name = |to: &str, cx: &mut VisualTestContext| {
+            press("f2", cx);
+            ws.update(cx, |ws, cx| {
+                let field = ws.files.rename.as_ref().unwrap().field.clone();
+                field.update(cx, |f, cx| f.set_text(to, cx));
+            });
+            press("tab", cx);
+        };
+        name("note 1.txt", cx);
+        let why = cx.read(|cx| {
+            ws.read(cx)
+                .files
+                .rename
+                .as_ref()
+                .and_then(|r| r.error.clone())
+        });
+        assert!(why.as_ref().is_some_and(|w| w.contains("already")));
+        assert!(on_list(cx), "no one is kept in");
+        press("escape", cx);
+        name("b.txt", cx);
+        assert!(on_list(cx));
+        assert!(dir.join("b.txt").exists() && !dir.join("a.txt").exists());
+        assert_eq!(state(&ws, cx).0, "b.txt");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// At the panel's narrowest each row is in it, long names cut, whatever their depth.
+    #[gpui_kit::test]
+    fn rows_fit_the_narrowest_panel(cx: &mut TestAppContext) {
+        let long = "figures/raw/temperature-of-the-rod-after-ten-minutes.png";
+        let dir = project("tree-narrow", &[(long, b""), ("a.txt", b"")]);
+        let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
+        ws.update(cx, |ws, cx| {
+            ws.reveal(long, cx);
+            ws.fit.left_anyway = true;
+        });
+        cx.simulate_resize(size(px(720.0), px(480.0)));
+        let grip = cx.debug_bounds("card").unwrap().left();
+        cx.simulate_mouse_move(point(grip, px(200.0)), None, Modifiers::default());
+        cx.simulate_mouse_down(
+            point(grip, px(200.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        for x in [150.0, 100.0, 40.0] {
+            cx.simulate_mouse_move(
+                point(px(x), px(200.0)),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+        }
+        cx.simulate_mouse_up(
+            point(px(40.0), px(200.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.run_until_parked();
+        let list = cx.debug_bounds("files").unwrap();
+        assert!(list.size.width <= px(160.0), "{list:?}");
+        assert_eq!(cx.read(|cx| ws.read(cx).files.shown.len()), 4);
+        for (row, name) in [("row-2", long), ("row-0", "figures")] {
+            let row = cx
+                .debug_bounds(row)
+                .unwrap_or_else(|| panic!("no row of {name}"));
+            assert!(
+                row.left() >= list.left() && row.right() <= list.right(),
+                "{row:?}"
+            );
+        }
+        let name = cx.debug_bounds("name-2").unwrap();
+        assert!(
+            name.size.width > px(40.0) && name.right() <= list.right(),
+            "{name:?}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
