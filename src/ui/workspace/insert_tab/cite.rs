@@ -133,7 +133,7 @@ impl Workspace {
 
 impl Picker {
     /// The keys that go in now: those ticked, and the one just typed for.
-    fn sources(&self, cx: &App) -> Vec<String> {
+    pub(super) fn sources(&self, cx: &App) -> Vec<String> {
         let Some(cite) = &self.cite else {
             return vec![];
         };
@@ -218,11 +218,13 @@ impl Picker {
             .then(|| keep_focus(div().flex().flex_wrap().gap_1p5().text_xs()).children(rows))
     }
 
-    /// A source: who and when, what, and its key.
+    /// A source: who and when, what, and its key. Its box has a tick, and a lighter one when it is
+    /// only `going` in with those ticked, as the one that was typed for.
     pub(super) fn source_row(
         &self,
         i: usize,
         it: &PickItem,
+        going: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme().clone();
@@ -259,12 +261,16 @@ impl Picker {
                 .rounded(px(5.0))
                 .border_1()
                 .border_color(theme.foreground.opacity(if ticked { 1.0 } else { 0.45 }))
-                .when(ticked, |d| {
-                    d.bg(theme.foreground).child(
+                .when(ticked, |d| d.bg(theme.foreground))
+                .when(ticked || going, |d| {
+                    d.child(
                         Icon::default()
                             .path("icons/check.svg")
                             .size(px(12.0))
-                            .text_color(theme.background),
+                            .text_color(match ticked {
+                                true => theme.background,
+                                false => theme.muted_foreground,
+                            }),
                     )
                 }),
         )

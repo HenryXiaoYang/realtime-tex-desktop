@@ -253,6 +253,7 @@ impl Render for Picker {
                     }),
             );
         }
+        let going = self.sources(cx);
         // the list's children, headings included, to scroll the selected row into view
         let mut child = 0;
         let mut selected_child = 0;
@@ -277,7 +278,7 @@ impl Render for Picker {
                 selected_child = child;
             }
             list = list.child(match self.cite.is_some() {
-                true => self.source_row(i, &it, cx),
+                true => self.source_row(i, &it, going.contains(&it.value), cx),
                 false => self.word_row(i, &it, cx),
             });
             child += 1;
