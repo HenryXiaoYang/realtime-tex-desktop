@@ -831,11 +831,7 @@ mod tests {
         use crate::ui::dialog::WindowExt as _;
         let (dir, ws, cx) = window_on("cancel", "a.txt", "words\n", asking(), cx);
         type_in(&ws, "more ", cx);
-        let keys: [&[&str]; 3] = [
-            &["tab", "tab", "enter"],
-            &["tab", "tab", "tab", "enter"],
-            &[],
-        ];
+        let keys: [&[&str]; 3] = [&["tab", "tab", "enter"], &["shift-tab", "enter"], &[]];
         for keys in keys {
             for _ in 0..2 {
                 ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));

@@ -8,6 +8,7 @@ pub mod keymap;
 pub mod palette;
 pub mod projects;
 pub mod settings;
+pub mod tab;
 pub mod terminal;
 pub mod tex_setup;
 pub mod themes;
@@ -21,6 +22,7 @@ use gpui_kit::{App, TextSystem, font, px};
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     beui::init(cx);
+    tab::init(cx);
     themes::init(cx);
     let mode = gpui_kit::component::Theme::global(cx).mode;
     themes::change(mode, cx);

@@ -2,6 +2,7 @@
 // menu, the popover and the right-click menu, which give the keys back to what had them; and the
 // one-line text field.
 use super::palette::readable_on;
+use super::tab::{self, TabExt as _, in_sight};
 use beui::context_menu::ContextMenu;
 use beui::dropdown_menu::{DropdownMenu, MenuEntry};
 use beui::field::Field;
@@ -17,9 +18,10 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
-type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// How a [`Button`] stands out.
 #[derive(Clone, Copy, PartialEq)]
@@ -49,6 +51,9 @@ pub struct Button {
     disabled: bool,
     loading: bool,
     own_press: bool,
+    aside: bool,
+    /// Its place in its region's Tab order: the main button after the fields, the others last.
+    order: isize,
     selector: Option<String>,
     opens: Option<(HasPopup, bool, FocusHandle)>,
     focus: Option<FocusHandle>,
@@ -74,6 +79,8 @@ impl Button {
             disabled: false,
             loading: false,
             own_press: false,
+            aside: false,
+            order: 0,
             selector: None,
             opens: None,
             focus: None,
@@ -180,6 +187,34 @@ impl Button {
         self
     }
 
+    /// It helps the field beside it (clears it, steps its number): Tab passes it by.
+    pub fn aside(mut self) -> Self {
+        self.aside = true;
+        self
+    }
+
+    /// The button that goes on, in a form that is not a dialog's own row: Tab comes to it after
+    /// the fields, wherever it is drawn, and ⌘↩ presses it from any of them.
+    pub fn main(mut self) -> Self {
+        self.order = MAIN;
+        self
+    }
+
+    /// A button beside the main one, such as Cancel: Tab comes to it after that.
+    pub fn after_main(mut self) -> Self {
+        self.order = MAIN + 1;
+        self
+    }
+
+    /// Whether it looks like the one that goes on.
+    pub(super) fn is_primary(&self) -> bool {
+        matches!(self.look, Look::Primary | Look::Danger)
+    }
+
+    pub(super) fn is_main(&self) -> bool {
+        self.order == MAIN
+    }
+
     /// The name tests find it by, its id if there is none.
     pub fn debug_selector(mut self, name: impl FnOnce() -> String) -> Self {
         self.selector = Some(name());
@@ -195,7 +230,7 @@ impl Button {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(Rc::new(handler));
         self
     }
 
@@ -204,6 +239,9 @@ impl Button {
         self
     }
 }
+
+/// The main button's place in the Tab order; a field's is 0.
+const MAIN: isize = 1;
 
 impl Styled for Button {
     fn style(&mut self) -> &mut StyleRefinement {
@@ -298,8 +336,10 @@ impl RenderOnce for Button {
             own.read(cx).clone()
         });
         button = button.track_focus(&focus);
+        let main = self.order == MAIN && !self.disabled && !self.loading;
+        let press = self.on_click.clone().filter(|_| main);
         if let Some(on_click) = self.on_click {
-            button = button.on_click(on_click);
+            button = button.on_click(move |ev, window, cx| on_click(ev, window, cx));
         }
         button.style().refine(&self.style);
         let button = button
@@ -327,24 +367,22 @@ impl RenderOnce for Button {
             .debug_selector(move || selector.unwrap_or_else(|| id.to_string()))
             .child(button)
             .child(in_sight(move |window, _| focus.is_focused(window)));
-        let place = keep_focus(place).when(self.own_press, |d| {
-            d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        });
+        let place = keep_focus(place)
+            .when(self.own_press, |d| {
+                d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })
+            .when(self.aside, |d| d.aside())
+            .when(self.order != 0, |d| d.tab_index(self.order).tab_group())
+            .when_some(press, |d, press| {
+                tab::main_button(d, move |window, cx| {
+                    press(&ClickEvent::default(), window, cx)
+                })
+            });
         match self.tip {
             Some(tip) if !open => tooltip(self.id, tip, place).into_any_element(),
             _ => place.into_any_element(),
         }
     }
-}
-
-/// Laid over a control in a dialog, scrolls it into sight as the keys come to it.
-fn in_sight(focused: impl Fn(&Window, &App) -> bool + 'static) -> impl IntoElement {
-    let reveal = move |bounds, window: &mut Window, cx: &mut App| {
-        if focused(window, cx) {
-            super::dialog::reveal(bounds, window, cx);
-        }
-    };
-    canvas(reveal, |_, _, _, _| {}).absolute().inset_0()
 }
 
 /// A press in `area` leaves the keys where they are: beui's controls take them, as a browser's do.
@@ -502,6 +540,7 @@ impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.button.id.clone();
         let state = opened(&id, window, cx);
+        let name = format!("popover {id}");
         let (button, content) = (self.button, self.content);
         let (disabled, label) = (button.disabled, button.name.clone());
         MorphPopover::new((id, "popover"))
@@ -514,7 +553,7 @@ impl RenderOnce for Popover {
                 button.opens(HasPopup::Dialog, trigger.open, &trigger.focus_handle)
             })
             .p_3()
-            .content(content)
+            .content(move |handle, window, cx| tab::region(name).child(content(handle, window, cx)))
     }
 }
 
@@ -577,11 +616,17 @@ pub fn text_input(field: &Entity<Field>) -> Input {
         .box_style(|b| b.h(px(36.0)))
         .text_style(|t| t.pr_3().text_size(rems(0.8125)))
         // (nothing to see: the only place in it that knows where it is)
-        .right_icon(in_sight(move |window, cx| {
-            focus
-                .read_with(cx, |f, _| f.is_focused(window))
-                .unwrap_or(false)
-        }))
+        .right_icon(
+            div()
+                .relative()
+                .w(px(8.0))
+                .h_full()
+                .child(in_sight(move |window, cx| {
+                    focus
+                        .read_with(cx, |f, _| f.is_focused(window))
+                        .unwrap_or(false)
+                })),
+        )
 }
 
 /// Puts the caret in `field`.

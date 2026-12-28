@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use crate::ui::controls::text_area;
+use crate::ui::tab;
 use std::{fs, io};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -59,14 +60,19 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(text_input(&name).label("Name"))
+                        .child(text_input(&name).label("Name").on_submit(tab::enter))
                         .child(field_label("LaTeX").mt_2())
                         .child(
                             div()
                                 .font_family(beui::font::MONO)
                                 .child(text_area(&tex, 6, "LaTeX")),
                         )
-                        .child(text_input(&packages).label("Packages").mt_2())
+                        .child(
+                            text_input(&packages)
+                                .label("Packages")
+                                .on_submit(tab::enter)
+                                .mt_2(),
+                        )
                         .when(!message.is_empty(), |d| {
                             d.child(
                                 div()

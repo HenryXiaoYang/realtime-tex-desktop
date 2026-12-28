@@ -16,6 +16,8 @@ mod insets;
 mod layout;
 mod notices;
 mod page_setup;
+#[cfg(all(test, debug_assertions))]
+mod tab_walk;
 pub use layout::{MIN_WINDOW, bare_split, round_corners};
 mod designer;
 mod discussions;
@@ -38,6 +40,7 @@ use crate::render::viewer;
 use crate::ui::controls::{Button, small_input, text_input};
 use crate::ui::dialog::{self, WindowExt};
 use crate::ui::editor::{Doc, ZOOMS};
+use crate::ui::tab::{self, TabExt as _};
 use crate::ui::{count, settings};
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
 use beui::field::{Field as TextField, FieldEvent};
@@ -118,6 +121,9 @@ const STATUS_BAR_H: f32 = 32.0;
 /// The corners of the document's card, and the backdrop beside and under it.
 pub const CARD_RADIUS: f32 = 16.0;
 const CARD_GAP: f32 = 8.0;
+
+/// The sidebar on the right, for the Tab key.
+const SIDE_PANEL: &str = "side panel";
 
 pub struct Workspace {
     root: PathBuf,
@@ -475,13 +481,17 @@ impl Render for Workspace {
             } else {
                 self.render_inspector(window, cx)
             };
-            div()
-                .relative()
-                .size_full()
-                .child(body)
-                .children(self.tour_mark("sidebar"))
-                .child(layout::measure(self.fit.right_w.clone()))
-                .into_any_element()
+            tab::region(if terminal_side {
+                "terminal"
+            } else {
+                SIDE_PANEL
+            })
+            .relative()
+            .size_full()
+            .child(body)
+            .children(self.tour_mark("sidebar"))
+            .child(layout::measure(self.fit.right_w.clone()))
+            .into_any_element()
         } else {
             div().into_any_element()
         };

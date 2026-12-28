@@ -1,13 +1,16 @@
 // What lies over a window: the dialogs, on beui's modal, and its notifications. A dialog is built
 // again at each redraw from the closure it was opened with, as the views under it are.
 use super::controls::Button;
+use super::tab::{self, TabExt as _};
 use beui::ActiveTheme as _;
 use beui::animated_toast_stack::{ToastPosition, Toaster};
 use beui::center_morph_modal::CenterMorphModal;
 use futures::channel::oneshot;
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use std::any::Any;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -26,6 +29,8 @@ pub struct Dialog {
     keys: Option<AnyElement>,
     children: Vec<AnyElement>,
     actions: Vec<AnyElement>,
+    /// One of `actions` is the main one.
+    main: bool,
 }
 
 impl Dialog {
@@ -60,13 +65,27 @@ impl Dialog {
 
     /// What takes the keys as it opens, in place of its first control: it takes no room.
     pub fn keys(mut self, element: impl IntoElement) -> Self {
-        self.keys = Some(element.into_any_element());
+        self.keys = Some(div().tab_start().child(element).into_any_element());
         self
     }
 
-    /// A button of the row at its foot.
-    pub fn action(mut self, button: impl IntoElement) -> Self {
-        self.actions.push(button.into_any_element());
+    /// A button of the row at its foot. Tab comes to them after what the dialog holds, whatever
+    /// their order here: first to the main one, which looks primary and which ⌘↩ presses, then to
+    /// the others.
+    pub fn action(mut self, button: impl IntoElement + 'static) -> Self {
+        let mut button = Some(button);
+        let button = match (&mut button as &mut dyn Any).downcast_mut::<Option<Button>>() {
+            Some(button) => button.take().map(|button| {
+                if button.is_primary() && !self.main || button.is_main() {
+                    self.main = true;
+                    button.main().into_any_element()
+                } else {
+                    button.after_main().into_any_element()
+                }
+            }),
+            None => button.map(IntoElement::into_any_element),
+        };
+        self.actions.extend(button);
         self
     }
 }
@@ -85,8 +104,6 @@ struct Open {
     /// Closed, it stays for its way out.
     open: bool,
     scroll: ScrollHandle,
-    /// What had the keys when it last scrolled for them.
-    keys: Option<FocusHandle>,
     /// Where the answer of a [`prompt`] goes; dropped, there is none.
     reply: Option<oneshot::Sender<usize>>,
 }
@@ -154,7 +171,6 @@ impl WindowExt for Window {
             build: Rc::new(build),
             open: true,
             scroll: ScrollHandle::new(),
-            keys: None,
             reply: None,
         });
         self.refresh();
@@ -262,20 +278,26 @@ impl RenderOnce for Layer {
                     close(|d| d.id == id, window, cx);
                 }
             })
-            .close_button(!bare)
+            .close_button(false)
             .when_some(dialog.title.clone(), |m, title| m.aria_label(title))
             .when_some(dialog.width, |m, width| m.max_w(width))
             .content(move |_, _, cx| {
                 let theme = *cx.theme();
-                let content = div()
+                let content = tab::region(format!("dialog {id}"))
+                    .on_key_down(tab::on_key)
                     .flex()
                     .flex_col()
                     .text_sm()
                     .line_height(rems(1.25))
                     // a press on nothing leaves the keys on the control that has them
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+                let children = dialog
+                    .children
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, child)| tab::seen(("dialog-child", ix), child));
                 if bare {
-                    return content.children(dialog.children);
+                    return content.children(children);
                 }
                 let heading = (dialog.title.is_some() || dialog.description.is_some()).then(|| {
                     div()
@@ -300,7 +322,7 @@ impl RenderOnce for Layer {
                 });
                 // what it holds scrolls between its title and its buttons, which stay in sight
                 const RING: f32 = 6.0;
-                let body = (!dialog.children.is_empty()).then(|| {
+                let body = (children.len() > 0).then(|| {
                     div()
                         .id("dialog-body")
                         .flex_shrink(1.0)
@@ -310,7 +332,8 @@ impl RenderOnce for Layer {
                         .p(px(RING))
                         .overflow_y_scroll()
                         .track_scroll(&scroll)
-                        .child(div().flex().flex_col().gap_4().children(dialog.children))
+                        .reveals_in(&scroll)
+                        .child(div().flex().flex_col().gap_4().children(children))
                 });
                 let actions = (!dialog.actions.is_empty()).then(|| {
                     div()
@@ -324,7 +347,18 @@ impl RenderOnce for Layer {
                         .gap_2()
                         .children(dialog.actions)
                 });
+                // (not beui's, which Tab would stop at: Escape does the same)
+                let close = Button::new("dialog-close")
+                    .icon(Icon::default().path("icons/x.svg"))
+                    .ghost()
+                    .height(32.0)
+                    .bg(theme.foreground.opacity(0.05))
+                    .text_color(theme.muted_foreground)
+                    .tip("Close (Esc)")
+                    .aside()
+                    .on_click(move |_, window, cx| close(|d| d.id == id, window, cx));
                 content
+                    .relative()
                     .max_h(tallest)
                     .gap_4()
                     .p_6()
@@ -332,38 +366,8 @@ impl RenderOnce for Layer {
                     .children(heading)
                     .children(body)
                     .children(actions)
+                    .child(div().absolute().top_4().right_4().child(close))
             })
-    }
-}
-
-/// Scrolls the dialog in front so that `control`, which has the keys, shows: once for each control
-/// they come to, as the wheel may take it out of sight again.
-pub(super) fn reveal(control: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    const ROOM: Pixels = px(8.0);
-    let keys = window.focused(cx);
-    let Some(dialog) = dialogs(window, cx).iter_mut().rfind(|d| d.open) else {
-        return;
-    };
-    if dialog.keys == keys {
-        return;
-    }
-    dialog.keys = keys;
-    let scroll = dialog.scroll.clone();
-    let (view, offset) = (scroll.bounds(), scroll.offset());
-    if control.right() < view.left() || control.left() > view.right() {
-        return;
-    }
-    let over = control.bottom() + ROOM - view.bottom();
-    let under = view.top() + ROOM - control.top();
-    let by = if under > px(0.0) {
-        under
-    } else {
-        -over.max(px(0.0))
-    };
-    let y = (offset.y + by).min(px(0.0)).max(-scroll.max_offset().y);
-    if y != offset.y {
-        scroll.set_offset(point(offset.x, y));
-        window.refresh();
     }
 }
 
@@ -372,6 +376,7 @@ pub fn cancel(id: &'static str) -> Button {
     Button::new(id)
         .label("Cancel")
         .outline()
+        .after_main()
         .on_click(|_, window, cx| window.close_dialog(cx))
 }
 
@@ -393,8 +398,8 @@ pub fn toaster(offset: Edges<Pixels>, window: &Window) -> Toaster {
         .close_button(true)
 }
 
-/// The root of a window's view: beui's font and colours, the Edit menu's commands for its text
-/// fields.
+/// The root of a window's view: beui's font and colours, the Tab key, the Edit menu's commands for
+/// its text fields.
 pub fn window_root(cx: &App) -> Div {
     let theme = cx.theme();
     let root = div()
@@ -402,7 +407,8 @@ pub fn window_root(cx: &App) -> Div {
         .size_full()
         .font_family(beui::font::SANS)
         .bg(theme.background)
-        .text_color(theme.foreground);
+        .text_color(theme.foreground)
+        .on_key_down(tab::on_key);
     let root = edit::<Copy>(root, "secondary-c");
     let root = edit::<Cut>(root, "secondary-x");
     let root = edit::<Paste>(root, "secondary-v");

@@ -5,6 +5,7 @@
 use super::*;
 use crate::document::element::{self, Field, Input as FieldInput, Kind};
 use crate::ui::controls::{OwnSize, small_select};
+use crate::ui::tab;
 use beui::collapsible::{Collapsible, CollapsibleContent, CollapsibleTrigger};
 use beui::select::SelectItem;
 use beui::switch::Switch;
@@ -28,6 +29,14 @@ pub struct Inspector {
     pub(super) new_package: Option<Entity<TextField>>,
     scroll: ScrollHandle,
     pub(super) _subs: Vec<Subscription>,
+}
+
+#[cfg(test)]
+impl Inspector {
+    /// What the field for `key` holds.
+    pub(super) fn typed(&self, key: &str, cx: &App) -> Option<String> {
+        Some(self.inputs.get(key)?.read(cx).text().to_string())
+    }
 }
 
 /// The icon of an element's kind, beside its name.
@@ -70,7 +79,9 @@ impl Workspace {
             .filter(|f| matches!(f.input, FieldInput::Text | FieldInput::Number))
         {
             let input = self.inspector_input(f.key, window, cx);
-            let focused = input.focus_handle(cx).is_focused(window);
+            let focused = input.focus_handle(cx).is_focused(window)
+                || self.inspector.pending.contains_key(f.key)
+                || self.inspector.hints.contains_key(f.key);
             if refill || (!focused && input.read(cx).text() != f.value) {
                 let v = f.value.clone();
                 input.update(cx, |s, cx| s.set_text(v, cx));
@@ -107,7 +118,8 @@ impl Workspace {
                 .py_1();
             // its padding pulled out, so its name stays flush with the fields' labels
             body = body.child(
-                div().mx(px(-12.0)).child(
+                div().mx(px(-12.0)).child(tab::seen(
+                    "advanced",
                     Collapsible::new("inspector-advanced")
                         .open(advanced)
                         .on_open_change(cx.processor(|this, open: bool, _, cx| {
@@ -116,7 +128,7 @@ impl Workspace {
                         }))
                         .trigger(trigger)
                         .content(CollapsibleContent::new().px_3().child(fields)),
-                ),
+                )),
             );
         }
         div()
@@ -154,6 +166,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .debug_selector(|| "inspector-close".into())
+                            .aside()
                             .tip("Hide the sidebar (⌘⌥\\)")
                             .on_click(cx.listener(|this, _, w, cx| this.toggle_right(w, cx))),
                     ),
@@ -169,6 +182,7 @@ impl Workspace {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.inspector.scroll)
+                            .reveals_in(&self.inspector.scroll)
                             .child(body),
                     )
                     .child(Scrollbar::new(&self.inspector.scroll).axis(ScrollbarAxis::Vertical)),
@@ -192,11 +206,15 @@ impl Workspace {
             &input,
             window,
             move |this, input, ev: &FieldEvent, window, cx| {
-                if !matches!(ev, FieldEvent::Change | FieldEvent::Submit) {
+                // Tab applies it at once, as Enter does
+                let left = matches!(ev, FieldEvent::Blur)
+                    && tab::by_tab()
+                    && this.inspector.pending.contains_key(key);
+                if !left && !matches!(ev, FieldEvent::Change | FieldEvent::Submit) {
                     return;
                 }
                 // only what the user typed: a refill is not focused
-                if !input.focus_handle(cx).is_focused(window) {
+                if !left && !input.focus_handle(cx).is_focused(window) {
                     return;
                 }
                 let value = input.read(cx).text().to_string();
@@ -220,7 +238,7 @@ impl Workspace {
                 }) else {
                     return;
                 };
-                let delay = if matches!(ev, FieldEvent::Submit) {
+                let delay = if left || matches!(ev, FieldEvent::Submit) {
                     0
                 } else {
                     400
@@ -275,7 +293,7 @@ impl Workspace {
             // a float's placement: each letter on or off
             FieldInput::Text if key == "placement" => {
                 let now = f.value.clone();
-                let mut row = div().flex().gap_1();
+                let mut row = div().flex().gap_1().tools(key, 1);
                 for (i, (c, tip)) in [
                     ('h', "Here"),
                     ('t', "Top of a page"),
@@ -311,12 +329,12 @@ impl Workspace {
                 row.into_any_element()
             }
             FieldInput::Text | FieldInput::Number => match self.inspector.inputs.get(key) {
-                Some(i) => small_input(i).into_any_element(),
+                Some(i) => small_input(i).aria_label(f.label).into_any_element(),
                 None => div().into_any_element(),
             },
             FieldInput::Toggle => {
                 let on = f.value == "true";
-                return div()
+                let row = div()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -330,12 +348,12 @@ impl Workspace {
                                 this.with_doc(cx, |d, cx| d.set_element_field(key, v, cx));
                             }))
                             .into_any_element(),
-                    ))
-                    .into_any_element();
+                    ));
+                return tab::seen(key, row).into_any_element();
             }
             FieldInput::Choice(options) => {
                 let weak = cx.entity().downgrade();
-                small_select(SharedString::from(format!("insp-{key}")))
+                let select = small_select(SharedString::from(format!("insp-{key}")))
                     .aria_label(f.label)
                     .items(options.iter().map(|(v, l)| SelectItem::new(*v).label(*l)))
                     .value(Some(f.value.clone()))
@@ -344,8 +362,8 @@ impl Workspace {
                         let _ = weak.update(cx, |this, cx| {
                             this.with_doc(cx, |d, cx| d.set_element_field(key, v, cx));
                         });
-                    })
-                    .into_any_element()
+                    });
+                tab::list(key, select).into_any_element()
             }
         };
         div()

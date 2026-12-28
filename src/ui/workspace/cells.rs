@@ -207,7 +207,12 @@ impl Render for Grid {
                 view = view.child(line)
             }
         }
-        let mut controls = div().flex().flex_wrap().items_center().gap_1p5();
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1p5()
+            .tools("cells", 1);
         for label in ["Merge →", "Split", "Wider", "Narrower", "Taller", "Shorter"] {
             let allowed = change(&self.text, self.selected.0, self.selected.1, label).is_some();
             controls = controls.child(

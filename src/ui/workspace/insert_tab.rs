@@ -800,7 +800,7 @@ impl Workspace {
             } else {
                 doc.read(cx).style_name_problem(&n)
             };
-            let mut row = div().flex().flex_wrap().gap_1p5();
+            let mut row = div().flex().flex_wrap().gap_1p5().tools("looks", 1);
             for (i, (label, _, _)) in crate::document::styles::LOOKS.iter().enumerate() {
                 let looks = looks.clone();
                 let on = looks.borrow()[i];

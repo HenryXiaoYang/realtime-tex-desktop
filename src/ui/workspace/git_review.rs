@@ -537,7 +537,7 @@ impl Workspace {
                     commits[i].0.chars().count() + commit.map_or(0, |(_, t)| t.chars().count())
                 });
                 widgets::open_dialog(w, c, move |dialog, w, cx| {
-                    let mut buttons = div().flex().flex_wrap().gap_2();
+                    let mut buttons = div().flex().flex_wrap().gap_2().tools("branch", 1);
                     for op in ["Create", "Switch", "Rename current", "Delete merged"] {
                         let (weak, names, current) = (ws.clone(), names.clone(), current.clone());
                         buttons = buttons.child(Button::new(op).small().label(op).on_click(

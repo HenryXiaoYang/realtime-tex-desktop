@@ -3,6 +3,7 @@
 use super::*;
 use crate::ui::controls::popover;
 use crate::ui::dialog::{Dialog, WindowExt};
+use crate::ui::tab;
 use beui::popover::PopoverHandle;
 
 /// What a widget calls with the value picked.
@@ -433,7 +434,7 @@ pub(super) fn segmented(
 ) -> AnyElement {
     use beui::tabs::{Tab, Tabs, TabsVariant};
     let values: Vec<&'static str> = options.iter().map(|o| o.0).collect();
-    Tabs::new(id)
+    let tabs = Tabs::new(id)
         .variant(TabsVariant::Segment)
         .value(now.to_string())
         .tabs(options.iter().map(|&(value, _, label)| {
@@ -447,8 +448,8 @@ pub(super) fn segmented(
             if let Some(value) = values.iter().find(|v| **v == picked.as_ref()) {
                 on_pick(value, window, cx)
             }
-        })
-        .into_any_element()
+        });
+    tab::seen(id, tabs).into_any_element()
 }
 
 #[cfg(test)]

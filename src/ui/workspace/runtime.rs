@@ -192,7 +192,7 @@ fn choice(label: &'static str, segments: AnyElement) -> impl IntoElement {
         .justify_between()
         .gap_4()
         .px_1()
-        .child(div().font_weight(FontWeight::MEDIUM).child(label))
+        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
         .child(segments)
 }
 
@@ -293,6 +293,7 @@ impl Workspace {
                     .flex()
                     .flex_wrap()
                     .gap_2()
+                    .tools("engine", 1)
                     .child(action("Project Engine", c, Self::engine_settings))
                     .child(action("Offline Packages", c, Self::dependencies))
                     .child(action("Profile Packages", c, Self::profile_packages)),

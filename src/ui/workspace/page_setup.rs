@@ -4,6 +4,7 @@
 use super::*;
 use crate::document::element::Field;
 use crate::document::preamble::{self, PageShape};
+use crate::ui::tab;
 use gpui_kit::component::input::Editor;
 
 /// The box the paper is drawn in (px).
@@ -108,7 +109,8 @@ impl Workspace {
             window,
             |this, input, ev: &FieldEvent, _, cx| match ev {
                 FieldEvent::Change => cx.notify(),
-                FieldEvent::Submit => {
+                FieldEvent::Blur if !tab::by_tab() => {}
+                FieldEvent::Submit | FieldEvent::Blur => {
                     let name = input.read(cx).text().trim().to_string();
                     if !preamble::is_package_name(&name) {
                         return;
@@ -166,8 +168,15 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Packages"),
             )
-            .children(rows)
-            .child(small_input(&input))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .tools("packages", 1)
+                    .children(rows),
+            )
+            .child(small_input(&input).aria_label("Add a package"))
             .when(bad, |d| {
                 d.child(
                     div()
@@ -194,7 +203,8 @@ impl Workspace {
         let st = crate::ui::settings::AppSettings::get(cx);
         let (family, fs) = (st.source_family(), st.source_font_size as f32 * 0.9);
         Some(
-            div()
+            // (a Tab in it is the LaTeX's: F6 comes to it and goes on)
+            tab::region("preamble")
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -213,6 +223,7 @@ impl Workspace {
                         .overflow_hidden()
                         .child(
                             Editor::new(&state)
+                                .aria_label("Preamble")
                                 .appearance(false)
                                 .bordered(false)
                                 .font_family(family)
