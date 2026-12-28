@@ -3,10 +3,9 @@
 use super::*;
 use crate::ui::controls::popover;
 use crate::ui::dialog::{Dialog, WindowExt};
-use beui::popover::PopoverHandle;
 
 /// What a widget calls with the value picked.
-pub(super) type OnPick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+pub(in crate::ui) type OnPick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 /// xcolor's base colours: name, label, and RGB as xcolor defines them.
 pub(super) const XCOLORS: &[(&str, &str, u32)] = &[
@@ -305,12 +304,31 @@ pub(super) fn table_grid(
     on_pick: OnPick<(usize, usize)>,
 ) -> impl IntoElement {
     popover(trigger, move |popover, window, cx| {
-        grid(popover, rows, cols, on_pick, window, cx)
+        let popover = popover.clone();
+        let close = Rc::new(move |window: &mut Window, cx: &mut App| popover.close(window, cx));
+        table_size(close, rows, cols, on_pick, window, cx)
     })
 }
 
-fn grid(
-    popover: &PopoverHandle,
+/// What closes the panel a widget is in.
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The rows and columns typed in the grid's fields, if there can be so many.
+pub(in crate::ui) fn table_size_of(
+    rows: &Entity<TextField>,
+    cols: &Entity<TextField>,
+    cx: &App,
+) -> Option<(usize, usize)> {
+    let size = |input: &Entity<TextField>| {
+        let n = input.read(cx).text().trim().parse::<usize>().ok();
+        n.filter(|n| (1..=50).contains(n))
+    };
+    size(rows).zip(size(cols))
+}
+
+/// The grid itself, in a panel that `close` closes.
+pub(in crate::ui) fn table_size(
+    close: Close,
     rows: Entity<TextField>,
     cols: Entity<TextField>,
     on_pick: OnPick<(usize, usize)>,
@@ -327,7 +345,7 @@ fn grid(
         let mut row = div().flex().gap_0p5();
         for c in 1..=COLS {
             let on = r <= hr && c <= hc;
-            let (hover, popover, on_pick) = (hover.clone(), popover.clone(), on_pick.clone());
+            let (hover, close, on_pick) = (hover.clone(), close.clone(), on_pick.clone());
             row = row.child(
                 div()
                     .id(("cell", r * 16 + c))
@@ -350,19 +368,17 @@ fn grid(
                     })
                     .on_click(move |_, window, cx| {
                         on_pick((r, c), window, cx);
-                        popover.close(window, cx);
+                        close(window, cx);
                     }),
             );
         }
         grid = grid.child(row);
     }
     // the same from the keyboard: sizes typed, then Insert
-    let size = |input: &Entity<TextField>, cx: &App| {
-        let n = input.read(cx).text().trim().parse::<usize>().ok();
-        n.filter(|n| (1..=50).contains(n))
+    let field = |field, name| {
+        let input = small_input(field).aria_label(name);
+        div().w(px(48.0)).child(input)
     };
-    let popover = popover.clone();
-    let field = |field| div().w(px(48.0)).child(small_input(field));
     div()
         .flex()
         .flex_col()
@@ -379,9 +395,9 @@ fn grid(
                 .items_center()
                 .gap_1()
                 .text_xs()
-                .child(field(&rows))
+                .child(field(&rows, "Rows"))
                 .child("×")
-                .child(field(&cols))
+                .child(field(&cols, "Columns"))
                 .child(div().flex_1())
                 .child(
                     Button::new("ins-table-ok")
@@ -390,9 +406,9 @@ fn grid(
                         .outline()
                         .tooltip("1 to 50 rows and columns")
                         .on_click(move |_, window, cx| {
-                            if let Some(rc) = size(&rows, cx).zip(size(&cols, cx)) {
+                            if let Some(rc) = table_size_of(&rows, &cols, cx) {
                                 on_pick(rc, window, cx);
-                                popover.close(window, cx);
+                                close(window, cx);
                             }
                         }),
                 ),

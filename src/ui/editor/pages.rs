@@ -1,5 +1,5 @@
 // Drawing a typeset page: its image, split around the source box, with the selection outline,
-// the insert line and the compile spinner.
+// the room for a new block and the compile spinner.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -54,6 +54,9 @@ impl Doc {
         // them) and a small spinner in the corner says they are out of date
         let compiling = self.compiling;
         let image = self.images.get(&n).map(|im| im.img.clone());
+        // a page that waits for LaTeX to place what is typed on it stays as it was
+        let was = self.room.as_ref().filter(|r| r.page == n);
+        let image = was.and_then(|r| r.was.clone()).or(image);
         let muted = cx.theme().muted_foreground;
         let spinner = compiling.then(|| {
             div().absolute().top_2().right_2().child(
@@ -259,17 +262,12 @@ impl Doc {
                 this.on_page_click(n, window.mouse_position(), 1, false, window, cx);
                 this.insert_pictures(&files, cx);
             }))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if !hovered {
                     this.clear_reference(n, cx);
                 }
-                if !hovered && this.hover_gap.is_some_and(|g| g.0 == n) {
-                    this.hover_gap = None;
-                    cx.notify();
-                }
-                if !hovered && this.table_insert.is_some_and(|t| t.1 == n) {
-                    this.table_insert = None;
-                    cx.notify();
+                if !hovered {
+                    this.leave_page(n, window.mouse_position(), cx);
                 }
             }))
             // runs before the context menu (on the page column) builds its items
@@ -332,10 +330,6 @@ impl Doc {
                     .border_2()
                     .border_color(accent)
             });
-        let insert = self
-            .hover_gap
-            .filter(|g| g.0 == n && self.active.is_none())
-            .map(|(_, y, spot)| self.render_insert_line(dl, y, spot, cx));
         // text being edited that went on over a page break: its source is all in the box on the
         // first page, so its typeset rest is blanked here
         let paper = palette::paper(self.dark_pages(cx));
@@ -357,9 +351,12 @@ impl Doc {
         });
         let Some(at) = at else {
             self.box_cut.set(None);
+            let room = self.render_room(n, image.clone(), cx);
+            let parted = room.is_some();
             return page
                 .h(px(h))
                 .child(slice(0.0, h))
+                .children(room)
                 .children(blank)
                 .children(outline)
                 .children(self.render_image_handle(n, cx))
@@ -367,12 +364,16 @@ impl Doc {
                 .children(self.render_block_grip(n, cx))
                 .children(self.render_table_handles(n, cx))
                 .children(self.render_table_insert(n, cx))
-                .children(insert)
-                .children(self.render_spelling(n, cx))
-                .children(self.render_matches(n, h, cx))
+                .children(self.render_plus(n, cx))
+                // (what is marked under a new block is not where the marks are)
+                .when(!parted, |d| {
+                    d.children(self.render_spelling(n, cx))
+                        .children(self.render_matches(n, h, cx))
+                })
                 .children(self.render_selection(n, cx))
                 .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
+                .children(self.render_insert_menu(n))
                 .children(spinner)
                 .into_any_element();
         };
@@ -418,63 +419,5 @@ impl Doc {
                 .filter(|r| r.page == n)
                 .map(|r| r.bbox),
         )
-    }
-
-    /// The insert line at `y` (sp): a thin rule across the text column with a + in the middle,
-    /// which adds a block there.
-    pub(super) fn render_insert_line(
-        &self,
-        dl: &engine::DisplayList,
-        y: f64,
-        spot: Spot,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pw = dl.page_width.unwrap_or(40258437.0);
-        let (l, r) = dl.lines.iter().fold((f64::MAX, f64::MIN), |(l, r), x| {
-            (l.min(x.x), r.max(x.x + x.w))
-        });
-        let (l, r) = if l < r { (l, r) } else { (pw * 0.2, pw * 0.8) };
-        let (left, right) = (page_px(l, self.zoom), page_px(r, self.zoom));
-        let size = 11.0;
-        let marks = palette::marks(self.dark_pages(cx), cx);
-        let accent = marks.accent;
-        let rule = || div().flex_1().h(px(1.0)).bg(accent.opacity(0.6));
-        div()
-            .absolute()
-            .left(px(left))
-            .w(px(right - left))
-            .top(px(page_px(y, self.zoom) - size / 2.0))
-            .h(px(size))
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .child(rule())
-            .child(tooltip(
-                "insert-block",
-                "Insert a paragraph here",
-                div()
-                    .id("insert-block")
-                    .role(Role::Button)
-                    .aria_label("Insert a paragraph here")
-                    .size(px(size))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(accent)
-                    .text_color(marks.on_accent)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(accent.opacity(0.85)))
-                    .child(Icon::default().path("icons/plus.svg").size(px(8.0)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.hover_gap = None;
-                            this.insert_at(spot, "", window, cx);
-                        }),
-                    ),
-            ))
-            .child(rule())
-            .into_any_element()
     }
 }

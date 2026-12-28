@@ -108,6 +108,10 @@ impl Doc {
                     self.typeset_notice = None;
                     self.notices.push(Notice::Typeset);
                 }
+                self.room_seen(
+                    stale_since.map_or(source_revision, |s| s.saturating_sub(1)),
+                    true,
+                );
                 // behind the source, it has not the typed text yet
                 if stale_since.is_none() {
                     self.overlay_seen(source_revision);
@@ -278,7 +282,12 @@ impl Doc {
         if rebuild {
             self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
             self.maps.borrow_mut().clear();
-            self.page_text.borrow_mut().clear();
+            self.blocks_changed();
+        }
+        if self.spans_pending == 0
+            && let Some(held) = self.held.take()
+        {
+            held(self, window, cx);
         }
         self.reveal_waiting(cx);
         if updates_text {

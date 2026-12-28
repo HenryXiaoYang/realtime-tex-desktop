@@ -16,6 +16,21 @@ pub(super) struct Caret {
     /// An input method's text being composed at the caret (not in the source yet), and the
     /// selection inside it (UTF-16).
     pub marked: Option<(String, Option<Range<usize>>)>,
+    /// It is in an empty block that is not in the source yet; anything that puts the caret
+    /// elsewhere leaves nothing of it.
+    pub blank: Option<Blank>,
+}
+
+impl Caret {
+    pub(super) fn at(off: usize) -> Self {
+        Self {
+            off,
+            anchor: None,
+            goal_x: None,
+            marked: None,
+            blank: None,
+        }
+    }
 }
 
 /// Text typed since the pages last caught up, drawn where it goes until they do.
@@ -34,6 +49,13 @@ pub(super) struct Overlay {
     seen: bool,
     /// The source revision rtex gives the edit that made the last of it: the update it waits for.
     need: u64,
+}
+
+impl Overlay {
+    /// The source offset it starts at.
+    pub(super) fn start(&self) -> usize {
+        self.end - self.units.iter().map(|u| u.1).sum::<usize>()
+    }
 }
 
 /// The undo step typing is in.
@@ -105,7 +127,7 @@ impl Doc {
 
     /// Where the caret stands: its block, page, that page's map and the stop in it.
     pub(super) fn caret_stop(&self) -> Option<(usize, u32, Rc<CharMap>, usize)> {
-        let off = self.caret.as_ref()?.off;
+        let off = self.caret.as_ref().filter(|c| c.blank.is_none())?.off;
         // spaces typed after a paragraph's text are not in its range (TeX prints none)
         let bi = self
             .block_of(off)
@@ -135,6 +157,9 @@ impl Doc {
     /// The caret's page, x and baseline (sp) and font size, from the typeset text; between
     /// blocks (a new paragraph not typeset yet), under the block before.
     pub(super) fn caret_at(&self) -> Option<(u32, f64, f64, f64)> {
+        if let Some(r) = self.blank_room() {
+            return Some((r.page, r.x, r.cut, r.size));
+        }
         let off = self.caret.as_ref()?.off;
         if let Some((_, page, m, i)) = self.caret_stop() {
             let s = m.stops[i];
@@ -260,12 +285,7 @@ impl Doc {
     pub(super) fn set_caret(&mut self, off: usize, cx: &mut Context<Self>) {
         let off = self.source.floor_char_boundary(off.min(self.source.len()));
         self.selected = None;
-        self.caret = Some(Caret {
-            off,
-            anchor: None,
-            goal_x: None,
-            marked: None,
-        });
+        self.caret = Some(Caret::at(off));
         self.typing = None;
         self.reveal = None;
         self.restart_blink(cx);
@@ -669,6 +689,8 @@ impl Doc {
             return;
         };
         let goal = self.caret.as_ref().and_then(|c| c.goal_x).unwrap_or(x);
+        // (an empty block is between two lines, not on one)
+        let off_line = if self.in_blank() { 0.0 } else { 0.5 * size };
         let same = |a: f64, b: f64, s: f64| (a - b).abs() < 0.5 * s;
         let pick = |stops: &[caret::Stop], ty: f64| {
             stops
@@ -680,12 +702,12 @@ impl Doc {
         let here = self.page_stops(page);
         let line = if dir > 0 {
             here.iter()
-                .filter(|s| s.y > y + 0.5 * size)
+                .filter(|s| s.y > y + off_line)
                 .map(|s| s.y)
                 .reduce(f64::min)
         } else {
             here.iter()
-                .filter(|s| s.y < y - 0.5 * size)
+                .filter(|s| s.y < y - off_line)
                 .map(|s| s.y)
                 .reduce(f64::max)
         };
@@ -793,11 +815,21 @@ impl Doc {
     /// Type `text` at the caret (escaped, so it prints as typed). `commit`: an input method's
     /// commit, an undo step of its own.
     pub(super) fn type_text(&mut self, text: &str, commit: bool, cx: &mut Context<Self>) {
+        // an empty block takes no space first; its first letter writes it, in the same undo step
+        if self.in_blank() && text.trim().is_empty() {
+            return;
+        }
+        let room = self.blank_room();
+        let filled = self.fill_blank(cx);
+        let steps = self.undo.len();
         if self.track_prose(Some(text), false, cx) != authoring::TrackOutcome::Off {
+            if filled {
+                self.undo.truncate(steps);
+            }
             return;
         }
         // typing over a selection replaces it, in the same undo step
-        let replaced = self.delete_selection(cx);
+        let replaced = filled || self.delete_selection(cx);
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
@@ -810,8 +842,10 @@ impl Doc {
             _ if blank => return,
             _ => scan::escape(text),
         };
-        let at = self.caret_at();
-        let font = self.caret_font();
+        let (at, font) = match &room {
+            Some(r) => (Some((r.page, r.x, r.base, r.size)), r.font.clone()),
+            None => (self.caret_at(), self.caret_font()),
+        };
         if replaced {
             self.typing = Some(Typing {
                 at: Instant::now(),
@@ -834,6 +868,9 @@ impl Doc {
             t.end = end;
         }
         let need = self.expected_revision();
+        if let Some(r) = room {
+            self.room = Some(Room { need, ..r });
+        }
         match self.overlay.as_mut().filter(|o| o.end == off) {
             Some(o) => {
                 o.units.push((text.to_string(), esc.len()));
@@ -876,7 +913,7 @@ impl Doc {
         if self.track_prose(None, back, cx) != authoring::TrackOutcome::Off {
             return;
         }
-        if self.delete_selection(cx) {
+        if self.delete_selection(cx) || self.clear_blank(cx) {
             return;
         }
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
@@ -1110,6 +1147,11 @@ impl Doc {
     /// Enter: a new list item, or a paragraph break (two line breaks, `\\\\`, by the settings);
     /// Shift-Enter (`line`): a line break. Not in a table's cells (rows come with table editing).
     pub(super) fn enter(&mut self, line: bool, cx: &mut Context<Self>) {
+        // (an empty block stays one, a list left without an item goes)
+        if self.in_blank() {
+            self.plain_blank(cx);
+            return;
+        }
         // (Track Changes can refuse the deletion: then nothing changes)
         let Some(replaced) = self.delete_selection_checked(cx) else {
             return;
@@ -1148,7 +1190,12 @@ impl Doc {
     /// Tab (Shift-Tab: `out`) in a table: the next (previous) cell; in a list: the item one level
     /// in (out).
     pub(super) fn tab(&mut self, out: bool, cx: &mut Context<Self>) {
-        let Some(off) = self.caret.as_ref().map(|c| c.off) else {
+        let Some(off) = self
+            .caret
+            .as_ref()
+            .filter(|c| c.blank.is_none())
+            .map(|c| c.off)
+        else {
             return;
         };
         if self.table_tab(out, cx) {
@@ -1169,6 +1216,10 @@ impl Doc {
 
     /// Escape: the caret's block selected instead, for the block commands.
     fn select_caret_block(&mut self, cx: &mut Context<Self>) {
+        // Escape in an empty block: it goes, the caret to the text beside it
+        if self.in_blank() {
+            return self.drop_blank(cx);
+        }
         let Some(off) = self.caret.take().map(|c| c.off) else {
             return;
         };
@@ -1197,7 +1248,11 @@ impl Doc {
         };
         self.typing = None;
         self.overlay = None;
-        if let Some(bi) = self.block_of(off) {
+        let room = self.blank_room().map(|r| (r.page, r.cut));
+        let blank = self.take_blank();
+        if blank.is_none()
+            && let Some(bi) = self.block_of(off)
+        {
             let start = self.blocks[bi].range.start;
             self.activate(bi, off - start, window, cx);
             self.input
@@ -1205,21 +1260,23 @@ impl Doc {
             return;
         }
         // in a new paragraph: a box of its own there
-        let Some((page, _, y, size)) = self.caret_at() else {
-            return;
+        let gap = match blank {
+            // (its undo step is made when something is typed in it)
+            Some(blank) => {
+                let (page, y) = room.unwrap_or((1, 0.0));
+                Gap::new(page, y, &self.source, blank.filled())
+            }
+            None => {
+                let Some((page, _, y, size)) = self.caret_at() else {
+                    return;
+                };
+                self.checkpoint();
+                Gap::at(page, y - 0.75 * size, off)
+            }
         };
-        self.checkpoint();
         self.sync_box(true, cx);
-        self.active = Some(Active::new(
-            u64::MAX,
-            off..off,
-            false,
-            Some(Gap {
-                page,
-                y: y - 0.75 * size,
-                sep_before: false,
-            }),
-        ));
+        let range = gap.place.range.clone();
+        self.active = Some(Active::new(u64::MAX, range, false, Some(gap)));
         let caret = text.find(complete::MARK).unwrap_or(text.len());
         self.edit_in_box(text.replace(complete::MARK, ""), caret, window, cx);
         self.on_input(window, cx);
@@ -1236,22 +1293,39 @@ impl Doc {
         let rel = off - self.blocks[bi].range.start;
         self.move_blocks(bi, bi, up, cx);
         if let Some((start, _)) = self.selected.take() {
-            self.caret = Some(Caret {
-                off: start + rel,
-                anchor: None,
-                goal_x: None,
-                marked: None,
-            });
+            self.caret = Some(Caret::at(start + rel));
         }
     }
 
     /// Caught up: the typed text is on the pages, so the overlay goes.
     pub(super) fn settle_overlay(&mut self) {
-        let Some(o) = &self.overlay else { return };
-        let fresh = self
-            .images
-            .get(&o.page)
-            .is_some_and(|im| im.key.0 == self.versions.get(&o.page).copied().unwrap_or(0));
+        let fresh = |page: u32| {
+            self.images
+                .get(&page)
+                .is_some_and(|im| im.key.0 == self.versions.get(&page).copied().unwrap_or(0))
+        };
+        // the room made for a new block closes once the page has the block, and what is typed on
+        // since goes on where the page put it
+        if let Some(r) = self.room.as_ref()
+            && (r.seen || self.edited_at.elapsed() > Duration::from_secs(2))
+            && fresh(r.page)
+        {
+            let (page, cut) = (r.page, r.cut);
+            let line = self.first_line_under(r);
+            self.room = None;
+            if let Some(o) = self
+                .overlay
+                .as_mut()
+                .filter(|o| o.page == page && o.y > cut)
+                && let Some((x, y)) = line
+            {
+                (o.x, o.y) = (x, y);
+            }
+        }
+        let Some(o) = self.overlay.as_ref().filter(|_| self.room.is_none()) else {
+            return;
+        };
+        let fresh = fresh(o.page);
         // the page shows the typed text once its paragraph is typeset, even while a full run
         // (a heading's, for the contents) is still going
         // (rtex that has not said so in a while is not going to: never leave text drawn twice)
@@ -1267,6 +1341,7 @@ impl Doc {
         if let Some(o) = self.overlay.as_mut().filter(|o| rev >= o.need) {
             o.seen = true;
         }
+        self.room_seen(rev, false);
     }
 
     /// The revision rtex gives the last edit sent, once the first reply has told where its count
@@ -1290,6 +1365,9 @@ impl Doc {
     /// Where the caret is drawn: page, x, baseline y, size (sp) and font. At the overlay that
     /// holds it while the page catches up with an edit, else at its stop.
     pub(super) fn caret_spot(&self) -> Option<CaretSpot> {
+        if let Some(r) = self.blank_room() {
+            return Some((r.page, r.x, r.base, r.size, r.font));
+        }
         let off = self.caret.as_ref()?.off;
         match self.overlay.as_ref().filter(|o| o.end == off) {
             Some(o) => Some((o.page, o.x, o.y, o.size, o.font.clone())),
@@ -1365,6 +1443,7 @@ impl Doc {
                 .line_height(px(lh))
                 .whitespace_nowrap()
                 .font_family(face.family.clone())
+                .font_features(face.features.clone())
                 .font_weight(face.weight)
                 .when(face.style == FontStyle::Italic, |d| d.italic())
                 .text_size(px(fs))
@@ -1503,6 +1582,9 @@ impl EntityInputHandler for Doc {
             }
             let text = format!("{text}{}", complete::MARK);
             return self.edit_tex_at_caret(&text, window, cx);
+        }
+        if text == "/" && range.is_none() && self.slash(window, cx) {
+            return;
         }
         // a dollar sign opens a formula, closed by the next one
         if text == "$" && range.is_none() {

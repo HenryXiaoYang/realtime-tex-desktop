@@ -152,102 +152,8 @@ impl Doc {
         self.edit_in_box(text, caret, window, cx);
     }
 
-    /// The insert line for the pointer at `y` (sp) on `page`: where it is drawn (sp) and where
-    /// a block added from it goes (see `gap_in`).
-    pub(super) fn gap_at(&self, page: u32, y: f64) -> Option<(f64, Spot)> {
-        let spans: Vec<(usize, f64, f64)> = self
-            .blocks
-            .iter()
-            .enumerate()
-            .filter_map(|(i, b)| {
-                let (top, bottom) = b
-                    .rows
-                    .iter()
-                    .filter(|r| r.page == page)
-                    .fold((f64::MAX, f64::MIN), |(t, bo), r| {
-                        (t.min(r.bbox[1]), bo.max(r.bbox[3]))
-                    });
-                (top <= bottom).then_some((i, top, bottom))
-            })
-            .collect();
-        let gap = gap_in(spans, y)?;
-        // under the page's last block only if it ends here: one that goes on over the page
-        // break would take the new block after its rest, not where the line is
-        if let (_, Spot::Below(i)) = gap
-            && self.blocks[i].rows.iter().any(|r| r.page > page)
-        {
-            return None;
-        }
-        Some(gap)
-    }
-
-    /// The pointer moved over page `n`: show the insert line where it is, if anywhere.
-    pub(super) fn on_page_hover(&mut self, page: u32, pos: Point<Pixels>, cx: &mut Context<Self>) {
-        let insert = self
-            .active
-            .is_none()
-            .then(|| self.table_insert_at(page, pos))
-            .flatten()
-            .map(|(bi, at)| (bi, page, at));
-        if insert != self.table_insert {
-            self.table_insert = insert;
-            cx.notify();
-        }
-        // a table's ⊕ wins over the line for a paragraph between blocks
-        let gap = (self.active.is_none() && insert.is_none())
-            .then(|| self.hit(page, pos))
-            .flatten()
-            .and_then(|(_, y, _)| self.gap_at(page, y))
-            .map(|(y, spot)| (page, y, spot));
-        let key = |g: &Option<(u32, f64, Spot)>| g.map(|(p, y, _)| (p, y.to_bits()));
-        if key(&gap) != key(&self.hover_gap) {
-            self.hover_gap = gap;
-            cx.notify();
-        }
-    }
-
-    /// Where new text at `spot` goes: its offset, whether the blank line separating it goes
-    /// before it, and where its box opens (page, y in sp).
-    pub(super) fn place(&self, spot: Spot) -> Option<(usize, bool, u32, f64)> {
-        match spot {
-            Spot::Above(ix) | Spot::Below(ix) => {
-                let b = self.blocks.get(ix)?;
-                let below = matches!(spot, Spot::Below(_));
-                let r = if below { b.rows.last() } else { b.rows.first() }?;
-                Some(if below {
-                    (b.range.end, true, r.page, r.bbox[3])
-                } else {
-                    (b.range.start, false, r.page, r.bbox[1])
-                })
-            }
-            // after the last block above the click
-            Spot::Gap(page, y) => {
-                let above = |b: &document::Block| {
-                    b.rows
-                        .last()
-                        .is_some_and(|r| r.page < page || (r.page == page && r.bbox[3] <= y))
-                };
-                // the box opens right under the block it follows (or over the one it precedes)
-                let here =
-                    |r: Option<&document::PlacedRow>| r.filter(|r| r.page == page).map(|r| r.bbox);
-                match self.blocks.iter().rposition(above) {
-                    Some(i) => {
-                        let b = &self.blocks[i];
-                        let y = here(b.rows.last()).map_or(y, |bb| bb[3] + GAP_PAD);
-                        Some((b.range.end, true, page, y))
-                    }
-                    None => {
-                        let b = self.blocks.first()?;
-                        let y = here(b.rows.first()).map_or(y, |bb| y.min(bb[1]));
-                        Some((b.range.start, false, page, y))
-                    }
-                }
-            }
-        }
-    }
-
-    /// Open a box for a new paragraph at `spot`, starting with `text` (the caret at its MARK, or
-    /// at its end).
+    /// `text` (source; the caret at its MARK, or after it) in a new paragraph at `spot`, in the
+    /// source box; without any, an empty paragraph there to type in on the page.
     pub(super) fn insert_at(
         &mut self,
         spot: Spot,
@@ -255,29 +161,12 @@ impl Doc {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sync_box(true, cx);
-        // offsets from blocks an edit has not re-spanned yet could land inside a word
-        if self.spans_pending > 0 {
-            return;
-        }
-        let Some((at, sep_before, page, y)) = self.place(spot) else {
-            return;
-        };
-        self.checkpoint();
-        let caret = text.find(complete::MARK).unwrap_or(text.len());
-        let text = text.replace(complete::MARK, "");
-        self.active = Some(Active::new(
-            u64::MAX,
-            at..at,
-            false,
-            Some(Gap {
-                page,
-                y,
-                sep_before,
-            }),
-        ));
-        self.edit_in_box(text, caret, window, cx);
-        self.on_input(window, cx);
+        let text = text.to_string();
+        self.at_spot(spot, window, cx, move |d, window, cx| {
+            if !text.is_empty() {
+                d.edit_tex_at_caret(&text, window, cx);
+            }
+        });
     }
 
     /// Remember the source as it is before an edit.
@@ -292,6 +181,9 @@ impl Doc {
 
     /// Back to the source before the last edit (⌘Z with no editor focused).
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_blank() {
+            return self.drop_blank(cx);
+        }
         // a box opened without a change left a checkpoint equal to now
         while self.undo.last() == Some(&self.source) {
             self.undo.pop();
@@ -302,6 +194,7 @@ impl Doc {
         redo.push(self.source.clone());
         self.replace(0..self.source.len(), &prev, cx);
         self.redo = redo;
+        self.room = None;
         self.after_history();
     }
 
@@ -404,15 +297,35 @@ impl Doc {
             return;
         };
         let region = a.range.clone();
-        match &a.gap {
-            Some(g) if !new.is_empty() && g.sep_before => new.insert_str(0, "\n\n"),
-            Some(_) if !new.is_empty() => new.push_str("\n\n"),
-            _ => {}
+        let formula = a.panel == Some(Panel::Formula);
+        let mut inside = region.start;
+        if let Some(g) = &a.gap {
+            if new.is_empty() {
+                new.clone_from(&g.was);
+            } else {
+                inside += g.place.before.len();
+                new = format!("{}{new}{}", g.place.before, g.place.after);
+            }
         }
+        // a new formula's first character: from now on the panel edits what is between its
+        // delimiters, as it does any formula's
+        let written = formula && inside > region.start;
+        let first = a.gap.as_ref().is_some_and(|g| {
+            new != g.was && self.source.get(region.clone()) == Some(g.was.as_str())
+        });
+        if first {
+            self.checkpoint();
+        }
+        let after = self.active.as_ref().and_then(|a| a.gap.as_ref());
+        let after = after.map_or(0, |g| g.place.after.len());
         if self.replace(region.clone(), &new, cx)
             && let Some(a) = self.active.as_mut()
         {
             a.range.end = region.start + new.len();
+            if written {
+                a.range = inside..a.range.end - after;
+                a.gap = None;
+            }
         }
     }
 
@@ -588,6 +501,9 @@ impl Doc {
         }
         // a new edit ends the redo history (undo and redo put theirs back)
         self.redo.clear();
+        // what is held over the pages was about the blocks as they were
+        self.hover = None;
+        self.insert_menu = None;
         // the selection is offsets: keep it on its blocks across edits before them
         if let Some((a, h)) = self.selected {
             let shift = |o: usize| {
@@ -666,12 +582,13 @@ impl Doc {
         if let Some(c) = self.caret.as_mut() {
             c.off = follow(c.off);
             c.anchor = c.anchor.map(follow);
+            c.blank = None;
         }
         self.last_edit = start..start + text.len();
         self.source.replace_range(start..end, text);
         if !shifted {
             self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
-            self.page_text.borrow_mut().clear();
+            self.blocks_changed();
         }
         self.maps.borrow_mut().clear();
         self.restart_blink(cx);
@@ -746,6 +663,8 @@ impl Doc {
         }
         if on {
             self.checkpoint();
+            self.drop_blank(cx);
+            self.room = None;
             // the pages beside the editor are a preview: no block menu from Visual mode
             self.menu_target.set(None);
             // the editor sees the file as edited on the pages, with the caret where editing was
@@ -867,26 +786,9 @@ pub(super) struct Flash {
     _fade: Task<()>,
 }
 
-/// The insert line for `y` among blocks `(index, top, bottom)` on a page (sp): only in the
-/// space between two blocks, or just under the last one, never over text.
-pub(super) fn gap_in(mut spans: Vec<(usize, f64, f64)>, y: f64) -> Option<(f64, Spot)> {
-    spans.sort_by(|a, b| a.1.total_cmp(&b.1));
-    for w in spans.windows(2) {
-        let ((a, _, a_bottom), (_, b_top, _)) = (w[0], w[1]);
-        if y > a_bottom && y < b_top {
-            return Some(((a_bottom + b_top) / 2.0, Spot::Below(a)));
-        }
-    }
-    let last = spans.last()?;
-    (y > last.2 && y < last.2 + END_BAND).then_some((last.2 + GAP_PAD, Spot::Below(last.0)))
-}
-
-/// How far under the last block the insert line shows, in sp.
-pub(super) const END_BAND: f64 = 24.0 * 65536.0;
-
 #[cfg(test)]
 mod tests {
-    use super::{Rope, Spot, code_change, gap_in};
+    use super::{Rope, code_change};
 
     #[test]
     fn code_changes_keep_multibyte_boundaries_and_unchanged_chunks() {
@@ -908,22 +810,5 @@ mod tests {
             assert_eq!(actual, new);
             assert!(change.len() < 4096);
         }
-    }
-
-    #[test]
-    fn the_insert_line_shows_only_between_blocks() {
-        let pt = 65536.0;
-        // two blocks: 0 from 10 to 20pt, 1 from 30 to 40pt
-        let spans = || vec![(1, 30.0 * pt, 40.0 * pt), (0, 10.0 * pt, 20.0 * pt)];
-        let at = |y: f64| gap_in(spans(), y * pt).map(|(y, s)| (y / pt, s));
-        assert!(matches!(at(25.0), Some((25.0, Spot::Below(0)))));
-        assert!(matches!(at(21.0), Some((25.0, Spot::Below(0)))));
-        // over a block's text, above the first block, far below the last: none
-        assert!(at(19.0).is_none());
-        assert!(at(5.0).is_none());
-        assert!(at(80.0).is_none());
-        // just under the last block
-        assert!(matches!(at(50.0), Some((_, Spot::Below(1)))));
-        assert!(gap_in(vec![], 5.0).is_none());
     }
 }

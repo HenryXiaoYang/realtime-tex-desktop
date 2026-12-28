@@ -30,6 +30,8 @@ mod search;
 mod thumbnails;
 pub mod tour;
 mod widgets;
+pub(in crate::ui) use library::saved_blocks;
+pub(in crate::ui) use widgets::{table_size, table_size_of};
 
 use files::*;
 
@@ -81,6 +83,8 @@ actions!(
         InsertCitation,
         InsertPageBreak,
         InsertContents,
+        InsertGraph,
+        InsertDiagram,
         FitWidth,
         MinimizeWindow,
         ZoomWindow,
@@ -671,6 +675,8 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &InsertPageBreak, _, cx| this.insert_block("\\newpage", cx)),
             )
+            .on_action(cx.listener(|this, _: &InsertGraph, w, cx| this.designer(true, w, cx)))
+            .on_action(cx.listener(|this, _: &InsertDiagram, w, cx| this.designer(false, w, cx)))
             .on_action(cx.listener(|this, _: &InsertContents, _, cx| {
                 this.insert_block("\\tableofcontents", cx)
             }))

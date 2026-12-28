@@ -21,31 +21,28 @@ impl Doc {
             y -= (f32::from(bb.size.height) - cut).max(0.0);
         }
         let to_sp = |v: f32| v as f64 / self.zoom as f64 * SP_PER_BP;
-        let (x, y) = (to_sp(f32::from(pos.x - origin.x)), to_sp(y));
-        let mut best: Option<(f64, usize)> = None;
-        for (bi, b) in self.blocks.iter().enumerate() {
-            for r in b.rows.iter().filter(|r| r.page == page) {
-                let dy = if y < r.bbox[1] {
-                    r.bbox[1] - y
-                } else if y > r.bbox[3] {
-                    y - r.bbox[3]
-                } else {
-                    0.0
-                };
-                if best.is_none_or(|(d, _)| dy < d) {
-                    best = Some((dy, bi));
-                }
+        let x = to_sp(f32::from(pos.x - origin.x));
+        let y = self.under_room(page, x, to_sp(y));
+        // the nearest line, up and down first, then (beside each other in two columns) across
+        let out = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+        let mut best: Option<((f64, f64), usize)> = None;
+        for &(bi, r) in self.rows_on(page).iter() {
+            let d = (out(y, r[1], r[3]), out(x, r[0], r[2]));
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, bi));
             }
         }
         // between the lines of a block: that block; in wider empty space: none
-        let bi = best.filter(|(dy, _)| *dy < 4.0 * 65536.0).map(|(_, bi)| bi);
+        let bi = best
+            .filter(|((dy, _), _)| *dy < 4.0 * 65536.0)
+            .map(|(_, bi)| bi);
         Some((x, y, bi))
     }
 
     /// A click on text puts the caret there; on a formula or a picture it selects that block
     /// (Shift: blocks up to it). A double-click on a formula, a macro's text or a picture edits
     /// its source, with the caret at the clicked character. A click beside the lines while a
-    /// box is open only closes the box. (New blocks come from the insert line, `gap_at`.)
+    /// box is open only closes the box. (New blocks: see `blank`.)
     pub(super) fn on_page_click(
         &mut self,
         page: u32,
@@ -67,6 +64,9 @@ impl Doc {
         else {
             return;
         };
+        if self.in_blank() && self.in_room(page, pos) {
+            return self.focus.focus(window, cx);
+        }
         if clicks < 2 {
             self.first_click = Some((page, x, y, bi));
         }

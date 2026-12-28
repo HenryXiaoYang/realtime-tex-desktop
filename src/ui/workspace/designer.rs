@@ -346,11 +346,12 @@ impl Workspace {
         };
         let d = doc.read(c);
         let at = source_box.unwrap_or_else(|| d.review_anchor(c).start);
-        let (model, target) = if let Some((m, r)) = existing(&d.source, at, plot) {
-            (m, Some((r.clone(), d.source[r].to_string())))
-        } else {
-            (Drawing::new(plot), None)
-        };
+        let (model, target) =
+            if let Some((m, r)) = existing(&d.source, at, plot).filter(|_| !d.in_blank()) {
+                (m, Some((r.clone(), d.source[r].to_string())))
+            } else {
+                (Drawing::new(plot), None)
+            };
         let input = |value: String, w: &mut Window, c: &mut Context<Workspace>| {
             c.new(|c| TextField::new(w, c).with_text(value))
         };

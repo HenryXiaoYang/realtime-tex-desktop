@@ -125,16 +125,16 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     calm(cx, &doc);
     assert_eq!(src(cx, &doc), base, "footnote undone");
-    // a display formula: an equation in the box, the caret in it
+    // a display formula: the formula editor, nothing in the source until something is in it
     doc.update_in(cx, |d, window, cx| {
         at(d, cx);
         d.insert_display_math(window, cx);
     });
     cx.run_until_parked();
     doc.update_in(cx, |d, window, cx| {
-        let v = d.input.read(cx).value().to_string();
-        let cur = d.input.read(cx).cursor();
-        assert!(v[..cur].ends_with("\\begin{equation}\n  "), "{v:?}");
+        assert!(d.active.as_ref().is_some_and(|a| a.in_panel()));
+        assert_eq!(d.input.read(cx).value().as_ref(), "");
+        assert_eq!(d.source, base);
         d.input.update(cx, |s, cx| {
             s.replace_text_in_range(None, "E=mc^2", window, cx)
         });

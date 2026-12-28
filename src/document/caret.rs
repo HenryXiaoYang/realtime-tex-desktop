@@ -1561,7 +1561,7 @@ pub fn insert_block(src: &str, block: Range<usize>, off: usize, tex: &str) -> Ed
 }
 
 /// `tex` with a MARK at its end when it has none.
-fn mark_end(tex: &str) -> String {
+pub fn mark_end(tex: &str) -> String {
     if tex.contains(MARK) {
         tex.to_string()
     } else {

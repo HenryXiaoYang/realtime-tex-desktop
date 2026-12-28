@@ -1,9 +1,179 @@
 // What the Insert tab puts in: a figure for a picture, a table, a cross-reference, a
 // citation, a link; and what it offers to point at — the labels in the document and the
 // entries of its .bib files.
-use super::caret::MARK;
-use super::scan::group_close;
+use super::caret::{Edit, MARK};
+use super::scan::{Tok, envs_at, group_close, tokens};
+use std::ops::Range;
 use std::path::Path;
+
+/// Environments nothing new goes into: floats, tables, formulas, pictures, text taken as it is.
+const CLOSED: &[&str] = &[
+    "figure",
+    "table",
+    "wrapfigure",
+    "wraptable",
+    "sidewaysfigure",
+    "sidewaystable",
+    "algorithm",
+    "tabular",
+    "tabularx",
+    "tabulary",
+    "longtable",
+    "tabu",
+    "array",
+    "tikzpicture",
+    "axis",
+    "thebibliography",
+];
+
+fn closed(env: &str) -> bool {
+    let env = env.trim_end_matches('*');
+    CLOSED.contains(&env) || super::scan::DISPLAYS.contains(&env) || super::scan::is_verbatim(env)
+}
+
+/// Where a block that is not written yet goes: it takes the place of `range` (blank space, or
+/// nothing), between what sets it apart from the text around it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub range: Range<usize>,
+    pub before: String,
+    pub after: String,
+}
+
+/// The line breaks missing to a blank line, or at the text's own edge (`\begin{document}`, the
+/// file's end) to a line of its own.
+fn missing(space: &str, edge: bool, file_edge: bool) -> String {
+    let need = match (edge, file_edge) {
+        (_, true) => 0,
+        (true, _) => 1,
+        _ => 2usize,
+    };
+    "\n".repeat(need.saturating_sub(space.matches('\n').count()))
+}
+
+impl Place {
+    /// At `at`, a block's end (or with `above`, its start): out of what takes no block.
+    pub fn at(src: &str, at: usize, above: bool) -> Self {
+        let at = outside(src, at, above, closed);
+        Self::over(src, at..at)
+    }
+
+    /// In the place of `range`, which is blank.
+    fn over(src: &str, range: Range<usize>) -> Self {
+        let (head, tail) = (&src[..range.start], &src[range.end..]);
+        let (left, right) = (head.trim_end(), tail.trim_start());
+        Self {
+            before: missing(
+                &head[left.len()..],
+                left.ends_with("\\begin{document}"),
+                left.is_empty(),
+            ),
+            after: missing(
+                &tail[..tail.len() - right.len()],
+                right.starts_with("\\end{document}"),
+                right.is_empty(),
+            ),
+            range,
+        }
+    }
+
+    /// Where the text of a document with none yet goes.
+    pub fn first(src: &str) -> Self {
+        let at = super::preamble::begin_document(src).map_or(0, |i| i + "\\begin{document}".len());
+        Self::over(src, at..at)
+    }
+
+    /// The empty paragraph the caret at `off` is in, as Enter leaves one: nothing before it but a
+    /// blank line or `\\\\`, nothing after it on its line. It takes the place of both.
+    pub fn empty(src: &str, off: usize) -> Option<Self> {
+        let (head, tail) = src.split_at_checked(off)?;
+        let left = head.trim_end();
+        let breaks = head[left.len()..].matches('\n').count();
+        let broken = |s: &str| {
+            let n = s.len() - s.trim_end_matches('\\').len();
+            n > 0 && n.is_multiple_of(2)
+        };
+        let begin = left.ends_with("\\begin{document}");
+        let own = breaks > 1 || breaks == 1 && (begin || broken(left));
+        let next = tail.trim_start_matches([' ', '\t']);
+        let blank = next.is_empty() || next.starts_with('\n');
+        // (looked at last: they read the whole text)
+        if !own || !blank || !envs_at(src, off).iter().all(|e| OPEN.contains(&e.as_str())) {
+            return None;
+        }
+        let mut start = left;
+        while broken(start) {
+            start = start.trim_end_matches('\\').trim_end();
+        }
+        let gap = tail.len() - tail.trim_start().len();
+        // (the indent of the text after it stays)
+        let end = tail[..gap].rfind('\n').map_or(gap, |i| i + 1);
+        let mut place = Self::over(src, start.len()..start.len());
+        let rest = Self::over(src, off + end..off + end);
+        (place.range.end, place.after) = (off + end, rest.after);
+        Some(place)
+    }
+
+    /// `tex` there, the caret at its MARK or after it.
+    pub fn edit(&self, tex: &str) -> Edit {
+        let tex = format!(
+            "{}{}{}",
+            self.before,
+            super::caret::mark_end(tex),
+            self.after
+        );
+        Edit::marked(self.range.clone(), &tex)
+    }
+
+    /// Where `tex` goes: a float (a figure, a table) at the top level, where LaTeX lets it move.
+    pub fn for_tex(&self, src: &str, tex: &str) -> Self {
+        if !tex.starts_with("\\begin{figure") && !tex.starts_with("\\begin{table") {
+            return self.clone();
+        }
+        let at = outside(src, self.range.start, false, |env| env != "document");
+        match at == self.range.start {
+            true => self.clone(),
+            false => Self::over(src, at..at),
+        }
+    }
+
+    /// Whether it lies in the text itself, not in a quote, a box or an environment: where a
+    /// heading can go.
+    pub fn top_level(&self, src: &str) -> bool {
+        envs_at(src, self.range.start)
+            .iter()
+            .all(|e| e == "document")
+    }
+}
+
+/// Environments whose empty paragraphs are the document's, in effect.
+const OPEN: &[&str] = &["document", "abstract", "quote", "quotation"];
+
+/// `at`, or if it is inside an environment `out` names, the end of the outermost one (`above`:
+/// its start).
+fn outside(src: &str, at: usize, above: bool, out: impl Fn(&str) -> bool) -> usize {
+    let mut open: Vec<(usize, String)> = vec![];
+    for (from, to, tok) in tokens(src) {
+        if from >= at && !open.iter().any(|(_, name)| out(name)) {
+            break;
+        }
+        match tok {
+            Tok::Begin(name) => open.push((from, name)),
+            Tok::End(name) => {
+                let Some(i) = open.iter().rposition(|(_, n)| *n == name) else {
+                    continue;
+                };
+                let first = open.iter().position(|(_, n)| out(n));
+                if from >= at && first == Some(i) {
+                    return if above { open[i].0 } else { to };
+                }
+                open.truncate(i);
+            }
+            Tok::Item => {}
+        }
+    }
+    at
+}
 
 /// TikZ pictures to start from, for the Insert tab: a name and the TeX, its caret at MARK. Plain
 /// TikZ, no libraries, so only `\usepackage{tikz}` is needed.
@@ -575,6 +745,99 @@ mod tests {
     }
 
     use super::*;
+
+    /// `src` with X put at the block edge marked |, over what is marked < or under what is not.
+    fn put(src: &str) -> String {
+        let above = src.contains('<');
+        let at = src.find(['|', '<']).unwrap();
+        let mut src = src.replace(['|', '<'], "");
+        let e = Place::at(&src, at, above).edit("X");
+        assert!(e.text[..e.caret - e.range.start].ends_with('X'));
+        src.replace_range(e.range, &e.text);
+        src
+    }
+
+    #[test]
+    fn a_new_block_has_blank_lines_around_it_and_no_more() {
+        // between paragraphs, from either side
+        assert_eq!(put("a|\n\nb"), "a\n\nX\n\nb");
+        assert_eq!(put("a\n\n<b"), "a\n\nX\n\nb");
+        // at the text's edges
+        let doc = |t: &str| format!("\\begin{{document}}\n{t}\n\\end{{document}}\n");
+        assert_eq!(put(&doc("<a")), doc("X\n\na"));
+        assert_eq!(put(&doc("a|")), doc("a\n\nX"));
+        assert_eq!(put("a|"), "a\n\nX");
+        assert_eq!(put("<a"), "X\n\na");
+        // where text follows on the next line, or on the same one, it stays a paragraph of its own
+        assert_eq!(put("\\[x\\]|\nso b"), "\\[x\\]\n\nX\n\nso b");
+        assert_eq!(put("\\[x\\]| so b"), "\\[x\\]\n\nX\n\n so b");
+        assert_eq!(put("a|\n\\section{B}"), "a\n\nX\n\n\\section{B}");
+        // a quote's paragraphs take one in between them
+        assert_eq!(
+            put("\\begin{quote}\na|\n\nb\n\\end{quote}"),
+            "\\begin{quote}\na\n\nX\n\nb\n\\end{quote}"
+        );
+    }
+
+    #[test]
+    fn a_new_block_never_goes_into_a_float_a_table_or_code() {
+        let around = [
+            "\\begin{figure}\n  \\caption{A@}\n\\end{figure}",
+            "\\begin{table}\\begin{tabular}{l}a@ \\\\\\end{tabular}\\end{table}",
+            "\\begin{verbatim}\na@\n\nb\n\\end{verbatim}",
+            "\\begin{align*}\na@\n\\end{align*}",
+        ];
+        for inside in around {
+            let whole = inside.replace('@', "");
+            let at = |mark| format!("p\n\n{}\n\nq", inside.replace('@', mark));
+            assert_eq!(put(&at("|")), format!("p\n\n{whole}\n\nX\n\nq"));
+            assert_eq!(put(&at("<")), format!("p\n\nX\n\n{whole}\n\nq"));
+        }
+    }
+
+    #[test]
+    fn a_float_goes_after_the_environment_it_cannot_be_in() {
+        let src = "\\begin{document}\n\\begin{quote}\na\n\nb\n\\end{quote}\n\\end{document}";
+        let place = Place::at(src, src.find("a\n").unwrap() + 1, false);
+        assert!(!place.top_level(src));
+        assert_eq!(place.for_tex(src, "text"), place);
+        let float = place.for_tex(src, "\\begin{figure}");
+        assert_eq!(float.range.start, src.find("\n\\end{document}").unwrap());
+        assert_eq!((&*float.before, &*float.after), ("\n\n", ""));
+    }
+
+    #[test]
+    fn an_empty_paragraph_is_what_enter_leaves() {
+        // (| is the caret; what is put there leaves nothing of the empty paragraph)
+        let put = |src: &str| {
+            let at = src.find('|').unwrap();
+            let mut src = src.replace('|', "");
+            let e = Place::empty(&src, at)?.edit("X");
+            src.replace_range(e.range, &e.text);
+            Some(src)
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(put("a\n\n|\n\nb"), some("a\n\nX\n\nb"));
+        assert_eq!(put("a\\\\\\\\\n|\n\nb"), some("a\n\nX\n\nb"));
+        assert_eq!(put("a\\\\\n|"), some("a\n\nX"));
+        assert_eq!(
+            put("\\begin{document}\n|\n\\end{document}"),
+            some("\\begin{document}\nX\n\\end{document}")
+        );
+        // text beside it, a list's item, a table's row, code: not one
+        for src in [
+            "a|",
+            "|a",
+            "a\n\n|b",
+            "a b| c",
+            "a\n|\nb",
+            "\\begin{itemize}\n\\item a\n\n|\n\\end{itemize}",
+            "\\begin{tabular}{l}\na \\\\\n|\n\\end{tabular}",
+            "\\begin{verbatim}\na\n\n|\n\\end{verbatim}",
+        ] {
+            assert_eq!(put(src), None, "{src:?}");
+        }
+    }
 
     #[test]
     fn includes_are_the_files_a_text_brings_in_in_order() {
