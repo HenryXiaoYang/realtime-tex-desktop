@@ -7,7 +7,6 @@ pub mod editor;
 pub mod keymap;
 pub mod palette;
 pub mod projects;
-pub mod setting;
 pub mod settings;
 pub mod terminal;
 pub mod tex_setup;

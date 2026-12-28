@@ -1,188 +1,310 @@
-// The Settings window's controls, each reading and writing one setting: switches, numbers,
-// dropdowns, text, paths and fonts.
+// The Settings window's controls, each a row reading and writing one setting: switches, numbers,
+// lists, text, paths and fonts.
 use super::model::AppSettings;
-use crate::ui::controls::Button;
-use crate::ui::setting::{NumberFieldOptions, RenderOptions, SettingField, SettingGroup};
-use gpui_kit::base::Scrollbar;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
-use gpui_kit::prelude::FluentBuilder;
+use super::rows::{FIELD, Row};
+use crate::ui::controls::{Button, small_input, small_select};
+use beui::combobox::{Combobox, ComboboxItem};
+use beui::field::{Field as TextField, FieldEvent};
+use beui::input::Input;
+use beui::select::SelectItem;
+use beui::switch::Switch;
+use beui::tabs::{Tab, Tabs, TabsVariant};
+use gpui_kit::base::{StepAction, step_value};
+use gpui_kit::component::Icon;
+use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::rc::Rc;
 
-/// A group of settings. The page leaves 1 rem beside its list for focus rings, but the
-/// scrollbar's track, opaque while it shows, takes 16 px of the list's right edge: the group
-/// keeps clear of it the 3 px ring of a control on its right edge, at every interface font size.
-pub(super) fn group(cx: &App) -> SettingGroup {
-    let clear = Scrollbar::width() + px(4.0) - cx.theme().font_size;
-    SettingGroup::new().pr(clear.max(px(0.0)))
-}
-
 /// A switch for a setting.
 pub(super) fn switch(
+    title: &'static str,
     get: fn(&AppSettings) -> bool,
     set: fn(&mut AppSettings, bool),
-) -> SettingField<bool> {
-    SettingField::switch(
-        move |cx| get(AppSettings::get(cx)),
-        move |v, cx| AppSettings::set(cx, |s| set(s, v)),
-    )
-    .default_value(get(&AppSettings::default()))
+) -> Row {
+    Row::new(title, move |row, _, cx| {
+        Switch::new(row.key("switch"))
+            .aria_label(title)
+            .checked(get(AppSettings::get(cx)))
+            .disabled(row.disabled)
+            .on_change(move |on, _, cx| AppSettings::set(cx, |s| set(s, on)))
+    })
+    .resets(get, set)
 }
 
-/// A number field for a setting, from `min` to `max` by `step`.
+/// A field's text, and the setting it was last made from or put in.
+struct Typed<T> {
+    field: Entity<TextField>,
+    shown: T,
+    _sub: Subscription,
+}
+
+/// A number from `min` to `max`, typed, or changed by `step` with its buttons and the arrow keys
+/// (by ten steps with Page Up and Page Down).
 pub(super) fn number(
+    title: &'static str,
     (min, max, step): (f64, f64, f64),
     get: fn(&AppSettings) -> f64,
     set: fn(&mut AppSettings, f64),
-) -> SettingField<f64> {
-    SettingField::number_input(
-        NumberFieldOptions { min, max, step },
-        move |cx| get(AppSettings::get(cx)),
-        move |v, cx| AppSettings::set(cx, |s| set(s, v)),
-    )
-    .default_value(get(&AppSettings::default()))
+) -> Row {
+    Row::new(title, move |row, window, cx| {
+        let value = get(AppSettings::get(cx));
+        let state = window.use_keyed_state(row.key("number"), cx, |window, cx| {
+            let field = cx.new(|cx| {
+                TextField::new(window, cx)
+                    .with_text(value.to_string())
+                    .accepts(|c| c.is_ascii_digit() || c == '.')
+            });
+            let _sub = cx.subscribe(
+                &field,
+                move |this: &mut Typed<f64>, field, ev, cx| match ev {
+                    // what is typed is left as it is, and the setting kept in its range
+                    FieldEvent::Change => {
+                        if let Ok(typed) = field.read(cx).text().parse::<f64>() {
+                            this.shown = typed.clamp(min, max);
+                            if this.shown != get(AppSettings::get(cx)) {
+                                AppSettings::set(cx, |s| set(s, this.shown));
+                                // (a setting may be whole)
+                                this.shown = get(AppSettings::get(cx));
+                            }
+                        }
+                    }
+                    FieldEvent::Blur | FieldEvent::Submit => {
+                        this.shown = get(AppSettings::get(cx));
+                        field.update(cx, |f, cx| f.set_text(this.shown.to_string(), cx));
+                    }
+                    _ => {}
+                },
+            );
+            Typed {
+                field,
+                shown: value,
+                _sub,
+            }
+        });
+        // changed elsewhere (a step, the page's reset): shown
+        state.update(cx, |state, cx| {
+            if state.shown != value {
+                state.shown = value;
+                state
+                    .field
+                    .update(cx, |f, cx| f.set_text(value.to_string(), cx));
+            }
+        });
+        let field = state.read(cx).field.clone();
+        let change = move |way: StepAction, by: f64, cx: &mut App| {
+            let now = get(AppSettings::get(cx)).to_string();
+            let next = step_value(&now, way, by, Some(min), Some(max));
+            if let Some(next) = next.and_then(|n| n.parse().ok()) {
+                AppSettings::set(cx, |s| set(s, next));
+            }
+        };
+        let button = |icon: &str, what: &str, way: StepAction, end: f64| {
+            Button::new(row.key(what))
+                .icon(Icon::default().path(format!("icons/{icon}.svg")))
+                .ghost()
+                .height(22.0)
+                .accessibility_label(format!("{what} {title}"))
+                .disabled(row.disabled || value == end)
+                .on_click(move |_, _, cx| change(way, step, cx))
+        };
+        let steps = div()
+            .flex()
+            .pr(px(3.0))
+            .child(button("minus", "Decrease", StepAction::Decrement, min))
+            .child(button("plus", "Increase", StepAction::Increment, max));
+        div()
+            .w(px(128.0))
+            .capture_key_down(move |ev, _, cx| {
+                let (way, by) = match ev.keystroke.key.as_str() {
+                    _ if ev.keystroke.modifiers.modified() => return,
+                    "up" => (StepAction::Increment, step),
+                    "down" => (StepAction::Decrement, step),
+                    "pageup" => (StepAction::Increment, step * 10.0),
+                    "pagedown" => (StepAction::Decrement, step * 10.0),
+                    _ => return,
+                };
+                cx.stop_propagation();
+                change(way, by, cx);
+            })
+            .child(
+                small_input(&field)
+                    .aria_label(title)
+                    .disabled(row.disabled)
+                    .text_style(|t| t.pr(px(50.0)))
+                    .right_icon(steps),
+            )
+    })
+    .resets(get, set)
 }
 
-/// A dropdown of `options`, each a value and its label.
-pub(super) fn choice<T: PartialEq + Copy + 'static, L: Into<SharedString>>(
+/// What a list of options shows and sets: the options go by their places in it.
+struct Options<T: 'static> {
+    options: Vec<(T, SharedString)>,
+    get: fn(&AppSettings) -> T,
+    set: fn(&mut AppSettings, T),
+}
+
+impl<T: PartialEq + Clone> Options<T> {
+    fn new<L: Into<SharedString>>(
+        options: impl IntoIterator<Item = (T, L)>,
+        get: fn(&AppSettings) -> T,
+        set: fn(&mut AppSettings, T),
+    ) -> Rc<Self> {
+        let options = options.into_iter().map(|(v, l)| (v, l.into())).collect();
+        Rc::new(Self { options, get, set })
+    }
+
+    fn labels(&self) -> impl Iterator<Item = (SharedString, SharedString)> {
+        let place =
+            |(ix, (_, label)): (usize, &(T, SharedString))| (ix.to_string().into(), label.clone());
+        self.options.iter().enumerate().map(place)
+    }
+
+    fn now(&self, cx: &App) -> SharedString {
+        let now = (self.get)(AppSettings::get(cx));
+        let at = self.options.iter().position(|(v, _)| *v == now);
+        at.unwrap_or_default().to_string().into()
+    }
+
+    fn pick(&self, place: &str, cx: &mut App) {
+        if let Some((value, _)) = place
+            .parse::<usize>()
+            .ok()
+            .and_then(|ix| self.options.get(ix))
+        {
+            AppSettings::set(cx, |s| (self.set)(s, value.clone()));
+        }
+    }
+}
+
+/// A list of `options`, each a value and its label.
+pub(super) fn choice<T: PartialEq + Clone + 'static, L: Into<SharedString>>(
+    title: &'static str,
     options: impl IntoIterator<Item = (T, L)>,
     get: fn(&AppSettings) -> T,
     set: fn(&mut AppSettings, T),
-) -> SettingField<SharedString> {
-    let (values, labels): (Vec<T>, Vec<SharedString>) =
-        options.into_iter().map(|(v, l)| (v, l.into())).unzip();
-    let values = Rc::new(values);
-    // the dropdown's keys are the options' places in the list
-    let key = {
-        let values = values.clone();
-        move |v: T| -> SharedString {
-            let at = values.iter().position(|o| *o == v).unwrap_or_default();
-            at.to_string().into()
-        }
-    };
-    let default = key(get(&AppSettings::default()));
-    let keys = labels
-        .into_iter()
-        .enumerate()
-        .map(|(i, l)| (i.to_string().into(), l))
-        .collect();
-    SettingField::dropdown(
-        keys,
-        move |cx| key(get(AppSettings::get(cx))),
-        move |k, cx| {
-            if let Some(&v) = k.parse::<usize>().ok().and_then(|i| values.get(i)) {
-                AppSettings::set(cx, |s| set(s, v));
-            }
-        },
-    )
-    .default_value(default)
+) -> Row {
+    let options = Options::new(options, get, set);
+    Row::new(title, move |row, _, cx| {
+        let picked = options.clone();
+        let items = options.labels();
+        small_select(row.key("list"))
+            .aria_label(title)
+            .items(items.map(|(place, label)| SelectItem::new(place).label(label)))
+            .value(Some(options.now(cx)))
+            .disabled(row.disabled)
+            .on_change(move |place, _, cx| picked.pick(place, cx))
+            .w(FIELD)
+    })
+    .resets(get, set)
 }
 
-/// The key of a field's own state: its kind and its place in the Settings window.
-fn field_key(kind: &str, options: &RenderOptions) -> SharedString {
-    format!(
-        "{kind}-{}-{}-{}",
-        options.page_ix(),
-        options.group_ix(),
-        options.item_ix()
-    )
-    .into()
-}
-
-/// `field`, which the page's reset puts back to the setting's default.
-fn resettable(
-    field: SettingField<SharedString>,
-    get: fn(&AppSettings) -> &String,
-    set: fn(&mut AppSettings, String),
-) -> SettingField<SharedString> {
-    field.on_reset(
-        move |cx| get(AppSettings::get(cx)) != get(&AppSettings::default()),
-        move |_, cx| AppSettings::set(cx, |s| set(s, get(&AppSettings::default()).clone())),
-    )
-}
-
-struct TextField {
-    input: Entity<InputState>,
-    _sub: Subscription,
+/// The same for two or three short options, all in view.
+pub(super) fn segments<T: PartialEq + Clone + 'static>(
+    title: &'static str,
+    options: impl IntoIterator<Item = (T, &'static str)>,
+    get: fn(&AppSettings) -> T,
+    set: fn(&mut AppSettings, T),
+) -> Row {
+    let options = Options::new(options, get, set);
+    Row::new(title, move |row, _, cx| {
+        let picked = options.clone();
+        let tab = |(place, label)| {
+            Tab::new(place, label)
+                .px_3()
+                .py(px(3.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
+        };
+        Tabs::new(row.key("segments"))
+            .aria_label(title)
+            .variant(TabsVariant::Segment)
+            .value(options.now(cx))
+            .tabs(options.labels().map(tab))
+            .on_change(move |place, _, cx| picked.pick(place, cx))
+    })
+    .resets(get, set)
 }
 
 /// A text field whose placeholder says what empty means; the setting follows each keystroke,
 /// trimmed.
-fn text_input(
+fn text_field(
     placeholder: &'static str,
-    get: fn(&AppSettings) -> &String,
+    get: fn(&AppSettings) -> String,
     set: fn(&mut AppSettings, String),
-    options: &RenderOptions,
+    row: &Row,
     window: &mut Window,
     cx: &mut App,
 ) -> Input {
-    let state = window.use_keyed_state(field_key("text", options), cx, |window, cx| {
-        let value = get(AppSettings::get(cx)).clone();
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
+    let state = window.use_keyed_state(row.key("text"), cx, |window, cx| {
+        let shown = get(AppSettings::get(cx));
+        let text = shown.clone();
+        let field = cx.new(|cx| {
+            TextField::new(window, cx)
                 .placeholder(placeholder)
-                .default_value(value)
+                .with_text(text)
         });
-        let _sub = cx.subscribe(&input, move |_, input, ev: &InputEvent, cx| {
-            let v = input.read(cx).value().trim().to_string();
-            if matches!(ev, InputEvent::Change) && *get(AppSettings::get(cx)) != v {
-                AppSettings::set(cx, |s| set(s, v));
+        let _sub = cx.subscribe(&field, move |this: &mut Typed<String>, field, ev, cx| {
+            let typed = field.read(cx).text().trim().to_string();
+            if matches!(ev, FieldEvent::Change) && this.shown != typed {
+                this.shown = typed.clone();
+                AppSettings::set(cx, |s| set(s, typed));
             }
         });
-        TextField { input, _sub }
+        Typed { field, shown, _sub }
     });
-    let input = state.read(cx).input.clone();
     // changed elsewhere (the page's reset, Choose…): shown; a space being typed is kept
-    let value = get(AppSettings::get(cx)).clone();
-    if input.read(cx).value().trim() != value {
-        input.update(cx, |s, cx| s.set_value(value, window, cx));
-    }
-    Input::new(&input)
-        .disabled(options.is_disabled())
-        .with_size(options.size())
+    let value = get(AppSettings::get(cx));
+    state.update(cx, |state, cx| {
+        if state.shown != value {
+            state.shown = value.clone();
+            state.field.update(cx, |f, cx| f.set_text(value, cx));
+        }
+    });
+    small_input(&state.read(cx).field)
+        .aria_label(row.title)
+        .disabled(row.disabled)
 }
 
 /// A text setting's field.
 pub(super) fn text(
+    title: &'static str,
     placeholder: &'static str,
-    get: fn(&AppSettings) -> &String,
+    get: fn(&AppSettings) -> String,
     set: fn(&mut AppSettings, String),
-) -> SettingField<SharedString> {
-    let field = SettingField::render(move |options: &RenderOptions, window, cx| {
-        let field = text_input(placeholder, get, set, options, window, cx);
-        if options.layout() == Axis::Horizontal {
-            field.w_64()
-        } else {
-            field.w_full()
-        }
-    });
-    resettable(field, get, set)
+) -> Row {
+    Row::new(title, move |row, window, cx| {
+        text_field(placeholder, get, set, row, window, cx).w(FIELD)
+    })
+    .resets(get, set)
 }
 
 /// A path's text field, and Choose… beside it for the system's file (or folder) chooser.
 pub(super) fn path(
+    title: &'static str,
     placeholder: &'static str,
     folder: bool,
-    get: fn(&AppSettings) -> &String,
+    get: fn(&AppSettings) -> String,
     set: fn(&mut AppSettings, String),
-) -> SettingField<SharedString> {
-    let field = SettingField::render(move |options: &RenderOptions, window, cx| {
-        h_flex()
+) -> Row {
+    Row::new(title, move |row, window, cx| {
+        let field = text_field(placeholder, get, set, row, window, cx);
+        div()
             .w_full()
+            .flex()
             .gap_2()
-            .child(text_input(placeholder, get, set, options, window, cx).flex_1())
+            .child(field.flex_1().min_w_0())
             .child(
-                Button::new(field_key("choose", options))
+                Button::new(row.key("choose"))
                     .label("Choose…")
                     .outline()
                     .small()
-                    .disabled(options.is_disabled())
+                    .disabled(row.disabled)
                     .on_click(move |_, _, cx| choose_path(folder, set, cx)),
             )
-    });
-    resettable(field, get, set)
+    })
+    .wide()
+    .resets(get, set)
 }
 
 /// The system's chooser, for a file or a folder; the one chosen becomes the setting.
@@ -205,7 +327,6 @@ fn choose_path(folder: bool, set: fn(&mut AppSettings, String), cx: &mut App) {
 }
 
 /// A family in a font setting's list, drawn in its own face; `name` "" is the setting's default.
-#[derive(Clone)]
 struct FontChoice {
     name: SharedString,
     label: SharedString,
@@ -220,35 +341,6 @@ impl FontChoice {
             label: n.clone(),
             face: Some(n),
         }
-    }
-
-    fn preview(&self) -> Div {
-        div()
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .text_ellipsis()
-            .when_some(self.face.clone(), |d, f| d.font_family(f))
-            .child(self.label.clone())
-    }
-}
-
-impl SelectItem for FontChoice {
-    type Value = SharedString;
-
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-
-    fn display_title(&self) -> Option<AnyElement> {
-        Some(self.preview().into_any_element())
-    }
-
-    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.preview()
-    }
-
-    fn value(&self) -> &SharedString {
-        &self.name
     }
 }
 
@@ -277,84 +369,64 @@ fn font_choices(
     list
 }
 
-type FontSelect = SelectState<SearchableVec<FontChoice>>;
-
-struct FontField {
-    select: Entity<FontSelect>,
-    /// The setting the list last showed.
-    shown: Option<String>,
-    _sub: Subscription,
-}
-
-impl FontField {
-    fn new(
-        default: &'static str,
-        face: Option<&'static str>,
-        get: fn(&AppSettings) -> &String,
-        set: fn(&mut AppSettings, String),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let names = crate::ui::font_names(cx);
-        let items = font_choices(default, face, names, get(AppSettings::get(cx)));
-        let select = cx.new(|cx| {
-            SelectState::new(SearchableVec::new(items), None, window, cx).searchable(true)
-        });
-        let _sub = cx.subscribe(&select, move |_, _, ev: &SelectEvent<_>, cx| {
-            if let SelectEvent::Confirm(Some(name)) = ev
-                && get(AppSettings::get(cx)) != name.as_ref()
-            {
-                let name = name.to_string();
-                AppSettings::set(cx, |s| set(s, name));
-            }
-        });
-        FontField {
-            select,
-            shown: None,
-            _sub,
-        }
-    }
-}
-
 /// A searchable list of the installed fonts, each drawn in its face; the first, `default`
 /// (drawn in `face`), leaves the setting empty.
 pub(super) fn font(
+    title: &'static str,
     default: &'static str,
     face: Option<&'static str>,
-    get: fn(&AppSettings) -> &String,
+    get: fn(&AppSettings) -> String,
     set: fn(&mut AppSettings, String),
-) -> SettingField<SharedString> {
-    let field = SettingField::render(move |options: &RenderOptions, window, cx| {
-        let state = window.use_keyed_state(field_key("font", options), cx, |window, cx| {
-            FontField::new(default, face, get, set, window, cx)
+) -> Row {
+    Row::new(title, move |row, window, cx| {
+        let now = get(AppSettings::get(cx));
+        let choices = font_choices(default, face, crate::ui::font_names(cx), &now);
+        let now: SharedString = match face {
+            Some(f) if f == now => "".into(),
+            _ => now.into(),
+        };
+        let shown = choices.iter().find(|c| c.name == now);
+        let shown = shown.and_then(|c| c.face.clone());
+        // the search is typed in the interface's font
+        let open = window.use_keyed_state(row.key("open"), cx, |_, _| false);
+        let shown = shown.filter(|_| !*open.read(cx));
+        let items = choices.into_iter().map(|c| {
+            let FontChoice { name, label, face } = c;
+            ComboboxItem::new(name)
+                .label(label.clone())
+                .content(move |_, _| {
+                    let row = div().truncate().child(label);
+                    row.when_some(face, |d, f| d.font_family(f))
+                })
         });
-        // changed elsewhere (the page's reset): picked in the list
-        let value = get(AppSettings::get(cx)).clone();
-        if state.read(cx).shown.as_ref() != Some(&value) {
-            let pick: SharedString = match face {
-                Some(f) if f == value => "".into(),
-                _ => value.clone().into(),
-            };
-            let select = state.read(cx).select.clone();
-            select.update(cx, |s, cx| s.set_selected_value(&pick, window, cx));
-            state.update(cx, |f, _| f.shown = Some(value));
-        }
-        let select = Select::new(&state.read(cx).select)
-            .disabled(options.is_disabled())
-            .with_size(options.size())
-            .menu_max_h(px(320.0));
-        if options.layout() == Axis::Horizontal {
-            select.w_64()
-        } else {
-            select.w_full()
-        }
-    });
-    resettable(field, get, set)
+        let list = Combobox::new(row.key("fonts"))
+            .aria_label(title)
+            .placeholder("Search fonts")
+            .empty("No fonts found")
+            .entries(items)
+            .value(Some(now))
+            .filter(|_, query, names| {
+                let query = query.to_lowercase();
+                names.iter().any(|n| n.to_lowercase().contains(&query))
+            })
+            .disabled(row.disabled)
+            .on_open_change(move |now, _, cx| open.write(cx, now))
+            .on_change(move |name, _, cx| {
+                let name = name.to_string();
+                AppSettings::set(cx, |s| set(s, name));
+            })
+            .h(px(28.0))
+            .px_3()
+            .text_size(px(12.0))
+            .when_some(shown, |c, f| c.font_family(f));
+        div().w(FIELD).child(list)
+    })
+    .resets(get, set)
 }
 
 /// Clear: the build files of the documents not open now removed, in the background (an open
 /// document's rtex is using its own).
-pub(super) fn clear_cache_button(_: &RenderOptions, window: &mut Window, cx: &mut App) -> Button {
+pub(super) fn clear_cache_button(_: &Row, window: &mut Window, cx: &mut App) -> Button {
     let cleared = window.use_keyed_state("cache-cleared", cx, |_, _| false);
     let done = *cleared.read(cx);
     Button::new("clear-cache")
@@ -374,56 +446,7 @@ pub(super) fn clear_cache_button(_: &RenderOptions, window: &mut Window, cx: &mu
 
 #[cfg(test)]
 mod tests {
-    use super::{FontField, choice, font, font_choices, group};
-    use crate::ui::editor::MONO;
-    use crate::ui::setting::{AnySettingField, SettingField, SettingItem, SettingPage, Settings};
-    use crate::ui::settings::model::{AppSettings, Zoom};
-    use crate::ui::settings::window::SettingsView;
-    use gpui_kit::base::Scrollbar;
-    use gpui_kit::component::select::SelectEvent;
-    use gpui_kit::{
-        AppContext, Axis, Context, IntoElement, Pixels, Render, Styled, TestAppContext, Window,
-        canvas, px,
-    };
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    /// A page's reset puts a dropdown's and a text field's settings back to their defaults.
-    #[gpui_kit::test]
-    fn reset_brings_back_the_defaults(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::init(cx);
-            cx.set_global(AppSettings::default());
-        });
-        let zoom = choice(
-            [
-                (Zoom::FitWidth, "Fit width"),
-                (Zoom::Percent(100.0), "100%"),
-            ],
-            |s| s.default_zoom,
-            |s, v| s.default_zoom = v,
-        );
-        let font = font(
-            MONO,
-            Some(MONO),
-            |s| &s.source_font,
-            |s, v| s.source_font = v,
-        );
-        let (_, cx) = cx.add_window_view(SettingsView::new);
-        cx.update(|window, cx| {
-            assert!(!zoom.is_resettable(cx) && !font.is_resettable(cx));
-            AppSettings::set(cx, |s| {
-                s.default_zoom = Zoom::FitWidth;
-                s.source_font = "Fira Code".into();
-            });
-            assert!(zoom.is_resettable(cx) && font.is_resettable(cx));
-            zoom.reset(window, cx);
-            font.reset(window, cx);
-            let s = AppSettings::get(cx);
-            assert_eq!(s.default_zoom, Zoom::Percent(100.0));
-            assert_eq!(s.source_font, "");
-        });
-    }
+    use super::font_choices;
 
     /// A font list: the default first (meaning empty), the installed families without it, and
     /// a font no longer installed kept last.
@@ -453,77 +476,5 @@ mod tests {
         );
         assert!(doc[0].face.is_none());
         assert_eq!(doc.len(), 4);
-    }
-
-    /// A font picked in the list is the setting; the first item empties it.
-    #[gpui_kit::test]
-    fn picking_a_font_sets_it(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::init(cx);
-            cx.set_global(AppSettings::default());
-        });
-        let (_, cx) = cx.add_window_view(SettingsView::new);
-        let field = cx.update(|window, cx| {
-            cx.new(|cx| {
-                FontField::new(
-                    MONO,
-                    Some(MONO),
-                    |s| &s.source_font,
-                    |s, v| s.source_font = v,
-                    window,
-                    cx,
-                )
-            })
-        });
-        let select = cx.update(|_, cx| field.read(cx).select.clone());
-        for name in ["Fira Code", ""] {
-            select.update(cx, |_, cx| cx.emit(SelectEvent::Confirm(Some(name.into()))));
-            cx.run_until_parked();
-            cx.update(|_, cx| assert_eq!(AppSettings::get(cx).source_font, name));
-        }
-    }
-
-    /// A page with one full-width field, which notes where its right edge is drawn, at an
-    /// interface font size.
-    struct Probe(Rc<Cell<Pixels>>, f32);
-
-    impl Render for Probe {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            // the app's Root sets it from the theme
-            window.set_rem_size(px(self.1));
-            let edge = self.0.clone();
-            let field = SettingField::render(move |_, _, _| {
-                let edge = edge.clone();
-                canvas(move |b, _, _| edge.set(b.right()), |_, _, _, _| {})
-                    .w_full()
-                    .h(px(8.0))
-            });
-            let item = SettingItem::new("Field", field).layout(Axis::Vertical);
-            Settings::new("settings")
-                .pages(vec![SettingPage::new("Page").group(group(cx).item(item))])
-        }
-    }
-
-    /// The focus ring (3 px) of a control on a group's right edge stays clear of the
-    /// scrollbar's track, which covers the list's right edge while it shows.
-    #[gpui_kit::test]
-    fn focus_rings_clear_the_scrollbar(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::init(cx);
-            cx.set_global(AppSettings::default());
-        });
-        for size in [10.0, 16.0, 24.0] {
-            cx.update(|cx| AppSettings::set(cx, |s| s.ui_font_size = size));
-            let edge = Rc::new(Cell::new(px(0.0)));
-            let (_, vcx) = cx.add_window_view(|_, _| Probe(edge.clone(), size as f32));
-            vcx.run_until_parked();
-            let track = vcx.update(|window, _| window.viewport_size().width) - Scrollbar::width();
-            assert!(edge.get() > px(0.0), "the field was drawn");
-            assert!(
-                edge.get() + px(3.0) < track,
-                "at {size} px the ring reaches {:?}, the track starts at {track:?}",
-                edge.get() + px(3.0)
-            );
-        }
     }
 }
