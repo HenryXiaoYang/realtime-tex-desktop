@@ -3,6 +3,7 @@
 // from a searchable list of the document's labels or its .bib entries.
 mod cite;
 mod commands;
+mod refer;
 use super::*;
 use crate::document::insert::fold;
 use crate::ui::controls::{self, menu};
@@ -1046,71 +1047,6 @@ impl Workspace {
                         .on_click(move |_, window, cx| ok(window, cx)),
                 )
         });
-    }
-
-    /// Insert → Cross-reference: the document's labels, by kind.
-    pub(super) fn open_reference_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
-            return;
-        };
-        let files = doc.read(cx).files();
-        let order = [
-            "Chapter", "Section", "Figure", "Table", "Equation", "Item", "Label",
-        ];
-        let items = move || {
-            let mut labels = files.labels();
-            labels.sort_by_key(|l| order.iter().position(|k| *k == l.kind));
-            labels
-                .iter()
-                .map(|l| PickItem {
-                    group: match l.kind {
-                        "Chapter" | "Section" => "Headings".into(),
-                        "Figure" => "Figures".into(),
-                        "Table" => "Tables".into(),
-                        "Equation" => "Equations".into(),
-                        "Item" => "Numbered items".into(),
-                        _ => "Other labels".into(),
-                    },
-                    title: if l.title.is_empty() {
-                        l.key.clone().into()
-                    } else {
-                        l.title.clone().into()
-                    },
-                    detail: if l.title.is_empty() {
-                        SharedString::default()
-                    } else {
-                        l.key.clone().into()
-                    },
-                    also: l.kind.into(),
-                    value: l.reference(),
-                })
-                .collect()
-        };
-        let d = doc;
-        self.open_picker(
-            "Insert Cross-reference",
-            "No labels yet: give a figure, table, heading or equation a label in the sidebar.",
-            items,
-            Rc::new(move |tex, _, cx| d.update(cx, |d, cx| d.insert_inline(tex, &[], cx))),
-            window,
-            cx,
-        );
-    }
-
-    /// The dialog at once, its `items` when they are read (off the UI thread: they are in files).
-    fn open_picker(
-        &mut self,
-        title: &'static str,
-        empty: &'static str,
-        items: impl FnOnce() -> Vec<PickItem> + Send + 'static,
-        on_pick: OnPick,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.visual(cx) {
-            return;
-        }
-        Self::show_picker((title, empty), MatchMode::Words, items, on_pick, window, cx)
     }
 
     pub(super) fn show_picker(

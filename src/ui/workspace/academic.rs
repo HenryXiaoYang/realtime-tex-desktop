@@ -6,7 +6,7 @@ use super::{
 };
 use crate::document::{
     academic::{self, Operation, Revision},
-    insert, preamble, scan,
+    insert, preamble, refer, scan,
 };
 use crate::ui::dialog::WindowExt;
 use crate::ui::editor::read_text;
@@ -16,13 +16,13 @@ use std::{
     ops::Range,
 };
 
-// Use the most recent LaTeX run. Unlabelled displays only have a source order.
-fn equation_numbers(root: &Path, path: &str) -> BTreeMap<String, String> {
+/// The .aux files of the most recent LaTeX run, as one text: the main file's, and those of the
+/// files it includes.
+pub(super) fn aux(root: &Path, path: &str) -> String {
     let main = crate::document::main_for(root, path);
     let name = PathBuf::from(&main).with_extension("aux");
-    let mut numbers = BTreeMap::new();
     let Some(name) = name.file_name() else {
-        return numbers;
+        return String::new();
     };
     let mut dirs = vec![crate::engine::build_dir(root, path).join("bg")];
     if main != path {
@@ -31,23 +31,22 @@ fn equation_numbers(root: &Path, path: &str) -> BTreeMap<String, String> {
     let newest = dirs
         .into_iter()
         .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
-        .map(|entry| entry.path().join(name))
-        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .map(|entry| entry.path())
+        .filter_map(|d| Some((d.join(name).metadata().ok()?.modified().ok()?, d)))
         .max_by_key(|(time, _)| *time);
-    if let Some(text) = newest.and_then(|(_, p)| fs::read_to_string(p).ok()) {
-        for line in text.lines() {
-            if let Some((key, rest)) = line
-                .strip_prefix("\\newlabel{")
-                .and_then(|s| s.split_once("}{"))
-                && rest.starts_with('{')
-                && let Some(end) = scan::group_close(rest, 0)
-                && end > 1
-            {
-                numbers.insert(key.into(), rest[1..end].into());
-            }
-        }
+    let Some((_, dir)) = newest else {
+        return String::new();
+    };
+    let mut text = fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let parts: Vec<_> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("\\@input{")?.strip_suffix('}'))
+        .filter_map(|part| fs::read_to_string(dir.join(part)).ok())
+        .collect();
+    for part in parts {
+        text += &part;
     }
-    numbers
+    text
 }
 
 fn project_path(root: &Path, name: &str) -> Result<PathBuf, String> {
@@ -224,14 +223,20 @@ impl Workspace {
                 .action(dialog::cancel("cancel-project"))
                 .action(Button::new("apply-project").primary().label("Apply to All Listed Files").on_click(move|_,w,cx|{
                     w.close_dialog(cx);
-                    let _=weak.update(cx,|s,cx|s.apply_plan(&plan,w,cx));
+                    let _=weak.update(cx,|s,cx|{s.apply_plan(&plan,w,cx);});
                 }))
             });
             s.status.clear();
         });
     }
 
-    fn apply_plan(&mut self, plan: &[Revision], w: &mut Window, cx: &mut Context<Self>) {
+    /// Makes the changes of `plan`, each in its file's tab: whether all of them were made.
+    pub(super) fn apply_plan(
+        &mut self,
+        plan: &[Revision],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let original = self.doc().cloned();
         let mut ready = vec![];
         // Preflight every buffer before editing any. Opening 100 chapters must
@@ -241,11 +246,11 @@ impl Workspace {
             if project_path(&self.root, path).is_err() {
                 self.status = format!("Cannot edit {path}");
                 cx.notify();
-                return;
+                return false;
             }
             self.open_tab(path.clone(), true, w, cx);
             let Some(doc) = self.doc().cloned().filter(|d| d.read(cx).path == *path) else {
-                return;
+                return false;
             };
             let valid = doc.update(cx, |d, cx| {
                 d.leave(w, cx);
@@ -255,7 +260,7 @@ impl Workspace {
             if !valid {
                 self.status = format!("{path} changed. Nothing applied. Run the preview again.");
                 cx.notify();
-                return;
+                return false;
             }
             ready.push(doc);
         }
@@ -276,7 +281,8 @@ impl Workspace {
             "Updated {done} of {} · Undo in each tab",
             count(plan.len(), "file", "files")
         );
-        cx.notify()
+        cx.notify();
+        done == plan.len()
     }
 
     pub(super) fn rename_label(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -351,7 +357,7 @@ impl Workspace {
                 for (path, src) in
                     read_project(&root, &settings, open, false, true).unwrap_or_default()
                 {
-                    let numbers = equation_numbers(&root, &path);
+                    let numbers = refer::label_numbers(&aux(&root, &path));
                     let mut regions = scan::display_math_regions(&src);
                     regions.sort_by_key(|r| r.start);
                     for (i, r) in regions.iter().enumerate() {

@@ -1367,6 +1367,11 @@ fn label_after(src: &str, el: &Element) -> Option<(Range<usize>, String)> {
     Some((c.start..c.end, src[c.arg?].to_string()))
 }
 
+/// A heading's label, and where one would go.
+pub(super) fn heading_label(src: &str, el: &Element) -> (Option<String>, Option<usize>) {
+    (label_after(src, el).map(|l| l.1), heading_end(src, el))
+}
+
 /// The value of option `key` of the `geometry` package, when the preamble loads it with one.
 fn geometry_opt(src: &str, key: &str) -> Option<String> {
     let begin = super::preamble::begin_document(src).unwrap_or(src.len());

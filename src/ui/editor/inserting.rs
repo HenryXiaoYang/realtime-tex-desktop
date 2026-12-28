@@ -162,6 +162,38 @@ impl Doc {
         cx.notify();
     }
 
+    /// `tex` at the caret and `label` where it is for (the text it was found in, the place, the
+    /// label), as one undo step.
+    pub fn insert_labelled(
+        &mut self,
+        (found_in, at, label): (&str, usize, &str),
+        tex: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.caret.is_none() {
+            return;
+        }
+        if self.source != found_in {
+            self.status = "File changed. Open the list again.".into();
+            return cx.notify();
+        }
+        self.checkpoint();
+        self.replace(at..at, label, cx);
+        let with_label = self.source.clone();
+        self.insert_inline(tex, &[], cx);
+        if self.undo.last() == Some(&with_label) {
+            self.undo.pop();
+        }
+    }
+
+    /// Whether `file` (its real path) is the one open here.
+    pub fn is_file(&self, file: &Path) -> bool {
+        self.root
+            .join(&self.path)
+            .canonicalize()
+            .is_ok_and(|p| p == file)
+    }
+
     /// The caret moved to where a footnote or a display formula can go (out of a caption, a
     /// heading, a table's cell: after the block). `heading_ok`: a footnote may stay in a
     /// heading, protected from the contents' moving argument; whether it did.

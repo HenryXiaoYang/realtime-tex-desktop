@@ -176,3 +176,59 @@ fn a_citation_by_the_keyboard(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui_kit::test]
+fn a_reference_to_anything_labels_it_too(cx: &mut TestAppContext) {
+    let src = "\\documentclass[twocolumn]{article}\n\\begin{document}\n\\section{Heat Flow}\nHeat spreads.\n\n\\begin{equation}\n  q = -k T\n\\end{equation}\n\n\\begin{figure*}\n  \\caption{A rod}\n\\end{figure*}\n\\begin{table}\n  \\caption{Metals}\\label{t}\n\\end{table}\n\\end{document}\n";
+    let label = |after: &str, label: &str| (after.to_string(), format!("{after}{label}"));
+    let cases = [
+        ("metals|enter", "Table~\\ref{t}", label("", "")),
+        (
+            "heat fl|enter",
+            "Section~\\ref{sec:heat-flow}",
+            label("{Heat Flow}", "\\label{sec:heat-flow}"),
+        ),
+        (
+            "fig 1|down|space",
+            "Figure~\\ref{fig:a-rod}",
+            label("{A rod}", "\n  \\label{fig:a-rod}"),
+        ),
+        (
+            "equation|enter",
+            "(\\ref{eq:heat-flow})",
+            label("\\begin{equation}", "\n  \\label{eq:heat-flow}"),
+        ),
+        ("|escape", "", label("", "")),
+    ];
+    for (keys, tex, (from, to)) in cases {
+        let mut p = Paper::new("refer", &[("main.tex", src)], "Heat spreads", cx);
+        p.open(Workspace::open_reference_picker);
+        p.keys(keys);
+        assert!(!p.dialog(), "{keys}");
+        let want = src.replacen("Heat spreads", &format!("{tex}Heat spreads"), 1);
+        assert_eq!(p.source(), want.replacen(&from, &to, 1), "{keys}");
+        if !tex.is_empty() {
+            p.undoes_to(src);
+        }
+    }
+}
+
+/// A chapter's figure, which has no label: the label goes into the chapter, in a tab of its own,
+/// and the reference where the caret is.
+#[gpui_kit::test]
+fn a_reference_into_another_file(cx: &mut TestAppContext) {
+    let main = "\\documentclass{article}\n\\begin{document}\nSee here.\n\\input{ch/one}\n\\end{document}\n";
+    let one = "\\begin{figure}\n  \\caption{Rod}\n\\end{figure}\n";
+    let files = [("main.tex", main), ("ch/one.tex", one)];
+    let mut p = Paper::new("refer-file", &files, "here", cx);
+    p.open(Workspace::open_reference_picker);
+    p.keys("rod|enter");
+    assert_eq!(
+        p.source(),
+        main.replace("here", "Figure~\\ref{fig:rod}here")
+    );
+    let chapter =
+        p.cx.read(|cx| p.ws.read(cx).tabs[1].read(cx).source.clone());
+    assert_eq!(chapter, one.replace("{Rod}", "{Rod}\n  \\label{fig:rod}"));
+    p.undoes_to(main);
+}

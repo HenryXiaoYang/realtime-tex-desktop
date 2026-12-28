@@ -183,8 +183,9 @@ fn in_comment(src: &str, at: usize) -> bool {
     super::preamble::commented(src, at)
 }
 
-/// The files `text` brings in with `\input`, `\include` and `\subfile`, by the names it gives.
-fn includes(text: &str) -> Vec<String> {
+/// The files `text` brings in with `\input`, `\include` and `\subfile`, by the names it gives: from
+/// where to where (its `}`) it names each.
+pub(super) fn includes(text: &str) -> Vec<(usize, usize, String)> {
     let mut out = vec![];
     for cmd in ["\\input", "\\include", "\\subfile"] {
         for (i, _) in text.match_indices(cmd) {
@@ -199,13 +200,13 @@ fn includes(text: &str) -> Vec<String> {
             {
                 let name = text[open + 1..close].trim();
                 if !name.is_empty() && !name.contains(['\\', '#', '$']) {
-                    out.push((i, name.to_string()));
+                    out.push((i, close, name.to_string()));
                 }
             }
         }
     }
     out.sort();
-    out.into_iter().map(|(_, n)| n).collect()
+    out
 }
 
 /// `text` (the file `path`) and every .tex file it brings in, and those bring in, in the order
@@ -220,7 +221,7 @@ pub fn tex_tree(path: &Path, text: &str, dir: &Path) -> Vec<(std::path::PathBuf,
             return;
         }
         out.push((path, text.to_string()));
-        for name in includes(text) {
+        for (.., name) in includes(text) {
             // an absolute name is not one of the project's
             let named = dir.join(&name);
             let found = [format!("{name}.tex"), name]
@@ -395,7 +396,7 @@ pub fn fold(text: &str) -> String {
 }
 
 /// TeX as readable text, roughly: commands and braces dropped, accented letters as they print.
-fn plain(tex: &str) -> String {
+pub(super) fn plain(tex: &str) -> String {
     let mut out = String::new();
     let mut chars = tex.chars().peekable();
     let mut accent = None;
@@ -683,7 +684,8 @@ mod tests {
     #[test]
     fn includes_are_the_files_a_text_brings_in_in_order() {
         let t = "\\input{a} text \\include{b/c}\n% \\input{no}\n\\inputminted{x}{y}\n\\subfile{d.e} \\input {f}\n\\input{\\jobname}";
-        assert_eq!(includes(t), ["a", "b/c", "d.e", "f"]);
+        let names: Vec<_> = includes(t).into_iter().map(|i| i.2).collect();
+        assert_eq!(names, ["a", "b/c", "d.e", "f"]);
     }
 
     #[test]
