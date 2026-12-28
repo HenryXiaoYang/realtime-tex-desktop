@@ -184,3 +184,68 @@ fn an_empty_document_is_a_sheet(cx: &mut TestAppContext) {
     assert_eq!(src(cx, &doc), tex);
     wait(cx, &doc, "the sheet again", sheet);
 }
+
+/// The menu of what can be added leaves the new line and the paragraph it is beside in view: over
+/// them near the window's bottom, under them elsewhere, and under the paragraph below a new line over
+/// it. Of a long paragraph it leaves the nearest line.
+#[gpui_kit::test]
+#[ignore]
+fn the_menu_covers_neither_the_new_line_nor_its_paragraph(cx: &mut TestAppContext) {
+    let paragraph = |i| match i {
+        20 => format!("Paragraph {i}. {}\n\n", "Many more words. ".repeat(40)),
+        _ => format!("Paragraph {i}.\n\n"),
+    };
+    let paragraphs: String = (1..=22).map(paragraph).collect();
+    let tex =
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{paragraphs}\\end{{document}}\n");
+    let (doc, cx) = open(cx, scratch("menu-place", &tex), "main.tex", 21);
+    cx.simulate_resize(gpui_kit::size(px(900.0), px(1000.0)));
+    cx.run_until_parked();
+    // the block, the room under it, over or under it, and whether the menu opens upwards
+    for (ix, room, above, up) in [
+        (21, 90.0, false, true),
+        (19, 90.0, false, true),
+        (3, 600.0, false, false),
+        (3, 600.0, true, false),
+        (21, 90.0, true, true),
+    ] {
+        let bottom = at(cx, &doc, ix, 0.0, 1).y;
+        cx.simulate_resize(gpui_kit::size(px(900.0), bottom + px(room)));
+        cx.run_until_parked();
+        doc.update_in(cx, |d, window, cx| {
+            let spot = match above {
+                true => Spot::Above(ix),
+                false => Spot::Below(ix),
+            };
+            d.add_at(spot, window, cx)
+        });
+        cx.run_until_parked();
+        // (its size is known from the first frame on)
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+        let menu = cx.debug_bounds("insert-menu").expect("the menu");
+        let (top, bottom) = (at(cx, &doc, ix, 0.0, -1).y, at(cx, &doc, ix, 0.0, 1).y);
+        let (new, line, last) = cx.read(|cx| {
+            let d = doc.read(cx);
+            let room = d.blank_room().unwrap();
+            let zoomed = |v: f64| px((v / SP_PER_BP) as f32 * d.zoom);
+            let last = d.blocks[ix].rows.last().unwrap().bbox;
+            let page = bottom - zoomed(last[3]);
+            let new = page + zoomed(room.base - 0.8 * room.size);
+            (new, zoomed(room.gap), page + zoomed(last[1]))
+        });
+        let what = format!("block {ix}, above {above}: {menu:?}, {top:?} to {bottom:?}, {new:?}");
+        // (a paragraph under the new line is moved down by it)
+        match (up, above) {
+            (true, true) => assert!(menu.bottom() <= new, "{what}"),
+            (true, false) if ix == 19 => assert!(menu.bottom() <= last, "{what}"),
+            (true, false) => assert!(menu.bottom() <= top, "{what}"),
+            (false, true) => assert!(menu.top() >= bottom + line, "{what}"),
+            (false, false) => assert!(menu.top() >= bottom + line - px(2.0), "{what}"),
+        }
+        doc.update_in(cx, |d, window, cx| d.leave_insert_menu(window, cx));
+        cx.run_until_parked();
+    }
+}

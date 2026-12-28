@@ -13,7 +13,7 @@ pub(super) struct Blank {
     pub(super) place: Place,
     pub(super) item: &'static Item,
     /// It goes over the block after it, not under the one before.
-    above: bool,
+    pub(super) above: bool,
 }
 
 impl Blank {

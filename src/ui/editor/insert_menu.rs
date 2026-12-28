@@ -485,6 +485,7 @@ impl Render for InsertMenu {
         };
         div()
             .w(px(264.0))
+            .debug_selector(|| "insert-menu".into())
             .flex()
             .flex_col()
             .key_context("InsertMenu")
@@ -748,12 +749,46 @@ impl Doc {
         }
     }
 
-    /// The menu under the empty block on page `n`.
+    /// From where to where (sp) the menu leaves the page free: the empty block and the paragraph it
+    /// is beside, or that one's nearest line when it goes on for long.
+    fn clear_of_menu(&self, r: &Room) -> (f64, f64) {
+        let blank = self.caret.as_ref().and_then(|c| c.blank.as_ref());
+        let above = blank.is_some_and(|b| b.above);
+        // a line's near and far edge, away from the empty block
+        let away = |b: &[f64; 4]| match above {
+            true => (b[1] - r.cut, b[3] - r.cut),
+            false => (r.cut - b[3], r.cut - b[1]),
+        };
+        let rows = self.rows_on(r.page);
+        let lines = rows
+            .iter()
+            .filter(|(_, b)| b[2] > r.cover.0 && b[0] < r.cover.1)
+            .map(|(bi, b)| (bi, away(b)))
+            .filter(|(_, (near, _))| *near >= 0.0);
+        let first = lines.clone().min_by(|a, b| a.1.0.total_cmp(&b.1.0));
+        let far = first.map_or(0.0, |(bi, (_, line))| {
+            let own = lines.filter(|l| l.0 == bi).map(|l| l.1.1);
+            let whole = own.fold(line, f64::max);
+            if page_px(whole, self.zoom) <= 48.0 {
+                whole
+            } else {
+                line
+            }
+        });
+        let (top, bottom) = (r.base - r.size, r.base + 0.3 * r.size);
+        match above {
+            true => (top, bottom.max(r.cut + r.gap + far)),
+            false => (top.min(r.cut - far), bottom),
+        }
+    }
+
+    /// The menu under the empty block on page `n`, or over it with no room there.
     pub(super) fn render_insert_menu(&self, n: u32) -> Option<AnyElement> {
         let menu = self.insert_menu.clone()?;
         let r = self.blank_room().filter(|r| r.page == n)?;
         let zoomed = |v: f64| page_px(v, self.zoom);
-        let (over, height) = (menu.downgrade(), px(zoomed(1.3 * r.size)));
+        let (top, bottom) = self.clear_of_menu(&r);
+        let (over, height) = (menu.downgrade(), px(zoomed(bottom - top)));
         let popover = MorphPopover::new("insert-menu")
             .open(true)
             .align(Align::Start)
@@ -770,7 +805,7 @@ impl Doc {
             div()
                 .absolute()
                 .left(px(zoomed(r.x)))
-                .top(px(zoomed(r.base - r.size)))
+                .top(px(zoomed(top)))
                 .child(popover)
                 .into_any_element(),
         )

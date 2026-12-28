@@ -172,6 +172,7 @@ fonts and ticks. Check the typeset pages for the final result.
 - The menu that opens has the keys: Enter adds a paragraph at once; or type part of a name
   (equation, picture, table, section, list, quote, code…) or a LaTeX word (`itemize`), move with
   ↑ and ↓, and take it with Enter or Tab. Your saved content blocks are at its end. Escape goes back.
+  The menu covers neither the new line nor the paragraph beside it.
 - What you add is an empty block on the page to type in, with a pale hint. It goes into the source
   with its first letter: leave it empty and the document stays as it was. An equation opens the
   formula editor, a table asks for its size, a picture for its file. In an empty block the ribbon's
