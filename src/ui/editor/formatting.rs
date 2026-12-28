@@ -27,7 +27,7 @@ pub enum FormatOp {
 pub struct RibbonState {
     /// The inline commands open at the caret (`textbf`, `emph`…).
     pub formats: Vec<String>,
-    pub size: &'static str,
+    pub size: Size,
     pub align: Option<Align>,
     /// The list the caret is in: `itemize`, `enumerate`.
     pub list: Option<String>,
@@ -88,14 +88,12 @@ impl Doc {
         let headings = format::heading_levels(&self.source);
         let Some(t) = self.format_target().filter(|_| self.active.is_none()) else {
             return RibbonState {
-                size: "normalsize",
                 headings,
                 ..Default::default()
             };
         };
         let Some(blocks) = self.target_blocks(&t) else {
             return RibbonState {
-                size: "normalsize",
                 headings,
                 enabled: true,
                 ..Default::default()

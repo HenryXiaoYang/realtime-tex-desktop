@@ -387,6 +387,12 @@ pub enum Size {
     Pt(f32),
 }
 
+impl Default for Size {
+    fn default() -> Self {
+        Self::Named("normalsize")
+    }
+}
+
 fn is_size(d: &str) -> bool {
     SIZES.contains(&d) || d == "fontsize"
 }
@@ -402,21 +408,63 @@ pub fn set_size(src: &str, block: Range<usize>, sel: Range<usize>, size: Size) -
     declare(src, block, sel, is_size, &decl, vec![])
 }
 
-/// The named size at `off` (normalsize when none is set there).
-pub fn size_at(src: &str, block: Range<usize>, off: usize) -> &'static str {
-    formats_at(src, block, off)
-        .iter()
-        .rev()
-        .find_map(|f| SIZES.iter().find(|s| **s == f.as_str()).copied())
-        .unwrap_or("normalsize")
+/// The point sizes the menu offers.
+pub const POINTS: &[f32] = &[
+    8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0,
+];
+
+/// The size set at `off`; None when it is one only TeX can read (`\fontsize{\big}…`).
+fn read_size(src: &str, block: Range<usize>, off: usize) -> Option<Size> {
+    let groups = open_groups(&src[block.clone()], block.start, off);
+    for (name, _, open) in groups.into_iter().rev() {
+        let set = match declaration(src, open) {
+            Some((d, _)) if name.is_empty() => d,
+            _ => &name,
+        };
+        if let Some(named) = SIZES.iter().find(|s| **s == set) {
+            return Some(Size::Named(named));
+        }
+        if set == "fontsize" {
+            let arg = open + 1 + "\\fontsize".len();
+            let arg = src[arg + 1..group_close(src, arg)?].trim();
+            let length = |mm: f32| (mm * 722.7 / 25.4).round() / 10.0;
+            let points = arg.parse().ok();
+            let points = points.or_else(|| super::preamble::length_mm(arg).map(length));
+            return points.filter(|p| (1.0..=2000.0).contains(p)).map(Size::Pt);
+        }
+    }
+    Some(Size::default())
 }
 
-/// One named size up (`step` 1) or down (-1) from the one at the selection.
+/// The size at `off`, normalsize when none is set there.
+pub fn size_at(src: &str, block: Range<usize>, off: usize) -> Size {
+    read_size(src, block, off).unwrap_or_default()
+}
+
+/// One size up (`step` 1) or down (-1) from the one at the selection: named after a named one,
+/// in points after points.
 pub fn step_size(src: &str, block: Range<usize>, sel: Range<usize>, step: i32) -> Option<Fmt> {
-    let now = size_at(src, block.clone(), sel.start);
-    let i = SIZES.iter().position(|s| *s == now)? as i32 + step;
-    let next = SIZES.get(usize::try_from(i).ok()?)?;
-    set_size(src, block, sel, Size::Named(next))
+    let next = match read_size(src, block.clone(), sel.start)? {
+        Size::Named(now) => {
+            let i = SIZES.iter().position(|s| *s == now)? as i32 + step;
+            Size::Named(SIZES.get(usize::try_from(i).ok()?)?)
+        }
+        Size::Pt(mut p) => {
+            let (least, most) = (POINTS[0], POINTS[POINTS.len() - 1]);
+            for _ in 0..step.abs() {
+                p = match step > 0 {
+                    true if p >= most => (p / 10.0).floor() * 10.0 + 10.0,
+                    true if p < least => p.floor() + 1.0,
+                    true => *POINTS.iter().find(|q| **q > p)?,
+                    false if p > most => ((p / 10.0).ceil() * 10.0 - 10.0).max(most),
+                    false if p <= least => (p.ceil() - 1.0).max(1.0),
+                    false => *POINTS.iter().rfind(|q| **q < p)?,
+                };
+            }
+            Size::Pt(p)
+        }
+    };
+    set_size(src, block, sel, next)
 }
 
 /// A font for the selection: the document's serif, sans or monospaced family, or an installed
@@ -1188,11 +1236,24 @@ mod tests {
             run("a [big] b", |s, b, r| set_size(s, b, r, Size::Pt(13.0))),
             "a {\\fontsize{13}{15.6}\\selectfont [big]} b"
         );
-        assert_eq!(size_at("x {\\large ab} y", 0..15, 10), "large");
+        assert_eq!(size_at("x {\\large ab} y", 0..15, 10), Size::Named("large"));
         assert_eq!(
             run("{\\large [big]}", |s, b, r| step_size(s, b, r, 1)),
             "{\\Large [big]}"
         );
+        // in points, from the points there are; the outer size is not this text's
+        for (now, bigger, smaller) in [
+            ("36}{43.2", "40}{48", "28}{33.6"),
+            ("13pt}{15pt", "14}{16.8", "12}{14.4"),
+            ("8}{9.6", "9}{10.8", "7}{8.4"),
+            ("48}{57.6", "50}{60", "40}{48"),
+        ] {
+            let of = |s: &str| format!("{{\\large a {{\\fontsize{{{s}}}\\selectfont [big]}}}}");
+            assert_eq!(run(&of(now), |s, b, r| step_size(s, b, r, 1)), of(bigger));
+            assert_eq!(run(&of(now), |s, b, r| step_size(s, b, r, -1)), of(smaller));
+        }
+        let points = "a {\\fontsize{36}{43.2}\\selectfont big}";
+        assert_eq!(size_at(points, 0..points.len(), 35), Size::Pt(36.0));
         let red = |s: &str, b, r| set_color(s, b, r, "red");
         assert_eq!(run("a [hot] b", red), "a \\textcolor{red}{[hot]} b");
         // between words: a group to type into; in it, another colour changes it
