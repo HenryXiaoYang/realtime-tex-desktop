@@ -312,6 +312,8 @@ impl Workspace {
         let d = doc.read(cx);
         let (el, fields) = d.element_fields();
         let Some(f) = fields.iter().find(|f| f.key == key) else {
+            self.status = format!("Nothing here takes this: {title}");
+            cx.notify();
             return;
         };
         let old = d.source.clone();
@@ -329,6 +331,9 @@ impl Workspace {
                 Task::ready(doc.update(cx, |d, cx| {
                     if d.source != old || d.element() != el {
                         return Err((0, "Selection changed. Reopen the field.".into()));
+                    }
+                    if let Some(why) = element::hint(el.kind, key, &v[0]) {
+                        return Err((0, why.into()));
                     }
                     d.set_element_field(key, &v[0], cx);
                     done()
@@ -497,6 +502,65 @@ mod tests {
         let (n, _) = super::reorder(s, a, b).unwrap();
         assert!(n.contains("\\section{B}\n\\section{A}\n\\subsection{X}\n\\end{document}"));
         assert!(super::reorder(s, a, s.find("\\subsection").unwrap()).is_none());
+    }
+
+    /// A bad value for a figure stays in its dialog with what it should be, and changes nothing.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn a_field_dialog_says_what_it_takes(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use gpui_kit::test::TestWindowExt;
+        const SRC: &str = "\\documentclass{report}\n\\usepackage{graphicx}\n\\begin{document}\n\\begin{figure}[t]\n  \\includegraphics[width=0.8\\linewidth]{a}\n  \\caption{A}\n  \\label{fig:a}\n\\end{figure}\n\nSee \\ref{fig:a}.\n\\end{document}\n";
+        let dir = project("field", &[("main.tex", SRC.as_bytes())]);
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        for (key, bad, good, old, new) in [
+            (
+                "width",
+                "6 centimetres",
+                "50%",
+                "0.8\\linewidth",
+                "0.5\\linewidth",
+            ),
+            (
+                "angle",
+                "left",
+                "90",
+                "0.8\\linewidth",
+                "0.8\\linewidth, angle=90",
+            ),
+            ("placement", "here", "htb", "[t]", "[htb]"),
+            ("caption", "B}", "B & C", "{A}", "{B \\& C}"),
+            ("label", "fig,a", "fig:b", "fig:a", "fig:b"),
+        ] {
+            doc.update_in(cx, |d, w, cx| {
+                d.lay_paragraphs();
+                d.visit_offset(SRC.find("graphics[").unwrap(), w, cx)
+            });
+            ws.update_in(cx, |s, w, cx| s.field_dialog(key, "Field", w, cx));
+            for (typed, done) in [(bad, false), (good, true)] {
+                for _ in 0..3 {
+                    cx.run_until_parked();
+                    cx.update(|w, cx| w.simulate_next_frame(cx));
+                }
+                cx.simulate_keystrokes(&crate::ui::keymap::platform_key("cmd-a"));
+                cx.simulate_input(typed);
+                cx.update(|w, cx| w.press("enter", cx));
+                cx.run_until_parked();
+                cx.update(|w, cx| w.draw(cx).clear(cx));
+                assert_eq!(cx.debug_bounds("form-error").is_some(), !done, "{key}");
+                let source = cx.read(|cx| doc.read(cx).source.clone());
+                let want = if done {
+                    SRC.replace(old, new)
+                } else {
+                    SRC.into()
+                };
+                assert_eq!(source, want, "{key} {typed}");
+            }
+            doc.update_in(cx, |d, w, cx| d.undo(w, cx));
+            assert_eq!(cx.read(|cx| doc.read(cx).source.clone()), SRC);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A form with something wrong in it stays, with all that was typed, the reason under the

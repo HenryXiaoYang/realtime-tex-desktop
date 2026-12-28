@@ -218,7 +218,11 @@ impl Workspace {
                         .items_center()
                         .gap_2()
                         .child(div().flex_1())
-                        .child(div().w(px(280.)).child(field(0, &header)))
+                        .child(
+                            div()
+                                .w(px(280.))
+                                .child(field(0, &header).aria_label("Header")),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -241,7 +245,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().child(field(1, &footer)))
+                        .child(div().flex_1().child(field(1, &footer).aria_label("Footer")))
                         .child(
                             div()
                                 .flex_none()
