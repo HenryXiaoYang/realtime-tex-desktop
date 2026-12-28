@@ -136,6 +136,11 @@ const QUIT_RUN_LIMIT: Duration = Duration::from_secs(45);
 /// the chosen number of times; with "Export the PDF when quitting" on, each is then exported
 /// beside its file. ⌘Q again quits without waiting.
 pub fn quit(cx: &mut App) {
+    // once the action is over: the window it came through is not free until then
+    cx.defer(quit_asking);
+}
+
+fn quit_asking(cx: &mut App) {
     let p = cx.global::<Projects>();
     if p.asking {
         return;
@@ -147,6 +152,19 @@ pub fn quit(cx: &mut App) {
         .filter(|w| w.0 != tour::dir())
         .map(|w| (w.1, w.2.clone()))
         .collect();
+    let quitting = p.quitting;
+    for (handle, ws) in asked.iter().filter(|_| !quitting) {
+        let waits = handle.update(cx, |_, window, cx| {
+            let waits = !label_in(ws, window, cx);
+            if waits {
+                window.activate_window();
+            }
+            waits
+        });
+        if waits.unwrap_or(false) {
+            return;
+        }
+    }
     let mut files = vec![];
     let mut over = None;
     for (handle, ws) in &asked {
@@ -158,12 +176,11 @@ pub fn quit(cx: &mut App) {
         }
         files.extend(mine);
     }
-    let Some(over) = over.filter(|_| !p.quitting && !unsaved::silent(cx)) else {
+    let Some(over) = over.filter(|_| !quitting && !unsaved::silent(cx)) else {
         return quit_now(cx);
     };
     cx.global_mut::<Projects>().asking = true;
-    // asked once the action is over: the window it came through is not free until then
-    cx.defer(move |cx| ask_to_quit(over, files, asked, cx));
+    ask_to_quit(over, files, asked, cx);
 }
 
 /// The question about edits not saved, asked over `over` before quitting: Save or Don't Save
@@ -232,8 +249,7 @@ fn quit_now(cx: &mut App) {
     if !(compile || export) || again {
         return cx.quit();
     }
-    // once the action is over: the window it came through is not free until then
-    cx.defer(move |cx| work_then_quit(runs, export, cx));
+    work_then_quit(runs, export, cx);
 }
 
 /// Every document's compile runs and export for the quit, then the quit itself.
@@ -604,6 +620,14 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
     .detach();
 }
 
+/// A label still being typed goes in as its window closes; false when it has references in other
+/// files, whose preview comes first.
+fn label_in(ws: &WeakEntity<Workspace>, window: &mut Window, cx: &mut App) -> bool {
+    let asked = window.has_active_dialog(cx);
+    let _ = ws.update(cx, |ws, cx| ws.apply_label(window, cx));
+    asked || !window.has_active_dialog(cx)
+}
+
 /// Whether a project's window may close now (it has been closed down, see `closing`). With
 /// edits not saved it is asked about first and stays open: Save or Don’t Save then closes it.
 /// The tour's scratch copy is not asked about.
@@ -613,10 +637,7 @@ pub(crate) fn should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    // a label still being typed goes in; with references in other files its preview comes first
-    let asked = window.has_active_dialog(cx);
-    let _ = ws.update(cx, |ws, cx| ws.apply_label(window, cx));
-    if !asked && window.has_active_dialog(cx) {
+    if !label_in(ws, window, cx) {
         return false;
     }
     let files = ws

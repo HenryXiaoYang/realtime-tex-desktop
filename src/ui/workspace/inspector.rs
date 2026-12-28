@@ -637,6 +637,41 @@ Autumn, Figure~\ref{fig:a} % \ref{fig:a}
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Nor as the app quits; one with references in other files waits for its preview.
+    #[gpui_kit::test]
+    fn a_label_being_typed_goes_in_as_the_app_quits(cx: &mut TestAppContext) {
+        use crate::ui::projects;
+        let files = [("main.tex", MAIN.as_bytes()), ("part.tex", PART.as_bytes())];
+        let dir = project("label-quit", &files);
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        cx.update(|w, cx| {
+            w.activate_window();
+            cx.set_global(projects::Projects::default());
+            cx.on_action(|_: &crate::ui::workspace::Quit, cx| projects::quit(cx));
+            projects::track(dir.clone(), w.window_handle(), ws.downgrade(), cx);
+        });
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        for (at, new, quits) in [("{b}", "fig:second", false), ("{a}", "fig:first", true)] {
+            doc.update_in(cx, |d, w, cx| {
+                d.lay_paragraphs();
+                let at = format!("\\includegraphics{at}");
+                d.visit_offset(d.source.find(&at).unwrap() + 1, w, cx)
+            });
+            cx.run_until_parked();
+            label(cx, &ws, new);
+            cx.dispatch_action(crate::ui::workspace::Quit);
+            cx.run_until_parked();
+            assert_eq!(cx.read(projects::quitting), quits, "{new}");
+            let source = cx.read(|cx| doc.read(cx).source.clone());
+            let renamed = source.contains(&format!("\\label{{{new}}}"));
+            assert_eq!(renamed, quits, "{new}");
+            assert_ne!(cx.update(|w, cx| w.has_active_dialog(cx)), quits, "{new}");
+            cx.update(|w, cx| w.close_dialog(cx));
+            cx.run_until_parked();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A label changes with every reference to it, on Enter or as its field is left, in one undo
     /// step; not to one there is, nor away from references. Other files wait for the preview.
     #[gpui_kit::test]
