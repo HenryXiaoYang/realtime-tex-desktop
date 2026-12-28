@@ -222,42 +222,6 @@ impl Workspace {
                 )
         });
     }
-    pub(super) fn field_dialog(
-        &mut self,
-        key: &'static str,
-        title: &'static str,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(doc) = self.doc().cloned() else {
-            return;
-        };
-        let d = doc.read(cx);
-        let (el, fields) = d.element_fields();
-        let Some(f) = fields.iter().find(|f| f.key == key) else {
-            return;
-        };
-        let old = d.source.clone();
-        self.form(
-            title,
-            vec![(f.label, f.value.clone())],
-            false,
-            "Apply",
-            Rc::new(move |_, v, _, cx| {
-                doc.update(cx, |d, cx| {
-                    if d.source == old && d.element() == el {
-                        d.set_element_field(key, &v[0], cx);
-                    } else {
-                        d.status = "Selection changed. Reopen the field.".into();
-                        cx.notify();
-                    }
-                })
-            }),
-            w,
-            cx,
-        );
-    }
-
     pub(super) fn page_choices(
         &self,
         key: &'static str,

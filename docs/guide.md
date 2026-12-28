@@ -195,7 +195,7 @@ fonts and ticks. Check the typeset pages for the final result.
 - The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), a table (sized on a grid, as in
   Word), a picture, a formula
   (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
-  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable, from every file it `\\input`s, `\\include`s or `\\subfile`s too; it goes in as "Figure~\\ref{…}"),
+  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (to any heading, figure, table or equation, in the document's other files too; it goes in as "Figure~\\ref{…}"),
   a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
   a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
@@ -204,8 +204,11 @@ fonts and ticks. Check the typeset pages for the final result.
   its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
   list offers its settings in the sidebar.
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
-  of what the caret is in or what is selected — a figure (width, whether text wraps around it, placement, caption, label), an
-  image, a table, a heading (level, numbered, short title, label), an equation (numbered,
+  of what the caret is in or what is selected — a figure (its file from the project's
+  pictures, with a warning when it is not there; its width as a number, or the width of a column or
+  of the full text; whether text wraps around it, caption, label, and where it goes: near here,
+  exactly here, at the top or bottom of a page or on its own page), an image, a table (its columns'
+  alignment, and its lines: all, journal style with booktabs, or none), a heading (level, numbered, short title, label), an equation (numbered,
   environment, label), a list, or the document (class, font size, paper, orientation, columns, margins) — common ones
   first, the rest under Advanced. Changes apply as they are made, adding any package they need;
   a value that cannot go into the TeX (a width that is not a number, a label with a `#`) is
@@ -252,6 +255,9 @@ Images and linked files still need to be available in the destination project.
 - Select a figure and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
   picture between paragraphs or to the other side of the page. **No Wrap** returns
   it to normal figure placement. LaTeX determines the final page position.
+- The other tools of the **Picture** and **Table** tabs put the keys into their field in the
+  sidebar. In a paper of two columns, **Across** sets a figure or a table over both (`figure*`,
+  `table*`).
 - Select a standard `tabular` and open **Table → Edit Cells**. Select a cell in
   the grid. **Merge →** combines it with its right neighbour and **Split** undoes
   that span. **Wider** and **Narrower** affect the column. **Taller** and **Shorter**

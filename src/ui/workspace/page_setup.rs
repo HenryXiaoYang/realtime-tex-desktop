@@ -29,7 +29,7 @@ impl Workspace {
             div()
                 .flex_1()
                 .min_w_0()
-                .children(field(key).map(|f| self.inspector_field(f, cx)))
+                .children(field(key).map(|f| self.inspector_field(f, fields, cx)))
         };
         div()
             .flex()
@@ -78,7 +78,7 @@ impl Workspace {
                             .child(format!("{width:.0} × {height:.0} mm")),
                     ),
             )
-            .children(field("margin").map(|f| self.inspector_field(f, cx)))
+            .children(field("margin").map(|f| self.inspector_field(f, fields, cx)))
             .child(
                 div()
                     .flex()

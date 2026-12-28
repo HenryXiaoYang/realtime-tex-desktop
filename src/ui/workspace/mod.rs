@@ -4,6 +4,7 @@ mod academic;
 mod authoring;
 mod cells;
 mod chrome;
+mod figure_fields;
 mod files;
 mod insert_tab;
 mod inspector;

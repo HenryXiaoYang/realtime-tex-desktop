@@ -23,8 +23,38 @@ impl Doc {
     /// The element and its fields now.
     pub fn element_fields(&self) -> (Element, Vec<Field>) {
         let el = self.element();
-        let fields = element::fields(&self.source, &el);
+        let mut fields = element::fields(&self.source, &el);
+        if let Some((cols, now)) = self.table_columns(&el) {
+            let label = match cols.len() {
+                1 => "Column alignment",
+                _ => "Alignment of all columns",
+            };
+            fields.insert(
+                fields
+                    .iter()
+                    .take_while(|f| f.key != "lines")
+                    .count()
+                    .min(fields.len()),
+                Field {
+                    key: "columns",
+                    label,
+                    input: element::Input::Choice(vec![
+                        ("l", "Left"),
+                        ("c", "Center"),
+                        ("r", "Right"),
+                    ]),
+                    advanced: false,
+                    value: now.map_or(String::new(), String::from),
+                },
+            );
+        }
         (el, fields)
+    }
+
+    /// Whether the element at hand is a float over both columns of the paper.
+    pub fn element_spans_both(&self) -> bool {
+        let t = &self.source[self.element().range];
+        t.starts_with("\\begin{figure*}") || t.starts_with("\\begin{table*}")
     }
 
     /// Give field `key` of the element at hand `value`, as an undo step.
@@ -83,7 +113,11 @@ impl Doc {
         checkpoint: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(change) = element::set(&self.source, el, key, value) else {
+        let change = match key {
+            "columns" => self.align_columns(el, value),
+            _ => element::set(&self.source, el, key, value),
+        };
+        let Some(change) = change else {
             return;
         };
         if self.source.get(change.range.clone()) == Some(change.text.as_str()) {
@@ -271,5 +305,29 @@ impl Doc {
             .or_else(|| self.reading_offset())
             .unwrap_or(0);
         at..at
+    }
+}
+
+#[cfg(test)]
+impl Doc {
+    /// The blocks rtex would give the body: one for each paragraph, nowhere on a page.
+    pub fn lay_paragraphs(&mut self) {
+        let mut at = preamble::begin_document(&self.source)
+            .map_or(0, |b| b + self.source[b..].find('\n').unwrap() + 1);
+        let end = self.source.rfind("\\end{document}");
+        let body = self.source[at..end.unwrap_or(self.source.len())].to_owned();
+        self.spans = vec![];
+        for (i, part) in body.split("\n\n").enumerate() {
+            self.spans.push(crate::engine::Span {
+                id: i as u64 + 1,
+                range: crate::engine::ByteRange {
+                    start: at,
+                    end: at + part.len(),
+                },
+                kind: "Body".into(),
+            });
+            at += part.len() + 2;
+        }
+        self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
     }
 }

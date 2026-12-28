@@ -140,7 +140,7 @@ impl Workspace {
                 match doc.element().kind {
                     Kind::Table => Some("Table"),
                     Kind::Figure | Kind::Image => Some("Picture"),
-                    Kind::Equation => Some("Equation"),
+                    Kind::Equation => Some("Formula"),
                     _ => None,
                 }
             };

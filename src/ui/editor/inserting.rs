@@ -401,6 +401,49 @@ impl Doc {
         }
     }
 
+    /// The file chooser for another picture in the place of the one at hand.
+    pub fn choose_replacement(&mut self, cx: &mut Context<Self>) {
+        let el = self.element();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Replace".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(file) = paths.first()
+            {
+                let _ = this.update(cx, |d, cx| {
+                    d.replace_picture(el.kind, el.range.start, file, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// `file`, copied into figures/ like any picture put in, in the place of the one of the
+    /// element of `kind` at `start`: its caption, label and size stay.
+    pub(super) fn replace_picture(
+        &mut self,
+        kind: document::element::Kind,
+        start: usize,
+        file: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let name = file
+            .file_name()
+            .map_or("image.png".into(), |n| n.to_string_lossy().to_string());
+        match self.picture_path(file, &name) {
+            Ok(rel) => self.set_field_at(kind, start, "file", &rel, cx),
+            Err(why) => self.notices.push(Notice::Failed {
+                what: "Couldn’t replace the picture".into(),
+                why,
+            }),
+        }
+        cx.notify();
+    }
+
     /// A pasted picture (`bytes` in format `ext`) as a figure at the caret.
     pub fn insert_picture_bytes(&mut self, bytes: &[u8], ext: &str, cx: &mut Context<Self>) {
         let tmp = std::env::temp_dir().join(format!("realtime-tex-paste.{ext}"));

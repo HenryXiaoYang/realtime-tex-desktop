@@ -24,7 +24,7 @@ fn values(key: &str, input: &Input, now: &str) -> Vec<String> {
 /// Every field of every element of a document set to several values through the sidebar's
 /// edit, typeset by rtex: each typesets without a LaTeX error, reads back as set, and one
 /// undo restores the source. `cargo test --release sidebar_everywhere -- --ignored
-/// --nocapture` (RTD_SWEEP_ONLY=Figure:width runs those).
+/// --nocapture` (RTD_SWEEP_ONLY=Picture:width runs those).
 #[gpui_kit::test]
 #[ignore]
 fn sidebar_everywhere(cx: &mut TestAppContext) {

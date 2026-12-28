@@ -368,3 +368,195 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
     p.keys("fourier|enter");
     p.page_has("Fourier");
 }
+
+const FLOATS: &str = r"\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.5\linewidth]{rod.png}
+  \caption{A rod}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{Metals}
+  \begin{tabular}{|l|l|}
+    \hline
+    Metal & k \\
+    \hline
+    Copper & 401 \\
+    \hline
+  \end{tabular}
+\end{table}
+";
+
+impl Paper<'_> {
+    /// The caret in the figure or table that has `at`.
+    fn on(&mut self, at: &str) {
+        self.ws.update_in(self.cx, |s, w, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, c| {
+                d.lay_paragraphs();
+                d.visit_offset(d.source.find(at).unwrap() + 1, w, c)
+            });
+        });
+        self.settle();
+    }
+
+    /// From the ribbon to field `key`, `keys` there, and time for what is typed to go in.
+    fn field(&mut self, key: &'static str, keys: &str) {
+        self.ws
+            .update_in(self.cx, |s, w, c| s.show_field(key, w, c));
+        self.settle();
+        self.keys(keys);
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        self.settle();
+    }
+}
+
+/// The ribbon's Picture and Table tools put the keys into their field in the sidebar, where each
+/// choice is one undo step.
+#[gpui_kit::test]
+fn a_figure_and_a_table_by_the_keyboard(cx: &mut TestAppContext) {
+    let doc = |class: &str, package: &str, floats: &str| {
+        let package = match package {
+            "" => String::new(),
+            p => format!("\\usepackage{{{p}}}\n"),
+        };
+        format!(
+            "\\documentclass{class}\n\\usepackage{{graphicx}}\n{package}\\begin{{document}}\nHeat spreads.\n\n{floats}\\end{{document}}\n"
+        )
+    };
+    let (one, two) = ("{article}", "[twocolumn]{article}");
+    let journal = "{ll}\n    \\toprule\n    Metal & k \\\\\n    \\midrule\n    Copper & 401 \\\\\n    \\bottomrule\n";
+    let grid = "{|l|l|}\n    \\hline\n    Metal & k \\\\\n    \\hline\n    Copper & 401 \\\\\n    \\hline\n";
+    let figure = "\\begin{figure}[htbp]";
+    // the class, where the caret is, the field, the keys; what changes, and the package it takes
+    let cases = [
+        (
+            one,
+            "rod.png",
+            "placement",
+            "space|down|down|enter",
+            (figure, "\\begin{figure}[t]"),
+            "",
+        ),
+        (
+            one,
+            "rod.png",
+            "placement",
+            "space|down|enter",
+            (figure, "\\begin{figure}[H]"),
+            "float",
+        ),
+        (
+            one,
+            "rod.png",
+            "width",
+            "80|enter",
+            ("0.5\\line", "0.8\\line"),
+            "",
+        ),
+        (
+            one,
+            "rod.png",
+            "width",
+            "6cm|enter",
+            ("0.5\\linewidth", "6cm"),
+            "",
+        ),
+        (
+            one,
+            "rod.png",
+            "width",
+            "tab|space|down|enter",
+            ("0.5\\line", "0.75\\line"),
+            "",
+        ),
+        (
+            one,
+            "rod.png",
+            "caption",
+            "A bar|enter",
+            ("{A rod}", "{A bar}"),
+            "",
+        ),
+        (
+            one,
+            "rod.png",
+            "angle",
+            "90|enter",
+            ("linewidth]", "linewidth, angle=90]"),
+            "",
+        ),
+        (
+            one,
+            "rod.png",
+            "file",
+            "bar|enter",
+            ("rod.png", "figures/bar.pdf"),
+            "",
+        ),
+        (
+            one,
+            "401",
+            "lines",
+            "space|up|enter",
+            (grid, journal),
+            "booktabs",
+        ),
+        (one, "401", "columns", "right", ("{|l|l|}", "{|l|c|}"), ""),
+        (two, "401", "span", "space|down|enter", ("", ""), ""),
+        (
+            two,
+            "rod.png",
+            "width",
+            "tab|space|down|enter",
+            ("", ""),
+            "",
+        ),
+    ];
+    let files = |main: &str| {
+        vec![
+            ("main.tex", main.to_string()),
+            ("rod.png", String::new()),
+            ("figures/bar.pdf", String::new()),
+        ]
+    };
+    for (class, at, field, keys, (from, to), package) in cases {
+        let src = doc(class, "", FLOATS);
+        let files = files(&src);
+        let files: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+        let mut p = Paper::new("floats", &files, "Heat", cx);
+        p.cx.update(|w, _| w.activate_window());
+        p.on(at);
+        p.field(field, keys);
+        let want = match field {
+            "span" => FLOATS
+                .replace("{table}[htbp]", "{table*}[tbp]")
+                .replace("end{table}", "end{table*}"),
+            "width" if from.is_empty() => FLOATS
+                .replace("{figure}[htbp]", "{figure*}[tbp]")
+                .replace("end{figure}", "end{figure*}")
+                .replace("0.5", ""),
+            _ => FLOATS.replacen(from, to, 1),
+        };
+        assert_eq!(p.source(), doc(class, package, &want), "{field} {keys}");
+        p.undoes_to(&src);
+    }
+}
+
+/// A picture that is not there says so, and one saved later does not.
+#[gpui_kit::test]
+fn a_missing_picture_is_named(cx: &mut TestAppContext) {
+    let main = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\nHeat.\n\n{FLOATS}\\end{{document}}\n"
+    );
+    let mut p = Paper::new("missing", &[("main.tex", &main)], "Heat", cx);
+    p.on("rod.png");
+    p.settle();
+    assert!(p.cx.debug_bounds("file-missing").is_some());
+    std::fs::write(p.dir.join("rod.png"), "").unwrap();
+    p.field("file", "down|escape");
+    assert!(p.cx.debug_bounds("file-missing").is_none());
+    assert_eq!(p.source(), main);
+}

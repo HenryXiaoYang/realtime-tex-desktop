@@ -7,6 +7,7 @@ use super::caret::item_at;
 use super::format::{add_package, heading_levels};
 use super::pagelayout;
 use super::scan::group_close;
+use super::table;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,11 +24,10 @@ pub enum Kind {
 impl Kind {
     pub fn title(self) -> &'static str {
         match self {
-            Kind::Figure => "Figure",
-            Kind::Image => "Image",
+            Kind::Figure | Kind::Image => "Picture",
             Kind::Table => "Table",
             Kind::Heading => "Heading",
-            Kind::Equation => "Equation",
+            Kind::Equation => "Formula",
             Kind::List => "List",
             Kind::Document => "Document",
         }
@@ -146,6 +146,8 @@ pub fn element_at(src: &str, block: Option<Range<usize>>, at: usize) -> Element 
         && !t.contains("\\begin{tabular")
     {
         Kind::Image
+    } else if t.contains("\\begin{tabular}") {
+        Kind::Table
     } else {
         return doc;
     };
@@ -157,9 +159,14 @@ fn inner_element(src: &str, at: usize) -> Option<Element> {
     let it = item_at(src, at)?;
     let envs = super::scan::envs_at(src, at);
     let env = envs.last()?;
+    // a table's cells: the float around them, which has the caption
+    let float = envs
+        .iter()
+        .rfind(|e| env == "tabular" && e.starts_with("table"));
+    let env = float.unwrap_or(env);
     let kind = match env.trim_end_matches('*') {
         "figure" | "wrapfigure" => Kind::Figure,
-        "table" => Kind::Table,
+        "table" | "tabular" => Kind::Table,
         "equation" | "align" | "gather" | "multline" | "displaymath" => Kind::Equation,
         _ => return None,
     };
@@ -827,6 +834,87 @@ fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     })
 }
 
+/// Whether the paper is set in two columns, by its class and options.
+pub fn two_columns(src: &str) -> bool {
+    let head = super::preamble::begin_document(src).map_or("", |b| &src[..b]);
+    let Some(c) = find_cmd(head, 0..head.len(), "documentclass") else {
+        return false;
+    };
+    let opts = c.opts.map(|o| parse_opts(&head[o])).unwrap_or_default();
+    let has = |names: &[&str]| opts.iter().any(|(k, _)| names.contains(&k.as_str()));
+    if has(&["onecolumn", "draftclsnofoot", "manuscript"]) {
+        return false;
+    }
+    let by_option = [
+        "twocolumn",
+        "reprint",
+        "5p",
+        "iicol",
+        "sigconf",
+        "sigplan",
+        "siggraph",
+        "acmtog",
+        "sigchi-a",
+    ];
+    let by_class = ["IEEEtran", "ieeeconf", "mnras", "cas-dc", "quantumarticle"];
+    has(&by_option)
+        || super::preamble::class(src).is_some_and(|c| by_class.contains(&c))
+        || head.contains("\\twocolumn")
+}
+
+/// A figure's or a table's environment, when it can go over one column or both.
+fn spans(src: &str, el: &Element) -> Option<&'static str> {
+    match env_head(src, el)?.0.as_str() {
+        "figure" | "table" => Some("one"),
+        "figure*" | "table*" => Some("both"),
+        _ => None,
+    }
+}
+
+const SPANS: &[(&str, &str)] = &[("one", "One column"), ("both", "Both columns")];
+
+/// Where a float goes, as LaTeX takes it and in words; those for one over both columns.
+const PLACES: &[(&str, &str)] = &[
+    ("htbp", "Near here"),
+    ("H", "Exactly here"),
+    ("t", "Top of page"),
+    ("b", "Bottom of page"),
+    ("p", "Own page"),
+    ("", "Set by the class"),
+];
+
+/// Whether `el`, a table, is in a `table` with a caption, not cells alone.
+fn is_float(src: &str, el: &Element) -> bool {
+    src[el.range.clone()].starts_with("\\begin{table")
+}
+
+/// The placements to choose from (what is there now, `v`, too), with their names.
+pub fn places(v: &str, both_columns: bool) -> Vec<(String, String)> {
+    let known = PLACES
+        .iter()
+        .filter(|(p, _)| !both_columns || matches!(*p, "t" | "p" | ""));
+    let mut out: Vec<(String, String)> =
+        known.map(|(p, n)| (p.to_string(), n.to_string())).collect();
+    if !out.iter().any(|(p, _)| p == v) {
+        let name = match () {
+            _ if v.contains(['h', 'H']) => "Near here".into(),
+            _ => {
+                let of = |c, name| v.contains(c).then_some(name);
+                let names = [of('t', "top"), of('b', "bottom"), of('p', "own page")];
+                let names: Vec<&str> = names.into_iter().flatten().collect();
+                let mut name = names.join(" or ");
+                name.get_mut(..1)
+                    .into_iter()
+                    .for_each(str::make_ascii_uppercase);
+                name
+            }
+        };
+        let name = format!("{name} ({v})").trim_start().to_string();
+        out.insert(0, (v.to_string(), name));
+    }
+    out
+}
+
 fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> {
     let opts = parse_opts(&src[cmd.opts.clone()?]);
     opts.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
@@ -924,8 +1012,17 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
             } else {
                 "left"
             };
-            let mut out = vec![f("width", "Width (% of line)", Input::Number, false, width)];
+            let mut out = vec![];
+            if g.is_some() {
+                out.push(f("file", "File", Input::Text, false, file));
+                out.push(f("width", "Width (% of line)", Input::Number, false, width));
+            }
+            let span = spans(src, el).filter(|s| *s == "both" || two_columns(src));
             if el.kind == Kind::Figure {
+                if let Some(span) = span {
+                    let input = Input::Choice(SPANS.to_vec());
+                    out.push(f("span", "Across", input, false, span.into()));
+                }
                 out.push(f(
                     "align",
                     "Alignment",
@@ -962,7 +1059,6 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 out.push(f("label", "Label", Input::Text, false, text_of("label")));
             }
             out.extend([
-                f("file", "File", Input::Text, true, file),
                 f("height", "Height", Input::Text, true, opt("height")),
                 f("scale", "Scale", Input::Number, true, opt("scale")),
                 f(
@@ -1022,20 +1118,47 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     .and_then(|(_, o, _)| o)
                     .map(|o| src[o].to_string())
                     .unwrap_or_default();
-                out.push(f("placement", "Placement", Input::Text, true, placement));
+                let at = out.iter().position(|f| f.advanced).unwrap_or(out.len());
+                out.insert(
+                    at,
+                    f("placement", "Placement", Input::Text, false, placement),
+                );
             }
             out
         }
         Kind::Table => {
-            let placement = env_head(src, el)
-                .and_then(|(_, o, _)| o)
-                .map(|o| src[o].to_string())
-                .unwrap_or_default();
-            vec![
-                f("caption", "Caption", Input::Text, false, text_of("caption")),
-                f("label", "Label", Input::Text, false, text_of("label")),
-                f("placement", "Placement", Input::Text, true, placement),
-            ]
+            let mut out = vec![];
+            if is_float(src, el) {
+                out.push(f(
+                    "caption",
+                    "Caption",
+                    Input::Text,
+                    false,
+                    text_of("caption"),
+                ));
+                out.push(f("label", "Label", Input::Text, false, text_of("label")));
+            }
+            if let Some(t) = table::find(src, el.range.clone())
+                && t.set_lines(src, "none").is_some()
+            {
+                let mut lines = table::LINES.to_vec();
+                let now = t.lines(src);
+                if now.is_empty() {
+                    lines.insert(0, ("", "Its own"));
+                }
+                out.push(f("lines", "Lines", Input::Choice(lines), false, now.into()));
+            }
+            if is_float(src, el) {
+                let head = env_head(src, el);
+                if let Some(span) = spans(src, el).filter(|s| *s == "both" || two_columns(src)) {
+                    let input = Input::Choice(SPANS.to_vec());
+                    out.push(f("span", "Across", input, false, span.into()));
+                }
+                let placement = head.and_then(|(_, o, _)| o);
+                let placement = placement.map(|o| src[o].to_string()).unwrap_or_default();
+                out.push(f("placement", "Placement", Input::Text, false, placement));
+            }
+            out
         }
         Kind::Heading => {
             let t = &src[el.range.clone()];
@@ -1518,8 +1641,8 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
     let v = &checked(checked_key, value.trim())?;
     let v = v.as_str();
     // a float whose head is not finished is left alone
-    if matches!(el.kind, Kind::Figure | Kind::Table) {
-        env_head(src, el)?;
+    if matches!(el.kind, Kind::Figure | Kind::Table) && (key != "lines" || is_float(src, el)) {
+        env_head(src, el).filter(|_| el.kind == Kind::Figure || is_float(src, el))?;
     }
     match (el.kind, key) {
         (Kind::Figure | Kind::Image, "file") => {
@@ -1530,8 +1653,9 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             let val = if v.is_empty() {
                 None
             } else if let Ok(p) = v.trim_end_matches('%').trim().parse::<f64>() {
-                // 33.3 is 0.333, not 0.33299999999999996
-                Some(format!("{}\\linewidth", trim_zeros(p / 100.0)))
+                // 33.3 is 0.333, not 0.33299999999999996, and 100 the line itself
+                let part = Some(trim_zeros(p / 100.0)).filter(|p| p != "1");
+                Some(format!("{}\\linewidth", part.unwrap_or_default()))
             } else {
                 Some(v.to_string())
             };
@@ -1562,6 +1686,48 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             }
             let (_, _, end) = env_head(src, el)?;
             change(end..end, format!("\n  {decl}"))
+        }
+        (Kind::Figure | Kind::Table, "span") => {
+            let (env, opts, end) = env_head(src, el)?;
+            let now = spans(src, el)?;
+            if now == v || !SPANS.iter().any(|(s, _)| *s == v) {
+                return None;
+            }
+            let name = env.trim_end_matches('*');
+            let star = if v == "both" { "*" } else { "" };
+            // (one over both columns cannot go where it is in the text)
+            let place = opts.map(|o| match v {
+                "both" => src[o].replace(['h', 'H'], ""),
+                _ => src[o].to_string(),
+            });
+            let place = place.filter(|p| !p.trim_matches('!').is_empty());
+            let place = place.map_or(String::new(), |p| format!("[{p}]"));
+            let t = &src[el.range.clone()];
+            let close = t.rfind(&format!("\\end{{{env}}}"))?;
+            let body = &src[end..el.range.start + close];
+            let rest = &t[close + "\\end{}".len() + env.len()..];
+            let text = format!("\\begin{{{name}{star}}}{place}{body}\\end{{{name}{star}}}{rest}");
+            change(el.range.clone(), text)
+        }
+        (Kind::Table, "lines") => {
+            let t = table::find(src, el.range.clone())?;
+            if t.lines(src) == v || !table::LINES.iter().any(|(l, _)| *l == v) {
+                return None;
+            }
+            let changes = t.set_lines(src, v)?;
+            let from = changes.iter().map(|c| c.range.start).min()?;
+            let to = changes.iter().map(|c| c.range.end).max()?;
+            let left = src.len() - to;
+            let new = table::apply(src, changes);
+            Some(Change {
+                range: from..to,
+                text: new[from..new.len() - left].to_string(),
+                packages: if v == "journal" {
+                    vec!["booktabs"]
+                } else {
+                    vec![]
+                },
+            })
         }
         (Kind::Figure | Kind::Table, "caption") => set_cmd_arg(src, el, "caption", v),
         (Kind::Figure | Kind::Table | Kind::Equation, "label") => set_cmd_arg(src, el, "label", v),
@@ -2095,6 +2261,69 @@ mod tests {
 
     const FIG: &str = "\\begin{figure}[h]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{cat.png}\n  \\caption{A cat}\n\\end{figure}";
 
+    #[test]
+    fn a_float_goes_over_one_column_or_both() {
+        let doc = |class: &str, body: &str| {
+            format!("\\documentclass{class}\n\\begin{{document}}\n{body}\n\\end{{document}}")
+        };
+        for (class, two) in [
+            ("{article}", false),
+            ("[twocolumn]{article}", true),
+            ("[conference]{IEEEtran}", true),
+            ("[onecolumn]{IEEEtran}", false),
+            ("[aps, reprint]{revtex4-2}", true),
+            ("[aps, preprint]{revtex4-2}", false),
+            ("[sigconf]{acmart}", true),
+        ] {
+            assert_eq!(two_columns(&doc(class, "x")), two, "{class}");
+        }
+        let one = "\\begin{figure}[htbp]\n  \\includegraphics{a}\n\\end{figure}";
+        let both = "\\begin{figure*}[tbp]\n  \\includegraphics{a}\n\\end{figure*}";
+        let set = |body: &str, key: &str, v: &str| {
+            let el = element_at(body, Some(0..body.len()), 5);
+            set(body, &el, key, v).map(|c| apply(body, c))
+        };
+        assert_eq!(set(one, "span", "both").unwrap(), both);
+        assert_eq!(set(both, "span", "one").unwrap(), one.replace("[h", "["));
+        assert_eq!(set(both, "span", "both"), None);
+        let here = "\\begin{table}[H]\nx\n\\end{table}";
+        assert_eq!(
+            set(here, "span", "both").unwrap(),
+            "\\begin{table*}\nx\n\\end{table*}"
+        );
+        assert_eq!(
+            set(one, "width", "100").unwrap(),
+            one.replace("cs{", "cs[width=\\linewidth]{")
+        );
+        assert_eq!(places("htbp", false)[0].1, "Near here");
+        assert_eq!(
+            places("ht", false)[0],
+            ("ht".into(), "Near here (ht)".into())
+        );
+        assert_eq!(places("tb", false)[0].1, "Top or bottom (tb)");
+        assert_eq!(places("t", true).len(), 3);
+    }
+
+    #[test]
+    fn a_table_without_a_float_has_lines_too() {
+        let s = "\\begin{center}\n\\begin{tabular}{|l|}\n\\hline\na \\\\\n\\hline\nb \\\\\n\\hline\n\\end{tabular}\n\\end{center}";
+        let el = element_at(s, Some(0..s.len()), 40);
+        let got: Vec<_> = fields(s, &el)
+            .into_iter()
+            .map(|f| (f.key, f.value))
+            .collect();
+        assert_eq!(
+            (el.kind, got),
+            (Kind::Table, vec![("lines", "all".to_string())])
+        );
+        let c = set(s, &el, "lines", "journal").unwrap();
+        assert_eq!(c.packages, ["booktabs"]);
+        assert_eq!(
+            apply(s, c),
+            "\\begin{center}\n\\begin{tabular}{l}\n\\toprule\na \\\\\n\\midrule\nb \\\\\n\\bottomrule\n\\end{tabular}\n\\end{center}"
+        );
+        assert_eq!(set(s, &el, "caption", "x"), None);
+    }
     #[test]
     fn a_list_of_another_kind_leaves_its_numbering() {
         let list =

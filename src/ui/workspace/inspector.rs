@@ -15,10 +15,10 @@ use std::time::Duration;
 /// The sidebar's own state: its text fields, for the element they were filled for.
 #[derive(Default)]
 pub struct Inspector {
-    inputs: HashMap<&'static str, Entity<TextField>>,
+    pub(super) inputs: HashMap<&'static str, Entity<TextField>>,
     /// The element the fields were last filled from: its kind and where it starts.
     shown: Option<(Kind, usize)>,
-    advanced: bool,
+    pub(super) advanced: bool,
     /// A field's change waiting for typing to stop, by field: one per field, so typing in a
     /// second field does not drop the first one's.
     pending: HashMap<&'static str, Task<()>>,
@@ -26,7 +26,10 @@ pub struct Inspector {
     hints: HashMap<&'static str, &'static str>,
     /// The field that adds a package (the document's settings).
     pub(super) new_package: Option<Entity<TextField>>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
+    pub(super) pictures: figure_fields::Pictures,
+    /// The field to scroll to and give the keys to, and what holds them on the way.
+    pub(super) wanted: Option<(&'static str, FocusHandle)>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -76,6 +79,9 @@ impl Workspace {
                 input.update(cx, |s, cx| s.set_text(v, cx));
             }
         }
+        if let Some(f) = fields.iter().find(|f| f.key == "file") {
+            self.look_for_pictures(&f.value, cx);
+        }
         let advanced = self.inspector.advanced;
         let document = el.kind == Kind::Document;
         let (common, more): (Vec<&Field>, Vec<&Field>) = fields
@@ -84,7 +90,7 @@ impl Workspace {
             .partition(|f| !f.advanced);
         let mut body = div().flex().flex_col().gap_3().p_3();
         for f in common {
-            body = body.child(self.inspector_field(f, cx));
+            body = body.child(self.inspector_field(f, &fields, cx));
         }
         if document {
             body = body
@@ -93,12 +99,14 @@ impl Workspace {
                 .children(self.preamble_source(window, cx));
         }
         if !more.is_empty() {
-            let fields = more.into_iter().map(|f| self.inspector_field(f, cx));
+            let more = more
+                .into_iter()
+                .map(|f| self.inspector_field(f, &fields, cx));
             // a press beside the controls, or on the name, leaves the keys where they are
             let keep = |area: Div| {
                 area.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             };
-            let fields = keep(div().flex().flex_col().gap_3().pt_2()).children(fields);
+            let more = keep(div().flex().flex_col().gap_3().pt_2()).children(more);
             let trigger = CollapsibleTrigger::new()
                 .label("Advanced")
                 .indicator(true)
@@ -115,7 +123,7 @@ impl Workspace {
                             cx.notify();
                         }))
                         .trigger(trigger)
-                        .content(CollapsibleContent::new().px_3().child(fields)),
+                        .content(CollapsibleContent::new().px_3().child(more)),
                 ),
             );
         }
@@ -250,66 +258,17 @@ impl Workspace {
     }
 
     /// One field: its label over its control.
-    pub(super) fn inspector_field(&self, f: &Field, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn inspector_field(
+        &self,
+        f: &Field,
+        fields: &[Field],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let key = f.key;
-        let set = {
-            let weak = cx.entity().downgrade();
-            Rc::new(move |v: &'static str, _: &mut Window, cx: &mut App| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.with_doc(cx, |d, cx| d.set_element_field(key, v, cx));
-                });
-            })
-        };
+        let special = self.figure_field(f, fields, cx);
         let control: AnyElement = match &f.input {
-            FieldInput::Choice(_) if key == "align" => widgets::segmented(
-                "insp-align",
-                &[
-                    ("left", Some("icons/text-align-start.svg"), "Left"),
-                    ("center", Some("icons/text-align-center.svg"), "Center"),
-                    ("right", Some("icons/text-align-end.svg"), "Right"),
-                ],
-                &f.value,
-                set,
-            ),
-            // a float's placement: each letter on or off
-            FieldInput::Text if key == "placement" => {
-                let now = f.value.clone();
-                let mut row = div().flex().gap_1();
-                for (i, (c, tip)) in [
-                    ('h', "Here"),
-                    ('t', "Top of a page"),
-                    ('b', "Bottom of a page"),
-                    ('p', "A page of floats"),
-                    ('!', "Even if it looks bad"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let on = now.contains(c);
-                    let next: String = if on {
-                        now.chars().filter(|x| *x != c).collect()
-                    } else {
-                        // in LaTeX's order
-                        "htbp!"
-                            .chars()
-                            .filter(|x| *x == c || now.contains(*x))
-                            .collect()
-                    };
-                    row = row.child(
-                        Button::new(("insp-place", i))
-                            .label(c.to_string())
-                            .small()
-                            .map(|b| if on { b.primary() } else { b.outline() })
-                            .selected(on)
-                            .tip(format!("{tip} ({c})"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.with_doc(cx, |d, cx| d.set_element_field(key, &next, cx));
-                            })),
-                    );
-                }
-                row.into_any_element()
-            }
+            _ if special.is_some() => special.unwrap_or_else(|| div().into_any_element()),
             FieldInput::Text | FieldInput::Number => match self.inspector.inputs.get(key) {
                 Some(i) => small_input(i).into_any_element(),
                 None => div().into_any_element(),
@@ -348,7 +307,7 @@ impl Workspace {
                     .into_any_element()
             }
         };
-        div()
+        let field = div()
             .flex()
             .flex_col()
             .gap_1()
@@ -361,7 +320,7 @@ impl Workspace {
             .child(control)
             .when_some(self.inspector.hints.get(key), |d, h| {
                 d.child(div().text_xs().text_color(theme.danger).child(*h))
-            })
-            .into_any_element()
+            });
+        self.wanted_field(key, field, cx).into_any_element()
     }
 }
