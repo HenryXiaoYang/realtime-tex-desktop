@@ -8,7 +8,7 @@ authors = ["Henry Yang", "Kenny Lin"]
 [dependencies]
 anyhow = "1"
 # (no `audio`: beui is silent, and Linux needs no ALSA)
-beui = { git = "https://github.com/HenryXiaoYang/beui-for-gpui", rev = "c47c529fb2bac5facd65b48a6d24ae0362e0313b", default-features = false, features = ["adaptive-stepper", "alert", "animated-sidebar", "animated-toast-stack", "button", "card", "center-morph-modal", "checkbox", "collapsible", "context-menu", "dropdown-menu", "input", "loader", "popover", "select", "shared-layout-bg", "switch", "tabs", "tooltip"] }
+beui = { git = "https://github.com/HenryXiaoYang/beui-for-gpui", rev = "c47c529fb2bac5facd65b48a6d24ae0362e0313b", default-features = false, features = ["adaptive-stepper", "alert", "animated-sidebar", "animated-toast-stack", "bounce-sidebar", "button", "card", "center-morph-modal", "checkbox", "collapsible", "combobox", "context-menu", "dropdown-menu", "input", "loader", "popover", "select", "shared-layout-bg", "switch", "tabs", "tooltip"] }
 chrono = "0.4"
 futures = "0.3"
 gpui-kit = { version = "1.2.0", features = ["syntect"] }
