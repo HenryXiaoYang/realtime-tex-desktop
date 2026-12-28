@@ -59,6 +59,15 @@ impl SettingsView {
         }
     }
 
+    /// Goes to the page called `title`; with none it stays where it is.
+    pub fn show(&mut self, title: Option<&str>, cx: &mut Context<Self>) {
+        if let Some(page) = pages(cx).iter().position(|p| Some(p.title) == title) {
+            (self.page, self.group) = (page, None);
+            self.search.update(cx, |search, cx| search.set_text("", cx));
+            cx.notify();
+        }
+    }
+
     /// The pages with the rows the search finds, each group with its place on its page; the page
     /// shown moves to the first that has any.
     fn find(&mut self, cx: &App) -> Vec<(Page, Vec<usize>)> {
@@ -455,6 +464,49 @@ mod tests {
         press(&keymap::platform_key("cmd-a"), cx);
         cx.simulate_input(text);
         draw(cx);
+    }
+
+    /// What sends the person to a setting opens its page, in the one Settings window; closed, it
+    /// opens again.
+    #[gpui_kit::test]
+    fn there_is_one_settings_window(cx: &mut TestAppContext) {
+        use crate::ui::workspace::{SettingsWindow, open_settings, open_settings_at};
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let typesetting = Some("Typesetting");
+        let mut last = None;
+        for (page, shown) in [(None, GENERAL), (typesetting, 4), (None, 4)] {
+            cx.update(|cx| match page {
+                Some(_) => open_settings_at(page, cx),
+                None => open_settings(cx),
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.windows().len(), 1);
+            assert_eq!(*last.get_or_insert(cx.windows()[0]), cx.windows()[0]);
+            cx.update(|cx| {
+                let view = cx.global::<SettingsWindow>().1.upgrade().unwrap();
+                assert_eq!(view.read(cx).page, shown);
+                if page.is_none() {
+                    // (left at a search for something else)
+                    let search = view.read(cx).search.clone();
+                    search.update(cx, |search, cx| search.set_text("auto-save", cx));
+                }
+            });
+        }
+        let first = last.unwrap();
+        first
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.update(|cx| open_settings_at(typesetting, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        assert_ne!(cx.windows()[0], first);
+        cx.update(|cx| {
+            let view = cx.global::<SettingsWindow>().1.upgrade().unwrap();
+            assert_eq!(view.read(cx).page, 4);
+        });
     }
 
     /// ⌘W closes the Settings window, as it closes any window, and no other.

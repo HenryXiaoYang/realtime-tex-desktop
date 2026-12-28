@@ -152,7 +152,7 @@ impl Workspace {
                     .title("rtex couldn’t start")
                     .id(key("engine")),
                 "Open Settings",
-                |_, cx| open_settings(cx),
+                |_, cx| open_settings_at(Some("Typesetting"), cx),
             ),
             Notice::EngineStopped(tail) => {
                 let after = format!("{file}’s pages won’t update until it restarts.");

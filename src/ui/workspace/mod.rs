@@ -763,14 +763,46 @@ impl Render for Workspace {
     }
 }
 
-/// The Settings window.
+/// The Settings window, while it is open.
+pub(crate) struct SettingsWindow(
+    AnyWindowHandle,
+    pub(crate) WeakEntity<settings::SettingsView>,
+);
+
+impl Global for SettingsWindow {}
+
+/// The Settings window in front, opened if it is not.
 pub fn open_settings(cx: &mut App) {
+    open_settings_at(None, cx)
+}
+
+/// The same, on the page called `page`.
+pub fn open_settings_at(page: Option<&'static str>, cx: &mut App) {
+    if let Some(SettingsWindow(window, view)) = cx.try_global() {
+        let (window, view) = (*window, view.clone());
+        let shown = window.update(cx, |_, window, cx| {
+            window.activate_window();
+            view.update(cx, |view, cx| view.show(page, cx))
+        });
+        if matches!(shown, Ok(Ok(()))) {
+            return;
+        }
+    }
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(860.0), px(620.0)), cx)),
         ..TitleBar::window_options()
     };
-    gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| settings::SettingsView::new(window, cx))
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        cx.new(|cx| {
+            let mut view = settings::SettingsView::new(window, cx);
+            view.show(page, cx);
+            view
+        })
+    });
+    cx.spawn(async move |cx| {
+        if let Ok((window, view)) = opened.await {
+            cx.update(|cx| cx.set_global(SettingsWindow(window, view.downgrade())));
+        }
     })
     .detach();
 }
