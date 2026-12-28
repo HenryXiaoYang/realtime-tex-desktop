@@ -8,13 +8,44 @@ use crate::ui::clip;
 use crate::ui::dialog::WindowExt;
 use crate::ui::editor::{Kept, Notice};
 use beui::animated_toast_stack::{Toast, ToastId, ToastStatus};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use std::cell::Cell;
 
 /// Room above the status bar for the notifications, and from the pages' right edge.
 const ABOVE_STATUS_BAR: f32 = STATUS_BAR_H + 12.0;
 const EDGE: f32 = 16.0;
 
-/// The longest message shown: rtex's last words or a system error can run on.
+/// The longest message in the dialog about a failed save.
 const MESSAGE_MAX: usize = 240;
+/// How tall a message in the corner gets before it scrolls: LaTeX's errors can run on.
+const MESSAGE_H: f32 = 180.0;
+
+/// How the notices stand when there are more than the window is tall: the wheel over one brings
+/// down those above its top.
+#[derive(Default)]
+pub(super) struct Stack {
+    /// How far they are brought down.
+    down: Cell<Pixels>,
+    /// The highest one's top, as last drawn.
+    top: Cell<Pixels>,
+}
+
+impl Stack {
+    /// How far down to draw them: less than before if some have gone.
+    pub(super) fn down(&self) -> Pixels {
+        let free = (self.top.replace(Pixels::MAX) - px(EDGE)).max(px(0.0));
+        self.down.set((self.down.get() - free).max(px(0.0)));
+        self.down.get()
+    }
+
+    /// Whether the wheel moved them, or could have.
+    fn wheel(&self, by: Pixels) -> bool {
+        let (down, over) = (self.down.get(), px(EDGE) - self.top.get());
+        let most = down + over.max(px(0.0));
+        self.down.set((down + by).clamp(px(0.0), most));
+        most > px(0.0)
+    }
+}
 
 impl Workspace {
     /// Show what `doc` has to tell, emptying its queue.
@@ -50,7 +81,7 @@ impl Workspace {
                 cx.reveal_path(path);
             }
         });
-        push(note, window, cx);
+        self.push(note, window, cx);
     }
 
     fn show_notice(
@@ -100,9 +131,8 @@ impl Workspace {
                     return save_alert(doc, &file, &why, (label, run), window, cx);
                 }
                 with_action(
-                    note(ToastStatus::Error, clip(
-                        &format!("{why}. Your edits are only in this window until the file saves."),
-                        MESSAGE_MAX,
+                    note(ToastStatus::Error, format!(
+                        "{why}. Your edits are only in this window until the file saves."
                     ))
                     .title(format!("Couldn’t save {file}"))
                     .id(key("save")),
@@ -113,7 +143,7 @@ impl Workspace {
                 )
             }
             Notice::EngineMissing(why) => with_action(
-                note(ToastStatus::Error, clip(&why, MESSAGE_MAX))
+                note(ToastStatus::Error, why)
                     .title("rtex couldn’t start")
                     .id(key("engine")),
                 "Open Settings",
@@ -123,10 +153,7 @@ impl Workspace {
                 let after = format!("{file}’s pages won’t update until it restarts.");
                 let message = match tail.trim() {
                     "" => after,
-                    last => format!(
-                        "{after} Its last message: “{}”",
-                        clip(last, MESSAGE_MAX / 2)
-                    ),
+                    last => format!("{after} Its last message: “{last}”"),
                 };
                 with_action(
                     note(ToastStatus::Error, message)
@@ -199,7 +226,7 @@ impl Workspace {
             ),
             Notice::Failed { what, why } => failed(what, why, window),
         };
-        push(note, window, cx);
+        self.push(note, window, cx);
     }
 
     /// A failure of the workspace's own (a file it could not create, rename, move…).
@@ -210,14 +237,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut App,
     ) {
-        push(failed(what, why, window), window, cx);
+        self.push(failed(what, why, window), window, cx);
+    }
+
+    fn push(&self, note: Note, window: &mut Window, cx: &mut App) {
+        note.toast(self.fit.notices.clone())
+            .toaster(dialog::toaster_of(window))
+            .show(cx);
     }
 }
 
 /// A failure with nothing to do about it: it stays until dismissed, with a button for that.
 fn failed(what: String, why: String, window: &Window) -> Note {
     with_action(
-        note(ToastStatus::Error, clip(&why, MESSAGE_MAX))
+        note(ToastStatus::Error, why)
             .id(notice_id(&what, window))
             .title(what),
         "Dismiss",
@@ -332,14 +365,17 @@ impl Note {
         self
     }
 
-    fn toast(self) -> Toast {
+    fn toast(self, stack: Rc<Stack>) -> Toast {
         let (id, status, action) = (self.id.clone(), self.status, self.action);
         let (title, message) = (self.title.clone(), self.message.clone());
         // (its title and description are what VoiceOver announces)
         Toast::custom(move |window, cx| {
             // as wide as beui's own
             let width = px(360.0).min(window.viewport_size().width - px(32.0));
-            face(&id, status, title.clone(), message.clone(), &action, cx).w(width)
+            let scroll = window.use_keyed_state("message", cx, |_, _| ScrollHandle::new());
+            let scroll = scroll.read(cx).clone();
+            let words = (title.clone(), message.clone());
+            face(&id, status, words, &action, scroll, stack.clone(), cx).w(width)
         })
         .id(self.id)
         .status(status)
@@ -353,9 +389,10 @@ impl Note {
 fn face(
     id: &ToastId,
     status: ToastStatus,
-    title: SharedString,
-    message: SharedString,
+    (title, message): (SharedString, SharedString),
     action: &Option<Answer>,
+    scroll: ScrollHandle,
+    stack: Rc<Stack>,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
@@ -381,8 +418,39 @@ fn face(
     });
     let close = close(id);
     let selector = format!("notice: {title}");
+    let (long, highest) = (scroll.clone(), stack.clone());
+    let measure = move |at: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+        highest.top.set(highest.top.get().min(at.top()));
+    };
+    // (the wheel comes here after the message has scrolled)
+    let message = div()
+        .relative()
+        .on_scroll(move |_, _, cx| {
+            if long.max_offset().y > px(0.0) {
+                cx.stop_propagation();
+            }
+        })
+        .child(
+            div()
+                .id("message")
+                .max_h(px(MESSAGE_H))
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .text_color(theme.muted_foreground)
+                .child(message),
+        )
+        .vertical_scrollbar(&scroll);
     div()
         .debug_selector(move || selector)
+        .relative()
+        // (its border's outer edge)
+        .child(canvas(measure, |_, _, _, _| {}).absolute().inset(px(-1.0)))
+        .on_scroll(move |event, window, cx| {
+            if stack.wheel(event.delta.pixel_delta(window.line_height()).y) {
+                window.refresh();
+                cx.stop_propagation();
+            }
+        })
         .flex()
         .gap_2()
         .py(px(10.0))
@@ -411,7 +479,7 @@ fn face(
                 .flex_col()
                 .gap_0p5()
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_color(theme.muted_foreground).child(message))
+                .child(message)
                 .children(button.map(|button| div().flex().pt_1p5().child(button))),
         )
         .child(
@@ -439,10 +507,6 @@ fn with_action(
 /// The name of a window's notice about `key`: a new one replaces the last.
 fn notice_id(key: &str, window: &Window) -> ToastId {
     ToastId::from(format!("{}:{key}", dialog::toaster_of(window)))
-}
-
-fn push(note: Note, window: &mut Window, cx: &mut App) {
-    note.toast().toaster(dialog::toaster_of(window)).show(cx);
 }
 
 /// Where the notices go: the corner of the pages, above the status bar and the panel under them
@@ -651,6 +715,64 @@ mod tests {
         for notice in ["notice: a", "notice: b", "notice: c", "notice: d"] {
             assert!(cx.debug_bounds(notice).is_some(), "{notice} is not in view");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Of more notices than the window is tall the wheel brings down the oldest, whose words are
+    /// all there; closing the others brings it back up.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn the_oldest_of_many_notices_is_reached(cx: &mut TestAppContext) {
+        use beui::animated_toast_stack::Toast;
+        use gpui_kit::{Pixels, ScrollDelta, ScrollEvent, VisualTestContext, point, px, size};
+        const LONG: &str = "notice: long";
+        let dir = project("many-notices", &[("notes.txt", b"words")]);
+        let (ws, cx) = untouched(&dir, Some("notes.txt"), cx);
+        cx.simulate_resize(size(px(720.0), px(480.0)));
+        let frames = |cx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+        };
+        let wheel = |id: &'static str, by: f32, cx: &mut VisualTestContext| {
+            let position = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(by))),
+                ..Default::default()
+            });
+            frames(cx);
+        };
+        let why = "Undefined control sequence. ".repeat(100);
+        ws.update_in(cx, |ws, w, cx| {
+            ws.notify_failed("long".into(), why.clone(), w, cx);
+            for i in 0..11 {
+                ws.notify_failed(format!("{i}"), "The disk is full".into(), w, cx);
+            }
+        });
+        frames(cx);
+        let top = |cx: &mut VisualTestContext| cx.debug_bounds(LONG).unwrap().top();
+        assert!(top(cx) < px(0.0));
+        wheel("notice: 10", 5000.0, cx);
+        assert_eq!(top(cx), px(super::EDGE));
+        // the wheel over a long message moves the message alone
+        wheel(LONG, -100.0, cx);
+        assert_eq!(top(cx), px(super::EDGE));
+        assert!(cx.debug_bounds(LONG).unwrap().size.height < px(300.0));
+        cx.update(|_, cx| {
+            for toast in Toast::all(cx).iter().skip(1) {
+                Toast::dismiss(toast.get_id().unwrap(), cx);
+            }
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        frames(cx);
+        let bottom: Pixels = cx.debug_bounds(LONG).unwrap().bottom();
+        assert_eq!(bottom, px(480.0 - super::ABOVE_STATUS_BAR));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

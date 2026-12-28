@@ -23,6 +23,8 @@ pub(super) struct Fit {
     pub(super) right: bool,
     /// The panel on the right was the terminal when it last showed.
     pub(super) last_right_terminal: bool,
+    /// How the notices in the corner stand.
+    pub(super) notices: Rc<super::notices::Stack>,
     /// The ribbon's width last frame.
     pub(super) ribbon_w: Rc<Cell<f32>>,
     /// Its tools' height last frame.

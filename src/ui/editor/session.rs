@@ -299,7 +299,6 @@ impl Doc {
             .unwrap_or("")
             .trim()
             .trim_end_matches('.');
-        let message = &message[..message.floor_char_boundary(200)];
         let here = p
             .file
             .as_deref()

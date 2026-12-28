@@ -744,8 +744,11 @@ impl Render for Workspace {
         };
         let beside = if right { self.fit.right_w.get() } else { 0.0 };
         // a dialog may need the whole of a small window: what the notices say waits for it to close
-        let notices = (!window.has_active_dialog(cx))
-            .then(|| dialog::toaster(notices::corner(below, beside, window), window));
+        let notices = (!window.has_active_dialog(cx)).then(|| {
+            let mut corner = notices::corner(below, beside, window);
+            corner.bottom -= self.fit.notices.down();
+            dialog::toaster(corner, window)
+        });
         dialog::window_root(cx)
             .bg(backdrop)
             .child(main)
