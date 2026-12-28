@@ -263,7 +263,7 @@ fn edit<A: Action>(root: Div, key: &'static str) -> Div {
         if AGAIN.get() || !in_field(window) {
             return cx.propagate();
         }
-        if let Ok(key) = Keystroke::parse(key) {
+        if let Ok(key) = Keystroke::parse_with_os(key, cx.platform_info().os) {
             AGAIN.set(true);
             window.dispatch_keystroke(key, cx);
             AGAIN.set(false);
