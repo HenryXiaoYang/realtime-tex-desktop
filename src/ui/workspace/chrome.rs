@@ -918,7 +918,7 @@ impl Workspace {
                     .gap_2()
                     .px_2()
                     .py_1()
-                    .rounded_sm()
+                    .rounded_lg()
                     .when(off.is_some(), |d| {
                         d.cursor_pointer()
                             .hover(|s| s.bg(theme.list_hover))
@@ -1007,7 +1007,8 @@ impl Workspace {
                             .p_1()
                             .text_xs()
                             .when(rows.is_empty(), |d| {
-                                d.p_2()
+                                d.px_3()
+                                    .py_2()
                                     .text_color(theme.muted_foreground)
                                     .child("No problems in the last LaTeX run")
                             })
@@ -1081,7 +1082,8 @@ impl Workspace {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.log_scroll)
-                            .p_2()
+                            .px_3()
+                            .py_2()
                             .font_family(crate::ui::editor::MONO)
                             .text_xs()
                             .text_color(theme.muted_foreground)
