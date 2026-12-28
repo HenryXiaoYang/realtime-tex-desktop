@@ -4,7 +4,7 @@ use super::*;
 
 /// How long a failed full run stays failed before the notification says so.
 const TYPESET_NOTICE_AFTER: Duration = Duration::from_secs(2);
-/// How long the pages stay as they are before the words on them are counted again.
+/// How long the pages stay as they are before the words are counted again.
 const WORDS_AFTER: Duration = Duration::from_millis(500);
 
 /// How long log lines wait to be shown together.
@@ -384,24 +384,12 @@ impl Doc {
     fn count_words_later(&mut self, cx: &mut Context<Self>) {
         self.words_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(WORDS_AFTER).await;
-            // Rows share their display lists. Snapshot the references on the UI
-            // thread and decode glyphs off it. A newer reply replaces this task.
-            let Ok((blocks, total)) =
-                this.update(cx, |d, _| (d.blocks.clone(), d.preview.pages_total))
-            else {
+            let Ok(files) = this.update(cx, |d, cx| d.files(cx)) else {
                 return;
             };
-            let words = cx
-                .background_executor()
-                .spawn(async move {
-                    pages::printed_pages(&blocks)
-                        .iter()
-                        .filter(|(page, _)| (1..=total).contains(page))
-                        .flat_map(|(_, parts)| parts)
-                        .map(|text| document::spell::count(text))
-                        .sum::<usize>()
-                })
-                .await;
+            // off the UI thread: a book's chapters are read from disk
+            let count = async move { files.words() };
+            let words = cx.background_executor().spawn(count).await;
             let _ = this.update(cx, |d, cx| {
                 if words != d.words {
                     d.words = words;

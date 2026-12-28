@@ -67,6 +67,21 @@ impl Files {
         files
     }
 
+    /// How many words the file open here has with those it brings in, and of what that is, said
+    /// after it: the main file's are the whole document's.
+    pub(super) fn words(&self) -> (usize, &'static str) {
+        let dir = crate::document::main_dir(&self.root, &self.path);
+        let texts = insert::tex_tree(&self.file, &self.source, &dir, &|p| self.text(p));
+        let words = texts.iter().map(|(_, t)| document::spell::count_in(t));
+        let main = crate::document::main_for(&self.root, &self.path) == self.path;
+        let of = match (main, texts.len()) {
+            (false, _) => " in this chapter",
+            (true, 0 | 1) => "",
+            (true, _) => " in all",
+        };
+        (words.sum(), of)
+    }
+
     /// The labels in the document (all its files), for a cross-reference.
     pub fn labels(&self) -> Vec<Label> {
         let mut seen = std::collections::HashSet::new();

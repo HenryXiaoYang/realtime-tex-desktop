@@ -512,8 +512,8 @@ impl Workspace {
                 (
                     status,
                     (total > 0).then(|| match d.words {
-                        0 => format!("Page {page} of {total}"),
-                        n => format!("Page {page} of {total} · {}", words(n)),
+                        (0, _) => format!("Page {page} of {total}"),
+                        (n, of) => format!("Page {page} of {total} · {}{of}", words(n)),
                     }),
                 )
             }

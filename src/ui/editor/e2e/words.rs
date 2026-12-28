@@ -1,4 +1,4 @@
-// The words on the pages are counted when a full run arrives: `cargo test --release
+// The words are counted when a full run arrives: `cargo test --release
 // the_words_are_counted -- --ignored --nocapture`.
 use super::{calm, open, scratch};
 use gpui_kit::{TestAppContext, VisualTestContext};
@@ -12,7 +12,7 @@ fn counted(cx: &mut VisualTestContext, doc: &gpui_kit::Entity<super::Doc>, n: us
     loop {
         cx.executor().advance_clock(Duration::from_millis(600));
         cx.run_until_parked();
-        let now = cx.read(|cx| doc.read(cx).words);
+        let now = cx.read(|cx| doc.read(cx).words.0);
         if now == n {
             return;
         }

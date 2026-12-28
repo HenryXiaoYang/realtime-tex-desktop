@@ -362,6 +362,32 @@ fn what_is_added_in_a_chapter_splits_nothing(cx: &mut TestAppContext) {
     t.end();
 }
 
+/// The words of the whole document with its main file open, as its tabs have them, and a chapter's
+/// own with that open.
+#[gpui_kit::test]
+#[ignore]
+fn the_words_are_those_of_the_whole_document(cx: &mut TestAppContext) {
+    let mut t = Thesis::new("word-count", &FILES, cx);
+    let counted = |t: &mut Thesis, words: (usize, &str), what: &str| {
+        t.run(Duration::from_secs(20), |d| d.words == words);
+        let doc = t.doc();
+        assert_eq!(t.p.cx.read(|cx| doc.read(cx).words), words, "{what}");
+    };
+    // 2 in main.tex, 4 and 3 in one.tex (\model{} is in no file's text), 4 in two.tex
+    counted(&mut t, (13, " in all"), "main.tex");
+    t.show("ch/one.tex");
+    counted(&mut t, (7, " in this chapter"), "a chapter");
+    t.edit("second", "second and third");
+    counted(&mut t, (9, " in this chapter"), "a chapter typed in");
+    t.show("main.tex");
+    counted(
+        &mut t,
+        (15, " in all"),
+        "main.tex, with what is typed in the tab",
+    );
+    t.end();
+}
+
 /// What a chapter needs of the main file, put there by the side panel, comes to the pages of both
 /// without a full run asked for: a package its table takes, and the title.
 #[gpui_kit::test]

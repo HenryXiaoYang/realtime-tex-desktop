@@ -13,7 +13,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - The window is laid out like Zed: the project name and **Export PDF** in the title bar, a
   project panel (files and outline) you can resize or hide, tabs for open files, and a status bar
-  with the engine state, the page number and the number of words on the pages (each Chinese character or kana counts as one, as in a word processor). While a PDF exports, the status bar shows a bar and about how long is left, estimated from the document's last export (else its last full LaTeX run): rtex does not report its progress.
+  with the engine state, the page number and the number of words of the text (each Chinese character or kana counts as one, as in a word processor; formulas, code and the numbers LaTeX prints are none). With the main file of a paper in several files open it counts them all, “words in all”; with a chapter open, that chapter, “words in this chapter”. While a PDF exports, the status bar shows a bar and about how long is left, estimated from the document's last export (else its last full LaTeX run): rtex does not report its progress.
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);

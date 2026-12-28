@@ -545,9 +545,8 @@ pub struct Doc {
     pub toc: Option<(std::time::SystemTime, Arc<str>)>,
     toc_task: Option<Task<()>>,
     outline_task: Option<Task<()>>,
-    /// The words on the pages as of the last full run (counted when it arrives, not as typed),
-    /// and whether a run has come in that they were not counted for yet.
-    pub words: usize,
+    /// The words as of the last pages to come in, and of what that many are (see `Files::words`).
+    pub words: (usize, &'static str),
     /// The recount waiting for typing to pause.
     words_task: Option<Task<()>>,
     /// The misspelled words (see `spell`) and the check in wait.
@@ -842,7 +841,7 @@ impl Doc {
             toc: None,
             toc_task: None,
             outline_task: None,
-            words: 0,
+            words: (0, ""),
             words_task: None,
             spelling: Spelling::default(),
             spell_task: None,
