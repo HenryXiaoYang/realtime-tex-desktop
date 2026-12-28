@@ -698,13 +698,24 @@ impl Workspace {
         });
     }
 
-    fn branch_form(&mut self, op: &'static str, w: &mut Window, c: &mut Context<Self>) {
+    pub(super) fn branch_form(&mut self, op: &'static str, w: &mut Window, c: &mut Context<Self>) {
         self.form(
             "Local Branch",
             vec![("Branch name", String::new())],
             false,
             op,
-            Rc::new(move |s, v, w, c| s.change_branch(op, v[0].trim().to_owned(), w, c)),
+            Rc::new(move |s, v, _, c| {
+                let (root, name) = (s.root.clone(), v[0].trim().to_owned());
+                Self::form_job(
+                    0,
+                    c,
+                    move || branch_change(&root, op, &name),
+                    |s, msg, _, c| {
+                        s.status = msg;
+                        c.notify();
+                    },
+                )
+            }),
             w,
             c,
         );

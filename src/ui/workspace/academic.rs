@@ -1,4 +1,5 @@
 use super::{
+    authoring::{Answer, done},
     git_review::{code_box, patch_line},
     insert_tab::MatchMode,
     navigate::row,
@@ -173,24 +174,34 @@ impl Workspace {
             ],
             false,
             "Preview Changes",
-            Rc::new(|s, v, w, c| s.plan(Operation::Replace(v[0].clone(), v[1].clone()), w, c)),
+            Rc::new(|s, v, _, c| s.plan(Operation::Replace(v[0].clone(), v[1].clone()), 0, c)),
             w,
             cx,
         );
     }
 
-    fn plan(&mut self, op: Operation, w: &mut Window, cx: &mut Context<Self>) {
+    /// What `op` changes in the project's files, then its preview; or what is wrong with the
+    /// value in field `at`.
+    fn plan(&mut self, op: Operation, at: usize, cx: &mut Context<Self>) -> Task<Answer> {
         let (root, settings, open) = (
             self.root.clone(),
             settings::AppSettings::get(cx).clone(),
             self.snapshots(cx),
         );
-        self.academic_job(w,cx,move||{
-            let files=read_project(&root,&settings,open,false,false)?;
-            let plan=op.plan(files)?;
-            let mut preview=vec![];
-            for r in &plan{
-                let diff=similar::TextDiff::from_lines(&r.before,&r.after);
+        Self::form_job(
+            at,
+            cx,
+            move || op.plan(read_project(&root, &settings, open, false, false)?),
+            Self::preview,
+        )
+    }
+
+    /// Shows `plan`, to apply it or not.
+    fn preview(&mut self, plan: Vec<Revision>, w: &mut Window, cx: &mut Context<Self>) {
+        let preview: Vec<_> = plan
+            .iter()
+            .map(|r| {
+                let diff = similar::TextDiff::from_lines(&r.before, &r.after);
                 let lines: Vec<(bool, String)> = diff
                     .iter_all_changes()
                     .filter(|ch| ch.tag() != similar::ChangeTag::Equal)
@@ -202,14 +213,16 @@ impl Workspace {
                         )
                     })
                     .collect();
-                preview.push((r.path.clone(), count(r.count, "match", "matches"), lines));
-            }
-            Ok((plan,preview))
-        },|s,(plan,preview),w,cx|{
-            let weak=cx.entity().downgrade();let plan=Rc::new(plan);
-            widgets::open_dialog(w,cx,move |dialog,w,cx|{
-                let (weak,plan)=(weak.clone(),plan.clone());
-                dialog.title(format!("Review Changes · {}", count(plan.len(), "file", "files"))).w(px(660.))
+                (r.path.clone(), count(r.count, "match", "matches"), lines)
+            })
+            .collect();
+        let weak = cx.entity().downgrade();
+        let plan = Rc::new(plan);
+        widgets::open_dialog(w, cx, move |dialog, w, cx| {
+            let (weak, plan) = (weak.clone(), plan.clone());
+            dialog
+                .title(format!("Review Changes · {}", count(plan.len(), "file", "files")))
+                .w(px(660.))
                 .description("Excerpts show up to 18 changed lines per file. Each tab has its own undo. Auto-save settings apply.")
                 .child(
                     div()
@@ -219,15 +232,23 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap_4()
-                        .children(preview.iter().map(|(path, count, lines)| excerpt(path, count, lines, cx))),
+                        .children(
+                            preview
+                                .iter()
+                                .map(|(path, count, lines)| excerpt(path, count, lines, cx)),
+                        ),
                 )
                 .action(dialog::cancel("cancel-project"))
-                .action(Button::new("apply-project").primary().label("Apply to All Listed Files").on_click(move|_,w,cx|{
-                    w.close_dialog(cx);
-                    let _=weak.update(cx,|s,cx|s.apply_plan(&plan,w,cx));
-                }))
-            });
-            s.status.clear();
+                .action(
+                    Button::new("apply-project")
+                        .debug_selector(|| "apply-project".into())
+                        .primary()
+                        .label("Apply to All Listed Files")
+                        .on_click(move |_, w, cx| {
+                            w.close_dialog(cx);
+                            let _ = weak.update(cx, |s, cx| s.apply_plan(&plan, w, cx));
+                        }),
+                )
         });
     }
 
@@ -279,26 +300,27 @@ impl Workspace {
         cx.notify()
     }
 
+    pub(super) fn rename_form(&mut self, key: String, w: &mut Window, c: &mut Context<Self>) {
+        self.form(
+            "Rename Label",
+            vec![("New key", key.clone())],
+            false,
+            "Preview References",
+            Rc::new(move |s, v, _, c| {
+                s.plan(Operation::Rename(key.clone(), v[0].trim().into()), 0, c)
+            }),
+            w,
+            c,
+        );
+    }
+
     pub(super) fn rename_label(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let (root, settings, open) = (
             self.root.clone(),
             settings::AppSettings::get(cx).clone(),
             self.snapshots(cx),
         );
-        let pick = Self::chosen(cx, |s, k, w, c| {
-            let key = k.to_string();
-            s.form(
-                "Rename Label",
-                vec![("New key", key.clone())],
-                false,
-                "Preview References",
-                Rc::new(move |s, v, w, c| {
-                    s.plan(Operation::Rename(key.clone(), v[0].trim().into()), w, c)
-                }),
-                w,
-                c,
-            );
-        });
+        let pick = Self::chosen(cx, |s, k, w, c| s.rename_form(k.to_string(), w, c));
         Self::show_picker(
             ("Rename Label", "No labels found"),
             MatchMode::Words,
@@ -481,6 +503,24 @@ fn revise(src: &str, range: Range<usize>, text: &str, bib: bool) -> Result<Strin
     Ok(out)
 }
 
+/// `new` in place of `old` in `doc`; not when the file has changed since `old`.
+fn write(
+    doc: &Entity<Doc>,
+    old: &str,
+    new: &str,
+    w: &mut Window,
+    c: &mut App,
+) -> Result<(), String> {
+    doc.update(c, |d, c| {
+        d.review_edit(old, new, w, c);
+        if d.source == new {
+            Ok(())
+        } else {
+            Err("The file changed on disk or in its tab. Copy this, close and try again.".into())
+        }
+    })
+}
+
 fn fetch_doi(input: &str) -> Result<String, String> {
     use std::process::Stdio;
     let url = academic::doi_url(input).ok_or("Enter a DOI like 10.1038/nphys1170")?;
@@ -524,13 +564,8 @@ impl Workspace {
             vec![("DOI · sent to doi.org", String::new())],
             false,
             "Look Up",
-            Rc::new(|s, v, w, c| {
-                s.academic_job(
-                    w,
-                    c,
-                    move || fetch_doi(&v[0]),
-                    |s, text, w, c| s.new_bib_entry(text, w, c),
-                );
+            Rc::new(|_, v, _, c| {
+                Self::form_job(0, c, move || fetch_doi(&v[0]), Self::new_bib_entry)
             }),
             w,
             c,
@@ -575,10 +610,8 @@ impl Workspace {
                     true,
                     "Add Entry",
                     Rc::new(|s, v, w, c| {
-                        if let Err(e) = s.append_entry(v[0].trim(), &v[1], w, c) {
-                            s.status = e
-                        }
                         c.notify();
+                        Task::ready(s.append_entry(v[0].trim(), &v[1], w, c))
                     }),
                     w,
                     c,
@@ -593,7 +626,7 @@ impl Workspace {
         text: &str,
         w: &mut Window,
         c: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Answer {
         use std::io::Write;
         let file = self.root.join(path);
         if !path.to_lowercase().ends_with(".bib")
@@ -605,36 +638,81 @@ impl Workspace {
                 .and_then(|p| p.canonicalize().ok())
                 .is_some_and(|p| self.root.canonicalize().is_ok_and(|r| p.starts_with(r)))
         {
-            return Err("Choose a .bib file inside this project".into());
+            return Err((0, "Choose a .bib file inside this project".into()));
         }
         if !file.exists() {
-            revise("", 0..0, text, true)?;
-            let mut f = fs::File::create_new(&file).map_err(|e| e.to_string())?;
-            writeln!(f, "{}", text.trim()).map_err(|e| e.to_string())?;
+            revise("", 0..0, text, true).map_err(|e| (1, e))?;
+            fs::File::create_new(&file)
+                .and_then(|mut f| writeln!(f, "{}", text.trim()))
+                .map_err(|e| (0, format!("Cannot write {path}. {e}")))?;
             self.open(path.into(), w, c);
             self.status = format!("Created {path}. Link this bibliography in your TeX document.");
         } else {
-            project_path(&self.root, path)?;
+            project_path(&self.root, path).map_err(|e| (0, e))?;
             self.open(path.into(), w, c);
             let doc = self
                 .doc()
                 .filter(|d| d.read(c).path == path)
-                .ok_or("Could not open bibliography")?;
-            doc.update(c, |d, c| {
-                d.leave(w, c);
-                let old = d.source.clone();
-                let new = revise(&old, old.len()..old.len(), text, true)?;
-                d.review_edit(&old, &new, w, c);
-                Ok::<_, String>(())
-            })?;
+                .cloned()
+                .ok_or((0, format!("Cannot open {path}")))?;
+            doc.update(c, |d, c| d.leave(w, c));
+            let old = doc.read(c).source.clone();
+            revise(&old, old.len()..old.len(), text, true)
+                .and_then(|new| write(&doc, &old, &new, w, c))
+                .map_err(|e| (1, e))?;
         }
-        Ok(())
+        Ok(Box::new(|s, w, c| s.take_keys(w, c)))
     }
     pub(super) fn bibliography(&mut self, w: &mut Window, c: &mut Context<Self>) {
         self.definitions(true, w, c)
     }
     pub(super) fn macro_manager(&mut self, w: &mut Window, c: &mut Context<Self>) {
         self.definitions(false, w, c)
+    }
+
+    pub(super) fn new_command(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        let Some(doc) = self.review_doc(w, c) else {
+            return;
+        };
+        let Some(at) = preamble::begin_document(&doc.read(c).source) else {
+            self.status = "Open the main document to create a command".into();
+            c.notify();
+            return;
+        };
+        let example = "\\newcommand{\\example}[1]{#1}".into();
+        self.definition_form(false, doc, at..at, example, w, c);
+    }
+
+    /// Edits the definition at `range` of `doc`, or puts a new one there.
+    fn definition_form(
+        &mut self,
+        bib: bool,
+        doc: Entity<Doc>,
+        range: Range<usize>,
+        value: String,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        let src = doc.read(c).source.clone();
+        self.form(
+            if bib {
+                "Edit Bibliography Entry"
+            } else {
+                "Custom Command"
+            },
+            vec![(if bib { "BibTeX" } else { "LaTeX definition" }, value)],
+            true,
+            "Apply",
+            Rc::new(move |_, v, w, c| {
+                let new = revise(&src, range.clone(), &v[0], bib);
+                Task::ready(match new.and_then(|new| write(&doc, &src, &new, w, c)) {
+                    Ok(()) => done(),
+                    Err(e) => Err((0, e)),
+                })
+            }),
+            w,
+            c,
+        );
     }
 
     fn definitions(&mut self, bib: bool, w: &mut Window, c: &mut Context<Self>) {
@@ -644,61 +722,36 @@ impl Workspace {
             self.snapshots(c),
         );
         let pick = Self::chosen(c, move |s, key, w, c| {
-            let selected = key.split_once(':');
-            if let Some((_, path)) = selected {
-                if project_path(&s.root, path).is_err() {
-                    s.status = "File unavailable".into();
-                    c.notify();
-                    return;
-                }
-                s.open(path.to_owned(), w, c);
-                if s.doc().is_none_or(|d| d.read(c).path != path) {
-                    return;
-                }
-            } else if bib {
-                return s.add_entry(w, c);
+            let Some((at, path)) = key.split_once(':') else {
+                return if bib {
+                    s.add_entry(w, c)
+                } else {
+                    s.new_command(w, c)
+                };
+            };
+            if project_path(&s.root, path).is_err() {
+                s.status = "File unavailable".into();
+                c.notify();
+                return;
+            }
+            s.open(path.to_owned(), w, c);
+            if s.doc().is_none_or(|d| d.read(c).path != path) {
+                return;
             }
             let Some(doc) = s.review_doc(w, c) else {
                 return;
             };
             let src = doc.read(c).source.clone();
-            let (range, value) = if let Some((at, _)) = selected {
-                let Some((_, range)) = definition(&src, bib)
-                    .into_iter()
-                    .find(|(_, r)| Some(r.start) == at.parse().ok())
-                else {
-                    s.status = "Definition moved. Reopen the picker.".into();
-                    c.notify();
-                    return;
-                };
-                (range.clone(), src[range].to_owned())
-            } else {
-                let Some(at) = preamble::begin_document(&src) else {
-                    s.status = "Open the main document to create a command".into();
-                    c.notify();
-                    return;
-                };
-                (at..at, "\\newcommand{\\example}[1]{#1}".into())
+            let Some((_, range)) = definition(&src, bib)
+                .into_iter()
+                .find(|(_, r)| Some(r.start) == at.parse().ok())
+            else {
+                s.status = "Definition moved. Reopen the picker.".into();
+                c.notify();
+                return;
             };
-            s.form(
-                if bib {
-                    "Edit Bibliography Entry"
-                } else {
-                    "Custom Command"
-                },
-                vec![(if bib { "BibTeX" } else { "LaTeX definition" }, value)],
-                true,
-                "Apply",
-                Rc::new(move |s, v, w, c| {
-                    match revise(&src, range.clone(), &v[0], bib) {
-                        Ok(new) => doc.update(c, |d, c| d.review_edit(&src, &new, w, c)),
-                        Err(e) => s.status = e,
-                    }
-                    c.notify();
-                }),
-                w,
-                c,
-            );
+            let value = src[range.clone()].to_owned();
+            s.definition_form(bib, doc, range, value, w, c);
         });
         self.academic_job(
             w,
