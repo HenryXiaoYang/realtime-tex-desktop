@@ -1545,18 +1545,12 @@ impl Doc {
                     }
                 }
             }))
-            .on_action(cx.listener({
-                let f = on_sel(|d, _, hi, w, cx| {
-                    if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        d.insert_at(Spot::Below(hi), &t, w, cx);
-                    }
-                });
-                move |this, _: &Paste, w, cx| {
-                    if this.caret.is_some() && this.active.is_none() {
-                        this.paste_at_caret(false, cx)
-                    } else {
-                        f(this, w, cx)
-                    }
+            .on_action(cx.listener(|this, _: &Paste, _, cx| {
+                let blocks = this.caret.is_none();
+                if this.active.is_some() || (blocks && this.selection().is_none()) {
+                    cx.propagate()
+                } else {
+                    this.paste(false, blocks, cx)
                 }
             }))
             .size_full()

@@ -122,9 +122,11 @@ impl Doc {
         }
     }
 
+    /// The source of blocks `lo..=hi`, marked as such for a paste back here.
     pub(super) fn copy_blocks(&self, lo: usize, hi: usize, cx: &mut App) {
         if let Some((_, t)) = self.blocks_source(lo, hi) {
-            cx.write_to_clipboard(ClipboardItem::new_string(t));
+            let tagged = format!("{}{t}", text_selection::BLOCKS_TAG);
+            cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(t, tagged));
         }
     }
 
