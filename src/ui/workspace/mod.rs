@@ -605,7 +605,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &DocumentHealth, w, cx| this.health(w, cx)))
             .on_action(cx.listener(|this, _: &VersionHistory, w, cx| this.versions(w, cx)))
             .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
-            .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                this.apply_label(window, cx);
+                this.with_doc(cx, |d, cx| d.save(cx))
+            }))
             // (a text field has its own)
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 if dialog::in_field(window) {

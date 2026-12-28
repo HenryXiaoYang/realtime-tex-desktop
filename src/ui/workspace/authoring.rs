@@ -320,7 +320,12 @@ impl Workspace {
             vec![(f.label, f.value.clone())],
             false,
             "Apply",
-            Rc::new(move |_, v, _, cx| {
+            Rc::new(move |s, v, w, cx| {
+                if key == "label" && el.kind != Kind::List {
+                    let at = (el.kind, el.range.start);
+                    let set = s.set_label(&doc, at, &v[0], w, cx);
+                    return Task::ready(set.map_or_else(|why| Err((0, why.into())), |()| done()));
+                }
                 Task::ready(doc.update(cx, |d, cx| {
                     if d.source != old || d.element() != el {
                         return Err((0, "Selection changed. Reopen the field.".into()));

@@ -7,6 +7,7 @@ use super::{
 };
 use crate::document::{
     academic::{self, Operation, Revision},
+    element::{self, Kind},
     insert, preamble, scan,
 };
 use crate::ui::dialog::WindowExt;
@@ -298,6 +299,83 @@ impl Workspace {
             count(plan.len(), "file", "files")
         );
         cx.notify()
+    }
+
+    /// The files `doc`'s document is made of and their text, as the tabs have it.
+    fn document_files(&self, doc: &Entity<Doc>, cx: &App) -> Vec<(String, String)> {
+        let mut open = self.snapshots(cx);
+        let root = self.root.canonicalize();
+        let root = root.as_ref().unwrap_or(&self.root);
+        let files = doc.read(cx).files().tree().into_iter().map(|(path, text)| {
+            let path = path.canonicalize().unwrap_or(path);
+            let path = crate::ui::slashed(path.strip_prefix(root).unwrap_or(&path));
+            let text = open.remove(&path).unwrap_or(text);
+            (path, text)
+        });
+        files.collect()
+    }
+
+    /// Gives the element of `kind` at `start` of `doc` the label `new`, and the references to its
+    /// old one with it: at once while they are all in its file, else through the preview. An
+    /// error says why it keeps the old one.
+    pub(super) fn set_label(
+        &mut self,
+        doc: &Entity<Doc>,
+        (kind, start): (Kind, usize),
+        new: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SharedString> {
+        let new = new.trim();
+        if let Some(why) = element::hint(kind, "label", new) {
+            return Err(why.into());
+        }
+        let d = doc.read(cx);
+        let old = d
+            .element_from(kind, start)
+            .and_then(|el| {
+                let mut fields = element::fields(&d.source, &el).into_iter();
+                Some(fields.find(|f| f.key == "label")?.value)
+            })
+            .ok_or("What it labels has moved. Select it again.")?;
+        if old == new {
+            return Ok(());
+        }
+        let files = self.document_files(doc, cx);
+        let (mut defined, mut used) = (0, 0);
+        for (path, text) in &files {
+            for (definition, r) in academic::label_keys(text) {
+                let key = &text[r];
+                if definition && key == new {
+                    return Err(format!("Already used in {path}").into());
+                }
+                if key == old {
+                    *(if definition { &mut defined } else { &mut used }) += 1;
+                }
+            }
+        }
+        // none is about it alone: with its label twice, they go to the other one
+        if old.is_empty() || used == 0 || defined > 1 {
+            doc.update(cx, |d, cx| d.set_field_at(kind, start, "label", new, cx));
+            return Ok(());
+        }
+        let references = count(used, "reference", "references");
+        if new.is_empty() {
+            return Err(format!("Needed by {references}").into());
+        }
+        let plan = Operation::Rename(old.clone(), new.into()).plan(files)?;
+        let path = doc.read(cx).path.clone();
+        if plan.iter().any(|change| change.path != path) {
+            self.preview(plan, w, cx);
+            return Ok(());
+        }
+        doc.update(cx, |d, cx| {
+            let keys = academic::label_keys(&d.source).into_iter().map(|k| k.1);
+            let keys: Vec<_> = keys.filter(|r| d.source[r.clone()] == old).collect();
+            d.replace_ranges(&keys, new, cx);
+            d.status = format!("Renamed the label and {references} to it");
+        });
+        Ok(())
     }
 
     pub(super) fn rename_form(&mut self, key: String, w: &mut Window, c: &mut Context<Self>) {

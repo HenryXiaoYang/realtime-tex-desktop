@@ -1464,7 +1464,7 @@ fn checked(key: &str, v: &str) -> Option<String> {
             parts.len() == 4 && parts.iter().all(|p| number(p) || is_length(p))
         }
         "placement" => v.chars().all(|c| "htbpH!".contains(c)),
-        "label" => !v.contains(['\\', '{', '}', '#', '%', '~', '$', '&', '^', ',']),
+        "label" => super::academic::valid_key(v),
         "file" => !v.contains(['{', '}', '%', '#', '\\']),
         "caption" | "short" | "label-format" | "header" | "footer" | "title" | "author"
         | "date" => {
