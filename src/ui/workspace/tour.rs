@@ -123,7 +123,7 @@ const STEPS: &[Step] = &[
         &["pages"],
         Show::Nothing,
         "Your document, typeset",
-        "There is no source pane: you write on these pages, and LaTeX sets what you type as it will print.",
+        "You write on these pages, and LaTeX sets what you type as it will print. Source, at the top, shows the LaTeX itself.",
     ),
     act(
         &["pages"],
@@ -201,7 +201,7 @@ const STEPS: &[Step] = &[
         &["settings"],
         Show::Nothing,
         "Settings",
-        "The theme, fonts, autosave and shortcuts, and where rtex and TeX are.",
+        "Light or dark, the source font, auto-save and shortcuts, and where rtex and TeX are.",
     ),
     act(
         &["export"],
