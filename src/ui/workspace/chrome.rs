@@ -148,6 +148,8 @@ impl Workspace {
                     .debug_selector(|| "title-drag".into())
                     .flex()
                     .flex_1()
+                    // many tabs scroll: they do not push the tools out of the window
+                    .min_w_0()
                     .h_full()
                     // full screen, the kit's bar pads its left: the row still starts at the edge
                     .when(window.is_fullscreen(), |d| d.ml(px(-12.0)))
@@ -1127,6 +1129,25 @@ mod e2e {
     use crate::ui::settings::AppSettings;
     use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, Window, px, size};
     use std::time::{Duration, Instant};
+
+    /// More tabs than a small window holds scroll: they do not push the tools out of it.
+    #[gpui_kit::test]
+    fn many_tabs_leave_the_tools_in_the_window(cx: &mut TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let files = ["one.txt", "two.txt", "three.txt", "four.txt", "five.txt"];
+        let dir = project("many-tabs", &files.map(|f| (f, b"words" as &[u8])));
+        let (ws, cx) = untouched(&dir, None, cx);
+        cx.simulate_resize(size(px(720.0), px(480.0)));
+        for file in files {
+            ws.update_in(cx, |ws, window, cx| ws.open(file.into(), window, cx));
+        }
+        for _ in 0..3 {
+            cx.run_until_parked();
+        }
+        let tools = cx.debug_bounds("title-tools").unwrap();
+        assert!(tools.right() <= px(720.0), "{tools:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// One row on top: the open files' tabs in the title bar, the first where the document's
     /// card starts (or past the traffic lights with the panel hidden), Export after the view
