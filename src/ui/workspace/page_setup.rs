@@ -54,10 +54,9 @@ impl Workspace {
                             .relative()
                             .w(mm(width))
                             .h(mm(height))
-                            .bg(crate::ui::palette::paper(
-                                crate::ui::palette::dark_pages(cx),
+                            .bg(crate::ui::palette::paper(crate::ui::palette::dark_pages(
                                 cx,
-                            ))
+                            )))
                             .border_1()
                             .border_color(theme.border)
                             .child(

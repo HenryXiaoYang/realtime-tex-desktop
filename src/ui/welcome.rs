@@ -459,7 +459,7 @@ impl Welcome {
             .gap_4()
             .px_6()
             .pb_6()
-            .bg(crate::ui::palette::sidebar(theme))
+            .bg(crate::ui::palette::backdrop(theme))
             .border_r_1()
             .border_color(theme.border)
             .children(self.icon.clone().map(|icon| {

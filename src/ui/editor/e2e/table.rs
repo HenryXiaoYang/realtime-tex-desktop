@@ -1081,7 +1081,7 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
     let dir = scratch("table-keys-project", tex);
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             tour_seen: true,
             autosave: false,

@@ -604,7 +604,7 @@ pub(super) mod tests {
     ) -> (gpui_kit::Entity<Workspace>, &'a mut VisualTestContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::editor::bind_keys(cx);
             crate::ui::keymap::bind_all(cx);
@@ -716,7 +716,7 @@ pub(super) mod tests {
         );
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::keymap::bind_all(cx);
         });

@@ -359,7 +359,7 @@ mod e2e {
         let file = dir.join("notes.txt");
         std::fs::write(&file, "notes\n").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             place_notifications(cx);
         });

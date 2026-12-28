@@ -16,7 +16,7 @@ impl Tools<'_, '_> {
         label: &'static str,
         action: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
     ) -> Button {
-        widgets::big_button(id, icon, label, false, self.compact, true, self.cx)
+        widgets::big_button(id, icon, label, false, self.compact, true)
             .debug_selector(move || id.into())
             .on_click(self.cx.listener(move |this, _, w, cx| action(this, w, cx)))
     }
@@ -32,7 +32,7 @@ impl Tools<'_, '_> {
             .xsmall()
             .h(px(24.))
             .justify_start()
-            .icon(widgets::tool_icon(icon, true, self.cx))
+            .icon(Icon::default().path(icon))
             .debug_selector(move || id.into())
             .accessibility_label(label)
             .when(!self.small_icons, |b| b.label(label))

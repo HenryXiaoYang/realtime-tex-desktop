@@ -433,13 +433,7 @@ Settings (⌘, or the gear in the status bar) has six pages:
 - General: what opens at launch, recent projects kept, auto-save and its delay, compiling when
   quitting and how many full runs, exporting each document's PDF beside its file when quitting
   (⌘Q again quits without waiting), opening an exported PDF.
-- Appearance: light, dark or system, the theme for each mode, the themes folder, the accent
-  color, font size, dark pages, blinking caret, ribbon and sidebar. Under it, a group named
-  after the theme on screen holds every color of that theme, the source editor's and its syntax
-  colors too, each changeable and kept per theme. Export theme writes the theme with those
-  changes as a file in the themes folder, ready to share. A translucent sidebar color, the
-  default themes' or an imported theme's, makes the project panel glass over the blurred desktop
-  on macOS and Windows; on Linux the panel stays solid.
+- Appearance: light, dark or system, font size, dark pages, blinking caret, ribbon and sidebar.
 - Editor: the zoom files open at, Visual or Source, live formula preview, the `\` key, pinch to
   zoom, source fonts, line numbers, soft wrap, autocomplete, Find's match case.
 - Files: hidden files, names to hide, outline depth.
@@ -448,13 +442,8 @@ Settings (⌘, or the gear in the status bar) has six pages:
 - Keyboard shortcuts: see [Keyboard shortcuts](#keyboard-shortcuts).
 
 A change to the engine settings restarts the open documents' rtex. Settings are saved in
-`~/Library/Application Support/Realtime Tex Desktop/settings.json`. Besides its own light and
-dark themes the app has Solarized, Nord, Gruvbox and High Contrast, and from VS Code One Dark
-Pro, Dracula, GitHub (Dark, Light), Night Owl and Light Owl, Tokyo Night (and Light) and
-Catppuccin (Latte, Frappé, Macchiato, Mocha); a theme file (gpui-component's format) put in
-`themes` next to the settings file is in the theme lists at once.
-`python3 scripts/themes/vscode_to_app.py` makes the VS Code ones again from their sources in
-`scripts/themes/sources/` (each with its license), raising any colour that reads too faintly.
+`~/Library/Application Support/Realtime Tex Desktop/settings.json`. The themes, accent and
+colors that earlier versions kept there are no longer used.
 
 ## Reopening large documents
 

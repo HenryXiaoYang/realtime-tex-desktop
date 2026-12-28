@@ -47,10 +47,7 @@ impl Workspace {
             // the tabs' hairline carries on under the name
             .border_b_1()
             .border_color(theme.border)
-            // over the project panel, its glass: one pane of it from the traffic lights down
-            .bg(crate::ui::palette::glass(&theme)
-                .filter(|_| self.fit.left)
-                .unwrap_or(theme.title_bar))
+            .bg(theme.title_bar)
             .when(self.fit.left, |d| {
                 d.pr_2()
                     .child(Icon::default().path("icons/folder-open.svg").small())
@@ -130,8 +127,6 @@ impl Workspace {
             // the row draws its own padding and hairline: the tabs' line, open under the active tab
             .pl_0()
             .border_b_0()
-            // the title paints its own part, the tabs theirs: nothing opaque lies under the
-            // title's glass
             .bg(transparent_black())
             .child(
                 // the bar's empty part moves the window: AppKit's drag starts from the press
@@ -671,7 +666,7 @@ impl Workspace {
             .flex_col()
             .border_l_1()
             .border_color(theme.border)
-            .bg(crate::ui::palette::sidebar(&theme))
+            .bg(crate::ui::palette::backdrop(&theme))
             .child(
                 div()
                     .flex()
@@ -841,7 +836,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::ui::palette::panel(&theme))
+            .bg(crate::ui::palette::backdrop(&theme))
             .border_t_1()
             .border_color(theme.border)
             .child(
@@ -914,7 +909,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::ui::palette::panel(&theme))
+            .bg(crate::ui::palette::backdrop(&theme))
             .border_t_1()
             .border_color(theme.border)
             .child(
@@ -1038,7 +1033,7 @@ mod e2e {
         std::fs::write(dir.join("notes.txt"), "notes").unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         engine::configure("", "/Library/TeX/texbin");

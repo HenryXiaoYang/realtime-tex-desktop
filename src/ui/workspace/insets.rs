@@ -59,7 +59,7 @@ fn workspace<'a>(
     )
     .unwrap();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings::default());
     });
     // no rtex: its reader thread would wake the test's scheduler from outside it

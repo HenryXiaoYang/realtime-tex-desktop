@@ -1,128 +1,15 @@
 // The Settings window's controls, each reading and writing one setting: switches, numbers,
-// dropdowns, text, paths, fonts, themes, colours and the accent.
+// dropdowns, text, paths and fonts.
 use super::model::AppSettings;
-use crate::ui::Tip;
-use crate::ui::palette;
 use crate::ui::setting::{NumberFieldOptions, RenderOptions, SettingField, SettingGroup};
-use crate::ui::themes;
 use gpui_kit::base::Scrollbar;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Colorize, Disableable, Icon, Sizable, ThemeMode, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::rc::Rc;
-
-/// The accents offered beside a colour of one's own: each named, and its setting ("" is the
-/// theme's own green, theme.json's).
-pub(crate) const ACCENTS: [(&str, &str); 8] = [
-    ("Green", ""),
-    ("Blue", "#3557D4"),
-    ("Purple", "#7C4DDB"),
-    ("Pink", "#C93A85"),
-    ("Red", "#CF3A3A"),
-    ("Orange", "#C2570C"),
-    ("Teal", "#0E7C86"),
-    ("Graphite", "#5B6472"),
-];
-
-pub(crate) const THEME_GREEN: &str = "#3D7A2E";
-
-/// A ring around a swatch, in its colour when `on`.
-fn ring(color: Hsla, on: bool) -> Div {
-    div()
-        .size(px(22.0))
-        .rounded_full()
-        .border_2()
-        .border_color(if on { color } else { transparent_black() })
-        .flex()
-        .items_center()
-        .justify_center()
-}
-
-struct AccentField {
-    picker: Entity<ColorPickerState>,
-    _sub: Subscription,
-}
-
-/// The accent of the theme on screen: a round swatch for each of ACCENTS, the one in use ringed,
-/// then the color picker for any other colour, which shows that colour while it is the accent.
-pub(super) fn accent_field(options: &RenderOptions, window: &mut Window, cx: &mut App) -> Div {
-    let current = themes::page_color(themes::ACCENT, cx)
-        .map(palette::hex)
-        .unwrap_or_default();
-    let custom = !ACCENTS.iter().any(|(_, v)| *v == current);
-    let state = window.use_keyed_state(field_key("accent", options), cx, |window, cx| {
-        let picker = cx.new(|cx| ColorPickerState::new(window, cx));
-        let _sub = cx.subscribe(&picker, |_, _, ev: &ColorPickerEvent, cx| {
-            if let ColorPickerEvent::Change(Some(c)) = ev {
-                themes::set_color(
-                    themes::ACCENT,
-                    Some(palette::hex(Hsla { a: 1.0, ..*c })),
-                    cx,
-                );
-            }
-        });
-        AccentField { picker, _sub }
-    });
-    // the picker opens at the accent in use
-    let shown = palette::hex_color(if current.is_empty() {
-        THEME_GREEN
-    } else {
-        &current
-    })
-    .unwrap_or_default();
-    let picker = state.read(cx).picker.clone();
-    show_in_picker(&picker, Some(shown), window, cx);
-    h_flex()
-        .gap_1()
-        .children(ACCENTS.map(|(name, value)| {
-            let color = palette::hex_color(if value.is_empty() { THEME_GREEN } else { value })
-                .unwrap_or_default();
-            Button::new(SharedString::from(format!("accent-{name}")))
-                .ghost()
-                .p_0()
-                .size(px(26.0))
-                .rounded_full()
-                .disabled(options.is_disabled())
-                .accessibility_label(name)
-                .tooltip(name)
-                .child(
-                    ring(color, !custom && current == value)
-                        .child(div().size(px(14.0)).rounded_full().bg(color)),
-                )
-                .on_click(move |_, _, cx| {
-                    let v = (!value.is_empty()).then(|| value.to_string());
-                    themes::set_color(themes::ACCENT, v, cx)
-                })
-        }))
-        .child(picker_button(
-            &picker,
-            ring(shown, custom).id("accent-custom").child(if custom {
-                div()
-                    .size(px(14.0))
-                    .rounded_full()
-                    .bg(shown)
-                    .into_any_element()
-            } else {
-                Icon::default()
-                    .path("icons/pipette.svg")
-                    .size(px(14.0))
-                    .into_any_element()
-            }),
-            "Custom color".into(),
-            if custom {
-                palette::hex(shown).into()
-            } else {
-                "Custom color".into()
-            },
-            window,
-            cx,
-        ))
-}
 
 /// A group of settings. The page leaves 1 rem beside its list for focus rings, but the
 /// scrollbar's track, opaque while it shows, takes 16 px of the list's right edge: the group
@@ -465,169 +352,6 @@ pub(super) fn font(
     resettable(field, get, set)
 }
 
-/// A theme list for `mode`: the themes of that mode, the one in use picked (the app's own when
-/// the chosen one is gone).
-pub(super) fn theme_list(
-    mode: ThemeMode,
-    get: fn(&AppSettings) -> &String,
-    set: fn(&mut AppSettings, String),
-    cx: &App,
-) -> SettingField<SharedString> {
-    let names = themes::names(mode, cx);
-    SettingField::dropdown(
-        names.into_iter().map(|n| (n.clone(), n)).collect(),
-        move |cx| {
-            let s = AppSettings::get(cx);
-            themes::chosen(s, mode, cx).map_or_else(|| get(s).clone().into(), |t| t.name.clone())
-        },
-        move |v, cx| AppSettings::set(cx, |s| set(s, v.to_string())),
-    )
-    .default_value(get(&AppSettings::default()).clone())
-}
-
-struct ColorRow {
-    picker: Entity<ColorPickerState>,
-    _sub: Subscription,
-}
-
-/// A colour's field: its value, a swatch that opens the colour picker (transparency shows over a
-/// checkerboard), and, while it is changed, reset to the theme's own. "Auto": a source colour the
-/// theme leaves to the editor.
-pub(super) fn color_field(
-    key: &str,
-    label: &SharedString,
-    color: Option<Hsla>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
-    // keyed by the colour, not the row's place: a search moves rows
-    let state = window.use_keyed_state(SharedString::from(format!("color-{key}")), cx, {
-        let key = key.to_string();
-        move |window, cx| {
-            let picker = cx.new(|cx| ColorPickerState::new(window, cx));
-            let _sub = cx.subscribe(&picker, move |_, _, ev: &ColorPickerEvent, cx| {
-                if let ColorPickerEvent::Change(Some(c)) = ev {
-                    themes::set_color(&key, Some(palette::hex(*c)), cx);
-                }
-            });
-            ColorRow { picker, _sub }
-        }
-    });
-    let picker = state.read(cx).picker.clone();
-    #[cfg(test)]
-    tests::COLOR_ROWS.with(|r| r.borrow_mut().insert(key.to_string(), picker.clone()));
-    show_in_picker(&picker, color, window, cx);
-    let changed = themes::active(cx).is_some_and(|name| {
-        let colors = &AppSettings::get(cx).colors;
-        colors
-            .get(name.as_ref())
-            .is_some_and(|c| c.contains_key(key))
-    });
-    let theme = cx.theme();
-    let name: SharedString = color.map_or("Auto".into(), palette::hex).into();
-    h_flex()
-        .gap_2()
-        .when(changed, |row| {
-            let key = key.to_string();
-            row.child(
-                Button::new(SharedString::from(format!("color-reset-{key}")))
-                    .icon(Icon::default().path("icons/undo.svg"))
-                    .ghost()
-                    .xsmall()
-                    .tip("Back to the theme's color")
-                    .on_click(move |_, _, cx| themes::set_color(&key, None, cx)),
-            )
-        })
-        .child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(name.clone()),
-        )
-        .child(
-            picker_button(
-                &picker,
-                div()
-                    .id(SharedString::from(format!("swatch-{key}")))
-                    .size_8()
-                    .rounded(theme.radius)
-                    .bg(checkerboard(theme.muted_foreground.opacity(0.4), 4.0))
-                    .child(
-                        div()
-                            .size_full()
-                            .rounded(theme.radius)
-                            .border_1()
-                            .border_color(color.map_or(theme.input, |c| c.darken(0.3)))
-                            .bg(color.unwrap_or(theme.background)),
-                    ),
-                label.clone(),
-                name,
-                window,
-                cx,
-            )
-            .test_support(),
-        )
-}
-
-/// `face`, a colour's button, opening `picker` on its left. The kit's own button opens it below,
-/// or, short of room there, pushes it back up over the button (the anchor asked of it is not
-/// passed on), the pointer that opened it already on a colour, which a second click picks. Here
-/// the kit's button is a bare line reaching the picker's width (18 rem) left of `face`, and the
-/// picker opens below that line, beside `face`.
-fn picker_button(
-    picker: &Entity<ColorPickerState>,
-    face: Stateful<Div>,
-    name: SharedString,
-    tip: SharedString,
-    window: &Window,
-    cx: &App,
-) -> Stateful<Div> {
-    // as this frame drew it: a click on `face` that closed it, being outside it, leaves it so
-    let open = picker.read(cx).is_open();
-    let toggle = picker.clone();
-    face.relative()
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            if !open {
-                toggle.update(cx, |p, cx| p.set_open(true, cx));
-            }
-        })
-        .child(
-            ColorPicker::new(picker)
-                .accessibility_label(name)
-                .icon(
-                    Icon::default()
-                        .path("icons/pipette.svg")
-                        .text_color(transparent_black())
-                        .w(window.rem_size() * 18.0 + px(4.0))
-                        .h(px(1.0)),
-                )
-                .absolute()
-                .top_0()
-                .right_full(),
-        )
-}
-
-/// `picker` at `color`, so it opens at it: the kit keeps the colour hovered last as its preview
-/// once closed. While it is open only a change from elsewhere (a reset) moves it, not its own
-/// slider being dragged.
-fn show_in_picker(
-    picker: &Entity<ColorPickerState>,
-    color: Option<Hsla>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let p = picker.read(cx);
-    let stale = p.value().map(palette::hex) != color.map(palette::hex)
-        || !p.is_open() && p.preview() != p.value();
-    if stale {
-        picker.update(cx, |p, cx| match color {
-            Some(c) => p.set_value(c, window, cx),
-            None => p.clear_value(window, cx),
-        });
-    }
-}
-
 /// Clear: the build files of the documents not open now removed, in the background (an open
 /// document's rtex is using its own).
 pub(super) fn clear_cache_button(
@@ -653,34 +377,26 @@ pub(super) fn clear_cache_button(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::{FontField, choice, font, font_choices, group};
     use crate::ui::editor::MONO;
     use crate::ui::setting::{AnySettingField, SettingField, SettingItem, SettingPage, Settings};
     use crate::ui::settings::model::{AppSettings, Zoom};
     use crate::ui::settings::window::SettingsView;
     use gpui_kit::base::Scrollbar;
-    use gpui_kit::component::color_picker::ColorPickerState;
     use gpui_kit::component::select::SelectEvent;
     use gpui_kit::{
-        AppContext, Axis, Context, Entity, IntoElement, Pixels, Render, Styled, TestAppContext,
-        Window, canvas, px,
+        AppContext, Axis, Context, IntoElement, Pixels, Render, Styled, TestAppContext, Window,
+        canvas, px,
     };
-    use std::cell::{Cell, RefCell};
-    use std::collections::HashMap;
+    use std::cell::Cell;
     use std::rc::Rc;
-
-    thread_local! {
-        /// The colour rows drawn, by key.
-        pub(in crate::ui::settings) static COLOR_ROWS: RefCell<HashMap<String, Entity<ColorPickerState>>> =
-            RefCell::default();
-    }
 
     /// A page's reset puts a dropdown's and a text field's settings back to their defaults.
     #[gpui_kit::test]
     fn reset_brings_back_the_defaults(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let zoom = choice(
@@ -747,7 +463,7 @@ pub(super) mod tests {
     #[gpui_kit::test]
     fn picking_a_font_sets_it(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let (_, cx) = cx.add_window_view(SettingsView::new);
@@ -797,7 +513,7 @@ pub(super) mod tests {
     #[gpui_kit::test]
     fn focus_rings_clear_the_scrollbar(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         for size in [10.0, 16.0, 24.0] {

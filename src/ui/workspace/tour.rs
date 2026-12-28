@@ -844,7 +844,7 @@ mod e2e {
         );
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             // folded and closed, to be unfolded and opened for their steps; .tex files open as
             // source, which the tour's must not
             cx.set_global(AppSettings {

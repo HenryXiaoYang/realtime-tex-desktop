@@ -6,7 +6,5 @@ mod model;
 mod pages;
 mod window;
 
-#[cfg(test)]
-pub(crate) use fields::{ACCENTS, THEME_GREEN};
 pub use model::*;
 pub use window::SettingsView;

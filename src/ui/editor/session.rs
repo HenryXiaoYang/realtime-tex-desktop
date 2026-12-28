@@ -457,8 +457,8 @@ impl Doc {
     pub(super) fn ensure_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settling = self.settling.is_some();
         let scale = self.zoom as f64 * window.scale_factor() as f64 / SP_PER_BP;
-        let dark = self.dark_pages(cx).then(|| palette::dark_paper(cx));
-        // the key holds the paper too, so a theme switch or a colour changed redraws every page
+        let dark = self.dark_pages(cx).then_some(crate::render::DARK);
+        // the key holds the paper too, so a theme switch redraws every page
         let zkey = ((scale * 1e6) as u32, dark);
         self.performance.raster_key = Some(zkey);
         if self.live.as_ref().is_some_and(|l| l.2 != dark) {
@@ -657,7 +657,7 @@ impl Doc {
             bbox[2] - bbox[0] + 2.0 * pad,
             bbox[3] - bbox[1] + 2.0 * pad,
         ];
-        let dark = self.dark_pages(cx).then(|| palette::dark_paper(cx));
+        let dark = self.dark_pages(cx).then_some(crate::render::DARK);
         let job = render::Job {
             rows,
             other: None,

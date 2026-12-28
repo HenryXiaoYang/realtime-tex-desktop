@@ -715,7 +715,7 @@ mod tests {
     fn command_h_hides_the_app_in_every_context(cx: &mut TestAppContext) {
         use crate::ui::workspace::HideApp;
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::editor::bind_keys(cx);
             bind_all(cx);
@@ -752,7 +752,7 @@ mod tests {
     #[gpui_kit::test]
     fn a_new_key_moves_its_command(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::editor::bind_keys(cx);
             bind_all(cx);

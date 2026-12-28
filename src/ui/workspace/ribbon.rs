@@ -301,7 +301,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Button {
         Button::new(id)
-            .icon(widgets::tool_icon(icon, enabled, cx))
+            .icon(Icon::default().path(icon))
             .ghost()
             .small()
             .selected(on)
@@ -313,7 +313,7 @@ impl Workspace {
     fn clipboard_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let act = |id: &'static str, icon: &'static str, tip: &'static str, a: Box<dyn Action>| {
             Button::new(id)
-                .icon(widgets::tool_icon(icon, true, cx))
+                .icon(Icon::default().path(icon))
                 .ghost()
                 .small()
                 .tip(tip)

@@ -48,14 +48,14 @@ src/
     mod.rs             the window: the workspace, the editors and the settings
     settings/          settings and the Settings window
       model.rs         the settings, their defaults and settings.json; applying them
-      fields.rs        the controls: switch, number, dropdown, text, path, font, colour, accent
+      fields.rs        the controls: switch, number, dropdown, text, path, font
       pages.rs         the pages and the settings each lists
       window.rs        the Settings window
     setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)
                        so a group can hold groups
     keymap.rs          the shortcuts you can change: commands, defaults, overrides, recording
     palette.rs         the editor's colours: marks on the pages, dark paper and ink
-    themes.rs          the themes (theme.json, themes/, the themes folder) and changed colours
+    themes.rs          beui's light and dark colours, and the kit's theme made from them
     projects.rs        the projects opened before, kept in projects.json
     welcome.rs         the welcome window: recent projects, new, open
     about.rs           the About window

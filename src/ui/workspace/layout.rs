@@ -210,7 +210,7 @@ mod e2e {
         .unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         engine::configure("", "/Library/TeX/texbin");

@@ -410,7 +410,7 @@ impl Doc {
         let Some(saved) = self.saved_up() else {
             return vec![];
         };
-        let paper = palette::paper(self.dark_pages(cx), cx);
+        let paper = palette::paper(self.dark_pages(cx));
         (1..)
             .zip(&saved.sizes)
             .map(|(n, &(w, h))| {

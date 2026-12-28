@@ -445,7 +445,7 @@ mod tests {
         // no rtex: the file alone
         engine::configure("/nonexistent/rtex", "");
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let root = d.clone();
@@ -483,7 +483,7 @@ mod tests {
         let path = root.join("notes.txt");
         std::fs::write(&path, "original").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|w, cx| {
@@ -511,7 +511,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "original").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|w, cx| {
@@ -567,7 +567,7 @@ mod tests {
         let f = d.join("notes.txt");
         std::fs::write(&f, "notes\n").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let root = d.clone();

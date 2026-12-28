@@ -65,7 +65,7 @@ pub(super) fn open<'a>(
     // rtex wakes the test from its own thread
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             enter_no_indent: false,
             autosave: false,
@@ -181,7 +181,7 @@ fn fit_width_waits_for_the_first_pages(cx: &mut TestAppContext) {
     let dir = scratch("fit", tex);
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             default_zoom: crate::ui::settings::Zoom::FitWidth,
             autosave: false,
@@ -214,30 +214,21 @@ fn fit_width_waits_for_the_first_pages(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The pages' paper changed in Settings redraws every page on it: the page images are keyed by
-/// paper and ink. `cargo test --release a_page_colour_redraws_the_pages -- --ignored`.
+/// The dark theme redraws every page on dark paper: the page images are keyed by paper and ink.
+/// `cargo test --release the_dark_theme_redraws_the_pages -- --ignored`.
 #[gpui_kit::test]
 #[ignore]
-fn a_page_colour_redraws_the_pages(cx: &mut TestAppContext) {
+fn the_dark_theme_redraws_the_pages(cx: &mut TestAppContext) {
     use crate::render::{DARK, DarkPaper};
-    use crate::ui::themes;
     let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n";
     let dir = scratch("paper", tex);
     let (doc, cx) = open(cx, dir.clone(), "main.tex", 0);
-    cx.update(|_, cx| {
-        themes::init(cx);
-        AppSettings::set(cx, |s| s.theme = "dark".into());
-    });
-    let on = |paper: DarkPaper| {
-        move |d: &Doc| !d.images.is_empty() && d.images.values().all(|im| im.key.1.1 == Some(paper))
+    let on = |paper: Option<DarkPaper>| {
+        move |d: &Doc| !d.images.is_empty() && d.images.values().all(|im| im.key.1.1 == paper)
     };
-    wait(cx, &doc, "the pages on the dark paper", on(DARK));
-    cx.update(|_, cx| themes::set_color("pages.paper", Some("#101830".into()), cx));
-    let navy = DarkPaper {
-        paper: [16, 24, 48],
-        ..DARK
-    };
-    wait(cx, &doc, "the pages on the navy paper", on(navy));
+    wait(cx, &doc, "the pages on white paper", on(None));
+    cx.update(|_, cx| AppSettings::set(cx, |s| s.theme = "dark".into()));
+    wait(cx, &doc, "the pages on the dark paper", on(Some(DARK)));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

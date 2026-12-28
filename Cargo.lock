@@ -761,6 +761,71 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "beui"
+version = "0.1.0"
+source = "git+https://github.com/HenryXiaoYang/beui-for-gpui?rev=c47c529fb2bac5facd65b48a6d24ae0362e0313b#c47c529fb2bac5facd65b48a6d24ae0362e0313b"
+dependencies = [
+ "beui-enhance",
+ "beui-shaders",
+ "gpui",
+ "gpui_scheduler",
+ "jiff 0.2.46",
+ "log",
+ "smallvec",
+ "unicode-linebreak",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "beui-enhance"
+version = "0.1.0"
+source = "git+https://github.com/HenryXiaoYang/beui-for-gpui?rev=c47c529fb2bac5facd65b48a6d24ae0362e0313b#c47c529fb2bac5facd65b48a6d24ae0362e0313b"
+dependencies = [
+ "accesskit 0.24.1",
+ "anyhow",
+ "beui-shaders",
+ "block2 0.6.2",
+ "bytemuck",
+ "cbindgen 0.28.0",
+ "dispatch2",
+ "etagere 0.2.15",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "gpui_platform_linux",
+ "gpui_renderer_wgpu",
+ "image",
+ "log",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
+ "objc2-core-video",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "parking_lot",
+ "raw-window-handle",
+ "serde_json",
+ "smallvec",
+ "wayland-client",
+ "wayland-protocols",
+ "windows 0.62.2",
+ "x11rb",
+]
+
+[[package]]
+name = "beui-shaders"
+version = "0.1.0"
+source = "git+https://github.com/HenryXiaoYang/beui-for-gpui?rev=c47c529fb2bac5facd65b48a6d24ae0362e0313b#c47c529fb2bac5facd65b48a6d24ae0362e0313b"
+dependencies = [
+ "anyhow",
+ "naga",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "bincode"
 version = "1.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6318,6 +6383,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "beui",
  "chrono",
  "futures",
  "gpui-kit",

@@ -279,7 +279,7 @@ fn heavy_costs(cx: &mut TestAppContext) {
     let spans = *of("spans", "\"spans\"").last().expect("spans");
 
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(crate::ui::settings::AppSettings {
             autosave: false,
             ..Default::default()
@@ -603,7 +603,7 @@ fn zoom_frames(cx: &mut TestAppContext) {
     };
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             open_tex_in: TexView::Source,
             autosave: false,
@@ -918,7 +918,7 @@ fn large_edit_costs(cx: &mut TestAppContext) {
     }
     let root = scratch("large-edit", &source);
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             autosave: false,
             ..Default::default()

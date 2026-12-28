@@ -17,6 +17,15 @@ pub mod workspace;
 use gpui_kit::component::button::Button;
 use gpui_kit::{App, SharedString, TextSystem, font, px};
 
+/// The kit and beui ready, before any window: beui's fonts, and its colours for both.
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    beui::init(cx);
+    themes::init(cx);
+    let mode = gpui_kit::component::Theme::global(cx).mode;
+    themes::change(mode, cx);
+}
+
 /// A path in the project written with `/`, as TeX writes it and as tab and file-tree ids are kept,
 /// on Windows too.
 pub fn slashed(rel: &std::path::Path) -> String {

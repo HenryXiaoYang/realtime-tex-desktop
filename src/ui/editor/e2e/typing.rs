@@ -1013,7 +1013,7 @@ fn a_main_of_inputs_names_them(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (doc, cx) = {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(crate::ui::settings::AppSettings {
                 autosave: false,
                 ..Default::default()
@@ -1057,7 +1057,7 @@ fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (doc, cx) = {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(crate::ui::settings::AppSettings {
                 autosave: false,
                 ..Default::default()

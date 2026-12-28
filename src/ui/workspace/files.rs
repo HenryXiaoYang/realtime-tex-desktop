@@ -755,7 +755,7 @@ mod tests {
         std::fs::write(dir.join(file), text).unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(settings);
         });
         let mut made = None;
@@ -1040,7 +1040,7 @@ mod e2e {
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         std::fs::write(dir.join("b.txt"), "b").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let d = dir.clone();

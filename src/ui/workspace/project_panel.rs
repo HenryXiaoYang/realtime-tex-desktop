@@ -95,7 +95,7 @@ impl Workspace {
                         .text_sm()
                         .whitespace_nowrap()
                         .pl(px(entry.depth() as f32 * TREE_INDENT))
-                        .child(widgets::tool_icon(icon, true, cx).xsmall().flex_shrink_0())
+                        .child(Icon::default().path(icon).xsmall().flex_shrink_0())
                         .map(|row| match &field {
                             // Escape cancels before the field's own bindings see it
                             Some(state) => row.child({
@@ -438,8 +438,6 @@ impl Workspace {
         let sections = self.render_search(cx).or(pages).unwrap_or(sections);
         div()
             .size_full()
-            // the theme's sidebar, set off from the pages; glass when it is translucent
-            .bg(crate::ui::palette::glass(&theme).unwrap_or(crate::ui::palette::panel(&theme)))
             .text_color(theme.sidebar_foreground)
             .child(sections)
     }
@@ -508,7 +506,7 @@ mod e2e {
         }
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         engine::configure("", "/Library/TeX/texbin");
@@ -609,7 +607,7 @@ mod e2e {
         std::fs::write(dir.join("main.tex"), &main).unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         engine::configure("", "/Library/TeX/texbin");

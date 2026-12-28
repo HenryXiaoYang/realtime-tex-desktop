@@ -138,8 +138,6 @@ pub struct Workspace {
     ribbon_tab: ribbon::RibbonTab,
     /// What the window's width allows: which panels show, how wide the ribbon is.
     fit: layout::Fit,
-    /// The window's background as last set: the desktop blurred behind a glass project panel.
-    backdrop: Option<WindowBackgroundAppearance>,
     /// The colour palette's hex field.
     color_hex: Entity<InputState>,
     /// The colour the text colour button puts on (the last one picked), as Word's does.
@@ -215,7 +213,6 @@ impl Workspace {
             inspector: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
-            backdrop: None,
             color_hex: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1A2B3C")),
             last_color: "red".into(),
             table_rows: cx.new(|cx| InputState::new(window, cx).default_value("3")),
@@ -443,11 +440,6 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tour_check(window, cx);
         let theme = cx.theme().clone();
-        let backdrop = crate::ui::palette::backdrop(&theme);
-        if self.backdrop != Some(backdrop) {
-            window.set_background_appearance(backdrop);
-            self.backdrop = Some(backdrop);
-        }
         window.set_window_edited(self.tabs.iter().any(|d| d.read(cx).dirty));
         let reading_doc = self
             .doc()

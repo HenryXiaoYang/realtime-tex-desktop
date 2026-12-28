@@ -217,7 +217,7 @@ mod tests {
         let file = root.join("chapter.txt");
         fs::write(&file, "original").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(super::AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|w, cx| {
@@ -255,7 +255,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.txt"), "0").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(super::AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|w, cx| {

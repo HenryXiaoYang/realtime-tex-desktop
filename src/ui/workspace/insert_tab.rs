@@ -432,7 +432,6 @@ impl Workspace {
                                 false,
                                 self.insert_compact(),
                                 true,
-                                cx,
                             )
                             .debug_selector(|| "design-plot".into())
                             .on_click(cx.listener(|s, _, w, c| s.designer(true, w, c))),
@@ -445,7 +444,6 @@ impl Workspace {
                                 false,
                                 self.insert_compact(),
                                 true,
-                                cx,
                             )
                             .debug_selector(|| "design-tikz".into())
                             .on_click(cx.listener(|s, _, w, c| s.designer(false, w, c))),
@@ -474,7 +472,7 @@ impl Workspace {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
-        widgets::big_button(id, icon, label, false, self.insert_compact(), enabled, cx)
+        widgets::big_button(id, icon, label, false, self.insert_compact(), enabled)
             .debug_selector(move || id.into())
             .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
     }
@@ -492,7 +490,6 @@ impl Workspace {
             true,
             self.insert_compact(),
             enabled,
-            cx,
         );
         if !enabled {
             return face.disabled(true).into_any_element();
@@ -534,7 +531,6 @@ impl Workspace {
             true,
             self.insert_compact(),
             enabled,
-            cx,
         );
         if !enabled {
             return face.disabled(true).into_any_element();
@@ -583,7 +579,6 @@ impl Workspace {
             true,
             self.insert_compact(),
             enabled,
-            cx,
         );
         if !enabled {
             return face.disabled(true).into_any_element();
@@ -625,7 +620,6 @@ impl Workspace {
             true,
             self.insert_compact(),
             enabled,
-            cx,
         );
         if !enabled {
             return face.disabled(true).into_any_element();
@@ -673,7 +667,6 @@ impl Workspace {
             true,
             self.insert_compact(),
             enabled,
-            cx,
         );
         let Some(doc) = self.doc().cloned().filter(|_| enabled) else {
             return face.disabled(true).into_any_element();
@@ -745,7 +738,6 @@ impl Workspace {
             true,
             compact,
             enabled,
-            cx,
         );
         if !enabled {
             return face.disabled(true).into_any_element();
@@ -942,7 +934,6 @@ impl Workspace {
             true,
             self.insert_compact(),
             enabled,
-            cx,
         );
         widgets::table_grid(
             face,

@@ -21,7 +21,7 @@ impl Doc {
             self.zoom,
         );
         let family = self.box_family(at.font.as_ref(), cx);
-        let (_, box_fg) = palette::source_box(self.dark_pages(cx), cx);
+        let (_, box_fg) = palette::source_box(self.dark_pages(cx));
         let pw = dl.page_width.unwrap_or(40258437.0);
         let w = page_px(pw, self.zoom);
         let pad = 4.0 * self.zoom;
@@ -103,11 +103,6 @@ impl Doc {
             .relative()
             .ml(px(box_x))
             .w(px(box_w))
-            // on the paper unless the theme names the box a background of its own
-            .when_some(
-                crate::ui::themes::page_color("pages.source_box.background", cx),
-                |d, c| d.bg(c),
-            )
             .text_color(box_fg)
             .flex()
             .flex_col()
@@ -249,7 +244,7 @@ impl Doc {
         w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx), cx);
+        let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx));
         let theme = cx.theme().clone();
         let range = self.spans.iter().find(|s| s.kind == kind).map(|s| {
             document::trim(
@@ -551,7 +546,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_box_grows_to_its_text_and_never_scrolls(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::ui::init);
         let text = "\\textbf{Success criteria:}\n\\begin{enumerate}[nosep]\n".to_string()
             + &"    \\item No teacher has back-to-back lessons in far-apart buildings\n".repeat(14)
             + "\\end{enumerate}";

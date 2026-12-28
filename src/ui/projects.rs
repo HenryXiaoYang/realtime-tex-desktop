@@ -584,17 +584,6 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
             let Ok((handle, ws)) = opened else {
                 return welcome::report("Couldn’t open a window".into(), cx);
             };
-            // the kit's root fills the window with the theme's background, which the project panel's
-            // glass would show in place of the desktop: the workspace's parts paint their own (where
-            // the window can't blur there is no glass, and the root keeps its fill)
-            if crate::ui::palette::BLURS {
-                let _ = handle.update(cx, |_, window, cx| {
-                    base::Root::update(window, cx, |root, _, cx| {
-                        root.style().background = Some(transparent_black().into());
-                        cx.notify();
-                    })
-                });
-            }
             let p = cx.global_mut::<Projects>();
             p.windows.push((root.clone(), handle, ws.downgrade()));
             let shown = ws.read(cx).shown_file(cx);
@@ -758,7 +747,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "words").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             cx.set_global(Projects::default());
             super::open(&dir, cx);

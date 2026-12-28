@@ -31,7 +31,7 @@ impl Workspace {
             .overflow_y_scroll()
             .border_r_1()
             .border_color(theme.border)
-            .bg(crate::ui::palette::sidebar(theme))
+            .bg(crate::ui::palette::backdrop(theme))
             .p_2();
         if d.outline.is_empty() {
             list = list.child(

@@ -62,16 +62,6 @@ pub(super) fn color_of(spec: &str) -> Option<Hsla> {
         .map(|x| rgb(x).into())
 }
 
-/// A tool's icon, in its colour while it can be used (greyed with its button when not).
-pub(super) fn tool_icon(path: &'static str, enabled: bool, cx: &App) -> Icon {
-    let tint = enabled
-        .then(|| crate::ui::palette::icon_tint(path, cx))
-        .flatten();
-    Icon::default()
-        .path(path)
-        .when_some(tint, |i, c| i.text_color(c))
-}
-
 /// Two of the Home tab's small-button rows and the gap between them, so both tabs stand as tall.
 const BIG_BUTTON_H: f32 = 52.0;
 
@@ -85,7 +75,6 @@ pub(super) fn big_button(
     caret: bool,
     compact: bool,
     enabled: bool,
-    cx: &App,
 ) -> Button {
     let b = Button::new(id)
         .ghost()
@@ -101,7 +90,7 @@ pub(super) fn big_button(
                 .gap_0p5()
                 .px_0p5()
                 .h(px(BIG_BUTTON_H))
-                .child(tool_icon(icon, enabled, cx).size(px(18.0)))
+                .child(Icon::default().path(icon).size(px(18.0)))
                 .when(caret, |d| {
                     d.child(
                         Icon::default()
@@ -111,12 +100,12 @@ pub(super) fn big_button(
                 }),
         )
     } else {
-        b.child(big_face(icon, label, caret, enabled, cx))
+        b.child(big_face(icon, label, caret))
     }
 }
 
 /// A big ribbon button's face: its icon over its name, with a caret when it opens a menu.
-fn big_face(icon: &'static str, label: &'static str, caret: bool, enabled: bool, cx: &App) -> Div {
+fn big_face(icon: &'static str, label: &'static str, caret: bool) -> Div {
     div()
         .flex()
         .flex_col()
@@ -130,7 +119,7 @@ fn big_face(icon: &'static str, label: &'static str, caret: bool, enabled: bool,
         .min_w(px(48.0))
         .rounded_md()
         .text_xs()
-        .child(tool_icon(icon, enabled, cx).size(px(20.0)))
+        .child(Icon::default().path(icon).size(px(20.0)))
         .child(
             div()
                 .flex()

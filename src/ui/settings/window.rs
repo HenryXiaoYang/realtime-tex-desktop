@@ -59,7 +59,7 @@ impl Render for SettingsView {
                     Settings::new("settings")
                         // solid: a translucent theme sidebar is the workspace's glass alone
                         .sidebar_style(
-                            &gpui_kit::StyleRefinement::default().bg(palette::sidebar(cx.theme())),
+                            &gpui_kit::StyleRefinement::default().bg(palette::backdrop(cx.theme())),
                         )
                         .pages(pages(cx)),
                 ),
@@ -79,7 +79,7 @@ mod tests {
     #[gpui_kit::test]
     fn cmd_w_closes_the_settings_window(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::keymap::bind_all(cx);
         });

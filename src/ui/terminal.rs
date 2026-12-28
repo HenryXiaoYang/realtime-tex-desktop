@@ -872,7 +872,7 @@ mod tests {
     fn a_shell_runs(cx: &mut gpui_kit::TestAppContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(crate::ui::settings::AppSettings::default());
         });
         let dir = std::env::temp_dir();

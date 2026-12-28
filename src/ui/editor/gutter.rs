@@ -121,7 +121,7 @@ mod tests {
     fn the_chevrons_show_away_from_the_pointer_and_a_line_parts_gutter_and_text(
         cx: &mut TestAppContext,
     ) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::ui::init);
         let (host, cx) = cx.add_window_view(|window, cx| {
             Host(cx.new(|cx| {
                 let mut s = EditorState::new(window, cx)

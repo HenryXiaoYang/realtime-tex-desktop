@@ -387,7 +387,7 @@ impl Doc {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx);
         let (fs, family) = (st.source_font_size as f32, st.source_family());
-        let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx), cx);
+        let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx));
         let (l, r) = dl.lines.iter().fold((f64::MAX, 0.0f64), |(l, r), x| {
             (l.min(x.x), r.max(x.x + x.w))
         });

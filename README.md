@@ -38,7 +38,7 @@ written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 - Drag a picture or any block to a new place; wrap text around pictures; crop them.
 - Spell check with the system's dictionaries, comments, named text styles and tracked changes.
 - Export a PDF.
-- Pick a light and a dark theme, including ports of VS Code themes, and change any color.
+- Work in light or dark, or follow the system.
 
 The [guide](docs/guide.md) describes every feature.
 
