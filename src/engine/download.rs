@@ -139,7 +139,14 @@ fn remove_older(dir: &Path) {
 /// The newest rtex downloaded (an older one serves while the pinned one downloads): each release
 /// unpacks to rtex-<version>-<target>.
 pub(super) fn downloaded() -> Option<PathBuf> {
-    versions_in(&dir())
+    let found = versions_in(&dir());
+    // the tests run the one the app has on this computer, and leave it as it is
+    #[cfg(test)]
+    let found = {
+        let app = super::process::app_dir_in(super::process::home());
+        [versions_in(&app.join("rtex")), found].concat()
+    };
+    found
         .into_iter()
         .max_by(|a, b| a.0.cmp(&b.0))
         .map(|(_, bin)| bin)
@@ -349,7 +356,7 @@ pub(super) mod tests {
     }
 
     /// The pinned release fetched, checked and unpacked where the app looks, and it runs.
-    /// `cargo test downloads_the_pinned_rtex -- --ignored` (online; into the app's folder).
+    /// `cargo test downloads_the_pinned_rtex -- --ignored` (online).
     #[test]
     #[ignore]
     fn downloads_the_pinned_rtex() {
