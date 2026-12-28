@@ -231,7 +231,7 @@ impl Workspace {
                     "" => OWN,
                     v => v,
                 };
-                let choices = [(OWN, "By its level")]
+                let choices = [(OWN, "Default")]
                     .into_iter()
                     .chain(choices.iter().copied());
                 let choices: Vec<_> = choices.map(|(v, l)| (v.into(), l.into())).collect();
