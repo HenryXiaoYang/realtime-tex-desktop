@@ -2,7 +2,6 @@
 // highlighted (the current one stronger), Enter / ⌘G to the next, ⇧Enter / ⌘⇧G to the one
 // before, and the replacement put in as typed, keeping the markup a match runs through.
 use super::*;
-use crate::ui::controls::Button;
 use crate::ui::controls::{focus, small_input};
 use beui::field::{Field as TextField, FieldEvent};
 use document::find;
@@ -350,14 +349,16 @@ impl Doc {
                 .child(
                     Button::new("replace-one")
                         .label("Replace")
-                        .xsmall()
+                        .small()
+                        .text_xs()
                         .outline()
                         .on_click(cx.listener(|d, _, w, cx| d.replace_current(w, cx))),
                 )
                 .child(
                     Button::new("replace-all")
                         .label("All")
-                        .xsmall()
+                        .small()
+                        .text_xs()
                         .outline()
                         .on_click(cx.listener(|d, _, _, cx| d.replace_all(cx))),
                 )
@@ -374,7 +375,7 @@ impl Doc {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .rounded_md()
+                .rounded(px(16.0))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)

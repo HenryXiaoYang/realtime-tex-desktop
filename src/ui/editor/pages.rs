@@ -57,11 +57,9 @@ impl Doc {
         let muted = cx.theme().muted_foreground;
         let spinner = compiling.then(|| {
             div().absolute().top_2().right_2().child(
-                Spinner::new()
-                    .icon(Icon::default().path("icons/loader-circle.svg"))
-                    .ease(|t| t)
-                    .with_size(Size::Small)
-                    .color(muted),
+                Loader::new(("compiling", n as usize))
+                    .size(px(16.0))
+                    .text_color(muted),
             )
         });
         let slice = |top: f32, height: f32| {
@@ -285,6 +283,7 @@ impl Doc {
                     let word = hit.and_then(|(x, y, _)| this.misspelled_under(n, x, y));
                     this.menu_target
                         .set(hit.map(|(x, y, _)| (n, x, y, off, word)));
+                    this.menu_facts = this.menu_facts(word, cx);
                     if this.active.is_none() {
                         this.caret = None;
                         let ix = off.and_then(|o| this.block_at(o));
@@ -450,15 +449,13 @@ impl Doc {
             .items_center()
             .gap(px(4.0))
             .child(rule())
-            .child(
+            .child(tooltip(
+                "insert-block",
+                "Insert a paragraph here",
                 div()
                     .id("insert-block")
                     .role(Role::Button)
                     .aria_label("Insert a paragraph here")
-                    .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("Insert a paragraph here")
-                            .build(window, cx)
-                    })
                     .size(px(size))
                     .flex()
                     .items_center()
@@ -476,7 +473,7 @@ impl Doc {
                             this.insert_at(spot, "", window, cx);
                         }),
                     ),
-            )
+            ))
             .child(rule())
             .into_any_element()
     }
