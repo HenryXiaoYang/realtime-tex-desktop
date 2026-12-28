@@ -603,7 +603,7 @@ impl RenderOnce for TextArea {
         let focused = self.field.read(cx).is_focused(window);
         let height = line * self.rows as f32;
         let pressed = self.field.clone();
-        div()
+        let area = div()
             .id(id)
             .w_full()
             .h(height + px(18.0))
@@ -632,7 +632,12 @@ impl RenderOnce for TextArea {
                 beui::field::field(&self.field)
                     .keep_caret_in_view(&scroll)
                     .min_h(height),
-            )
+            );
+        div()
+            .relative()
+            .w_full()
+            .child(area)
+            .child(in_sight(move |_, _| focused))
     }
 }
 

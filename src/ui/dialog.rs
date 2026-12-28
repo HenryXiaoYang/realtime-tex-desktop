@@ -344,7 +344,7 @@ fn edit<A: Action>(root: Div, key: &'static str) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{WindowExt as _, layers, toaster, toaster_of, window_root};
-    use crate::ui::controls::{Button, focus, text_input};
+    use crate::ui::controls::{Button, focus, text_area, text_input};
     use beui::animated_toast_stack::{Toast, ToastContent};
     use beui::field::Field;
     use gpui_kit::component::Root;
@@ -450,14 +450,17 @@ mod tests {
         ];
         let (_, cx) = form(cx);
         let field = cx.update(|window, cx| cx.new(|cx| Field::new(window, cx)));
-        let shown = field.clone();
+        let note = cx.update(|window, cx| cx.new(|cx| Field::new(window, cx).multiline(true)));
+        let shown = (field.clone(), note.clone());
         cx.update(|window, cx| {
             window.open_dialog(cx, move |dialog, _, _| {
                 let row = |id: &'static str| Button::new(id).debug_selector(move || id.into());
                 dialog
                     .title("Rows")
                     .children(ROWS.map(|id| row(id).label(id)))
-                    .child(text_input(&shown))
+                    .child(text_input(&shown.0))
+                    .child(row("under").label("Under"))
+                    .child(text_area(&shown.1, 2))
                     .action(row("done").label("Done"))
             })
         });
@@ -478,6 +481,11 @@ mod tests {
         let last = cx.debug_bounds("r15").unwrap();
         let done = cx.debug_bounds("done").unwrap();
         assert!(last.bottom() + px(36.0) < done.top(), "{last:?} {done:?}");
+        cx.simulate_keystrokes("tab tab");
+        frames(cx);
+        assert!(cx.update(|window, cx| note.read(cx).is_focused(window)));
+        let under = cx.debug_bounds("under").unwrap();
+        assert!(under.bottom() + px(58.0) < done.top(), "{under:?} {done:?}");
     }
 
     /// A notification waits for a dialog to close: it could lie on the dialog's buttons.
