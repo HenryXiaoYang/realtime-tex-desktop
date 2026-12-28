@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Draw the app with [beui](https://github.com/HenryXiaoYang/beui-for-gpui): its light and dark
+  themes, Inter, the document on a rounded card, and its motion. Drag a file's tab to move it.
+  The other themes, theme files, accent and page colours are gone.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies

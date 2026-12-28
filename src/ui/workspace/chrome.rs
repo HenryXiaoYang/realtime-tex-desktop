@@ -120,6 +120,7 @@ impl Workspace {
                     .relative()
                     .child(
                         Button::new("export")
+                            .debug_selector(|| "export".into())
                             .icon(Icon::default().path("icons/file-output.svg"))
                             .label("Export PDF")
                             .small()
@@ -1124,17 +1125,12 @@ mod e2e {
     use super::TRAFFIC_LIGHTS;
     use crate::engine;
     use crate::ui::settings::AppSettings;
-    use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
-    use gpui_kit::{
-        Bounds, ElementId, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, Window,
-        px, size,
-    };
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, Window, px, size};
     use std::time::{Duration, Instant};
 
-    /// One row on top: the open files' tabs in the title bar, the first on the project
-    /// panel's border (or past the traffic lights with the panel hidden), Export after the view
-    /// switch, which reads Visual and Source; a click on a tab closes the source box of the file
-    /// it leaves.
+    /// One row on top: the open files' tabs in the title bar, the first where the document's
+    /// card starts (or past the traffic lights with the panel hidden), Export after the view
+    /// switch; a click on a tab closes the source box of the file it leaves.
     /// `cargo test --release tabs_sit_in_the_title_bar -- --ignored --nocapture` (opens a
     /// document with rtex).
     #[gpui_kit::test]
@@ -1163,58 +1159,25 @@ mod e2e {
             }
         };
         frames(cx);
-        let tab = |window: &Window, name: &str| -> Bounds<Pixels> {
-            let tabs: Vec<ElementSnapshot> = window
-                .find_all_by_label(name)
-                .into_iter()
-                .filter(|e| e.role() == Some(Role::Tab))
-                .collect();
-            assert_eq!(tabs.len(), 1, "one tab for {name}");
-            tabs[0].bounds()
+        let at = |cx: &mut VisualTestContext, name: &'static str| {
+            cx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} not drawn"))
         };
-        cx.update(|window, _| {
-            let bar = window.find("title-bar").bounds();
-            let main = tab(window, "main.tex");
+        let bar = at(cx, "title-drag");
+        let switch = at(cx, "mode-switch");
+        for name in ["tab-0", "mode-switch", "export"] {
+            let b = at(cx, name);
             assert!(
-                main.top() >= bar.top() && main.bottom() <= bar.bottom(),
-                "the tab {main:?} in the title bar {bar:?}"
+                b.top() >= bar.top() && b.bottom() <= bar.bottom(),
+                "{name} {b:?} in the title bar {bar:?}"
             );
-            assert_eq!(
-                main.bottom(),
-                bar.bottom(),
-                "the active tab reaches the ribbon"
-            );
-            let switch = window.find("mode-source").bounds();
-            for name in ["Visual", "Source"] {
-                let label = window.find_all_by_label(name);
-                assert_eq!(label.len(), 1, "the view switch reads {name}");
-                let b = label[0].bounds();
-                assert!(
-                    b.top() >= bar.top() && b.bottom() <= bar.bottom(),
-                    "{name} {b:?} in the title bar"
-                );
-            }
-            let export = window.find("export").bounds();
-            assert!(
-                export.left() >= switch.right(),
-                "Export after the view switch"
-            );
-            assert!(export.bottom() <= bar.bottom());
-            // the project panel's border: the handle that starts under the title bar
-            let border = window
-                .find_all(ElementId::NamedInteger("resizable-handle".into(), 0))
-                .into_iter()
-                .map(|h| h.bounds())
-                .find(|h| h.top() == bar.bottom())
-                .expect("the project panel's border")
-                .center()
-                .x;
-            // the active tab's left border is the divider, on the panel's border
-            assert!(
-                (main.left() - border).abs() <= px(0.5),
-                "the first tab {main:?} on the project panel's border at {border:?}"
-            );
-        });
+        }
+        assert!(at(cx, "export").left() >= switch.right());
+        let (main, card) = (at(cx, "tab-0"), at(cx, "card"));
+        assert!(
+            (main.left() - card.left()).abs() < px(1.0),
+            "the first tab {main:?} over the card {card:?}"
+        );
 
         // typeset, a source box open on the pages; a click on the other tab closes it
         let doc = cx.read(|cx| ws.read(cx).tabs[0].clone());
@@ -1233,12 +1196,9 @@ mod e2e {
         });
         frames(cx);
         assert!(cx.read(|cx| doc.read(cx).box_open()), "the box open");
-        cx.update(|window, cx| {
-            let at = tab(window, "notes.txt").center();
-            window.pointer_move(at, None, cx);
-            window.pointer_down(at, MouseButton::Left, cx);
-            window.pointer_up(at, MouseButton::Left, cx);
-        });
+        let notes = at(cx, "tab-1").center();
+        cx.simulate_mouse_move(notes, None, Modifiers::default());
+        cx.simulate_click(notes, Modifiers::default());
         frames(cx);
         assert_eq!(cx.read(|cx| ws.read(cx).active), 1, "the clicked tab shown");
         assert!(!cx.read(|cx| doc.read(cx).box_open()), "the box closed");
@@ -1246,9 +1206,46 @@ mod e2e {
         // the project panel hidden: no name, the tabs from the traffic lights on
         ws.update(cx, |ws, cx| ws.toggle_left(cx));
         frames(cx);
-        cx.update(|window, _| {
-            assert_eq!(tab(window, "main.tex").left(), px(TRAFFIC_LIGHTS));
-        });
+        assert!(at(cx, "tab-0").left() >= px(TRAFFIC_LIGHTS));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::search::tests::{project, untouched};
+    use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+
+    /// A tab dragged past the middle of another takes its place, and the file shown stays.
+    #[gpui_kit::test]
+    fn a_dragged_tab_takes_another_place(cx: &mut TestAppContext) {
+        let files: [(&str, &[u8]); 3] = [("a.txt", b"a"), ("b.txt", b"b"), ("c.txt", b"c")];
+        let dir = project("drag-tabs", &files);
+        let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
+        for name in ["b.txt", "c.txt"] {
+            ws.update_in(cx, |ws, window, cx| ws.open(name.into(), window, cx));
+        }
+        cx.run_until_parked();
+        let names = |cx: &mut VisualTestContext| {
+            cx.read(|cx| {
+                let ws = ws.read(cx);
+                let names: Vec<_> = ws.tabs.iter().map(|d| d.read(cx).path.clone()).collect();
+                (names.join(" "), ws.active)
+            })
+        };
+        assert_eq!(names(cx), ("a.txt b.txt c.txt".to_string(), 2));
+        let first = cx.debug_bounds("tab-0").unwrap().center();
+        let last = cx.debug_bounds("tab-2").unwrap();
+        cx.simulate_mouse_move(first, None, Modifiers::default());
+        cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+        for to in [
+            first + point(px(20.0), px(0.0)),
+            last.center() + point(px(8.0), px(0.0)),
+        ] {
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        }
+        cx.simulate_mouse_up(last.center(), MouseButton::Left, Modifiers::default());
+        assert_eq!(names(cx), ("b.txt c.txt a.txt".to_string(), 1));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
