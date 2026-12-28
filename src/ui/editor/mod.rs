@@ -28,6 +28,7 @@ mod menu;
 mod navigation;
 mod numbers;
 mod references;
+pub(crate) use complete::PACKAGES;
 pub use references::Follow;
 mod pages;
 mod performance;
@@ -644,6 +645,8 @@ pub struct Doc {
     aux_cleared: Option<u64>,
     /// The document's other files being read for rtex.
     look: Option<Task<()>>,
+    /// The packages that what was put into this file needs, which its main file is to load.
+    pub wanted: Vec<String>,
     /// The undo step typing is in.
     typing: Option<Typing>,
     /// Caret maps by (block start, page), until the blocks or the source change.
@@ -902,6 +905,7 @@ impl Doc {
             numbers_due: false,
             aux_cleared: None,
             look: None,
+            wanted: vec![],
             typing: None,
             maps: Default::default(),
             page_text: Default::default(),

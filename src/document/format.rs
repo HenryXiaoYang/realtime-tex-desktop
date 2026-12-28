@@ -583,6 +583,30 @@ fn clear_color(src: &str, block: Range<usize>, sel: Range<usize>) -> Option<Fmt>
     })
 }
 
+/// The colours of `src` besides xcolor's names, by what a text is given of them: a name that the
+/// preamble defines, or a hex code; each with its hex code, in the order they come.
+pub fn colors(src: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for (at, _) in src.match_indices("HTML") {
+        let after = src[at + 4..].trim_start_matches([']', '}']);
+        let hex = after.strip_prefix('{').and_then(|a| a.get(..6));
+        let Some(hex) = hex.filter(|h| h.chars().all(|c| c.is_ascii_hexdigit())) else {
+            continue;
+        };
+        let hex = hex.to_ascii_uppercase();
+        // \definecolor{accent}{HTML}{1F77B4}
+        let line = src[..at].rfind('\n').map_or(0, |i| i + 1);
+        let name = src[line..at]
+            .rsplit_once("\\definecolor{")
+            .and_then(|(_, n)| n.strip_suffix("}{"));
+        let spec = name.map_or(hex.clone(), String::from);
+        if !out.iter().any(|(s, _)| *s == spec) {
+            out.push((spec, hex));
+        }
+    }
+    out
+}
+
 /// Colour the selection (an xcolor name or `HTML` hex): rewriting the colour of a
 /// `\textcolor` holding exactly it.
 pub fn set_color(src: &str, block: Range<usize>, sel: Range<usize>, color: &str) -> Option<Fmt> {
@@ -1101,6 +1125,14 @@ pub fn add_lualatex(src: &str) -> Option<(usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_colours_of_a_paper() {
+        let s = "\\definecolor{accent}{HTML}{1f77b4}\n\\begin{document}\n\\textcolor[HTML]{D62728}{a} \\textcolor{red}{b} \\textcolor[HTML]{D62728}{c} \\textcolor{accent}{d}";
+        let got = colors(s);
+        let got: Vec<_> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(got, [("accent", "1F77B4"), ("D62728", "D62728")]);
+    }
 
     #[test]
     fn a_style_goes_on_each_paragraph_and_not_on_what_is_not_text() {

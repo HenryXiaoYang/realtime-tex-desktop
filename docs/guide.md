@@ -64,7 +64,7 @@ take until the next full compile to appear.
 - In the outline, drag a heading onto a sibling to move the section with its subsections.
   Drag up to insert before the target or down to insert after it. Moves stay within a file.
 - On **Home**, use **Copy Format**, select destination text and choose **Apply Format**.
-  This copies common inline styles and explicit size, font and colour settings.
+  This copies common inline styles and explicit size, font and color settings.
   Select a table, figure, image or display formula to reveal its contextual tab.
 - **Review → Track Changes** marks ordinary visual typing, deletion and replacement
   within a paragraph. It uses the changes package. For an included file, set up the
@@ -189,8 +189,9 @@ fonts and ticks. Check the typeset pages for the final result.
   paste/cut/copy/undo/redo; the font (Serif, Sans, Mono or any installed font through fontspec, each shown in its own face,
   which also names LuaLaTeX for the file), the size (LaTeX's named sizes or points, ⌘⇧. / ⌘⇧,
   a step), bold ⌘B, italic ⌘I, underline ⌘U, strikethrough, sub- and superscript, small caps,
-  colour (a palette of xcolor's named colours, shades, or any hex code; the button shows the
-  colour at the caret); bullets, numbering, indent; alignment (⌘L, ⌘E, ⌘R, ⌘J); and styles (Normal, Title,
+  color (a palette of xcolor's named colors, those the document has or you picked before, and any
+  other by eye or by its hex code, put on with **Apply** or Enter; the button shows the
+  color at the caret); bullets, numbering, indent; alignment (⌘L, ⌘E, ⌘R, ⌘J); and styles (Normal, Title,
   Part/Chapter when the class has them, Section, Subsection, Subsubsection, Paragraph, ⌘⌥1–3, Quote). The
   buttons light up for the text at the caret and turn off what is on. They act on the
   selection (or the caret's word, or its paragraphs); a package an edit needs (xcolor, ulem,
@@ -209,7 +210,7 @@ fonts and ticks. Check the typeset pages for the final result.
 - The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), a table (sized on a grid, as in
   Word), a picture, a formula
   (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
-  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable, from every file it `\\input`s, `\\include`s or `\\subfile`s too; it goes in as "Figure~\\ref{…}"),
+  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (to any heading, figure, table or equation, in the document's other files too; it goes in as "Figure~\\ref{…}"),
   a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
   a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
   beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
@@ -218,18 +219,26 @@ fonts and ticks. Check the typeset pages for the final result.
   its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
   list offers its settings, and shows them in the sidebar (in the terminal's place when that is open).
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
-  of what the caret is in or what is selected — a figure (width, whether text wraps around it, placement, caption, label), an
-  image, a table, a heading (level, numbered, short title, label), an equation (numbered,
+  of what the caret is in or what is selected — a figure (its file from the project's
+  pictures, with a warning when it is not there; its width as a number, or the width of a column or
+  of the full text; whether text wraps around it, caption, label, and where it goes: near here,
+  exactly here, at the top or bottom of a page or on its own page), an image, a table (its columns'
+  alignment, and its lines: all, journal style with booktabs, or none), a heading (level, numbered, short title, label), an equation (numbered,
   environment, label), a list, or the document (class, font size, paper, orientation, columns, margins) — common ones
   first, the rest under Advanced. Changes apply as they are made, adding any package they need;
   a value that cannot go into the TeX (a width that is not a number, a label with a `#`) is
   kept out, with a note under the field saying what it takes.
 - With nothing selected the sidebar is the document's page setup: the paper drawn to scale with
   its text area, a margin field for all sides and one per side (written as `geometry` options,
-  which are added when missing), landscape, and the packages the preamble loads — × stops
-  loading one, the field below adds one on Enter. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
+  which are added when missing; a number alone takes the unit in use, and ↑ and ↓ change it),
+  landscape, and the packages the preamble loads — × stops
+  loading one, and the list below adds one, from those often used or any other typed by name; one
+  that the TeX installation does not have says so. A journal's class sets its own page, so there
+  the margins say **Set by** it, and nothing is put over them. With a chapter open these are the
+  main file's settings, and a change goes there, in its tab; so do the packages that a table or a
+  picture put into the chapter needs. The Layout tab's menus set the same, the choice in use checked. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centered; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
   1.5 lines or double, by `setspace`), the space between paragraphs, where the page number goes
-  (bottom centre, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
+  (bottom center, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
   are not listed: they stay in the preamble's source, the editor under the controls, which
   holds everything before `\begin{document}` as text. What is typed there goes into the source
   as it is typed (one undo step for a visit), except a command still being typed (`\ti`), which
@@ -256,7 +265,7 @@ Images and linked files still need to be available in the destination project.
   the formula typeset in place and redraws it with each keystroke; the paragraph around it is
   not turned into source. A second `$` or Escape closes the panel with the caret after the
   formula (a formula left blank goes). `\$` in the source box still prints a dollar sign.
-- In the main file, choose **Layout → Header & Footer** to edit the centred header,
+- In the main file, choose **Layout → Header & Footer** to edit the centered header,
   left footer and page number position. `%`, `&`, `#` and `_` are escaped; commands such as
   `\leftmark` go in as they are.
   **Layout → Section Breaks** toggles a page break, an odd-page break or landscape
@@ -268,6 +277,9 @@ Images and linked files still need to be available in the destination project.
 - Select a figure and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
   picture between paragraphs or to the other side of the page. **No Wrap** returns
   it to normal figure placement. LaTeX determines the final page position.
+- The other tools of the **Picture** and **Table** tabs put the keys into their field in the
+  sidebar. In a paper of two columns, **Across** sets a figure or a table over both (`figure*`,
+  `table*`).
 - Select a standard `tabular` and open **Table → Edit Cells**. Select a cell in
   the grid. **Merge →** combines it with its right neighbour and **Split** undoes
   that span. **Wider** and **Narrower** affect the column. **Taller** and **Shorter**
@@ -295,7 +307,7 @@ Images and linked files still need to be available in the destination project.
   canvas shows each point as a draggable dot. Choose a line, rectangle, circle, text label,
   arrow or Bézier curve and click to place it. Snap sets the grid spacing. Turn on **Align points**
   to match the horizontal or vertical coordinate of a nearby point as you drag. You can edit
-  labels in place, drag a circle's radius and set a shape's colour, line width, dashes and arrow. Before a change from the canvas is made,
+  labels in place, drag a circle's radius and set a shape's color, line width, dashes and arrow. Before a change from the canvas is made,
   the picture's TeX is checked (brackets that do not match, a path without its `;`, a path that
   ends on `--`, an empty coordinate, a `\node` without its text): a change that would add a
   problem is not made, and the panel says which line and why. The panel also says when the

@@ -258,7 +258,18 @@ impl Workspace {
                 (Drawing::new(plot), None)
             };
         let design = c.new(|c| Designer::new(doc, model, target, w, c));
+        // the function, or the first point
+        let first = {
+            let d = design.read(c);
+            let row = d.points.rows.first().map(|row| &row[0]);
+            let field = d.model.function.as_ref().map(|_| &d.function[0]);
+            field.or(row).filter(|_| plot).cloned()
+        };
         w.open_dialog(c, move |dialog, _, _| {
+            let dialog = match &first {
+                Some(field) => dialog.opens_on(field),
+                None => dialog,
+            };
             dialog
                 .title(if plot {
                     "Graph · PGFPlots"
@@ -946,6 +957,7 @@ impl Render for Designer {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .px_1()
                             .text_xs()
                             .text_color(
@@ -960,6 +972,7 @@ impl Render for Designer {
                     .child(
                         Button::new("drawing-save")
                             .debug_selector(|| "drawing-save".into())
+                            .main()
                             .primary()
                             .disabled(!self.ready(c))
                             .label(if self.target.is_some() {

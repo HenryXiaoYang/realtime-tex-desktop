@@ -595,6 +595,258 @@ impl Table {
     }
 }
 
+/// The lines of a table: every one, those of journals (booktabs: over it, under its header and
+/// under it) or none.
+pub const LINES: &[(&str, &str)] = &[
+    ("journal", "Journal style"),
+    ("all", "All"),
+    ("none", "None"),
+];
+
+impl Table {
+    /// Which of LINES the table has; "" for lines of its own.
+    pub fn lines(&self, src: &str) -> &'static str {
+        let slots: Vec<&str> = self.rule_slots(src).into_iter().map(|r| &src[r]).collect();
+        let spec = spelled_out(&src[self.spec.clone()]);
+        let bars = spec.matches('|').count();
+        let (drawn, mid) = (
+            slots.iter().filter(|s| s.contains("\\")).count(),
+            &slots[1..],
+        );
+        let full = slots.len() > self.rows.len() && slots.iter().all(|s| s.contains("\\hline"));
+        let ends = |s: Option<&&str>, rule| s.is_some_and(|s| s.contains(rule));
+        match () {
+            _ if drawn == 0 && bars == 0 => "none",
+            _ if full && bars > spec_tokens(&spec).len() => "all",
+            _ if bars == 0
+                && ends(slots.first(), "\\toprule")
+                && ends(slots.last(), "\\bottomrule")
+                && mid.iter().filter(|s| s.contains("\\midrule")).count() <= 1 =>
+            {
+                "journal"
+            }
+            _ => "",
+        }
+    }
+
+    /// The edit that gives it `style` of LINES. A line under some columns only (`\cline`, or
+    /// booktabs' `\cmidrule`) stays, but in a table without any. None for a table with lines where
+    /// this does not see them: after a comment, of a thickness of their own, or in a table inside.
+    pub fn set_lines(&self, src: &str, style: &str) -> Option<Vec<Change>> {
+        let hidden = |r: &Range<usize>| {
+            let t = &src[r.clone()];
+            t.starts_with('[') || RULES.iter().any(|rule| t.contains(rule))
+        };
+        let slots = self.rule_slots(src);
+        let after = slots.last().filter(|_| slots.len() > self.rows.len());
+        let rest = after.map_or("", |r| {
+            src[r.start + rules_len(&src[r.clone()])..r.end].trim()
+        });
+        if !rest.is_empty() || self.rows.iter().flat_map(|r| &r.cells).any(hidden) {
+            return None;
+        }
+        let mut out = vec![];
+        let spec = &spelled_out(&src[self.spec.clone()]);
+        let mut bare = String::new();
+        let mut at = 0;
+        for (prefix, t) in spec_cols(spec) {
+            let from = prefix.map_or(t.start, |p| p.start);
+            bare += &without_bars(&spec[at..from]);
+            bare += if style == "all" { "|" } else { "" };
+            bare += &spec[from..t.end];
+            at = t.end;
+        }
+        bare += &without_bars(&spec[at..]);
+        bare += if style == "all" { "|" } else { "" };
+        out.push(Change {
+            range: self.spec.clone(),
+            text: bare,
+        });
+        let own_lines = src[self.body.clone()].contains('\n');
+        let indent = match self.rows.first() {
+            Some(r) if own_lines => indent_of(src, r.start),
+            _ => String::new(),
+        };
+        let gap = match own_lines {
+            true => format!("\n{indent}"),
+            false => " ".into(),
+        };
+        let partial = |slot: &str| -> Vec<String> {
+            let cmds = slot.match_indices(['\\']).filter_map(|(i, _)| {
+                let rest = &slot[i..];
+                let name = ["\\cline", "\\cmidrule"]
+                    .iter()
+                    .find(|c| rest.starts_with(**c))?;
+                let open = rest.find('{')?;
+                let cols = &rest[open..=rest[open..].find('}')? + open];
+                Some(match style {
+                    "all" => format!("\\cline{cols}"),
+                    _ if *name == "\\cmidrule" => rest[..open + cols.len()].to_string(),
+                    _ => format!("\\cmidrule(lr){cols}"),
+                })
+            });
+            cmds.collect()
+        };
+        // under the header: where a line is that the others have not, else under the first row (or
+        // the second, when a line under some of its columns groups those of the next)
+        let rows = self.rows.len();
+        let inner = 1..rows;
+        let full = |s: &Range<usize>| {
+            let s = &src[s.clone()];
+            s.contains("\\hline") || s.contains("\\midrule")
+        };
+        let lined: Vec<usize> = inner
+            .clone()
+            .filter(|i| slots.get(*i).is_some_and(full))
+            .collect();
+        let grouped = |i: &usize| {
+            slots
+                .get(*i)
+                .is_some_and(|s| !partial(&src[s.clone()]).is_empty())
+        };
+        let header = match lined.as_slice() {
+            [only] => *only,
+            _ => inner.clone().find(|i| !grouped(i)).unwrap_or(rows),
+        };
+        for i in 0..=rows {
+            let last = i == rows;
+            let rule = match (style, i) {
+                ("all", _) => "\\hline",
+                ("journal", 0) => "\\toprule",
+                ("journal", _) if last => "\\bottomrule",
+                ("journal", i) if i == header => "\\midrule",
+                _ => "",
+            };
+            // the last row has no `\\` to put a line after
+            let Some(slot) = slots.get(i).cloned() else {
+                let end = self.rows.last().and_then(|r| r.cells.last()).map(|c| c.end);
+                if let (Some(end), false) = (end, rule.is_empty()) {
+                    out.push(Change {
+                        range: end..end,
+                        text: format!(" \\\\{gap}{rule}"),
+                    });
+                }
+                continue;
+            };
+            let old = &src[slot.clone()];
+            let mut rules = match style {
+                "none" => vec![],
+                _ => partial(old),
+            };
+            if !rule.is_empty() {
+                // (over the lines that group columns there is one of its own above the table only)
+                rules.insert(if i == 0 { 0 } else { rules.len() }, rule.into());
+            }
+            if style == "all" {
+                // (a full line covers those under some columns)
+                rules.retain(|r| r == "\\hline");
+            }
+            let tail = match last {
+                // up to `\end{tabular}`, on the line it is on
+                true if own_lines => &old[old.rfind('\n').unwrap_or(old.len())..],
+                true => " ",
+                false => gap.as_str(),
+            };
+            let mut text = String::new();
+            for r in rules {
+                text += &gap;
+                text += &r;
+            }
+            text += tail;
+            // `\hline` ends at what is no letter
+            if text != old {
+                out.push(Change { range: slot, text });
+            }
+        }
+        // a cell over several columns has its own bars
+        if style != "all" {
+            for cell in self.rows.iter().flat_map(|r| &r.cells) {
+                let tex = &src[cell.clone()];
+                if let Some((_, n)) = span(tex)
+                    && let Some(open) = tex[n.end + 1..].find('{').map(|i| n.end + 1 + i)
+                    && let Some(close) = group_end(tex, open)
+                    && tex[open..close].contains('|')
+                {
+                    out.push(Change {
+                        range: cell.start + open + 1..cell.start + close,
+                        text: without_bars(&tex[open + 1..close]),
+                    });
+                }
+            }
+        }
+        out.retain(|c| src[c.range.clone()] != c.text);
+        Some(out)
+    }
+
+    /// The columns in `cols` aligned `a` (`l`, `c` or `r`), a fixed width kept; whether that takes
+    /// the `array` package. None where one cannot be.
+    pub fn set_align(&self, src: &str, cols: Range<usize>, a: char) -> Option<(Change, bool)> {
+        let mut spec = spelled_out(&src[self.spec.clone()]);
+        let mut array = false;
+        // from the last, so that the places of the others stay
+        for (prefix, t) in spec_cols(&spec).get(cols)?.iter().rev() {
+            let text = &spec[t.clone()];
+            if matches!(text, "l" | "c" | "r") {
+                spec.replace_range(t.clone(), &a.to_string());
+            } else if text.starts_with(['p', 'm', 'b', 'X']) {
+                array = true;
+                let new = align_prefix(a);
+                let Some(p) = prefix else {
+                    spec.insert_str(t.start, new);
+                    continue;
+                };
+                // (what else the `>{…}` does stays)
+                let mut inside = spec[p.start + 2..p.end - 1].to_string();
+                for cmd in [
+                    "\\centering",
+                    "\\raggedleft",
+                    "\\raggedright",
+                    "\\arraybackslash",
+                ] {
+                    inside = inside.replace(cmd, "");
+                }
+                spec.replace_range(p.clone(), &format!("{}{inside}}}", &new[..new.len() - 1]));
+            } else {
+                return None;
+            }
+        }
+        let range = self.spec.clone();
+        Some((Change { range, text: spec }, array))
+    }
+}
+
+/// A spec with `*{3}{c}` written out as `ccc`.
+fn spelled_out(spec: &str) -> String {
+    let mut spec = spec.to_string();
+    while let Some(at) = spec.find("*{")
+        && let Some(n) = group_end(&spec, at + 1)
+        && spec[n + 1..].starts_with('{')
+        && let Some(end) = group_end(&spec, n + 1)
+        && let Ok(times) = spec[at + 2..n].trim().parse::<usize>()
+        && times <= 100
+    {
+        let cols = spec[n + 2..end].repeat(times);
+        spec.replace_range(at..=end, &cols);
+    }
+    spec
+}
+
+/// `spec`, or a part of one, without its lines; what a group in it says stays.
+fn without_bars(spec: &str) -> String {
+    let mut depth = 0;
+    let mut kept = String::new();
+    for c in spec.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            '|' if depth == 0 => continue,
+            _ => {}
+        }
+        kept.push(c);
+    }
+    kept
+}
+
 /// How many columns a cell that starts with `\multicolumn{n}` is over, and where its `n` is.
 fn span(cell: &str) -> Option<(usize, Range<usize>)> {
     // (comments before it are no part of it)
@@ -782,6 +1034,78 @@ pub fn apply(src: &str, mut changes: Vec<Change>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_table_takes_the_lines_of_a_journal_of_a_grid_or_none() {
+        let grid = "\\begin{tabular}{|l|r|}\n    \\hline\n    A & B \\\\\n    \\hline\n    1 & 2 \\\\\n    \\hline\n    3 & 4 \\\\\n    \\hline\n  \\end{tabular}";
+        let journal = "\\begin{tabular}{lr}\n    \\toprule\n    A & B \\\\\n    \\midrule\n    1 & 2 \\\\\n    3 & 4 \\\\\n    \\bottomrule\n  \\end{tabular}";
+        let none = "\\begin{tabular}{lr}\n    A & B \\\\\n    1 & 2 \\\\\n    3 & 4 \\\\\n  \\end{tabular}";
+        let all = [("all", grid), ("journal", journal), ("none", none)];
+        for (style, src) in all {
+            assert_eq!(table(src).lines(src), style);
+            for (to, want) in all {
+                assert_eq!(
+                    apply(src, table(src).set_lines(src, to).unwrap()),
+                    want,
+                    "{style} to {to}"
+                );
+            }
+        }
+        let set = |src: &str, style: &str| apply(src, table(src).set_lines(src, style).unwrap());
+        // the last row without its end, on one line, a cell over two columns, a grouped header
+        assert_eq!(
+            set(
+                "\\begin{tabular}{ll} a & b \\\\ c & d \\end{tabular}",
+                "journal"
+            ),
+            "\\begin{tabular}{ll} \\toprule a & b \\\\ \\midrule c & d \\\\ \\bottomrule \\end{tabular}"
+        );
+        assert_eq!(
+            set(
+                "\\begin{tabular}{*{2}{l|}}\na & b \\\\\n\\end{tabular}",
+                "none"
+            ),
+            "\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}"
+        );
+        for lines in ["% note\n\\hline\n", "\\midrule[1pt]\n"] {
+            let src = format!("\\begin{{tabular}}{{l}}\na \\\\ {lines}b \\\\\n\\end{{tabular}}");
+            assert!(table(&src).set_lines(&src, "none").is_none());
+        }
+        let grouped = "\\begin{tabular}{|l|p{3cm}|@{|}c|}\n\\hline\n\\multicolumn{2}{|c|}{A} & B \\\\\n\\cline{1-2}\na & b & c \\\\\n\\hline\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n\\hline\n\\end{tabular}";
+        assert_eq!(table(grouped).lines(grouped), "");
+        assert_eq!(
+            set(grouped, "journal"),
+            "\\begin{tabular}{lp{3cm}@{|}c}\n\\toprule\n\\multicolumn{2}{c}{A} & B \\\\\n\\cmidrule(lr){1-2}\na & b & c \\\\\n\\midrule\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n\\bottomrule\n\\end{tabular}"
+        );
+    }
+
+    #[test]
+    fn columns_are_aligned_and_keep_their_width() {
+        let set = |spec: &str, cols, a| {
+            let src = format!("\\begin{{tabular}}{{{spec}}} a & b & c \\end{{tabular}}");
+            let (change, array) = table(&src).set_align(&src, cols, a)?;
+            let out = apply(&src, vec![change]);
+            Some((out[16..out.find("} a").unwrap()].to_string(), array))
+        };
+        let got = |spec: &str, array| Some((spec.to_string(), array));
+        assert_eq!(set("|l|l|r|", 1..2, 'c'), got("|l|c|r|", false));
+        assert_eq!(set("lcr", 0..3, 'r'), got("rrr", false));
+        assert_eq!(
+            set("lp{3cm}c", 1..2, 'c'),
+            got("l>{\\centering\\arraybackslash}p{3cm}c", true)
+        );
+        assert_eq!(
+            set(
+                "l>{\\raggedright\\arraybackslash\\itshape}p{3cm}c",
+                1..2,
+                'r'
+            ),
+            got("l>{\\raggedleft\\arraybackslash\\itshape}p{3cm}c", true)
+        );
+        assert_eq!(set("*{2}{l}c", 1..2, 'r'), got("lrc", false));
+        assert_eq!(set("lSc", 1..2, 'c'), None);
+        assert_eq!(set("ll", 5..6, 'c'), None);
+    }
 
     const COMMENTED: &str =
         "\\begin{tabular}{ll}\n  A % one\n  & B % two\n  \\\\\n  C & D % last\n\\end{tabular}";

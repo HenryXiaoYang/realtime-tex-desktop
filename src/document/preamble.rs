@@ -115,6 +115,44 @@ pub fn class(src: &str) -> Option<&str> {
     Some(src[class.arg?].trim())
 }
 
+/// The classes that leave the page to the document: LaTeX's own, and those made like them.
+const PLAIN: [&str; 24] = [
+    "article",
+    "report",
+    "book",
+    "letter",
+    "beamer",
+    "memoir",
+    "minimal",
+    "slides",
+    "proc",
+    "extarticle",
+    "extreport",
+    "extbook",
+    "amsart",
+    "amsbook",
+    "amsproc",
+    "scrartcl",
+    "scrreprt",
+    "scrbook",
+    "scrlttr2",
+    "ctexart",
+    "ctexrep",
+    "ctexbook",
+    "standalone",
+    "subfiles",
+];
+
+/// The class that sets the page itself, as a journal's does.
+pub fn journal(src: &str) -> Option<&str> {
+    class(src).filter(|c| !PLAIN.contains(c))
+}
+
+/// The class whose margins the document has: a journal's, unless the document loads geometry.
+pub fn sets_margins(src: &str) -> Option<&str> {
+    journal(src).filter(|_| !loads(src, "geometry"))
+}
+
 /// The packages the preamble loads, in order.
 pub fn packages(src: &str) -> Vec<String> {
     uses(src).into_iter().flat_map(|(_, names)| names).collect()

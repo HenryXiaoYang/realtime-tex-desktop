@@ -239,19 +239,10 @@ impl Doc {
 
     /// The packages `packages` before `\begin{document}` when the preamble lacks them, with a
     /// note in the status bar (the caret and selection follow); fontspec also names LuaLaTeX.
-    /// In a file with no preamble it says what the main one lacks.
+    /// In a file with no preamble they are wanted of the main one.
     pub(super) fn add_packages(&mut self, packages: &[&str], cx: &mut Context<Self>) {
-        if !packages.is_empty() && document::preamble::begin_document(&self.source).is_none() {
-            let main = document::main_for(&self.root, &self.path);
-            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
-            let missing = packages
-                .iter()
-                .filter(|p| !document::preamble::loads(&text, p))
-                .map(|p| format!("\\usepackage{{{p}}}"))
-                .collect::<Vec<_>>();
-            if main != self.path && !missing.is_empty() {
-                self.status = format!("Needs {} in {main}", missing.join(" and "));
-            }
+        if document::preamble::begin_document(&self.source).is_none() {
+            self.wanted.extend(packages.iter().map(|p| p.to_string()));
             return;
         }
         let mut added = vec![];

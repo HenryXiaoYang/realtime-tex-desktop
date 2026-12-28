@@ -27,9 +27,13 @@ const DIALOGS: &[(&str, Open, &[&str])] = &[
     (
         "Cross-reference",
         Workspace::open_reference_picker,
-        &["Search"],
+        &["Search", "Insert", "Cancel"],
     ),
-    ("Citation", Workspace::open_citation_picker, &["Search"]),
+    (
+        "Citation",
+        Workspace::open_citation_picker,
+        &["Search", "Insert", "New Entry", "Import DOI", "Cancel"],
+    ),
     ("Symbols", Workspace::symbols, &["Search"]),
     (
         "New style",
@@ -39,7 +43,7 @@ const DIALOGS: &[(&str, Open, &[&str])] = &[
     (
         "Header and footer",
         Workspace::header_editor,
-        &["Header", "Footer", "Bottom centre", "Apply", "Cancel"],
+        &["Header", "Footer", "Bottom center", "Apply", "Cancel"],
     ),
     ("Section layout", Workspace::section_layout, &["Search"]),
     (
@@ -143,6 +147,11 @@ const DIALOGS: &[(&str, Open, &[&str])] = &[
         |ws, w, c| ws.move_into(vec!["notes.tex".into()], "sub".into(), w, c),
         &["Keep Both", "Cancel"],
     ),
+    (
+        "Diagram",
+        |ws, w, c| ws.designer(false, w, c),
+        &["Rectangle", "Preview Grid", "Label", "Apply", "Cancel"],
+    ),
     ("Trash", trash_unsaved, &["Move to Trash", "Cancel"]),
 ];
 
@@ -166,7 +175,6 @@ const DOCUMENT_PANEL: &[&str] = &[
     "Bottom",
     "Left",
     "Right",
-    "Stop loading amsmath",
     "Add a package",
     "Advanced",
 ];
@@ -395,13 +403,15 @@ fn f6_goes_from_part_to_part(cx: &mut TestAppContext) {
             cx.update(|window, _| region_of(window).unwrap().to_string())
         };
         let go = |to: &str, cx: &mut VisualTestContext| {
-            for _ in 0..9 {
-                if part(cx) == to {
+            let mut seen = vec![];
+            for _ in 0..12 {
+                seen.push(part(cx));
+                if seen.last().unwrap() == to {
                     return;
                 }
                 press("f6", cx);
             }
-            panic!("no {to}");
+            panic!("no {to}: {seen:?}");
         };
         let mut check = |what: &str, stops: &[&str], cx: &mut VisualTestContext| {
             let found = walk(cx);
@@ -555,6 +565,37 @@ fn what_has_its_own_tab_keeps_it(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The graph dialog opens in its first field, the first of the points or the function, and Tab goes
+/// cell by cell. (Remove is there while a point is chosen, so not on the way back.)
+#[gpui_kit::test]
+fn tab_walks_through_a_graph(cx: &mut TestAppContext) {
+    let dir = project("graph-walk", &[("main.tex", SRC.as_bytes())]);
+    crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+    let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+    cx.update(|window, _| window.activate_window());
+    ws.update_in(cx, |s, w, c| {
+        visit("Hello", s, w, c);
+        s.designer(true, w, c)
+    });
+    settle(cx);
+    let cells = (1..=6).flat_map(|row| ["x", "y"].map(|c| format!("{c}, row {row}")));
+    let rest = [
+        "x axis", "y axis", "Insert", "Cancel", "Points", "Line", "Grid",
+    ];
+    for name in cells.chain(rest.map(String::from)) {
+        assert_eq!(at(cx), name);
+        press("tab", cx);
+    }
+    assert_eq!(at(cx), "x, row 1");
+    (0..4).for_each(|_| press("shift-tab", cx));
+    press("right", cx);
+    let function = [
+        "y =", "From", "To", "x axis", "y axis", "Insert", "Cancel", "Function", "Grid", "Undo",
+    ];
+    assert_eq!(walk(cx).unwrap(), function);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// The ribbon's two panels, opened by key: a grid of colours is one stop, with the arrow keys inside.
 #[gpui_kit::test]
 fn tab_walks_through_the_ribbons_panels(cx: &mut TestAppContext) {
@@ -569,8 +610,15 @@ fn tab_walks_through_the_ribbons_panels(cx: &mut TestAppContext) {
     for (tab, button, stops) in [
         (
             RibbonTab::Home,
-            "More colours",
-            &["Automatic", "Black", "Very light red", "Hex colour"][..],
+            "More colors",
+            &[
+                "Automatic",
+                "Black",
+                "Saturation and brightness",
+                "Hue",
+                "Hex code",
+                "Apply",
+            ][..],
         ),
         (RibbonTab::Insert, "Table", &["Rows", "Columns", "Insert"]),
     ] {

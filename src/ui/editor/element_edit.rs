@@ -23,8 +23,38 @@ impl Doc {
     /// The element and its fields now.
     pub fn element_fields(&self) -> (Element, Vec<Field>) {
         let el = self.element();
-        let fields = element::fields(&self.source, &el);
+        let mut fields = element::fields(&self.source, &el);
+        if let Some((cols, now)) = self.table_columns(&el) {
+            let label = match cols.len() {
+                1 => "Column alignment",
+                _ => "Alignment of all columns",
+            };
+            fields.insert(
+                fields
+                    .iter()
+                    .take_while(|f| f.key != "lines")
+                    .count()
+                    .min(fields.len()),
+                Field {
+                    key: "columns",
+                    label,
+                    input: element::Input::Choice(vec![
+                        ("l", "Left"),
+                        ("c", "Center"),
+                        ("r", "Right"),
+                    ]),
+                    advanced: false,
+                    value: now.map_or(String::new(), String::from),
+                },
+            );
+        }
         (el, fields)
+    }
+
+    /// Whether the element at hand is a float over both columns of the paper.
+    pub fn element_spans_both(&self) -> bool {
+        let t = &self.source[self.element().range];
+        t.starts_with("\\begin{figure*}") || t.starts_with("\\begin{table*}")
     }
 
     /// Give field `key` of the element at hand `value`, as an undo step.
@@ -97,7 +127,11 @@ impl Doc {
         checkpoint: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(change) = element::set(&self.source, el, key, value) else {
+        let change = match key {
+            "columns" => self.align_columns(el, value),
+            _ => element::set(&self.source, el, key, value),
+        };
+        let Some(change) = change else {
             return;
         };
         if self.source.get(change.range.clone()) == Some(change.text.as_str()) {
@@ -187,13 +221,23 @@ impl Doc {
 
     /// Load package `name` (already loaded: nothing), as an undo step.
     pub fn add_package(&mut self, name: &str, cx: &mut Context<Self>) {
-        if !preamble::is_package_name(name) {
+        if preamble::is_package_name(name) {
+            self.load_packages(&[name.to_string()], cx);
+        }
+    }
+
+    /// Load those of `names` that are not loaded yet, as one undo step.
+    pub fn load_packages(&mut self, names: &[String], cx: &mut Context<Self>) {
+        let have = self.packages();
+        let names = names.iter().map(String::as_str);
+        let new: Vec<&str> = names.filter(|n| !have.iter().any(|h| h == n)).collect();
+        if new.is_empty() {
             return;
         }
         self.checkpoint();
         self.typing = None;
         self.overlay = None;
-        self.add_packages(&[name], cx);
+        self.add_packages(&new, cx);
         cx.notify();
     }
 
@@ -315,5 +359,10 @@ impl Doc {
             at += part.len() + 2;
         }
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
+    }
+
+    /// Block `i` selected, as by a click beside its text.
+    pub fn select_block(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.set_selection(i, i, cx);
     }
 }

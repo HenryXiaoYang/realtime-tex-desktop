@@ -130,7 +130,7 @@ impl Workspace {
         let values = pagelayout::head_foot(&old);
         let header = c.new(|c| {
             TextField::new(w, c)
-                .placeholder("Centred header")
+                .placeholder("Centered header")
                 .with_text(values.header)
         });
         let footer = c.new(|c| {
@@ -190,7 +190,7 @@ impl Workspace {
             let choices = widgets::segmented(
                 "page-number",
                 &[
-                    ("center", None, "Bottom centre"),
+                    ("center", None, "Bottom center"),
                     ("right", None, "Bottom right"),
                     ("headright", None, "Top right"),
                     ("none", None, "None"),

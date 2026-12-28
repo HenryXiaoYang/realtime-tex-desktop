@@ -72,8 +72,6 @@ impl Dialog {
     }
 
     /// Opens with the keys in `field`, where its first control is not what it is for.
-    // (for the graph dialog, which comes with beui/paper)
-    #[allow(dead_code)]
     pub fn opens_on(mut self, field: &Entity<Field>) -> Self {
         self.first = Some(field.clone());
         self

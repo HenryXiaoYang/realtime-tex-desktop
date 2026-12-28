@@ -1208,6 +1208,8 @@ mod tests {
     #[gpui_kit::test]
     fn nothing_opens_without_a_place_for_it(cx: &mut TestAppContext) {
         let dir = project("nowhere", &[("main.tex", SRC.as_bytes()), ("a.txt", b"")]);
+        // (an rtex would have its own to say)
+        crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
         type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
         let opens: [Open; 7] = [
             Workspace::open_link_dialog,

@@ -4,6 +4,7 @@ use super::*;
 use crate::ui::controls::popover;
 use crate::ui::dialog::{Dialog, WindowExt};
 use crate::ui::tab;
+use beui::color_picker::{ColorPicker, ColorPickerArea, ColorPickerHexInput, ColorPickerHue};
 
 /// What a widget calls with the value picked.
 pub(in crate::ui) type OnPick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
@@ -31,11 +32,15 @@ pub(super) const XCOLORS: &[(&str, &str, u32)] = &[
     ("pink", "Pink", 0xffbfbf),
 ];
 
-/// A colour as the TeX names it: an xcolor name when it is one, else HTML hex.
-pub(super) fn color_spec(c: Hsla) -> String {
+fn hex_of(c: Hsla) -> u32 {
     let rgb = c.to_rgb();
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let hex = (byte(rgb.r) << 16) | (byte(rgb.g) << 8) | byte(rgb.b);
+    (byte(rgb.r) << 16) | (byte(rgb.g) << 8) | byte(rgb.b)
+}
+
+/// A colour as the TeX names it: an xcolor name when it is one, else HTML hex.
+pub(super) fn color_spec(c: Hsla) -> String {
+    let hex = hex_of(c);
     match XCOLORS.iter().find(|(_, _, x)| *x == hex) {
         Some((name, ..)) => name.to_string(),
         None => format!("{hex:06X}"),
@@ -43,11 +48,13 @@ pub(super) fn color_spec(c: Hsla) -> String {
 }
 
 /// A TeX colour spec as a person reads it: xcolor's name, or the hex code; empty, Automatic.
-fn color_name(spec: &str) -> String {
+pub(super) fn color_name(spec: &str) -> String {
     match XCOLORS.iter().find(|(n, ..)| *n == spec) {
         Some((_, label, _)) => label.to_string(),
         None if spec.is_empty() => "Automatic".into(),
-        None => format!("#{spec}"),
+        None if color_of(spec).is_some() => format!("#{spec}"),
+        // (one that the document names)
+        None => spec.into(),
     }
 }
 
@@ -159,36 +166,14 @@ fn swatch(id: impl Into<ElementId>, c: Hsla, name: SharedString, on: bool, cx: &
         )
 }
 
-/// What a shade in the palette is called, from its hue and lightness.
-fn shade_name(h: usize, l: f32) -> String {
-    const HUES: [&str; 10] = [
-        "red", "orange", "yellow", "lime", "green", "teal", "cyan", "blue", "violet", "pink",
-    ];
-    let tone = match l {
-        l if l >= 0.8 => "Very light ",
-        l if l >= 0.6 => "Light ",
-        l if l >= 0.45 => "",
-        l if l >= 0.3 => "Dark ",
-        _ => "Very dark ",
-    };
-    let hue = HUES[h % 10];
-    if tone.is_empty() {
-        let mut c = hue.chars();
-        c.next()
-            .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-    } else {
-        format!("{tone}{hue}")
-    }
-}
-
 /// The text-colour button, split as Word's: the A puts on `last` (the colour last picked, shown
 /// under it); the arrow opens the palette (`now` checked, the colour at the caret): xcolor's
-/// named colours (which read well in the TeX), shades of each hue, and any colour by its hex
-/// code (`hex`, a field the caller keeps). A pick becomes the button's colour too.
+/// named colours (which read well in the TeX), those `used` before (each with its hex code), and
+/// any other, chosen by eye or by its hex code. A pick becomes the button's colour too.
 pub(super) fn color_palette(
     now: Option<String>,
     last: &str,
-    hex: Entity<TextField>,
+    used: impl Fn(&mut App) -> Vec<(String, String)> + 'static,
     on_pick: OnPick<String>,
     on_apply: OnPick<()>,
     enabled: bool,
@@ -200,7 +185,7 @@ pub(super) fn color_palette(
         .ghost()
         .small()
         .disabled(!enabled)
-        .tip(format!("Text colour: {}", color_name(last)))
+        .tip(format!("Text color: {}", color_name(last)))
         .on_click(move |_, window, cx| on_apply((), window, cx))
         .child(
             div()
@@ -223,8 +208,8 @@ pub(super) fn color_palette(
             .height(20.0)
             .disabled(!enabled)
             .icon(Icon::default().path("icons/chevron-down.svg"))
-            .tip("More colours"),
-        move |popover, _, cx| {
+            .tip("More colors"),
+        move |popover, window, cx| {
             let pick = |spec: String| {
                 let (on_pick, popover) = (on_pick.clone(), popover.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -237,7 +222,7 @@ pub(super) fn color_palette(
                 .flex_wrap()
                 .gap_0p5()
                 .w(px(10.0 * 24.0))
-                .tools("named", 10);
+                .tools("named colors", 10);
             for (i, (name, label, x)) in XCOLORS.iter().enumerate() {
                 let on = now.as_deref() == Some(*name);
                 named = named.child(
@@ -245,27 +230,85 @@ pub(super) fn color_palette(
                         .on_click(pick(name.to_string())),
                 );
             }
-            // ten hues, from light to dark
-            let mut shades = div().flex().flex_col().gap_0p5().tools("shades", 10);
-            for l in [0.85, 0.7, 0.5, 0.35, 0.2] {
-                let mut row = div().flex().gap_0p5();
-                for h in 0..10 {
-                    let c = hsla(h as f32 / 10.0, 0.8, l, 1.0);
-                    let spec = color_spec(c);
-                    let on = now.as_deref() == Some(spec.as_str());
-                    row = row.child(
-                        swatch(
-                            ("sh", (l * 100.0) as usize * 16 + h),
-                            c,
-                            shade_name(h, l).into(),
-                            on,
-                            cx,
-                        )
-                        .on_click(pick(spec)),
-                    );
-                }
-                shades = shades.child(row);
+            let used = used(cx);
+            let mut mine = div()
+                .flex()
+                .flex_wrap()
+                .gap_0p5()
+                .w(px(10.0 * 24.0))
+                .tools("used colors", 10);
+            for (i, (spec, hex)) in used.iter().enumerate() {
+                let c = color_of(hex).unwrap_or(cx.theme().foreground);
+                let on = now.as_deref() == Some(spec);
+                mine = mine.child(
+                    swatch(("used", i), c, color_name(spec).into(), on, cx)
+                        .debug_selector(move || format!("used-{i}"))
+                        .on_click(pick(spec.clone())),
+                );
             }
+            // the colour being chosen, and whether Enter was the last key: it goes on with Enter or
+            // Apply alone, so that finding it by eye is one undo step
+            let start = now.as_ref().and_then(|n| {
+                let known = used.iter().find(|u| u.0 == *n).map(|u| u.1.as_str());
+                color_of(known.unwrap_or(n))
+            });
+            let start = format!("#{:06x}", hex_of(start.unwrap_or(rgb(0x1f77b4).into())));
+            let chosen = window.use_keyed_state("chosen", cx, |_, _| (start, false));
+            let shown = chosen.read(cx).0.clone();
+            let apply = {
+                let (on_pick, popover, chosen) = (on_pick.clone(), popover.clone(), chosen.clone());
+                Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let hex = chosen.read(cx).0.clone();
+                    if let Some(c) = color_of(hex.trim_start_matches('#')) {
+                        on_pick(color_spec(c), window, cx);
+                        popover.close(window, cx);
+                    }
+                })
+            };
+            let (change, commit, entered, enter) =
+                (chosen.clone(), chosen.clone(), chosen, apply.clone());
+            let other = ColorPicker::new("other-color")
+                .aria_label("Another color")
+                .alpha(false)
+                .value(shown)
+                .on_change(move |hex, _, cx| {
+                    change.update(cx, |c, cx| {
+                        c.0 = hex.to_string();
+                        cx.notify();
+                    })
+                })
+                .on_commit(move |hex, window, cx| {
+                    let now = commit.update(cx, |c, _| {
+                        c.0 = hex.to_string();
+                        std::mem::take(&mut c.1)
+                    });
+                    if now {
+                        enter(window, cx);
+                    }
+                })
+                .child(|p| ColorPickerArea::new(p).h(px(110.0)))
+                .child(ColorPickerHue::new)
+                .child(move |p| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .debug_selector(|| "color-hex".into())
+                                .flex_1()
+                                .min_w_0()
+                                .child(ColorPickerHexInput::new(p).aria_label("Hex code")),
+                        )
+                        .child(
+                            Button::new("color-apply")
+                                .debug_selector(|| "color-apply".into())
+                                .primary()
+                                .small()
+                                .label("Apply")
+                                .on_click(move |_, window, cx| apply(window, cx)),
+                        )
+                });
             let theme = cx.theme().clone();
             let label =
                 |t: &'static str| div().text_xs().text_color(theme.muted_foreground).child(t);
@@ -285,12 +328,20 @@ pub(super) fn color_palette(
                         .label("Automatic")
                         .on_click(pick(String::new())),
                 )
-                .child(label("Named colours"))
+                .child(label("Named colors"))
                 .child(named)
-                .child(label("More colours"))
-                .child(shades)
-                .child(label("Hex (Enter to apply)"))
-                .child(small_input(&hex).aria_label("Hex colour"))
+                .when(!used.is_empty(), |d| {
+                    d.child(label("Used before")).child(mine)
+                })
+                .child(label("Another color"))
+                .child(
+                    div()
+                        .capture_key_down(move |ev, _, cx| {
+                            let enter = ev.keystroke.key == "enter";
+                            entered.update(cx, |c, _| c.1 = enter);
+                        })
+                        .child(tab::seen("other-color", other)),
+                )
         },
     );
     div()
@@ -517,13 +568,6 @@ mod tests {
             assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
         }
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn shades_have_names() {
-        assert_eq!(super::shade_name(7, 0.85), "Very light blue");
-        assert_eq!(super::shade_name(0, 0.5), "Red");
-        assert_eq!(super::shade_name(4, 0.2), "Very dark green");
     }
 
     #[test]

@@ -28,7 +28,7 @@ written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 ## Highlights
 
 - Type, select, copy and undo on the typeset pages, with input methods composing in place.
-- Format text from a Word-like ribbon: fonts, sizes, colours, lists, alignment and styles.
+- Format text from a Word-like ribbon: fonts, sizes, colors, lists, alignment and styles.
 - Edit a formula in a panel with symbol buttons while the page redraws it on each keystroke.
 - Open any paragraph, macro, reference or citation as its TeX source in place.
 - Insert tables, pictures, TikZ pictures, links, cross-references, footnotes and citations.

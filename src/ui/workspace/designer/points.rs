@@ -1,6 +1,7 @@
 // The points of a graph as a table of x and y, as a spreadsheet has them: Tab goes to the next
 // cell, Enter to the one below, and two copied columns go in at the cell with the caret.
 use super::*;
+use crate::ui::tab::TabExt as _;
 
 /// The most points a graph has.
 pub(super) const MOST: usize = 250;
@@ -9,7 +10,7 @@ const ROW: f32 = 28.0;
 /// The rows, the last one empty for the next point. What a cell holds may not be a number yet.
 #[derive(Default)]
 pub(super) struct Points {
-    rows: Vec<[Entity<TextField>; 2]>,
+    pub(super) rows: Vec<[Entity<TextField>; 2]>,
     scroll: ScrollHandle,
     /// The row of each point of the drawing.
     of: Vec<usize>,
@@ -294,13 +295,14 @@ impl Designer {
                                 pressed.update(cx, |f, cx| f.press(ev, window, cx));
                             }
                         })
-                        .child(div().w_full().overflow_hidden().child(
+                        .child(div().w_full().overflow_hidden().child(crate::ui::tab::seen(
+                            ("point", r * 2 + c),
                             beui::field::field(field).aria_label(format!(
                                 "{}, row {}",
                                 ["x", "y"][c],
                                 r + 1
                             )),
-                        ))
+                        )))
                 }))
         });
         div()
@@ -331,6 +333,7 @@ impl Designer {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.points.scroll)
+                    .reveals_in(&self.points.scroll)
                     .children(rows),
             )
     }

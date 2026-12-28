@@ -58,6 +58,7 @@ impl Workspace {
         self._subs
             .push(cx.observe_in(&doc, window, |this, doc, window, cx| {
                 this.show_notices(&doc, window, cx);
+                this.load_wanted(&doc, window, cx);
                 cx.notify();
             }));
         self._subs.push(cx.subscribe_in(

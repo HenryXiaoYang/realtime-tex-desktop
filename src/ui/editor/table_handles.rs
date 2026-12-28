@@ -7,6 +7,8 @@
 // the table near a row line, or just over it near a column line, a ⊕ there and an accent along
 // the line; a click on the ⊕ puts an empty row or column in at that line.
 use super::*;
+use crate::document::element::{self, Element, Kind};
+use crate::document::preamble;
 use crate::document::table;
 use crate::document::table_lines::{self, Lines};
 
@@ -65,6 +67,16 @@ pub(super) struct LineDrag {
     now: f64,
     /// A change has been made: the undo step is taken.
     pub(super) began: bool,
+}
+
+/// The row and column of the cell that source offset `off` is in.
+fn cell_of(t: &table::Table, src: &str, off: usize) -> Option<(usize, usize)> {
+    if !t.body.contains(&off) {
+        return None;
+    }
+    let r = t.rows.iter().rposition(|r| r.start <= off)?;
+    let c = t.rows[r].cells.iter().rposition(|c| c.start <= off);
+    Some((r, t.col_of(src, r, c.unwrap_or(0))))
 }
 
 impl Doc {
@@ -359,12 +371,38 @@ impl Doc {
     fn table_cell(&self, bi: usize, off: usize) -> Option<(usize, usize)> {
         let src = &self.source;
         let t = table::find(src, self.blocks.get(bi)?.range.clone())?;
-        if !t.body.contains(&off) {
+        cell_of(&t, src, off)
+    }
+
+    /// The columns of table `el` to align: the caret's, else all; and how they are now, if alike.
+    /// None where they cannot be (numbers lined up by siunitx, say).
+    pub(super) fn table_columns(&self, el: &Element) -> Option<(Range<usize>, Option<char>)> {
+        let src = &self.source;
+        let t = table::find(src, (el.kind == Kind::Table).then(|| el.range.clone())?)?;
+        let caret = self.caret.as_ref().filter(|_| self.selection().is_none());
+        let cell = caret.and_then(|c| cell_of(&t, src, c.off));
+        let cols = cell.map_or(0..t.cols(), |(_, c)| c..c + 1);
+        let (_, array) = t.set_align(src, cols.clone(), 'c')?;
+        // (REVTeX and array have an error for every column of a fixed width)
+        if array && preamble::class(src).is_some_and(|c| c.starts_with("revtex")) {
             return None;
         }
-        let r = t.rows.iter().rposition(|r| r.start <= off)?;
-        let c = t.rows[r].cells.iter().rposition(|c| c.start <= off);
-        Some((r, t.col_of(src, r, c.unwrap_or(0))))
+        let mut all = cols.clone().map(|c| t.align(src, c));
+        let first = all.next()?;
+        Some((cols, first.filter(|_| all.all(|a| a == first))))
+    }
+
+    /// The edit that aligns them `a`.
+    pub(super) fn align_columns(&self, el: &Element, a: &str) -> Option<element::Change> {
+        let (cols, _) = self.table_columns(el)?;
+        let t = table::find(&self.source, el.range.clone())?;
+        let a = a.chars().next().filter(|a| "lcr".contains(*a))?;
+        let (change, array) = t.set_align(&self.source, cols, a)?;
+        Some(element::Change {
+            range: change.range,
+            text: change.text,
+            packages: if array { vec!["array"] } else { vec![] },
+        })
     }
 
     /// The cell of block `bi`'s table at (`x`, `y`) on `page` (sp), by its lines: the row whose

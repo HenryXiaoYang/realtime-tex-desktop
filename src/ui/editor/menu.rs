@@ -438,7 +438,7 @@ impl Doc {
     }
 
     /// The file chooser for another picture in the place of the one clicked.
-    fn choose_replacement(&mut self, cx: &mut Context<Self>) {
+    pub fn choose_replacement(&mut self, cx: &mut Context<Self>) {
         let el = self.element();
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -821,7 +821,7 @@ mod tests {
         }
 
         /// Choose the row at `path`, a name a level.
-        pub(in crate::ui::editor) fn choose(
+        pub(in crate::ui) fn choose(
             &mut self,
             path: &[&str],
             window: &mut Window,
