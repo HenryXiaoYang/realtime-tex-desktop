@@ -13,6 +13,8 @@ pub struct Files {
     pub(super) root: PathBuf,
     pub(super) path: String,
     pub(super) source: String,
+    /// The text of those open in other tabs, where it is wanted in place of the disk's.
+    pub(super) open: HashMap<PathBuf, String>,
 }
 
 impl Files {
@@ -38,17 +40,25 @@ impl Files {
             .collect()
     }
 
+    /// The text of the file at `path`, which is not the one open here.
+    fn text(&self, path: &Path) -> Option<String> {
+        let open = path.canonicalize().ok().and_then(|p| self.open.get(&p));
+        open.cloned().or_else(|| std::fs::read_to_string(path).ok())
+    }
+
     pub(crate) fn tree(&self) -> Vec<(PathBuf, String)> {
         let main = crate::document::main_for(&self.root, &self.path);
         let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
         let own = own.canonicalize().unwrap_or(own);
         let main_text = if main == self.path {
             self.source.clone()
+        } else if let Some(text) = self.text(&main_path) {
+            text
         } else {
-            std::fs::read_to_string(&main_path).unwrap_or_default()
+            return vec![(own, self.source.clone())];
         };
         let dir = crate::document::main_dir(&self.root, &self.path);
-        let mut files = insert::tex_tree(&main_path, &main_text, &dir);
+        let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| self.text(p));
         if !files.iter().any(|(p, _)| *p == own) {
             files.push((own.clone(), self.source.clone()));
         }
@@ -300,6 +310,7 @@ impl Doc {
             root: self.root.clone(),
             path: self.path.clone(),
             source: self.source.clone(),
+            open: HashMap::new(),
         }
     }
 

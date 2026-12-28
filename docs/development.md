@@ -82,6 +82,7 @@ src/
       session.rs       keeping in step with rtex: layouts, live paragraphs, page images
       saved_pages.rs   the last typeset pages, shown while a document reopens
       disk.rs          the file on disk changed by something else while open
+      chapters.rs      the document's other files, given to rtex as they are now
       pages.rs         drawing a page, split around the source box, with the compile spinner
       typing.rs        Visual mode's caret: moving, typing, input methods, the typed-text overlay
       text_selection.rs  selecting text on the pages; deleting, typing over, copying, pasting it

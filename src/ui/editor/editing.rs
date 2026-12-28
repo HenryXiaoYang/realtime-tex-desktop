@@ -416,13 +416,6 @@ impl Doc {
         }
     }
 
-    /// rtex's first reply, before any edit, says what revision its count began at.
-    pub(super) fn note_revision(&mut self, rev: u64) {
-        if self.first_revision.is_none() && self.edits_sent == 0 {
-            self.first_revision = Some(rev);
-        }
-    }
-
     pub(super) fn on_code(&mut self, cx: &mut Context<Self>) {
         let (region, new) = code_change(&self.source, self.code.read(cx).text());
         self.replace(region, &new, cx);
@@ -620,16 +613,9 @@ impl Doc {
         if let Some(r) = self.rtex.as_mut() {
             r.edit(start, end, text);
             self.edits_sent += 1;
+            self.unanswered += 1;
             self.edited_at = Instant::now();
-            // One outstanding span query and one trailing query, regardless
-            // of typing rate. Edits themselves still reach rtex immediately.
-            if self.spans_pending == 0 {
-                r.request_spans();
-                self.spans_pending = 1;
-            } else {
-                self.performance.spans_again = true;
-                self.performance.coalesced += 1;
-            }
+            self.ask_spans();
             self.refresh_saved_later(cx);
         }
         // the spans and the caret follow the edit until rtex's spans come back: the blocks stay
@@ -712,6 +698,19 @@ impl Doc {
         }
         cx.notify();
         true
+    }
+
+    /// One outstanding span query and one trailing query, regardless of typing rate. Edits
+    /// themselves still reach rtex immediately.
+    pub(super) fn ask_spans(&mut self) {
+        let Some(r) = self.rtex.as_mut() else { return };
+        if self.spans_pending == 0 {
+            r.request_spans();
+            self.spans_pending = 1;
+        } else {
+            self.performance.spans_again = true;
+            self.performance.coalesced += 1;
+        }
     }
 
     /// The source offset the user is working at on the pages, for the code editor to open at: the
