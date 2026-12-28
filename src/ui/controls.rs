@@ -1,0 +1,663 @@
+// The app's controls, drawn by beui: a button as dense as a ribbon needs, with its tooltip; the
+// menu, the popover and the right-click menu, which give the keys back to what had them; and the
+// one-line text field.
+use beui::context_menu::ContextMenu;
+use beui::dropdown_menu::{DropdownMenu, MenuEntry};
+use beui::field::Field;
+use beui::input::Input;
+use beui::loader::Loader;
+use beui::overlay::{Align, Side};
+use beui::popover::{MorphPopover, PopoverHandle};
+use beui::select::Select;
+use beui::tooltip::Tooltip;
+use beui::{ActiveTheme as _, button as beui_button};
+use gpui_kit::accesskit::HasPopup;
+use gpui_kit::component::Icon;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use std::time::Duration;
+
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// How a [`Button`] stands out.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// A bordered card.
+    Plain,
+    Primary,
+    Ghost,
+    Outline,
+    Danger,
+    Link,
+}
+
+/// beui's button with an icon, a tooltip, a lit state and the sizes of a dense toolbar. A press
+/// leaves the keys where they are, so that a tool of the ribbon acts on the text being edited.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    look: Look,
+    height: f32,
+    icon: Option<Icon>,
+    label: Option<SharedString>,
+    caret: bool,
+    name: Option<SharedString>,
+    tip: Option<SharedString>,
+    selected: Option<bool>,
+    disabled: bool,
+    loading: bool,
+    own_press: bool,
+    selector: Option<String>,
+    opens: Option<(HasPopup, bool, FocusHandle)>,
+    focus: Option<FocusHandle>,
+    children: Vec<AnyElement>,
+    on_click: Option<OnClick>,
+    style: StyleRefinement,
+}
+
+// (some of these are for windows still to move to beui)
+#[allow(dead_code)]
+impl Button {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            look: Look::Plain,
+            height: 36.0,
+            icon: None,
+            label: None,
+            caret: false,
+            name: None,
+            tip: None,
+            selected: None,
+            disabled: false,
+            loading: false,
+            own_press: false,
+            selector: None,
+            opens: None,
+            focus: None,
+            children: Vec::new(),
+            on_click: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// A small arrow after the label: it opens a menu.
+    pub fn caret(mut self) -> Self {
+        self.caret = true;
+        self
+    }
+
+    pub fn small(mut self) -> Self {
+        self.height = 28.0;
+        self
+    }
+
+    pub fn xsmall(mut self) -> Self {
+        self.height = 24.0;
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    fn look(mut self, look: Look) -> Self {
+        self.look = look;
+        self
+    }
+
+    pub fn primary(self) -> Self {
+        self.look(Look::Primary)
+    }
+
+    pub fn ghost(self) -> Self {
+        self.look(Look::Ghost)
+    }
+
+    pub fn outline(self) -> Self {
+        self.look(Look::Outline)
+    }
+
+    pub fn danger(self) -> Self {
+        self.look(Look::Danger)
+    }
+
+    pub fn link(self) -> Self {
+        self.look(Look::Link)
+    }
+
+    /// The tooltip, which is also its name for VoiceOver, without the shortcut in brackets: an
+    /// icon gives a button no name.
+    pub fn tip(self, tip: impl Into<SharedString>) -> Self {
+        let tip: SharedString = super::keys_in(&tip.into()).into();
+        let name = super::spoken(&tip);
+        self.accessibility_label(name).tooltip(tip)
+    }
+
+    pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
+        self
+    }
+
+    pub fn accessibility_label(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Makes it a toggle, lit while `on`.
+    pub fn selected(mut self, on: bool) -> Self {
+        self.selected = Some(on);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Its work is under way: a spinner in the icon's place, and it takes no clicks.
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
+    /// A press on it is not one on what it lies in, such as a bar that moves the window.
+    pub fn own_press(mut self) -> Self {
+        self.own_press = true;
+        self
+    }
+
+    /// The name tests find it by.
+    pub fn debug_selector(mut self, name: impl FnOnce() -> String) -> Self {
+        self.selector = Some(name());
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+
+    fn opens(mut self, what: HasPopup, open: bool, focus: &FocusHandle) -> Self {
+        self.opens = Some((what, open, focus.clone()));
+        self
+    }
+}
+
+impl Styled for Button {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl ParentElement for Button {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+/// The part of `style` that places an element among its siblings, taken out of it for the box
+/// around the element.
+fn placement(style: &mut StyleRefinement) -> StyleRefinement {
+    let mut outer = StyleRefinement {
+        position: style.position.take(),
+        inset: std::mem::take(&mut style.inset),
+        margin: std::mem::take(&mut style.margin),
+        flex_basis: style.flex_basis.take(),
+        flex_grow: style.flex_grow.take(),
+        flex_shrink: style.flex_shrink.take(),
+        align_self: style.align_self.take(),
+        ..Default::default()
+    };
+    outer.size.width = style.size.width.take();
+    outer.min_size.width = style.min_size.width.take();
+    outer.max_size.width = style.max_size.width.take();
+    outer
+}
+
+impl RenderOnce for Button {
+    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        use beui_button::ButtonVariant::*;
+        let theme = *cx.theme();
+        let on = self.selected == Some(true);
+        let open = self.opens.as_ref().is_some_and(|(_, open, _)| *open);
+        let outer = placement(&mut self.style);
+        // an icon alone is round
+        let round = self.label.is_none() && self.children.is_empty() && !self.caret;
+        let icon = f32::min(16.0, self.height - 10.0);
+        let mut button = beui_button::Button::new(self.id.clone())
+            .variant(match self.look {
+                Look::Plain => Secondary,
+                Look::Primary | Look::Danger => Primary,
+                Look::Ghost | Look::Link => Ghost,
+                Look::Outline => Outline,
+            })
+            .flex_auto()
+            .min_w_0()
+            .h(px(self.height))
+            .gap(px(if self.height < 30.0 { 5.0 } else { 7.0 }))
+            .map(|b| match self.height {
+                _ if round => b.w(px(self.height)).px_0(),
+                h if h < 26.0 => b.px_2(),
+                h if h < 30.0 => b.px_2p5(),
+                _ => b.px_4().text_size(px(13.0)),
+            })
+            .disabled(self.disabled)
+            .busy(self.loading);
+        // a tool reads as the text does; what is lit, or has its menu open, on a faint fill
+        if self.look == Look::Ghost {
+            button = button.text_color(theme.foreground);
+        }
+        if (on || open) && !matches!(self.look, Look::Primary | Look::Danger) {
+            button = button
+                .bg(theme.foreground.opacity(0.09))
+                .text_color(theme.foreground);
+        }
+        match self.look {
+            Look::Danger => button = button.bg(theme.destructive).text_color(white()),
+            Look::Link => button = button.px_1().text_color(theme.foreground).underline(),
+            _ => {}
+        }
+        if let Some(name) = self.name.or_else(|| self.label.clone()) {
+            button = button.aria_label(name);
+        }
+        if let Some(on) = self.selected {
+            button = button.toggled(on);
+        }
+        if let Some((what, open, focus)) = &self.opens {
+            button = button.opens(*what, *open).track_focus(focus);
+        }
+        if let Some(focus) = &self.focus {
+            button = button.track_focus(focus);
+        }
+        if let Some(on_click) = self.on_click {
+            button = button.on_click(on_click);
+        }
+        button.style().refine(&self.style);
+        let button = button
+            .children(match (self.loading, self.icon) {
+                (true, _) => Some(Loader::new("loading").size(px(icon)).into_any_element()),
+                (_, icon_of) => icon_of.map(|i| i.size(px(icon)).flex_none().into_any_element()),
+            })
+            .children(
+                self.label
+                    .map(|label| div().min_w_0().truncate().child(label)),
+            )
+            .children(self.children)
+            .when(self.caret, |b| {
+                b.child(
+                    Icon::default()
+                        .path("icons/chevron-down.svg")
+                        .size(px(11.0))
+                        .text_color(theme.muted_foreground),
+                )
+            });
+        let mut place = div().flex().flex_none().relative();
+        place.style().refine(&outer);
+        if let Some(selector) = self.selector {
+            place = place.debug_selector(move || selector);
+        }
+        let place = place.child(button);
+        let place = keep_focus(place).when(self.own_press, |d| {
+            d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        });
+        match self.tip {
+            Some(tip) if !open => tooltip(self.id, tip, place).into_any_element(),
+            _ => place.into_any_element(),
+        }
+    }
+}
+
+/// A press in `area` leaves the keys where they are: beui's controls take them, as a browser's do.
+pub fn keep_focus(area: Div) -> Div {
+    area.capture_any_mouse_down(|_, window, _| window.prevent_default())
+}
+
+/// `child` with a tooltip, in beui's look.
+pub fn tooltip(
+    id: impl Into<ElementId>,
+    tip: impl Into<SharedString>,
+    child: impl IntoElement,
+) -> Tooltip {
+    Tooltip::new((id.into(), "tip"))
+        .label(tip)
+        // as long as the system's own: a tooltip on every tool must not chase the pointer
+        .delay(Duration::from_millis(600))
+        .child(child)
+}
+
+/// Whether what a control opens is open, and what had the keys before: they go back there when it
+/// closes, not to the control.
+#[derive(Default)]
+struct Opened {
+    open: bool,
+    keys: Option<FocusHandle>,
+}
+
+fn opened(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<Opened> {
+    window.use_keyed_state((id.clone(), "opened"), cx, |_, _| Opened::default())
+}
+
+fn set_open(state: &Entity<Opened>, open: bool, window: &mut Window, cx: &mut App) {
+    let focused = window.focused(cx);
+    let keys = state.update(cx, |state, cx| {
+        if state.open == open {
+            return None;
+        }
+        state.open = open;
+        cx.notify();
+        if open {
+            state.keys = focused;
+            return None;
+        }
+        state.keys.take()
+    });
+    if let Some(keys) = keys {
+        window.focus(&keys, cx);
+    }
+}
+
+type Entries = Box<dyn FnOnce(&mut Window, &mut App) -> Vec<MenuEntry>>;
+
+/// A menu on `button`. Its rows are made only while it shows: a font menu has hundreds.
+#[derive(IntoElement)]
+pub struct Menu {
+    button: Button,
+    entries: Entries,
+    align: Align,
+    side: Side,
+    height: Option<Pixels>,
+}
+
+pub fn menu(
+    button: Button,
+    entries: impl FnOnce(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+) -> Menu {
+    Menu {
+        button,
+        entries: Box::new(entries),
+        align: Align::Start,
+        side: Side::Bottom,
+        height: None,
+    }
+}
+
+impl Menu {
+    /// Its right edge on the button's.
+    pub fn at_end(mut self) -> Self {
+        self.align = Align::End;
+        self
+    }
+
+    /// Above the button.
+    pub fn above(mut self) -> Self {
+        self.side = Side::Top;
+        self
+    }
+
+    /// Scrolls past this height.
+    pub fn max_h(mut self, height: Pixels) -> Self {
+        self.height = Some(height);
+        self
+    }
+}
+
+impl RenderOnce for Menu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.button.id.clone();
+        let state = opened(&id, window, cx);
+        let open = state.read(cx).open;
+        let entries = shows(&id, open, window, cx).then(|| (self.entries)(window, cx));
+        let button = self.button;
+        let (disabled, label) = (button.disabled, button.name.clone());
+        DropdownMenu::new((id, "menu"))
+            .open(open)
+            .disabled(disabled)
+            .on_open_change(move |open, window, cx| set_open(&state, open, window, cx))
+            .align(self.align)
+            .side(self.side)
+            .aria_label(label.unwrap_or_default())
+            .when_some(self.height, |menu, height| menu.max_h(height))
+            .trigger(move |trigger, _, _| {
+                button.opens(HasPopup::Menu, trigger.open, &trigger.focus_handle)
+            })
+            .entries(entries.unwrap_or_default())
+    }
+}
+
+/// Whether to build what opens: while it is open and until it has faded.
+fn shows(id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> bool {
+    use beui::motion::{Transition, presence};
+    let fade = Transition::tween(0.3, beui::motion::Ease::OUT);
+    presence(
+        (id.clone(), "shows"),
+        open,
+        Transition::NONE,
+        fade,
+        window,
+        cx,
+    )
+    .is_some()
+}
+
+/// A panel on `button`, closed by its handle.
+pub fn popover<E: IntoElement>(
+    button: Button,
+    content: impl FnOnce(&PopoverHandle, &mut Window, &mut App) -> E + 'static,
+) -> impl IntoElement {
+    Popover {
+        button,
+        content: Box::new(move |handle, window, cx| content(handle, window, cx).into_any_element()),
+    }
+}
+
+type PopoverContent = Box<dyn FnOnce(&PopoverHandle, &mut Window, &mut App) -> AnyElement>;
+
+#[derive(IntoElement)]
+struct Popover {
+    button: Button,
+    content: PopoverContent,
+}
+
+impl RenderOnce for Popover {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.button.id.clone();
+        let state = opened(&id, window, cx);
+        let (button, content) = (self.button, self.content);
+        let (disabled, label) = (button.disabled, button.name.clone());
+        MorphPopover::new((id, "popover"))
+            .open(state.read(cx).open)
+            .disabled(disabled)
+            .on_open_change(move |open, window, cx| set_open(&state, open, window, cx))
+            .align(Align::Start)
+            .aria_label(label.unwrap_or_default())
+            .trigger(move |trigger, _, _| {
+                button.opens(HasPopup::Dialog, trigger.open, &trigger.focus_handle)
+            })
+            .p_3()
+            .content(content)
+    }
+}
+
+/// A right-click menu over the box it is put in, which has to be `relative()`. Put it before the
+/// box's other children: what they do with the press then comes first, so that `entries`, made
+/// as the menu opens, can be about what was pressed.
+pub fn context_menu(
+    id: impl Into<ElementId>,
+    entries: impl FnOnce(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+) -> impl IntoElement {
+    RightClick {
+        id: id.into(),
+        entries: Box::new(entries),
+    }
+}
+
+#[derive(IntoElement)]
+struct RightClick {
+    id: ElementId,
+    entries: Entries,
+}
+
+impl RenderOnce for RightClick {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = opened(&self.id, window, cx);
+        let open = state.read(cx).open;
+        let entries = shows(&self.id, open, window, cx).then(|| (self.entries)(window, cx));
+        div().absolute().inset_0().grid().child(
+            ContextMenu::new(self.id)
+                .on_open_change(move |open, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.open = open;
+                        cx.notify();
+                    })
+                })
+                .trigger(|_, _, _| div().size_full())
+                .entries(entries.unwrap_or_default()),
+        )
+    }
+}
+
+/// A one-line text field, as high as a button.
+pub fn text_input(field: &Entity<Field>) -> Input {
+    Input::new(("field", field.entity_id()))
+        .field(field)
+        .box_style(|b| b.h(px(36.0)))
+        .text_style(|t| t.px_3().text_size(px(13.0)))
+}
+
+/// Puts the caret in `field`.
+pub fn focus(field: &Entity<Field>, window: &mut Window, cx: &mut App) {
+    let handle = field.read(cx).focus_handle(cx);
+    window.focus(&handle, cx);
+}
+
+/// The same, for a row of small buttons.
+pub fn small_input(field: &Entity<Field>) -> Input {
+    text_input(field)
+        .box_style(|b| b.h(px(28.0)))
+        .text_style(|t| t.px_2p5().text_size(px(12.0)))
+}
+
+/// A text field of several lines, `rows` high, which scrolls past that; for a `Field` made with
+/// `multiline(true)`.
+pub fn text_area(field: &Entity<Field>, rows: usize) -> impl IntoElement {
+    TextArea {
+        field: field.clone(),
+        rows,
+    }
+}
+
+#[derive(IntoElement)]
+struct TextArea {
+    field: Entity<Field>,
+    rows: usize,
+}
+
+impl RenderOnce for TextArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const LINE: f32 = 20.0;
+        let theme = *cx.theme();
+        let id = ("text-area", self.field.entity_id());
+        let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::new());
+        let scroll = scroll.read(cx).clone();
+        let focused = self.field.read(cx).is_focused(window);
+        let height = px(self.rows as f32 * LINE);
+        let pressed = self.field.clone();
+        div()
+            .id(id)
+            .w_full()
+            .h(height + px(18.0))
+            .px_3()
+            .py_2()
+            .rounded(px(14.0))
+            .border_1()
+            .border_color(if focused {
+                theme.foreground.opacity(0.4)
+            } else {
+                theme.border
+            })
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .cursor_text()
+            .text_size(px(13.0))
+            .line_height(px(LINE))
+            // a press under the last line is the field's too
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                if !window.default_prevented() {
+                    window.prevent_default();
+                    pressed.update(cx, |field, cx| field.press(event, window, cx));
+                }
+            })
+            .child(
+                beui::field::field(&self.field)
+                    .keep_caret_in_view(&scroll)
+                    .min_h(height),
+            )
+    }
+}
+
+/// A choice from a list, as high as a small button.
+pub fn small_select(id: impl Into<ElementId>) -> Select {
+    Select::new(id).trigger_style(|t| t.h(px(28.0)).px_3().text_size(px(12.0)))
+}
+
+/// A bar filled as far as `part` (0 to 1) of the work `name` says is done.
+pub fn progress(id: impl Into<ElementId>, part: f32, name: &'static str) -> impl IntoElement {
+    Progress {
+        id: id.into(),
+        part: part.clamp(0.0, 1.0),
+        name,
+    }
+}
+
+#[derive(IntoElement)]
+struct Progress {
+    id: ElementId,
+    part: f32,
+    name: &'static str,
+}
+
+impl RenderOnce for Progress {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use beui::motion::{Ease, Transition, animated};
+        let theme = *cx.theme();
+        let glide = Transition::tween(0.3, Ease::OUT);
+        let part = animated((self.id.clone(), "part"), self.part, glide, window, cx);
+        div()
+            .id(self.id)
+            .role(Role::ProgressIndicator)
+            .aria_label(self.name)
+            .aria_numeric_value(f64::from(self.part) * 100.0)
+            .w_full()
+            .h(px(4.0))
+            .rounded_full()
+            .overflow_hidden()
+            .bg(theme.foreground.opacity(0.1))
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(part))
+                    .rounded_full()
+                    .bg(theme.primary),
+            )
+    }
+}

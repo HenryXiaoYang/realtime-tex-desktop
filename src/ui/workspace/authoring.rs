@@ -4,11 +4,7 @@ use crate::document::{
     element::{self, Kind},
     preamble,
 };
-use gpui_kit::component::{
-    WindowExt,
-    dialog::DialogFooter,
-    input::{Textarea, TextareaState},
-};
+use crate::ui::controls::text_area;
 
 pub(super) struct DragLabel(String);
 impl Render for DragLabel {
@@ -145,7 +141,7 @@ impl Workspace {
             fields.pop().map(|(name, s)| {
                 (
                     name,
-                    cx.new(|cx| TextareaState::new(w, cx).rows(7).default_value(s)),
+                    cx.new(|cx| TextField::new(w, cx).multiline(true).with_text(s)),
                 )
             })
         } else {
@@ -153,13 +149,8 @@ impl Workspace {
         };
         let inputs: Vec<_> = fields
             .into_iter()
-            .map(|(name, s)| (name, cx.new(|cx| InputState::new(w, cx).default_value(s))))
+            .map(|(name, s)| (name, cx.new(|cx| TextField::new(w, cx).with_text(s))))
             .collect();
-        if let Some((_, first)) = inputs.first() {
-            first.update(cx, |s, cx| s.focus(w, cx));
-        } else if let Some((_, ta)) = &area {
-            ta.update(cx, |s, cx| s.focus(w, cx));
-        }
         let weak = cx.entity().downgrade();
         type DialogFire = Rc<dyn Fn(&mut Window, &mut App)>;
         let run_submit: DialogFire = {
@@ -167,10 +158,10 @@ impl Workspace {
             Rc::new(move |w: &mut Window, cx: &mut App| {
                 let mut values: Vec<_> = inputs
                     .iter()
-                    .map(|(_, i)| i.read(cx).value().to_string())
+                    .map(|(_, i)| i.read(cx).text().to_string())
                     .collect();
                 if let Some((_, i)) = &area {
-                    values.push(i.read(cx).value().to_string())
+                    values.push(i.read(cx).text().to_string())
                 }
                 let (weak, submit) = (weak.clone(), submit.clone());
                 w.close_dialog(cx);
@@ -186,8 +177,8 @@ impl Workspace {
                 self._dialog_subs.push(cx.subscribe_in(
                     input,
                     w,
-                    move |_, _, ev: &InputEvent, w, cx| {
-                        if matches!(ev, InputEvent::PressEnter { .. }) {
+                    move |_, _, ev: &FieldEvent, w, cx| {
+                        if matches!(ev, FieldEvent::Submit) {
                             fire(w, cx);
                         }
                     },
@@ -197,31 +188,32 @@ impl Workspace {
         w.open_dialog(cx, move |dialog, _, _| {
             let mut body = div().flex().flex_col().gap_2().text_sm();
             for (name, input) in &inputs {
-                body = body.child(*name).child(Input::new(input));
+                body = body.child(*name).child(text_input(input));
             }
             if let Some((name, input)) = &area {
                 body = body.child(*name).child(
                     div()
                         .font_family(crate::ui::editor::MONO)
-                        .child(Textarea::new(input)),
+                        .child(text_area(input, 7)),
                 );
             }
             let fire = run_submit.clone();
-            dialog.title(title).w(px(520.)).child(body).footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("cancel-tool")
-                            .outline()
-                            .label("Cancel")
-                            .on_click(|_, w, cx| w.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("submit-tool")
-                            .primary()
-                            .label(button)
-                            .on_click(move |_, w, cx| fire(w, cx)),
-                    ),
-            )
+            dialog
+                .title(title)
+                .w(px(520.))
+                .child(body)
+                .action(
+                    Button::new("cancel-tool")
+                        .outline()
+                        .label("Cancel")
+                        .on_click(|_, w, cx| w.close_dialog(cx)),
+                )
+                .action(
+                    Button::new("submit-tool")
+                        .primary()
+                        .label(button)
+                        .on_click(move |_, w, cx| fire(w, cx)),
+                )
         });
     }
     pub(super) fn field_dialog(

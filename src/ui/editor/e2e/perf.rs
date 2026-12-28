@@ -835,10 +835,14 @@ fn find_costs(cx: &mut TestAppContext) {
     });
     for q in ["e", "en", "enz", "enzyme"] {
         timed(cx, &format!("type {q:?}"), &|cx| {
-            query.update_in(cx, |s, window, cx| s.set_value("", window, cx));
-            query.update_in(cx, |s, window, cx| {
-                s.set_value(q[..q.len() - 1].to_string(), window, cx);
-                s.insert(q[q.len() - 1..].to_string(), window, cx)
+            query.update(cx, |s, cx| {
+                s.select_all(cx);
+                s.insert("", cx)
+            });
+            query.update(cx, |s, cx| {
+                s.select_all(cx);
+                s.insert(&q[..q.len() - 1], cx);
+                s.insert(&q[q.len() - 1..], cx)
             });
         });
         timed(cx, "  redraw", &|cx| doc.update(cx, |_, cx| cx.notify()));

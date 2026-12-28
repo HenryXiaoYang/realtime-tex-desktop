@@ -17,7 +17,6 @@ mod layout;
 mod notices;
 mod page_setup;
 pub use layout::MIN_WINDOW;
-pub use notices::place_notifications;
 mod designer;
 mod discussions;
 mod git_review;
@@ -36,20 +35,21 @@ use files::*;
 
 use crate::render;
 use crate::render::viewer;
+use crate::ui::controls::{Button, small_input, text_input};
+use crate::ui::dialog::{self, WindowExt};
 use crate::ui::editor::{Doc, ZOOMS};
 use crate::ui::settings;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Redo, Undo};
+use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
+use beui::field::{Field as TextField, FieldEvent};
+use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Selectable, Sizable, TitleBar, h_resizable, resizable_panel,
-    v_resizable,
+    ActiveTheme, Icon, Sizable, TitleBar, h_resizable, resizable_panel, v_resizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -114,8 +114,11 @@ actions!(
 
 /// Taller than gpui-kit's 34px so the toolbar buttons have room; the traffic lights are centred in it.
 pub const TITLE_BAR_H: f32 = 40.0;
-/// Its 1 px top border and 4 px padding leave a 20 px button 4 px above and below.
-const STATUS_BAR_H: f32 = 29.0;
+/// The bar under the document's card.
+const STATUS_BAR_H: f32 = 32.0;
+/// The corners of the document's card, and the backdrop beside and under it.
+const CARD_RADIUS: f32 = 16.0;
+const CARD_GAP: f32 = 8.0;
 
 pub struct Workspace {
     root: PathBuf,
@@ -139,12 +142,12 @@ pub struct Workspace {
     /// What the window's width allows: which panels show, how wide the ribbon is.
     fit: layout::Fit,
     /// The colour palette's hex field.
-    color_hex: Entity<InputState>,
+    color_hex: Entity<TextField>,
     /// The colour the text colour button puts on (the last one picked), as Word's does.
     last_color: String,
     /// The table grid's size fields, for sizing a table from the keyboard.
-    table_rows: Entity<InputState>,
-    table_cols: Entity<InputState>,
+    table_rows: Entity<TextField>,
+    table_cols: Entity<TextField>,
     status: String,
     /// What shows under the pages (the problems or the rtex log); the log's scroll, and how
     /// long it was when last drawn (it follows new lines to the bottom).
@@ -168,8 +171,12 @@ pub struct Workspace {
     outline_seen: Option<usize>,
     /// The tree entry being renamed in place (its path) and its name field, and why the name
     /// typed cannot be (shown under the field, which stays open).
-    rename: Option<(String, Entity<InputState>)>,
+    rename: Option<(String, Entity<TextField>)>,
     rename_error: Option<String>,
+    /// What was right-clicked in the file tree (its path, and whether it is a folder) and in the
+    /// outline (its place and title).
+    tree_target: Rc<RefCell<Option<(String, bool)>>>,
+    outline_target: Rc<RefCell<Option<(usize, String)>>>,
     /// Files whose failed save was asked about already (later failures only notify).
     save_alerted: std::collections::HashSet<String>,
     /// The tour, in its scratch project's window.
@@ -213,10 +220,10 @@ impl Workspace {
             inspector: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
-            color_hex: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1A2B3C")),
+            color_hex: cx.new(|cx| TextField::new(window, cx).placeholder("e.g. 1A2B3C")),
             last_color: "red".into(),
-            table_rows: cx.new(|cx| InputState::new(window, cx).default_value("3")),
-            table_cols: cx.new(|cx| InputState::new(window, cx).default_value("3")),
+            table_rows: cx.new(|cx| TextField::new(window, cx).with_text("3")),
+            table_cols: cx.new(|cx| TextField::new(window, cx).with_text("3")),
             status: String::new(),
             bottom: None,
             terminal_open: false,
@@ -226,6 +233,8 @@ impl Workspace {
             log_seen: 0,
             rename: None,
             rename_error: None,
+            tree_target: Default::default(),
+            outline_target: Default::default(),
             save_alerted: Default::default(),
             tour: None,
             search: None,
@@ -253,19 +262,19 @@ impl Workspace {
         this._subs.push(cx.subscribe_in(
             &hex,
             window,
-            |this, input, ev: &InputEvent, window, cx| {
-                if !matches!(ev, InputEvent::PressEnter { .. }) {
+            |this, input, ev: &FieldEvent, window, cx| {
+                if !matches!(ev, FieldEvent::Submit) {
                     return;
                 }
                 let v = input
                     .read(cx)
-                    .value()
+                    .text()
                     .trim()
                     .trim_start_matches('#')
                     .to_string();
                 if v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()) {
                     this.pick_color(v.to_ascii_uppercase(), window, cx);
-                    input.update(cx, |s, cx| s.set_value("", window, cx));
+                    input.update(cx, |s, cx| s.set_text("", cx));
                     this.take_keys(window, cx);
                 } else if !v.is_empty() {
                     this.status = "Enter a 6-digit hex colour such as 1A2B3C".into();
@@ -277,13 +286,13 @@ impl Workspace {
             this._subs.push(cx.subscribe_in(
                 &field,
                 window,
-                |this, _, ev: &InputEvent, window, cx| {
-                    if !matches!(ev, InputEvent::PressEnter { .. }) {
+                |this, _, ev: &FieldEvent, window, cx| {
+                    if !matches!(ev, FieldEvent::Submit) {
                         return;
                     }
-                    let parse = |i: &Entity<InputState>, cx: &App| {
+                    let parse = |i: &Entity<TextField>, cx: &App| {
                         i.read(cx)
-                            .value()
+                            .text()
                             .trim()
                             .parse::<usize>()
                             .ok()
@@ -440,6 +449,7 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tour_check(window, cx);
         let theme = cx.theme().clone();
+        let backdrop = crate::ui::palette::backdrop(&theme);
         window.set_window_edited(self.tabs.iter().any(|d| d.read(cx).dirty));
         let reading_doc = self
             .doc()
@@ -454,8 +464,14 @@ impl Render for Workspace {
         self.fit_panels(window, cx);
         let show_terminal = self.terminal_open && !self.focus_mode;
         let right = self.fit.right || show_terminal;
-        let inspector = if right {
-            let body = if show_terminal {
+        // how far each side panel is open: it slides out of the window's edge and back
+        let left_part = layout::slide("left-panel", self.fit.left, window, cx);
+        let right_part = layout::slide("right-panel", right, window, cx);
+        // the panel that closes is drawn until it is gone
+        let terminal_side = show_terminal || !right && self.fit.last_right_terminal;
+        self.fit.last_right_terminal = terminal_side;
+        let inspector = if right_part > 0.0 {
+            let body = if terminal_side {
                 self.render_terminal(cx)
             } else {
                 self.render_inspector(window, cx)
@@ -478,22 +494,9 @@ impl Render for Workspace {
         let bottom = div()
             .relative()
             .size_full()
-            .bg(theme.background)
             .child(bottom)
             .child(layout::measure_height(self.fit.bottom_h.clone()))
             .children(self.tour_mark("bottom"));
-        // the notifications in the pages' corner, clear of the panel under them and the sidebar
-        // (the window in front sets it: the setting is the app's, not each window's)
-        if window.is_window_active() {
-            let below = if self.bottom.is_some() {
-                self.fit.bottom_h.get()
-            } else {
-                0.0
-            };
-            let beside = if right { self.fit.right_w.get() } else { 0.0 };
-            let width = f32::from(window.viewport_size().width);
-            notices::fit_notifications(below, beside, width, cx);
-        }
         let pages = div()
             .relative()
             .size_full()
@@ -504,6 +507,7 @@ impl Render for Workspace {
                 d.flex()
                     .items_center()
                     .justify_center()
+                    .text_sm()
                     .text_color(theme.muted_foreground)
                     .child("Open a file from the project panel")
             });
@@ -513,17 +517,16 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
             .child(
                 div()
                     .relative()
-                    .children(self.render_ribbon(cx))
+                    .children(self.render_ribbon(window, cx))
                     .children(self.tour_mark("ribbon")),
             )
             .children(self.render_ruler(cx))
             .child(
                 div().flex_1().min_h_0().child(
-                    h_resizable(if show_terminal {
+                    h_resizable(if terminal_side {
                         "pages-terminal"
                     } else {
                         "pages-sidebar"
@@ -535,26 +538,47 @@ impl Render for Workspace {
                     )
                     .child(
                         resizable_panel()
-                            .size(px(if show_terminal { 420. } else { 280. }))
-                            .size_range(if show_terminal {
+                            .size(px(if terminal_side { 420. } else { 280. }))
+                            .size_range(if terminal_side {
                                 px(300.)..px(820.)
                             } else {
                                 px(220.)..px(520.)
                             })
-                            .visible(right)
+                            .visible(right_part > 0.0)
+                            .mr(px((right_part - 1.0) * self.fit.right_w.get()))
                             .child(inspector),
                     ),
                 ),
             );
-        div()
+        // the document's card: the ribbon, the pages and what shows beside and under them
+        let card = div()
+            .debug_selector(|| "card".into())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mr(px(CARD_GAP))
+            .when(left_part == 0.0, |d| d.ml(px(CARD_GAP)))
+            .rounded(px(CARD_RADIUS))
+            .bg(theme.background)
+            .shadow_xs()
+            .child(
+                v_resizable("workspace-logs")
+                    .child(resizable_panel().child(center))
+                    .child(
+                        resizable_panel()
+                            .size(px(200.0))
+                            .size_range(px(80.0)..px(800.0))
+                            .visible(self.bottom.is_some())
+                            .child(bottom),
+                    ),
+            )
+            .child(layout::round_corners(backdrop, theme.border));
+        let main = div()
             .relative()
             .key_context(crate::ui::keymap::WINDOW)
             .size_full()
             .flex()
             .flex_col()
-            // no fill of its own: each part paints its own, the project panel glass when the
-            // theme's sidebar is translucent
-            .text_color(theme.foreground)
             // of no size, so that no click lands on it: it only gives the window's own focus a
             // place under these actions
             .child(div().absolute().size_0().track_focus(&self.focus))
@@ -583,10 +607,17 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &VersionHistory, w, cx| this.versions(w, cx)))
             .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
+            // (a text field has its own)
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                if dialog::in_field(window) {
+                    return cx.propagate();
+                }
                 this.with_doc(cx, |d, cx| d.undo(window, cx))
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                if dialog::in_field(window) {
+                    return cx.propagate();
+                }
                 this.with_doc(cx, |d, cx| d.redo(window, cx))
             }))
             .on_action(
@@ -666,16 +697,17 @@ impl Render for Workspace {
             .when_some(reading_doc.clone(), |d, doc| d.child(self.reader(&doc, cx)))
             .when(reading_doc.is_none(), |d| {
                 d.child(self.render_title_bar(window, cx))
-                    // the project panel the window's full height under the title bar, as glass; the
-                    // bottom panel and the status bar beside it, under the pages only
+                    // the project panel on the backdrop, the document's card beside it with the
+                    // status bar under it
                     .child(
                         div().flex_1().min_h_0().child(
-                            h_resizable("workspace")
+                            layout::bare_split("workspace")
                                 .child(
                                     resizable_panel()
                                         .size(px(260.0))
                                         .size_range(px(160.0)..px(640.0))
-                                        .visible(self.fit.left)
+                                        .visible(left_part > 0.0)
+                                        .ml(px((left_part - 1.0) * self.fit.left_w.get()))
                                         .child(
                                             div()
                                                 .relative()
@@ -691,37 +723,35 @@ impl Render for Workspace {
                                 )
                                 .child(
                                     resizable_panel().child(
-                                        div()
-                                            .size_full()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div().flex_1().min_h_0().child(
-                                                    v_resizable("workspace-logs")
-                                                        .child(resizable_panel().child(center))
-                                                        .child(
-                                                            resizable_panel()
-                                                                .size(px(200.0))
-                                                                .size_range(px(80.0)..px(800.0))
-                                                                .visible(self.bottom.is_some())
-                                                                .child(bottom),
-                                                        ),
-                                                ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        cx.listener(leave),
-                                                    )
-                                                    .child(self.render_status_bar(cx)),
-                                            ),
+                                        div().size_full().flex().flex_col().child(card).child(
+                                            div()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(leave),
+                                                )
+                                                .child(self.render_status_bar(cx)),
+                                        ),
                                     ),
                                 ),
                         ),
                     )
                     .children(self.render_tour(window, cx))
-            })
+            });
+        // the notifications in the pages' corner, clear of the panel under them and the sidebar
+        let below = if self.bottom.is_some() {
+            self.fit.bottom_h.get()
+        } else {
+            0.0
+        };
+        let beside = if right { self.fit.right_w.get() } else { 0.0 };
+        dialog::window_root(cx)
+            .bg(backdrop)
+            .child(main)
+            .children(dialog::layers(window, cx))
+            .child(dialog::toaster(
+                notices::corner(below, beside, window),
+                window,
+            ))
     }
 }
 

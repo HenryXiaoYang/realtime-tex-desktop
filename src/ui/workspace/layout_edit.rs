@@ -1,6 +1,6 @@
 use super::*;
 use crate::document::{self, format, pagelayout, preamble, scan};
-use gpui_kit::component::{WindowExt, dialog::DialogFooter};
+use crate::ui::dialog::WindowExt;
 use std::cell::{Cell, RefCell};
 
 fn package(src: &mut String, name: &str) {
@@ -122,16 +122,15 @@ impl Workspace {
         }
         let values = pagelayout::head_foot(&old);
         let header = c.new(|c| {
-            InputState::new(w, c)
+            TextField::new(w, c)
                 .placeholder("Centred header")
-                .default_value(values.header)
+                .with_text(values.header)
         });
         let footer = c.new(|c| {
-            InputState::new(w, c)
+            TextField::new(w, c)
                 .placeholder("Left footer")
-                .default_value(values.footer)
+                .with_text(values.footer)
         });
-        header.update(c, |s, c| s.focus(w, c));
         let number = Rc::new(Cell::new(values.number));
         let err = Rc::new(RefCell::new(String::new()));
         type DialogFire = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -147,8 +146,8 @@ impl Workspace {
             Rc::new(move |w: &mut Window, c: &mut App| {
                 if let Some(new) = headers(
                     &old,
-                    &header.read(c).value(),
-                    &footer.read(c).value(),
+                    header.read(c).text(),
+                    footer.read(c).text(),
                     number.get(),
                 ) {
                     err.borrow_mut().clear();
@@ -166,9 +165,9 @@ impl Workspace {
             let fire = apply_fn.clone();
             let err_c = err.clone();
             self._dialog_subs.push(
-                c.subscribe_in(field, w, move |_, _, ev: &InputEvent, w, c| match ev {
-                    InputEvent::PressEnter { .. } => fire(w, c),
-                    InputEvent::Change if !err_c.borrow().is_empty() => {
+                c.subscribe_in(field, w, move |_, _, ev: &FieldEvent, w, c| match ev {
+                    FieldEvent::Submit => fire(w, c),
+                    FieldEvent::Change if !err_c.borrow().is_empty() => {
                         err_c.borrow_mut().clear();
                         w.refresh();
                     }
@@ -211,7 +210,7 @@ impl Workspace {
                         .items_center()
                         .gap_2()
                         .child(div().flex_1())
-                        .child(div().w(px(280.)).child(Input::new(&header)))
+                        .child(div().w(px(280.)).child(text_input(&header)))
                         .child(
                             div()
                                 .flex_1()
@@ -234,7 +233,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().child(Input::new(&footer)))
+                        .child(div().flex_1().child(text_input(&footer)))
                         .child(
                             div()
                                 .flex_none()
@@ -276,22 +275,17 @@ impl Workspace {
                             .text_color(c.theme().danger)
                             .child(error_text),
                     )
-                })
-                .footer(
-                    DialogFooter::new()
-                        .child(
+                }).action(
                             Button::new("cancel-headers")
                                 .outline()
                                 .label("Cancel")
                                 .on_click(|_, w, c| w.close_dialog(c)),
-                        )
-                        .child(
+                        ).action(
                             Button::new("apply-headers")
                                 .primary()
                                 .label("Apply")
                                 .on_click(move |_, w, c| fire(w, c)),
-                        ),
-                )
+                        )
         });
     }
     pub(super) fn section_layout(&mut self, w: &mut Window, c: &mut Context<Self>) {

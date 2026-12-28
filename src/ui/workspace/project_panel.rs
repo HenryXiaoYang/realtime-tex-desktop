@@ -1,6 +1,6 @@
 // The project panel: the file tree and the section outline, one above the other.
 use super::*;
-use crate::ui::Tip;
+use crate::ui::controls::context_menu;
 use gpui_kit::component::scroll::{ScrollableElement, Scrollbar, ScrollbarAxis};
 
 impl Workspace {
@@ -37,10 +37,10 @@ impl Workspace {
                 .debug_selector(move || id.into())
         };
         let weak = cx.entity().downgrade();
+        let weak_menu = weak.clone();
+        let (target, menu_target) = (self.tree_target.clone(), self.tree_target.clone());
         let renaming = self.rename.clone();
         let rename_error = self.rename_error.clone();
-        let menu_weak = weak.clone();
-        let root = self.root.clone();
         let file_tree = tree(&self.tree, move |ix, entry, _selected, _, cx| {
             let item = entry.item();
             let id = item.id.to_string();
@@ -82,6 +82,8 @@ impl Workspace {
                 "icons/file.svg"
             };
             let weak = weak.clone();
+            // the row under a right-click, which its menu is about
+            let (target, pressed) = (target.clone(), (id.clone(), entry.is_folder()));
             ListItem::new(ix)
                 .px(px(TREE_PAD))
                 .py(px(TREE_PAD_Y))
@@ -89,6 +91,10 @@ impl Workspace {
                 .children(guides)
                 .child(
                     div()
+                        .on_mouse_down(MouseButton::Right, move |_, _, _| {
+                            *target.borrow_mut() = Some(pressed.clone())
+                        })
+                        .w_full()
                         .flex()
                         .items_center()
                         .gap(px(TREE_INDENT - 12.0))
@@ -111,7 +117,7 @@ impl Workspace {
                                     })
                                     .flex()
                                     .flex_col()
-                                    .child(Input::new(state).xsmall())
+                                    .child(small_input(state))
                                     .children(field_error.clone().map(|e| {
                                         div()
                                             .pt_0p5()
@@ -135,9 +141,10 @@ impl Workspace {
                     }
                 })
         });
-        let file_tree = file_tree.context_menu(move |_, entry, menu, _, _| {
-            let rel = entry.item().id.to_string();
-            Self::tree_menu(&menu_weak, &root, &rel, entry.is_folder(), menu)
+        let (menu_weak, root) = (weak_menu, self.root.clone());
+        let tree_menu = context_menu("tree-menu", move |_, _| match &*menu_target.borrow() {
+            Some((rel, folder)) => Self::tree_menu(&menu_weak, &root, rel, *folder),
+            None => vec![],
         });
         // the tree's list cannot measure its rows, so a hidden copy of their names, each
         // indented as its row is (its padding on both sides, its depth, an icon and a gap), sets
@@ -179,70 +186,95 @@ impl Workspace {
         // each heading's line runs down beside the headings under it, at the start of its
         // number, as the file tree's do under a folder
         let mut open: Vec<usize> = vec![];
-        let outline =
-            outline.into_iter().map(|(off, level, number, title)| {
-                let title_copy = title.clone();
-                while open.last().is_some_and(|l| *l >= level) {
-                    open.pop();
-                }
-                let guides: Vec<Div> = open
-                    .iter()
-                    .map(|l| guide_line(12.0 + *l as f32 * OUTLINE_INDENT + 3.5, cx))
-                    .collect();
-                open.push(level);
-                div()
-                    .id(("heading", off))
-                    .relative()
-                    .children(guides)
-                    .flex()
-                    .whitespace_nowrap()
-                    .gap_2()
-                    .text_sm()
-                    .pl(px(12.0 + level as f32 * OUTLINE_INDENT))
-                    .h(px(OUTLINE_ROW))
-                    .items_center()
-                    .rounded_md()
-                    .hover(|s| s.bg(theme.sidebar_accent))
-                    .when(current == Some(off), |d| {
-                        d.bg(theme.sidebar_accent).font_weight(FontWeight::MEDIUM)
+        let outline_target = self.outline_target.clone();
+        let outline = outline.into_iter().map(|(off, level, number, title)| {
+            let title_copy = title.clone();
+            while open.last().is_some_and(|l| *l >= level) {
+                open.pop();
+            }
+            let guides: Vec<Div> = open
+                .iter()
+                .map(|l| guide_line(12.0 + *l as f32 * OUTLINE_INDENT + 3.5, cx))
+                .collect();
+            open.push(level);
+            div()
+                .id(("heading", off))
+                .relative()
+                .children(guides)
+                .flex()
+                .whitespace_nowrap()
+                .gap_2()
+                .text_sm()
+                .pl(px(12.0 + level as f32 * OUTLINE_INDENT))
+                .h(px(OUTLINE_ROW))
+                .items_center()
+                .rounded_full()
+                .hover(|s| s.bg(theme.sidebar_accent))
+                .when(current == Some(off), |d| {
+                    d.bg(theme.sidebar_accent).font_weight(FontWeight::MEDIUM)
+                })
+                .cursor_pointer()
+                .children(number.map(|n| div().text_color(theme.muted_foreground).child(n)))
+                .when_some(self.doc(), |row, doc| {
+                    row.on_drag(
+                        authoring::Section(doc.entity_id(), off, title.clone()),
+                        authoring::section_drag,
+                    )
+                    .drag_over::<authoring::Section>(|s, _, _, cx| {
+                        s.bg(cx.theme().sidebar_accent)
+                            .border_t_2()
+                            .border_color(cx.theme().link)
                     })
-                    .cursor_pointer()
-                    .children(number.map(|n| div().text_color(theme.link).child(n)))
-                    .when_some(self.doc(),|row,doc|row
-                    .on_drag(authoring::Section(doc.entity_id(),off,title.clone()),authoring::section_drag)
-                    .drag_over::<authoring::Section>(|s,_,_,cx|s.bg(cx.theme().sidebar_accent).border_t_2().border_color(cx.theme().link))
-                    .on_drop(cx.listener(move|this,drag:&authoring::Section,w,cx|this.move_section(drag,off,w,cx))))
-                    .child(title)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.remember(cx);
-                        this.with_doc(cx, |d, cx| d.jump_to(off, cx))
-                    }))
-                    .context_menu({
-                        let weak = cx.entity().downgrade();
-                        move |menu, _, _| {
-                            let item = |label: &'static str, f: fn(&mut Doc, usize, &mut Window, &mut Context<Doc>)| {
-                                let weak = weak.clone();
-                                PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                                    let _ = weak.update(cx, |this, cx| {
-                                        this.remember(cx);
-                                        if let Some(d) = this.doc() {
-                                            d.update(cx, |d, cx| f(d, off, window, cx));
-                                        }
-                                    });
-                                })
-                            };
-                            let t = title_copy.clone();
-                            menu.item(item("Go to Section", |d, off, _, cx| d.jump_to(off, cx)))
-                                .item(item("Edit Heading", |d, off, w, cx| d.edit_at(off, w, cx)))
-                                .item(item("Show in Source", |d, off, w, cx| d.source_at(off, w, cx)))
-                                .separator()
-                                .item(PopupMenuItem::new("Copy Title").on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(t.clone()))
-                                }))
-                        }
-                    })
-            });
+                    .on_drop(cx.listener(
+                        move |this, drag: &authoring::Section, w, cx| {
+                            this.move_section(drag, off, w, cx)
+                        },
+                    ))
+                })
+                .child(title)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.remember(cx);
+                    this.with_doc(cx, |d, cx| d.jump_to(off, cx))
+                }))
+                .on_mouse_down(MouseButton::Right, {
+                    let (target, title) = (outline_target.clone(), title_copy);
+                    move |_, _, _| *target.borrow_mut() = Some((off, title.clone()))
+                })
+        });
         let outline = outline.collect::<Vec<_>>();
+        let outline_menu = {
+            let (weak, target) = (cx.entity().downgrade(), self.outline_target.clone());
+            context_menu("outline-menu", move |_, _| {
+                let Some((off, title)) = target.borrow().clone() else {
+                    return vec![];
+                };
+                type Act = fn(&mut Doc, usize, &mut Window, &mut Context<Doc>);
+                let item = |label: &'static str, f: Act| {
+                    let weak = weak.clone();
+                    MenuItem::new(label)
+                        .label(label)
+                        .on_select(move |window, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.remember(cx);
+                                this.with_doc(cx, |d, cx| f(d, off, window, cx));
+                            });
+                        })
+                        .into()
+                };
+                vec![
+                    item("Go to Section", |d, off, _, cx| d.jump_to(off, cx)),
+                    item("Edit Heading", |d, off, w, cx| d.edit_at(off, w, cx)),
+                    item("Show in Source", |d, off, w, cx| d.source_at(off, w, cx)),
+                    MenuSeparator::new().into(),
+                    MenuItem::new("Copy Title")
+                        .label("Copy Title")
+                        .on_select(move |_, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(title.clone()))
+                        })
+                        .into(),
+                ]
+            })
+        };
         let (files_open, outline_open) = (self.files_open, self.outline_open);
         // a section's title bar: the arrow and the title fold it, the buttons beside are its own
         let header = |id: &'static str, title: &'static str, open: bool, cx: &mut Context<Self>| {
@@ -327,6 +359,12 @@ impl Workspace {
                         .relative()
                         .flex_1()
                         .min_h_0()
+                        // (a press beside the rows is on none)
+                        .capture_any_mouse_down({
+                            let target = self.tree_target.clone();
+                            move |_, _, _| *target.borrow_mut() = None
+                        })
+                        .child(tree_menu)
                         .child(
                             div()
                                 .id("files-scroll")
@@ -369,6 +407,11 @@ impl Workspace {
                         .relative()
                         .flex_1()
                         .min_h_0()
+                        .capture_any_mouse_down({
+                            let target = self.outline_target.clone();
+                            move |_, _, _| *target.borrow_mut() = None
+                        })
+                        .child(outline_menu)
                         .child(
                             div()
                                 .id("outline")

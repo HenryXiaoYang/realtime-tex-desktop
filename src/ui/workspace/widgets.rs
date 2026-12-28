@@ -1,9 +1,9 @@
 // Small pieces of the ribbon and the sidebar: xcolor's colours as swatches, the grid that picks a
 // table's size, and a segmented choice.
 use super::*;
-use crate::ui::Tip;
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{WindowExt, dialog::Dialog};
+use crate::ui::controls::popover;
+use crate::ui::dialog::{Dialog, WindowExt};
+use beui::popover::PopoverHandle;
 
 /// What a widget calls with the value picked.
 pub(super) type OnPick<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
@@ -136,22 +136,22 @@ fn big_face(icon: &'static str, label: &'static str, caret: bool) -> Div {
         )
 }
 
-/// A swatch: a square of colour `c`, ringed when `on`.
 /// A swatch: a button of colour `c` named `name` (for VoiceOver and its tooltip), ringed when
 /// `on`.
 fn swatch(id: impl Into<ElementId>, c: Hsla, name: SharedString, on: bool, cx: &App) -> Button {
     let theme = cx.theme();
     Button::new(id)
         .ghost()
+        .height(22.0)
+        .w(px(22.0))
         .p_0()
-        .size(px(22.0))
         .selected(on)
         .accessibility_label(name.clone())
         .tooltip(name)
         .child(
             div()
-                .size(px(18.0))
-                .rounded_sm()
+                .size(px(16.0))
+                .rounded_full()
                 .bg(c)
                 .border_1()
                 .border_color(if on { theme.primary } else { theme.border }),
@@ -187,7 +187,7 @@ fn shade_name(h: usize, l: f32) -> String {
 pub(super) fn color_palette(
     now: Option<String>,
     last: &str,
-    hex: Entity<InputState>,
+    hex: Entity<TextField>,
     on_pick: OnPick<String>,
     on_apply: OnPick<()>,
     enabled: bool,
@@ -216,22 +216,19 @@ pub(super) fn color_palette(
                 )
                 .child(div().w(px(14.0)).h(px(5.0)).rounded_sm().bg(shown)),
         );
-    let menu = Popover::new("rb-color-palette")
-        .trigger(
-            Button::new("rb-color-more")
-                .ghost()
-                .xsmall()
-                .disabled(!enabled)
-                .icon(Icon::default().path("icons/chevron-down.svg"))
-                .tip("More colours"),
-        )
-        .content(move |_, _, cx| {
-            let popover = cx.entity();
+    let menu = popover(
+        Button::new("rb-color-more")
+            .ghost()
+            .height(20.0)
+            .disabled(!enabled)
+            .icon(Icon::default().path("icons/chevron-down.svg"))
+            .tip("More colours"),
+        move |popover, _, cx| {
             let pick = |spec: String| {
                 let (on_pick, popover) = (on_pick.clone(), popover.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     on_pick(spec.clone(), window, cx);
-                    popover.update(cx, |p, cx| p.dismiss(window, cx));
+                    popover.close(window, cx);
                 }
             };
             let mut named = div().flex().flex_wrap().gap_0p5().w(px(10.0 * 24.0));
@@ -270,7 +267,6 @@ pub(super) fn color_palette(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .p_1()
                 // the colour off again: the text's own
                 .child(
                     Button::new("xc-auto")
@@ -288,8 +284,9 @@ pub(super) fn color_palette(
                 .child(label("More colours"))
                 .child(shades)
                 .child(label("Hex (Enter to apply)"))
-                .child(Input::new(&hex).small())
-        });
+                .child(small_input(&hex))
+        },
+    );
     div()
         .flex()
         .items_center()
@@ -302,153 +299,164 @@ pub(super) fn color_palette(
 /// or (from the keyboard) the sizes typed in `rows` and `cols`, fields the caller keeps.
 pub(super) fn table_grid(
     trigger: Button,
-    rows: Entity<InputState>,
-    cols: Entity<InputState>,
+    rows: Entity<TextField>,
+    cols: Entity<TextField>,
     on_pick: OnPick<(usize, usize)>,
-) -> Popover {
-    const ROWS: usize = 8;
-    const COLS: usize = 8;
-    let hover = Rc::new(std::cell::Cell::new((0usize, 0usize)));
-    Popover::new("ins-table-grid")
-        .trigger(trigger)
-        .content(move |_, _, cx| {
-            let theme = cx.theme().clone();
-            let (hr, hc) = hover.get();
-            let popover = cx.entity();
-            let mut grid = div().flex().flex_col().gap_0p5();
-            for r in 1..=ROWS {
-                let mut row = div().flex().gap_0p5();
-                for c in 1..=COLS {
-                    let on = r <= hr && c <= hc;
-                    let (hover, popover, on_pick) =
-                        (hover.clone(), popover.clone(), on_pick.clone());
-                    let popover2 = popover.clone();
-                    row = row.child(
-                        div()
-                            .id(("cell", r * 16 + c))
-                            .size(px(16.0))
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(if on { theme.primary } else { theme.border })
-                            .bg(if on {
-                                theme.primary.opacity(0.25)
-                            } else {
-                                theme.background
-                            })
-                            .on_hover(move |entered, _, cx| {
-                                if *entered && hover.get() != (r, c) {
-                                    hover.set((r, c));
-                                    popover.update(cx, |_, cx| cx.notify());
-                                }
-                            })
-                            .on_click(move |_, window, cx| {
-                                on_pick((r, c), window, cx);
-                                popover2.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                grid = grid.child(row);
-            }
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_1()
-                .child(div().text_sm().child(if hr == 0 {
-                    "Insert a table".to_string()
-                } else {
-                    format!("{hr} × {hc} table")
-                }))
-                .child(grid)
-                .child({
-                    // the same from the keyboard: sizes typed, then Insert
-                    let size = |input: &Entity<InputState>, cx: &App| {
-                        input
-                            .read(cx)
-                            .value()
-                            .trim()
-                            .parse::<usize>()
-                            .ok()
-                            .filter(|n| (1..=50).contains(n))
-                    };
-                    let (rows, cols, on_pick, popover) =
-                        (rows.clone(), cols.clone(), on_pick.clone(), popover);
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .pt_1()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .child(div().w(px(44.0)).child(Input::new(&rows).xsmall()))
-                        .child("rows ×")
-                        .child(div().w(px(44.0)).child(Input::new(&cols).xsmall()))
-                        .child("columns")
-                        .child(
-                            Button::new("ins-table-ok")
-                                .label("Insert")
-                                .xsmall()
-                                .outline()
-                                .tooltip("1 to 50 of each")
-                                .on_click(move |_, window, cx| {
-                                    if let Some(rc) = size(&rows, cx).zip(size(&cols, cx)) {
-                                        on_pick(rc, window, cx);
-                                        popover.update(cx, |p, cx| p.dismiss(window, cx));
-                                    }
-                                }),
-                        )
-                })
-        })
+) -> impl IntoElement {
+    popover(trigger, move |popover, window, cx| {
+        grid(popover, rows, cols, on_pick, window, cx)
+    })
 }
 
-/// A dialog with buttons and no field to type in. The kit hands a new dialog's keys to its first
-/// control, and Enter would press it (Restore, Stage, Apply to All…): here they stay with the
-/// dialog, so Enter closes it until Tab or a click picks a control.
+fn grid(
+    popover: &PopoverHandle,
+    rows: Entity<TextField>,
+    cols: Entity<TextField>,
+    on_pick: OnPick<(usize, usize)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    const ROWS: usize = 8;
+    const COLS: usize = 8;
+    let theme = cx.theme().clone();
+    let hover = window.use_keyed_state("table-grid", cx, |_, _| (0usize, 0usize));
+    let (hr, hc) = *hover.read(cx);
+    let mut grid = div().flex().flex_col().gap_0p5();
+    for r in 1..=ROWS {
+        let mut row = div().flex().gap_0p5();
+        for c in 1..=COLS {
+            let on = r <= hr && c <= hc;
+            let (hover, popover, on_pick) = (hover.clone(), popover.clone(), on_pick.clone());
+            row = row.child(
+                div()
+                    .id(("cell", r * 16 + c))
+                    .size(px(18.0))
+                    .rounded(px(5.0))
+                    .border_1()
+                    .border_color(if on { theme.primary } else { theme.input })
+                    .bg(if on {
+                        theme.primary.opacity(0.2)
+                    } else {
+                        transparent_black()
+                    })
+                    .on_hover(move |entered, _, cx| {
+                        if *entered {
+                            hover.update(cx, |hover, cx| {
+                                *hover = (r, c);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .on_click(move |_, window, cx| {
+                        on_pick((r, c), window, cx);
+                        popover.close(window, cx);
+                    }),
+            );
+        }
+        grid = grid.child(row);
+    }
+    // the same from the keyboard: sizes typed, then Insert
+    let size = |input: &Entity<TextField>, cx: &App| {
+        let n = input.read(cx).text().trim().parse::<usize>().ok();
+        n.filter(|n| (1..=50).contains(n))
+    };
+    let popover = popover.clone();
+    let field = |field| div().w(px(48.0)).child(small_input(field));
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_sm().child(if hr == 0 {
+            "Insert a table".to_string()
+        } else {
+            format!("{hr} × {hc} table")
+        }))
+        .child(grid)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .child(field(&rows))
+                .child("×")
+                .child(field(&cols))
+                .child(div().flex_1())
+                .child(
+                    Button::new("ins-table-ok")
+                        .label("Insert")
+                        .small()
+                        .outline()
+                        .tooltip("1 to 50 rows and columns")
+                        .on_click(move |_, window, cx| {
+                            if let Some(rc) = size(&rows, cx).zip(size(&cols, cx)) {
+                                on_pick(rc, window, cx);
+                                popover.close(window, cx);
+                            }
+                        }),
+                ),
+        )
+}
+
+/// A dialog with buttons and no field to type in. A new dialog hands the keys to its first
+/// control, and Enter would press it (Restore, Stage, Apply to All…): here they stay on an
+/// element of no size, so Enter closes the dialog until Tab or a click picks a control.
 pub(super) fn open_dialog(
     window: &mut Window,
     cx: &mut App,
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 ) {
-    let keys = cx.focus_handle();
-    let at = keys.clone();
+    let keys = cx.focus_handle().tab_stop(true);
     window.open_dialog(cx, move |dialog, window, cx| {
-        build(dialog.child(div().absolute().track_focus(&at)), window, cx)
+        let first = div()
+            .id("dialog-keys")
+            .absolute()
+            .size_0()
+            .track_focus(&keys)
+            .on_key_down(|ev, window, cx| {
+                if ev.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                    window.close_dialog(cx);
+                }
+            });
+        build(dialog.child(first), window, cx)
     });
-    keys.focus(window, cx);
 }
 
-/// A choice among a few options as one row of buttons (an icon or a label each), the current
-/// one pressed.
+/// A choice among a few options as one row of segments (an icon or a label each).
 pub(super) fn segmented(
     id: &'static str,
     options: &[(&'static str, Option<&'static str>, &'static str)],
     now: &str,
     on_pick: OnPick<&'static str>,
 ) -> AnyElement {
-    let mut row = div().flex().gap_1();
-    for (i, (value, icon, label)) in options.iter().copied().enumerate() {
-        let on_pick = on_pick.clone();
-        let mut b = Button::new((id, i))
-            .small()
-            .selected(value == now)
-            .tip(label)
-            .on_click(move |_, window, cx| on_pick(value, window, cx));
-        b = match icon {
-            Some(i) => b.icon(Icon::default().path(i)).ghost(),
-            None => b.label(label).ghost(),
-        };
-        row = row.child(b);
-    }
-    row.into_any_element()
+    use beui::tabs::{Tab, Tabs, TabsVariant};
+    let values: Vec<&'static str> = options.iter().map(|o| o.0).collect();
+    Tabs::new(id)
+        .variant(TabsVariant::Segment)
+        .value(now.to_string())
+        .tabs(options.iter().map(|&(value, _, label)| {
+            Tab::new(value, label)
+                .px_3()
+                .py(px(3.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
+        }))
+        .on_change(move |picked, window, cx| {
+            if let Some(value) = values.iter().find(|v| **v == picked.as_ref()) {
+                on_pick(value, window, cx)
+            }
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::search::tests::{project, untouched};
     use super::{color_of, color_spec};
+    use crate::ui::controls::Button;
+    use crate::ui::dialog::WindowExt;
     use gpui_kit::TestAppContext;
-    use gpui_kit::component::{WindowExt, button::Button};
     use gpui_kit::prelude::*;
     use gpui_kit::test::TestWindowExt;
     use std::{cell::Cell, rc::Rc};
@@ -475,6 +483,8 @@ mod tests {
                 })
             });
             cx.run_until_parked();
+            // the frame that hands it the keys
+            cx.update(|window, cx| window.simulate_next_frame(cx));
             for key in keys {
                 cx.update(|window, cx| window.press(key, cx));
                 cx.run_until_parked();

@@ -2,15 +2,14 @@
 // highlighted (the current one stronger), Enter / ⌘G to the next, ⇧Enter / ⌘⇧G to the one
 // before, and the replacement put in as typed, keeping the markup a match runs through.
 use super::*;
-use crate::ui::Tip;
+use crate::ui::controls::Button;
+use crate::ui::controls::{focus, small_input};
+use beui::field::{Field as TextField, FieldEvent};
 use document::find;
-use gpui_kit::component::Selectable;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputState};
 
 pub(super) struct Find {
-    pub(super) query: Entity<InputState>,
-    pub(super) with: Entity<InputState>,
+    pub(super) query: Entity<TextField>,
+    pub(super) with: Entity<TextField>,
     /// The replace row shows.
     replacing: bool,
     case: bool,
@@ -99,22 +98,23 @@ impl Doc {
     pub(super) fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         let picked = self.picked_text();
         if self.find.is_none() {
-            let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
-            let with = cx.new(|cx| InputState::new(window, cx).placeholder("Replace with"));
+            let query = cx.new(|cx| TextField::new(window, cx).placeholder("Find"));
+            let with = cx.new(|cx| TextField::new(window, cx).placeholder("Replace with"));
             let subs = vec![
                 cx.subscribe_in(
                     &query,
                     window,
-                    |this, _, ev: &InputEvent, window, cx| match ev {
-                        InputEvent::Change => this.refind(cx),
-                        InputEvent::PressEnter { shift, .. } => {
-                            this.find_step(if *shift { -1 } else { 1 }, window, cx)
+                    |this, _, ev: &FieldEvent, window, cx| match ev {
+                        FieldEvent::Change => this.refind(cx),
+                        FieldEvent::Submit => {
+                            let back = window.modifiers().shift;
+                            this.find_step(if back { -1 } else { 1 }, window, cx)
                         }
                         _ => {}
                     },
                 ),
-                cx.subscribe_in(&with, window, |this, _, ev: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = ev {
+                cx.subscribe_in(&with, window, |this, _, ev: &FieldEvent, window, cx| {
+                    if let FieldEvent::Submit = ev {
                         this.replace_current(window, cx);
                     }
                 }),
@@ -132,12 +132,10 @@ impl Doc {
         let f = self.find.as_mut().expect("just made");
         f.replacing |= replace;
         let query = f.query.clone();
-        query.update(cx, |s, cx| {
-            if let Some(t) = picked {
-                s.set_value(t, window, cx);
-            }
-            s.focus(window, cx);
-        });
+        if let Some(t) = picked {
+            query.update(cx, |s, cx| s.set_text(t, cx));
+        }
+        focus(&query, window, cx);
         self.refind(cx);
     }
 
@@ -150,7 +148,7 @@ impl Doc {
     /// The matches again, for the query as it is (after it or the source changed).
     pub(super) fn refind(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.find.as_ref() else { return };
-        let q = f.query.read(cx).value().to_string();
+        let q = f.query.read(cx).text().to_string();
         let blocks: Vec<Range<usize>> = self.blocks.iter().map(|b| b.range.clone()).collect();
         let matches = find::find(&self.source, &blocks, &q, f.case);
         let at = self
@@ -207,7 +205,7 @@ impl Doc {
         if self.selection_range() != Some(m.clone()) {
             return self.select_match(m, cx);
         }
-        let with = f.with.read(cx).value().to_string();
+        let with = f.with.read(cx).text().to_string();
         let (r, text) = find::replace(&self.source, m, &with);
         self.checkpoint();
         self.replace(r.clone(), &text, cx);
@@ -219,7 +217,7 @@ impl Doc {
     /// Replace every match, as one undo step and one O(N) edit instead of O(M·N).
     pub(super) fn replace_all(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.find.as_ref() else { return };
-        let with = f.with.read(cx).value().to_string();
+        let with = f.with.read(cx).text().to_string();
         let matches = f.matches.clone();
         if matches.is_empty() {
             return;
@@ -287,7 +285,7 @@ impl Doc {
         let f = self.find.as_ref()?;
         let theme = cx.theme().clone();
         let count = match (f.current, f.matches.len()) {
-            (_, 0) if f.query.read(cx).value().is_empty() => String::new(),
+            (_, 0) if f.query.read(cx).text().is_empty() => String::new(),
             (_, 0) => "No matches".to_string(),
             (Some(i), n) => format!("{} of {n}", i + 1),
             (None, n) => format!("{n}"),
@@ -303,7 +301,7 @@ impl Doc {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().w(px(220.0)).child(Input::new(&f.query).small()))
+            .child(div().w(px(220.0)).child(small_input(&f.query)))
             .child(
                 div()
                     .w(px(70.0))
@@ -348,7 +346,7 @@ impl Doc {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().w(px(220.0)).child(Input::new(&f.with).small()))
+                .child(div().w(px(220.0)).child(small_input(&f.with)))
                 .child(
                     Button::new("replace-one")
                         .label("Replace")

@@ -34,7 +34,7 @@ impl Picker {
         cx: &Context<Self>,
     ) -> Div {
         let t = cx.theme();
-        let searching = !self.input.read(cx).value().trim().is_empty();
+        let searching = !self.input.read(cx).text().trim().is_empty();
         let recent = if searching { 0 } else { recent };
         let matches = self.matches(cx);
         let total = matches.len();
@@ -100,58 +100,56 @@ impl Picker {
             let on_pick = self.on_pick.clone();
             let value = it.value.clone();
             list = list.child(
-                Button::new(("command", i))
-                    .ghost()
-                    .tab_stop(false)
-                    .when(selected, |b| b.debug_selector(|| "palette-selected".into()))
-                    .accessibility_label(format!("{}, {} {}", it.title, it.group, it.detail))
-                    .flex_none()
-                    .w_full()
-                    .h(px(40.))
-                    .px_3()
-                    .rounded_md()
-                    .when(selected, |row| row.bg(t.primary.opacity(0.14)))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(if selected {
-                                        t.primary
-                                    } else {
-                                        t.muted_foreground
-                                    })
-                                    .child(Icon::default().path(icon(&it.group)).small()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(t.foreground)
-                                    .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                    .child(it.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(t.muted_foreground)
-                                    .child(it.group.clone()),
-                            )
-                            .when(!it.detail.is_empty(), |row| {
-                                row.child(keycap(it.detail.clone(), cx))
-                            }),
-                    )
-                    .on_click(move |_, window, cx| {
-                        on_pick(&value, window, cx);
-                        window.close_dialog(cx);
-                    }),
+                result(
+                    ("command", i),
+                    format!("{}, {} {}", it.title, it.group, it.detail),
+                    selected,
+                    cx,
+                )
+                .when(selected, |b| b.debug_selector(|| "palette-selected".into()))
+                .h(px(40.))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(if selected {
+                                    t.foreground
+                                } else {
+                                    t.muted_foreground
+                                })
+                                .child(Icon::default().path(icon(&it.group)).small()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .text_color(t.foreground)
+                                .child(it.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(t.muted_foreground)
+                                .child(it.group.clone()),
+                        )
+                        .when(!it.detail.is_empty(), |row| {
+                            row.child(keycap(it.detail.clone(), cx))
+                        }),
+                )
+                .on_click(move |_, window, cx| {
+                    on_pick(&value, window, cx);
+                    window.close_dialog(cx);
+                }),
             );
         }
         div()
@@ -166,14 +164,14 @@ impl Picker {
                     .py_2()
                     .border_b_1()
                     .border_color(t.border)
-                    .text_color(t.primary)
+                    .text_color(t.muted_foreground)
                     .child(Icon::default().path("icons/search.svg"))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .text_color(t.foreground)
-                            .child(Input::new(&self.input).appearance(false).cleanable(true)),
+                            .child(beui::field::field(&self.input).aria_label("Search commands")),
                     )
                     .child(
                         div()

@@ -1,8 +1,5 @@
 use super::{insert_tab::MatchMode, navigate::row, *};
-use gpui_kit::component::{
-    WindowExt,
-    input::{Textarea, TextareaState},
-};
+use crate::ui::controls::text_area;
 use std::{fs, io};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -40,10 +37,10 @@ impl Workspace {
             .doc()
             .map(|d| d.read(cx).selected_tex(cx))
             .unwrap_or_default();
-        let name = cx.new(|cx| InputState::new(w, cx).placeholder("Block name"));
-        let tex = cx.new(|cx| TextareaState::new(w, cx).rows(6).default_value(selected));
+        let name = cx.new(|cx| TextField::new(w, cx).placeholder("Block name"));
+        let tex = cx.new(|cx| TextField::new(w, cx).multiline(true).with_text(selected));
         let packages = cx.new(|cx| {
-            InputState::new(w, cx).placeholder("Packages, separated by commas (optional)")
+            TextField::new(w, cx).placeholder("Packages, separated by commas (optional)")
         });
         let error = Rc::new(std::cell::RefCell::new(String::new()));
         w.open_dialog(cx, move |dialog, _, cx| {
@@ -58,10 +55,10 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(Input::new(&name))
+                        .child(text_input(&name))
                         .child("LaTeX")
-                        .child(Textarea::new(&tex))
-                        .child(Input::new(&packages))
+                        .child(text_area(&tex, 6))
+                        .child(text_input(&packages))
                         .child(div().text_color(cx.theme().danger).child(message)),
                 )
                 .child(
@@ -69,11 +66,11 @@ impl Workspace {
                         .primary()
                         .label("Save to Library")
                         .on_click(move |_, w, cx| {
-                            let name = name.read(cx).value().trim().to_string();
-                            let tex = tex.read(cx).value().to_string();
+                            let name = name.read(cx).text().trim().to_string();
+                            let tex = tex.read(cx).text().to_string();
                             let packages: Vec<_> = packages
                                 .read(cx)
-                                .value()
+                                .text()
                                 .split(',')
                                 .map(str::trim)
                                 .filter(|p| !p.is_empty())

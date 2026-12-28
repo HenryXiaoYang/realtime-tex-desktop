@@ -1,12 +1,12 @@
 // The Settings window's controls, each reading and writing one setting: switches, numbers,
 // dropdowns, text, paths and fonts.
 use super::model::AppSettings;
+use crate::ui::controls::Button;
 use crate::ui::setting::{NumberFieldOptions, RenderOptions, SettingField, SettingGroup};
 use gpui_kit::base::Scrollbar;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -177,7 +177,7 @@ pub(super) fn path(
                 Button::new(field_key("choose", options))
                     .label("Choose…")
                     .outline()
-                    .with_size(options.size())
+                    .small()
                     .disabled(options.is_disabled())
                     .on_click(move |_, _, cx| choose_path(folder, set, cx)),
             )
@@ -354,17 +354,13 @@ pub(super) fn font(
 
 /// Clear: the build files of the documents not open now removed, in the background (an open
 /// document's rtex is using its own).
-pub(super) fn clear_cache_button(
-    options: &RenderOptions,
-    window: &mut Window,
-    cx: &mut App,
-) -> Button {
+pub(super) fn clear_cache_button(_: &RenderOptions, window: &mut Window, cx: &mut App) -> Button {
     let cleared = window.use_keyed_state("cache-cleared", cx, |_, _| false);
     let done = *cleared.read(cx);
     Button::new("clear-cache")
         .label(if done { "Cleared" } else { "Clear" })
         .outline()
-        .with_size(options.size())
+        .small()
         .disabled(done)
         .on_click(move |_, window, cx| {
             let keep = crate::ui::projects::open_build_dirs(cx);

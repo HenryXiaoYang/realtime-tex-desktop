@@ -1,10 +1,7 @@
 // Discussions travel with the project without changing printed content.
 use super::{insert_tab::MatchMode, navigate::row, *};
 use crate::document::review;
-use gpui_kit::component::{
-    WindowExt,
-    input::{Textarea, TextareaState},
-};
+use crate::ui::controls::text_area;
 use std::{fs, io, ops::Range};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
@@ -177,24 +174,22 @@ impl Workspace {
     }
     pub(super) fn set_reviewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let id = cx.new(|cx| {
-            InputState::new(w, cx)
-                .default_value(self.reviewer.clone())
+            TextField::new(w, cx)
+                .with_text(self.reviewer.clone())
                 .placeholder("Reviewer ID")
         });
         let ws = cx.entity().downgrade();
-        let first = std::cell::Cell::new(true);
         let error = Rc::new(std::cell::RefCell::new(String::new()));
-        w.open_dialog(cx,move|dialog,w,cx|{
-            if first.replace(false){id.focus_handle(cx).focus(w,cx);}
+        w.open_dialog(cx,move|dialog,_,cx|{
             let (id,ws,error)=(id.clone(),ws.clone(),error.clone());
             let hint=error.borrow().clone();
             let info="Use up to 32 letters (A–Z) or digits in this window. Leave blank for anonymous edits.";
             dialog.title("Set Reviewer ID")
                 .child(info)
-                .child(Input::new(&id))
+                .child(text_input(&id))
                 .child(div().text_color(cx.theme().danger).child(hint))
                 .child(Button::new("reviewer").debug_selector(||"apply-id".into()).primary().label("Apply").on_click(move|_,w,cx|{
-                    let value=id.read(cx).value().trim().to_owned();
+                    let value=id.read(cx).text().trim().to_owned();
                     if value.len()>32 || !value.chars().all(|c|c.is_ascii_alphanumeric()){
                         *error.borrow_mut()="Enter only letters and digits, up to 32 characters.".into();
                         w.refresh();
@@ -380,8 +375,8 @@ impl Workspace {
             self.reviewer.clone()
         };
         let input = cx.new(|cx| {
-            TextareaState::new(w, cx)
-                .rows(3)
+            TextField::new(w, cx)
+                .multiline(true)
                 .placeholder("Write a comment")
         });
         let error = Rc::new(std::cell::RefCell::new(String::new()));
@@ -401,11 +396,7 @@ impl Workspace {
         } else {
             format!("{} · original passage unavailable", thread.file)
         };
-        let first = std::cell::Cell::new(true);
-        w.open_dialog(cx, move |dialog, w, cx| {
-            if !thread.resolved && first.replace(false) {
-                input.focus_handle(cx).focus(w, cx);
-            }
+        w.open_dialog(cx, move |dialog, _, cx| {
             let mut log = div()
                 .id("discussion-log")
                 .max_h(px(250.))
@@ -451,7 +442,7 @@ impl Workspace {
                             if toggle {
                                 next.resolved = !old.resolved
                             } else {
-                                let text = input.read(cx).value().trim().to_string();
+                                let text = input.read(cx).text().trim().to_string();
                                 if text.is_empty() {
                                     return;
                                 }
@@ -479,7 +470,7 @@ impl Workspace {
                 .child(log)
                 .when(!thread.resolved, |d| {
                     d.child(format!("Writing as {author}"))
-                        .child(Textarea::new(&input))
+                        .child(text_area(&input, 4))
                 })
                 .child(
                     div()
@@ -512,21 +503,26 @@ mod tests {
             cx.simulate_click(b.center(), Default::default());
             cx.run_until_parked();
         };
+        // a new dialog, and the frame that hands it the keys
+        let opened = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+        };
         ws.update_in(cx, |ws, w, cx| ws.set_reviewer(w, cx));
-        cx.run_until_parked();
+        opened(cx);
         cx.simulate_input("Lin");
         click(cx, "apply-id");
         assert_eq!(cx.read(|cx| ws.read(cx).reviewer.clone()), "Lin");
         ws.update_in(cx, |ws, w, cx| ws.start_thread(w, cx));
-        cx.run_until_parked();
+        opened(cx);
         cx.simulate_input("Please check");
         click(cx, "thread-Comment");
         assert_eq!(read(&root).unwrap()[0].messages[0].author, "Lin");
         for action in ["thread-Reply", "thread-Resolve", "thread-Reopen"] {
             ws.update_in(cx, |ws, w, cx| ws.show_threads(w, cx));
-            cx.run_until_parked();
+            opened(cx);
             cx.simulate_keystrokes("enter");
-            cx.run_until_parked();
+            opened(cx);
             if action == "thread-Reply" {
                 cx.simulate_input("Checked")
             }
@@ -535,7 +531,7 @@ mod tests {
         }
         assert_eq!(read(&root).unwrap()[0].messages.len(), 2);
         ws.update_in(cx, |ws, w, cx| ws.review_changes(w, cx));
-        cx.run_until_parked();
+        opened(cx);
         cx.simulate_keystrokes("enter");
         click(cx, "review-0");
         assert_eq!(

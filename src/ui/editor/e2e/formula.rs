@@ -234,7 +234,8 @@ fn the_tikz_shapes(cx: &mut TestAppContext) {
         d.tikz_label(0, window, cx);
         let input = d.tikz_ui_label_input().unwrap();
         input.update(cx, |s, cx| {
-            s.set_value(String::new(), window, cx);
+            s.select_all(cx);
+            s.insert("", cx);
             s.replace_text_in_range(None, "Heading", window, cx);
         });
     });

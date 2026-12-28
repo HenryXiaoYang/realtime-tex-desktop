@@ -1,7 +1,7 @@
 // The About window: the app's icon, name and version, what it is, and what it stands on (the rtex
 // engine, which version of it, and where to read more). Opened from the app menu and Help.
+use crate::ui::controls::Button;
 use crate::ui::workspace::CloseTab;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, TitleBar};
 use gpui_kit::*;
 use std::sync::Arc;

@@ -2,6 +2,7 @@
 // the user: a shell in the project's folder, drawn from alacritty's terminal model. What the
 // agent writes to the files shows on the pages by the watch in `editor::disk`; nothing here
 // knows about it.
+use crate::ui::controls::Button;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -14,9 +15,8 @@ use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedSender;
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::input::{Copy, Paste};
-use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::borrow::Cow;

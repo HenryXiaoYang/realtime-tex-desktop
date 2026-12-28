@@ -4,18 +4,17 @@
 // typing stops). It shows unless closed (⌘⌥\ or its ×), which is remembered.
 use super::*;
 use crate::document::element::{self, Field, Input as FieldInput, Kind};
-use crate::ui::Tip;
-use gpui_kit::component::{
-    scroll::{Scrollbar, ScrollbarAxis},
-    switch::Switch,
-};
+use crate::ui::controls::small_select;
+use beui::select::SelectItem;
+use beui::switch::Switch;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 use std::collections::HashMap;
 use std::time::Duration;
 
 /// The sidebar's own state: its text fields, for the element they were filled for.
 #[derive(Default)]
 pub struct Inspector {
-    inputs: HashMap<&'static str, Entity<InputState>>,
+    inputs: HashMap<&'static str, Entity<TextField>>,
     /// The element the fields were last filled from: its kind and where it starts.
     shown: Option<(Kind, usize)>,
     advanced: bool,
@@ -25,7 +24,7 @@ pub struct Inspector {
     /// What is wrong with what a field holds, by field, shown under it.
     hints: HashMap<&'static str, &'static str>,
     /// The field that adds a package (the document's settings).
-    pub(super) new_package: Option<Entity<InputState>>,
+    pub(super) new_package: Option<Entity<TextField>>,
     scroll: ScrollHandle,
     pub(super) _subs: Vec<Subscription>,
 }
@@ -71,9 +70,9 @@ impl Workspace {
         {
             let input = self.inspector_input(f.key, window, cx);
             let focused = input.focus_handle(cx).is_focused(window);
-            if refill || (!focused && input.read(cx).value().as_ref() != f.value) {
+            if refill || (!focused && input.read(cx).text() != f.value) {
                 let v = f.value.clone();
-                input.update(cx, |s, cx| s.set_value(v, window, cx));
+                input.update(cx, |s, cx| s.set_text(v, cx));
             }
         }
         let advanced = self.inspector.advanced;
@@ -128,9 +127,6 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(theme.border)
-            .bg(crate::ui::palette::backdrop(&theme))
             .child(
                 div()
                     .flex()
@@ -191,23 +187,23 @@ impl Workspace {
         key: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
+    ) -> Entity<TextField> {
         if let Some(i) = self.inspector.inputs.get(key) {
             return i.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx));
+        let input = cx.new(|cx| TextField::new(window, cx));
         let sub = cx.subscribe_in(
             &input,
             window,
-            move |this, input, ev: &InputEvent, window, cx| {
-                if !matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
+            move |this, input, ev: &FieldEvent, window, cx| {
+                if !matches!(ev, FieldEvent::Change | FieldEvent::Submit) {
                     return;
                 }
                 // only what the user typed: a refill is not focused
                 if !input.focus_handle(cx).is_focused(window) {
                     return;
                 }
-                let value = input.read(cx).value().to_string();
+                let value = input.read(cx).text().to_string();
                 let kind_now = this.doc().map(|d| d.read(cx).element().kind);
                 let hint = kind_now.and_then(|k| element::hint(k, key, &value));
                 let had = match hint {
@@ -228,7 +224,7 @@ impl Workspace {
                 }) else {
                     return;
                 };
-                let delay = if matches!(ev, InputEvent::PressEnter { .. }) {
+                let delay = if matches!(ev, FieldEvent::Submit) {
                     0
                 } else {
                     400
@@ -319,7 +315,7 @@ impl Workspace {
                 row.into_any_element()
             }
             FieldInput::Text | FieldInput::Number => match self.inspector.inputs.get(key) {
-                Some(i) => Input::new(i).small().into_any_element(),
+                Some(i) => small_input(i).into_any_element(),
                 None => div().into_any_element(),
             },
             FieldInput::Toggle => {
@@ -331,40 +327,26 @@ impl Workspace {
                     .child(div().text_sm().child(f.label))
                     .child(
                         Switch::new(SharedString::from(format!("insp-{key}")))
+                            .aria_label(f.label)
                             .checked(on)
-                            .on_click(cx.listener(move |this, v: &bool, _, cx| {
-                                let v = if *v { "true" } else { "false" };
+                            .on_change(cx.processor(move |this, on: bool, _, cx| {
+                                let v = if on { "true" } else { "false" };
                                 this.with_doc(cx, |d, cx| d.set_element_field(key, v, cx));
                             })),
                     )
                     .into_any_element();
             }
             FieldInput::Choice(options) => {
-                let label = options
-                    .iter()
-                    .find(|(v, _)| *v == f.value)
-                    .map_or(f.value.clone(), |(_, l)| l.to_string());
-                let options = options.clone();
-                let now = f.value.clone();
                 let weak = cx.entity().downgrade();
-                Button::new(SharedString::from(format!("insp-{key}")))
-                    .label(label)
-                    .outline()
-                    .small()
-                    .w_full()
-                    .dropdown_caret(true)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for (v, l) in &options {
-                            let (weak, v) = (weak.clone(), *v);
-                            menu = menu.item(PopupMenuItem::new(*l).checked(now == v).on_click(
-                                move |_, _, cx| {
-                                    let _ = weak.update(cx, |this, cx| {
-                                        this.with_doc(cx, |d, cx| d.set_element_field(key, v, cx));
-                                    });
-                                },
-                            ));
-                        }
-                        menu
+                small_select(SharedString::from(format!("insp-{key}")))
+                    .aria_label(f.label)
+                    .items(options.iter().map(|(v, l)| SelectItem::new(*v).label(*l)))
+                    .value(Some(f.value.clone()))
+                    .placeholder(f.value.clone())
+                    .on_change(move |v, _, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.with_doc(cx, |d, cx| d.set_element_field(key, v, cx));
+                        });
                     })
                     .into_any_element()
             }

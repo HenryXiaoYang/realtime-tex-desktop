@@ -1,11 +1,10 @@
 // The Settings window's pages: the settings each lists, in its groups.
 use super::fields::{choice, clear_cache_button, font, group, number, path, switch, text};
 use super::model::{AppSettings, OnLaunch, OutlineDepth, TexView, Zoom};
-use crate::ui::Tip;
+use crate::ui::controls::Button;
 use crate::ui::keymap;
 use crate::ui::setting::{SettingField, SettingItem, SettingPage};
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::*;
 
 /// The commands' groups in the order the keymap lists them, so no group is left off the page.

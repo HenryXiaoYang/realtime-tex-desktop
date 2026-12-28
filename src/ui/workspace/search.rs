@@ -2,7 +2,6 @@
 // listed by file in the project panel's place; one chosen opens its file with the match selected.
 use super::*;
 use crate::document::search::{Hit, Index, search};
-use crate::ui::Tip;
 use crate::ui::editor::read_text;
 use settings::AppSettings;
 use std::collections::HashSet;
@@ -29,7 +28,7 @@ pub(super) struct Found {
 }
 
 pub(super) struct ProjectSearch {
-    query: Entity<InputState>,
+    query: Entity<TextField>,
     found: Found,
     /// The query and match case `found` answers.
     asked: (String, bool),
@@ -191,9 +190,9 @@ impl Workspace {
             self.fit.left_anyway = true;
         }
         if self.search.is_none() {
-            let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search the project"));
-            let sub = cx.subscribe_in(&query, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
+            let query = cx.new(|cx| TextField::new(window, cx).placeholder("Search the project"));
+            let sub = cx.subscribe_in(&query, window, |this, _, ev: &FieldEvent, _, cx| {
+                if matches!(ev, FieldEvent::Change) {
                     this.run_search(cx);
                 }
             });
@@ -209,12 +208,10 @@ impl Workspace {
             });
         }
         if let Some(p) = &self.search {
-            p.query.update(cx, |s, cx| {
-                if let Some(t) = picked {
-                    s.set_value(t, window, cx);
-                }
-                s.focus(window, cx);
-            });
+            if let Some(t) = picked {
+                p.query.update(cx, |s, cx| s.set_text(t, cx));
+            }
+            crate::ui::controls::focus(&p.query, window, cx);
         }
         self.run_search(cx);
         cx.notify();
@@ -232,7 +229,7 @@ impl Workspace {
     /// made is dropped.
     pub(super) fn run_search(&mut self, cx: &mut Context<Self>) {
         let Some(p) = &self.search else { return };
-        let query = p.query.read(cx).value().to_string();
+        let query = p.query.read(cx).text().to_string();
         let settings = AppSettings::get(cx).clone();
         let case = settings.find_match_case;
         let open: Vec<(String, String)> = self
@@ -342,7 +339,7 @@ impl Workspace {
             .items_center()
             .gap_1()
             .px_2()
-            .child(div().flex_1().min_w_0().child(Input::new(&p.query).small()))
+            .child(div().flex_1().min_w_0().child(small_input(&p.query)))
             .child(
                 tool("search-case", "icons/case-sensitive.svg", "Match case")
                     .selected(case)
@@ -351,7 +348,7 @@ impl Workspace {
                         this.run_search(cx);
                     })),
             );
-        let said = if p.query.read(cx).value().trim().is_empty() {
+        let said = if p.query.read(cx).text().trim().is_empty() {
             String::new()
         } else if p.searching {
             "Searching…".into()

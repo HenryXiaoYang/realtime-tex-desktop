@@ -1,13 +1,12 @@
 // The welcome window, shown when no project is open: the projects opened before (searchable,
 // ↑ ↓ and Return to open one) and the way to start a new one or open a folder. ↓ takes the keys
 // from the search to the list, where VoiceOver hears the project at hand; typing goes back.
-use crate::ui::Tip;
+use crate::ui::controls::{Button, focus, text_input};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
 use crate::ui::workspace::{CloseTab, open_settings};
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, TitleBar};
+use beui::field::{Field as TextField, FieldEvent};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -18,7 +17,7 @@ use std::sync::Arc;
 const BLURB: &str = "Write LaTeX right on the typeset pages, and see every change as you type.";
 
 pub struct Welcome {
-    search: Entity<InputState>,
+    search: Entity<TextField>,
     /// The list, which holds the keys while ↑ ↓ move through it.
     list: FocusHandle,
     /// The project ↑ ↓ moved to, among those the search shows.
@@ -70,12 +69,12 @@ pub fn report(message: String, cx: &mut App) {
 
 impl Welcome {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
-        search.update(cx, |s, cx| s.focus(window, cx));
-        let typed = cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, window, cx| {
+        let search = cx.new(|cx| TextField::new(window, cx).placeholder("Search projects"));
+        focus(&search, window, cx);
+        let typed = cx.subscribe_in(&search, window, |this, _, ev: &FieldEvent, window, cx| {
             match ev {
-                InputEvent::Change => this.selected = 0,
-                InputEvent::PressEnter { .. } => this.open_selected(window, cx),
+                FieldEvent::Change => this.selected = 0,
+                FieldEvent::Submit => this.open_selected(window, cx),
                 _ => {}
             }
             cx.notify();
@@ -205,7 +204,7 @@ impl Welcome {
     /// The projects the search finds, newest first: those it finds in their names, then those
     /// it finds in their places.
     fn shown(&self, cx: &App) -> Vec<Recent> {
-        let q = self.search.read(cx).value().to_string();
+        let q = self.search.read(cx).text().to_string();
         let mut found: Vec<(u8, Recent)> = cx
             .global::<Projects>()
             .list
@@ -265,7 +264,7 @@ impl Welcome {
         let in_list = self.list.is_focused(window);
         let ks = &ev.keystroke;
         let to_search = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.search.update(cx, |s, cx| s.focus(window, cx));
+            focus(&this.search, window, cx);
         };
         let remove_mod = if cfg!(target_os = "macos") {
             ks.modifiers.platform
@@ -291,8 +290,8 @@ impl Welcome {
                 "up" => self.selected = self.selected.saturating_sub(1),
                 "enter" if in_list => self.open_selected(window, cx),
                 "escape" if in_list => to_search(self, window, cx),
-                "escape" if !self.search.read(cx).value().is_empty() => {
-                    self.search.update(cx, |s, cx| s.set_value("", window, cx));
+                "escape" if !self.search.read(cx).text().is_empty() => {
+                    self.search.update(cx, |s, cx| s.set_text("", cx));
                 }
                 // typing in the list goes on in the search: the key again, there
                 _ if in_list
@@ -316,11 +315,11 @@ impl Welcome {
 
     /// The search, over the list of projects.
     fn header(&self) -> impl IntoElement {
-        div().px_5().pt_4().pb_3().child(
-            Input::new(&self.search)
-                .prefix(Icon::new(IconName::Search).small())
-                .cleanable(true),
-        )
+        div()
+            .px_5()
+            .pt_4()
+            .pb_3()
+            .child(text_input(&self.search).left_icon(Icon::new(IconName::Search).small()))
     }
 
     fn row(&self, ix: usize, r: &Recent, in_list: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -650,7 +649,7 @@ impl Render for Welcome {
                 .enumerate()
                 .map(|(i, r)| self.row(i, r, in_list, cx))
                 .collect();
-            let q = self.search.read(cx).value().trim().to_string();
+            let q = self.search.read(cx).text().trim().to_string();
             // as wide as the window leaves it, whatever the paths' length: they shorten
             div()
                 .flex_1()

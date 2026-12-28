@@ -1,6 +1,6 @@
 use super::*;
 use crate::document::scan::escape;
-use gpui_kit::component::WindowExt;
+use crate::ui::dialog::WindowExt;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
@@ -285,9 +285,9 @@ struct Designer {
     drag: Option<usize>,
     drag_saved: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    entry: Entity<InputState>,
-    x: Entity<InputState>,
-    y: Entity<InputState>,
+    entry: Entity<TextField>,
+    x: Entity<TextField>,
+    y: Entity<TextField>,
     error: String,
     hint: String,
     past: Vec<Drawing>,
@@ -351,7 +351,7 @@ impl Workspace {
             (Drawing::new(plot), None)
         };
         let input = |value: String, w: &mut Window, c: &mut Context<Workspace>| {
-            c.new(|c| InputState::new(w, c).default_value(value))
+            c.new(|c| TextField::new(w, c).with_text(value))
         };
         let entry = input(if plot { pairs(&model) } else { "A".into() }, w, c);
         let x = input(model.x.clone(), w, c);
@@ -397,7 +397,7 @@ impl Designer {
         let o = self.bounds.get().origin;
         (f32::from(p.x - o.x), f32::from(p.y - o.y))
     }
-    fn sync(&mut self, w: &mut Window, c: &mut Context<Self>) {
+    fn sync(&mut self, c: &mut Context<Self>) {
         let text = if self.model.plot {
             pairs(&self.model)
         } else if let Some(i) = self.selected {
@@ -405,9 +405,9 @@ impl Designer {
         } else {
             return;
         };
-        self.entry.update(c, |s, c| s.set_value(text, w, c));
+        self.entry.update(c, |s, c| s.set_text(text, c));
     }
-    fn press(&mut self, e: &MouseDownEvent, w: &mut Window, c: &mut Context<Self>) {
+    fn press(&mut self, e: &MouseDownEvent, _: &mut Window, c: &mut Context<Self>) {
         let (x, y) = self.local(e.position);
         let hit = self.model.nodes.iter().rposition(|n| {
             let (a, b) = screen(self.limits, n.pos);
@@ -438,7 +438,7 @@ impl Designer {
             let label = if self.model.plot {
                 String::new()
             } else {
-                self.entry.read(c).value().chars().take(64).collect()
+                self.entry.read(c).text().chars().take(64).collect()
             };
             self.model.nodes.push(Shape {
                 pos: world(self.limits, (x, y)),
@@ -449,11 +449,11 @@ impl Designer {
             self.drag = self.selected;
             self.drag_saved = true;
         }
-        self.sync(w, c);
+        self.sync(c);
         c.notify()
     }
-    fn apply(&mut self, w: &mut Window, c: &mut Context<Self>) -> bool {
-        let text = self.entry.read(c).value().to_string();
+    fn apply(&mut self, c: &mut Context<Self>) -> bool {
+        let text = self.entry.read(c).text().to_string();
         self.checkpoint();
         if self.model.plot {
             if let Err(e) = self.model.data(&text) {
@@ -461,22 +461,22 @@ impl Designer {
                 c.notify();
                 return false;
             }
-            self.model.x = self.x.read(c).value().to_string();
-            self.model.y = self.y.read(c).value().to_string();
+            self.model.x = self.x.read(c).text().to_string();
+            self.model.y = self.y.read(c).text().to_string();
             self.limits = self.model.limits();
             self.selected = None;
         } else if let Some(i) = self.selected {
             self.model.nodes[i].label = text.chars().take(64).collect()
         }
-        self.sync(w, c);
+        self.sync(c);
         c.notify();
         true
     }
     fn insert(&mut self, w: &mut Window, c: &mut Context<Self>) {
         if self.drag.take().is_some() {
-            self.sync(w, c);
+            self.sync(c);
         }
-        if !self.apply(w, c) || self.model.nodes.is_empty() {
+        if !self.apply(c) || self.model.nodes.is_empty() {
             return;
         }
         let tex = stored(&self.model);
@@ -537,9 +537,8 @@ impl Render for Designer {
         }
         if d.plot {
             actions = actions.child(Button::new("function").small().label("Function").on_click(
-                c.listener(|s, _, w, c| {
-                    s.entry
-                        .update(c, |i, c| i.set_value("y=sin(x); -6; 6", w, c));
+                c.listener(|s, _, _, c| {
+                    s.entry.update(c, |i, c| i.set_text("y=sin(x); -6; 6", c));
                     s.error.clear();
                     s.hint =
                         "Use y=expression; start; end. Click Apply to sample 81 points.".into();
@@ -579,15 +578,15 @@ impl Render for Designer {
                     .small()
                     .label("Undo")
                     .disabled(self.past.is_empty())
-                    .on_click(c.listener(|s, _, w, c| {
+                    .on_click(c.listener(|s, _, _, c| {
                         if let Some(m) = s.past.pop() {
                             s.model = m;
                             s.selected = None;
                             s.drag = None;
                             s.limits = s.model.limits();
-                            s.sync(w, c);
-                            s.x.update(c, |i, c| i.set_value(s.model.x.clone(), w, c));
-                            s.y.update(c, |i, c| i.set_value(s.model.y.clone(), w, c));
+                            s.sync(c);
+                            s.x.update(c, |i, c| i.set_text(s.model.x.clone(), c));
+                            s.y.update(c, |i, c| i.set_text(s.model.y.clone(), c));
                             s.error.clear();
                             c.notify()
                         }
@@ -598,12 +597,12 @@ impl Render for Designer {
                     .small()
                     .label("Remove")
                     .disabled(self.selected.is_none())
-                    .on_click(c.listener(|s, _, w, c| {
+                    .on_click(c.listener(|s, _, _, c| {
                         if let Some(i) = s.selected.take() {
                             s.drag = None;
                             s.checkpoint();
                             s.model.remove(i);
-                            s.sync(w, c);
+                            s.sync(c);
                             c.notify()
                         }
                     })),
@@ -692,11 +691,11 @@ impl Render for Designer {
                 .absolute(),
             )
             .on_mouse_down(MouseButton::Left, c.listener(Self::press))
-            .on_mouse_move(c.listener(|s, e: &MouseMoveEvent, w, c| {
+            .on_mouse_move(c.listener(|s, e: &MouseMoveEvent, _, c| {
                 if let Some(i) = s.drag {
                     if e.pressed_button != Some(MouseButton::Left) {
                         s.drag = None;
-                        s.sync(w, c);
+                        s.sync(c);
                         return;
                     }
                     let p = world(s.limits, s.local(e.position));
@@ -716,9 +715,9 @@ impl Render for Designer {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                c.listener(|s, _, w, c| {
+                c.listener(|s, _, _, c| {
                     if s.drag.take().is_some() {
-                        s.sync(w, c);
+                        s.sync(c);
                         c.notify()
                     }
                 }),
@@ -756,19 +755,19 @@ impl Render for Designer {
             .gap_2()
             .items_center()
             .child(if d.plot { "x,y" } else { "Label" })
-            .child(div().flex_1().min_w_0().child(Input::new(&self.entry)));
+            .child(div().flex_1().min_w_0().child(text_input(&self.entry)));
         if d.plot {
             fields = fields
                 .child("X")
-                .child(div().w(px(84.)).child(Input::new(&self.x)))
+                .child(div().w(px(84.)).child(text_input(&self.x)))
                 .child("Y")
-                .child(div().w(px(84.)).child(Input::new(&self.y)))
+                .child(div().w(px(84.)).child(text_input(&self.y)))
         }
         fields = fields.child(
             Button::new("drawing-apply")
                 .label("Apply")
-                .on_click(c.listener(|s, _, w, c| {
-                    s.apply(w, c);
+                .on_click(c.listener(|s, _, _, c| {
+                    s.apply(c);
                 })),
         );
         let hint = if !self.error.is_empty() {

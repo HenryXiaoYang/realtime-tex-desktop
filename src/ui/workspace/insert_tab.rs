@@ -4,8 +4,8 @@
 mod commands;
 use super::*;
 use crate::document::insert::bib_line;
-use gpui_kit::component::WindowExt;
-use gpui_kit::component::dialog::DialogFooter;
+use crate::ui::controls::{self, menu};
+use crate::ui::dialog::WindowExt;
 
 /// One row of a picker: its group, what it shows, and the TeX it puts in.
 #[derive(Clone)]
@@ -38,7 +38,7 @@ const PICKER_ROWS: usize = 200;
 /// takes a row.
 struct Picker {
     mode: MatchMode,
-    input: Entity<InputState>,
+    input: Entity<TextField>,
     /// None while they are read.
     items: Option<Vec<PickItem>>,
     empty: &'static str,
@@ -60,7 +60,7 @@ pub(super) enum MatchMode {
 
 impl Picker {
     fn matches(&self, cx: &App) -> Vec<&PickItem> {
-        let q = self.input.read(cx).value().to_lowercase();
+        let q = self.input.read(cx).text().to_lowercase();
         if q.trim().is_empty() {
             return self.items.iter().flatten().collect();
         }
@@ -137,7 +137,13 @@ impl Render for Picker {
             return shell.child(self.command_palette(recent, window, cx));
         }
         let theme = cx.theme().clone();
-        let mut list = div().flex().flex_col();
+        let mut list = div()
+            .id("picker-list")
+            .h(px(320.0))
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
         let mut group: Option<SharedString> = None;
         let matches = self.matches(cx);
         let total = matches.len();
@@ -164,7 +170,8 @@ impl Render for Picker {
                 group = Some(it.group.clone());
                 list = list.child(
                     div()
-                        .px_2()
+                        .flex_none()
+                        .px_3()
                         .pt_2()
                         .pb_1()
                         .text_xs()
@@ -185,16 +192,8 @@ impl Render for Picker {
                 format!("{}, {}", it.title, it.detail)
             };
             list = list.child(
-                Button::new(("pick", i))
-                    .ghost()
-                    .w_full()
-                    .h_auto()
-                    .py_1()
-                    .justify_start()
-                    // ↑ and ↓ move through the rows: Tab goes past them
-                    .tab_stop(false)
-                    .selected(i == self.selected)
-                    .accessibility_label(name)
+                result(("pick", i), name, i == self.selected, cx)
+                    .py_1p5()
                     .child(
                         div()
                             .flex()
@@ -233,15 +232,33 @@ impl Render for Picker {
             );
         }
         self.scroll.scroll_to_item(selected_child);
-        shell.child(Input::new(&self.input)).child(
-            div()
-                .id("picker-list")
-                .h(px(320.0))
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .child(list),
-        )
+        shell.child(text_input(&self.input)).child(list)
     }
+}
+
+/// A row of results under a search field. ↑ and ↓ in the field move through them (Tab goes past),
+/// a click takes one.
+fn result(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .role(Role::ListBoxOption)
+        .aria_label(name)
+        .aria_selected(selected)
+        .flex_none()
+        .w_full()
+        .px_3()
+        .rounded(px(10.0))
+        .cursor_pointer()
+        .map(|d| match selected {
+            true => d.bg(theme.foreground.opacity(0.09)),
+            false => d.hover(|d| d.bg(theme.foreground.opacity(0.04))),
+        })
 }
 
 /// The signs of the Symbol picker and the TeX each goes in as.
@@ -481,6 +498,29 @@ impl Workspace {
         self.with_doc(cx, |d, cx| d.insert_block(tex, &[], cx));
     }
 
+    /// A big button that opens a menu of `choices`, each a name and what it does.
+    fn choices<T: Copy + 'static>(
+        face: Button,
+        choices: &'static [(&'static str, T)],
+        run: fn(&mut Self, T, &mut Window, &mut Context<Self>),
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        menu(face, move |_, _| {
+            let rows = choices.iter().map(|&(name, what)| {
+                let weak = weak.clone();
+                MenuItem::new(name)
+                    .label(name)
+                    .on_select(move |window, cx| {
+                        let _ = weak.update(cx, |this, cx| run(this, what, window, cx));
+                    })
+                    .into()
+            });
+            rows.collect()
+        })
+        .into_any_element()
+    }
+
     /// TikZ: a menu of pictures to start from, each edited in the TikZ panel once it is in.
     fn tikz_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let face = widgets::big_button(
@@ -491,35 +531,11 @@ impl Workspace {
             self.insert_compact(),
             enabled,
         );
-        if !enabled {
-            return face.disabled(true).into_any_element();
-        }
-        let weak = cx.entity().downgrade();
-        gpui_kit::component::popover::Popover::new("ins-tikz-menu")
-            .trigger(face)
-            .content(move |_, _, cx| {
-                let popover = cx.entity();
-                let mut list = div().flex().flex_col().min_w(px(180.0));
-                for (i, (label, tex)) in crate::document::insert::TIKZ.iter().enumerate() {
-                    let (weak, popover) = (weak.clone(), popover.clone());
-                    list = list.child(
-                        Button::new(("tikz", i))
-                            .ghost()
-                            .small()
-                            .w_full()
-                            .justify_start()
-                            .label(*label)
-                            .on_click(move |_, window, cx| {
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.with_doc(cx, |d, cx| d.insert_block(tex, &["tikz"], cx))
-                                });
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                list
-            })
-            .into_any_element()
+        let insert =
+            |this: &mut Self, tex: &'static str, _: &mut Window, cx: &mut Context<Self>| {
+                this.with_doc(cx, |d, cx| d.insert_block(tex, &["tikz"], cx))
+            };
+        Self::choices(face, crate::document::insert::TIKZ, insert, cx)
     }
 
     /// Space: a menu of LaTeX's vertical skips.
@@ -532,41 +548,18 @@ impl Workspace {
             self.insert_compact(),
             enabled,
         );
-        if !enabled {
-            return face.disabled(true).into_any_element();
-        }
-        let weak = cx.entity().downgrade();
-        gpui_kit::component::popover::Popover::new("ins-space-menu")
-            .trigger(face)
-            .content(move |_, _, cx| {
-                let popover = cx.entity();
-                let mut list = div().flex().flex_col().min_w(px(180.0));
-                for (i, (label, tex)) in [
-                    ("Small", "\\smallskip"),
-                    ("Medium", "\\medskip"),
-                    ("Large", "\\bigskip"),
-                    ("Fill the rest of the page", "\\vfill"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let (weak, popover) = (weak.clone(), popover.clone());
-                    list = list.child(
-                        Button::new(("space", i))
-                            .ghost()
-                            .small()
-                            .w_full()
-                            .justify_start()
-                            .label(label)
-                            .on_click(move |_, window, cx| {
-                                let _ = weak.update(cx, |this, cx| this.insert_block(tex, cx));
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                list
-            })
-            .into_any_element()
+        const SPACES: &[(&str, &str)] = &[
+            ("Small", "\\smallskip"),
+            ("Medium", "\\medskip"),
+            ("Large", "\\bigskip"),
+            ("Fill the rest of the page", "\\vfill"),
+        ];
+        Self::choices(
+            face,
+            SPACES,
+            |this, tex, _, cx| this.insert_block(tex, cx),
+            cx,
+        )
     }
 
     /// Symbol: a grid of signs a keyboard lacks, put in at the caret as TeX (a text command, or
@@ -580,35 +573,30 @@ impl Workspace {
             self.insert_compact(),
             enabled,
         );
-        if !enabled {
-            return face.disabled(true).into_any_element();
-        }
         let weak = cx.entity().downgrade();
-        gpui_kit::component::popover::Popover::new("ins-symbol-menu")
-            .trigger(face)
-            .content(move |_, _, cx| {
-                let popover = cx.entity();
-                let mut grid = div().flex().flex_wrap().gap_0p5().w(px(280.0)).p_1();
-                for (i, (sign, tex)) in SYMBOLS.iter().enumerate() {
-                    let (weak, popover) = (weak.clone(), popover.clone());
-                    grid = grid.child(
-                        Button::new(("symbol", i))
-                            .ghost()
-                            .small()
-                            .w(px(34.0))
-                            .label(*sign)
-                            .accessibility_label(*tex)
-                            .on_click(move |_, window, cx| {
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.with_doc(cx, |d, cx| d.insert_inline(tex, &[], cx))
-                                });
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                grid
-            })
-            .into_any_element()
+        controls::popover(face, move |popover, _, _| {
+            let mut grid = div().flex().flex_wrap().gap_0p5().w(px(292.0));
+            for (i, (sign, tex)) in SYMBOLS.iter().enumerate() {
+                let (weak, popover) = (weak.clone(), popover.clone());
+                grid = grid.child(
+                    Button::new(("symbol", i))
+                        .ghost()
+                        .small()
+                        .w(px(34.0))
+                        .px_0()
+                        .label(*sign)
+                        .accessibility_label(*tex)
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                this.with_doc(cx, |d, cx| d.insert_inline(tex, &[], cx))
+                            });
+                            popover.close(window, cx);
+                        }),
+                );
+            }
+            grid
+        })
+        .into_any_element()
     }
 
     /// Contents: the table of contents, or a list of the figures or the tables.
@@ -621,40 +609,17 @@ impl Workspace {
             self.insert_compact(),
             enabled,
         );
-        if !enabled {
-            return face.disabled(true).into_any_element();
-        }
-        let weak = cx.entity().downgrade();
-        gpui_kit::component::popover::Popover::new("ins-toc-menu")
-            .trigger(face)
-            .content(move |_, _, cx| {
-                let popover = cx.entity();
-                let mut list = div().flex().flex_col().min_w(px(180.0));
-                for (i, (label, tex)) in [
-                    ("Table of Contents", "\\tableofcontents"),
-                    ("List of Figures", "\\listoffigures"),
-                    ("List of Tables", "\\listoftables"),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let (weak, popover) = (weak.clone(), popover.clone());
-                    list = list.child(
-                        Button::new(("contents", i))
-                            .ghost()
-                            .small()
-                            .w_full()
-                            .justify_start()
-                            .label(label)
-                            .on_click(move |_, window, cx| {
-                                let _ = weak.update(cx, |this, cx| this.insert_block(tex, cx));
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                list
-            })
-            .into_any_element()
+        const LISTS: &[(&str, &str)] = &[
+            ("Table of Contents", "\\tableofcontents"),
+            ("List of Figures", "\\listoffigures"),
+            ("List of Tables", "\\listoftables"),
+        ];
+        Self::choices(
+            face,
+            LISTS,
+            |this, tex, _, cx| this.insert_block(tex, cx),
+            cx,
+        )
     }
 
     /// Styles: the text styles the preamble defines, applied to the selected text, and a dialog
@@ -668,59 +633,44 @@ impl Workspace {
             self.insert_compact(),
             enabled,
         );
-        let Some(doc) = self.doc().cloned().filter(|_| enabled) else {
+        let Some(doc) = self.doc().cloned() else {
             return face.disabled(true).into_any_element();
         };
         let weak = cx.entity().downgrade();
-        gpui_kit::component::popover::Popover::new("ins-styles-menu")
-            .trigger(face)
-            .content(move |_, _, cx| {
-                let popover = cx.entity();
-                let mut list = div().flex().flex_col().min_w(px(200.0));
-                let styles = doc.read(cx).styles();
-                for (i, (name, body)) in styles.iter().enumerate() {
-                    let (weak, popover, name) = (weak.clone(), popover.clone(), name.clone());
-                    let look = body.replace("#1", "text");
-                    list = list.child(
-                        Button::new(("style", i))
-                            .ghost()
-                            .small()
-                            .w_full()
-                            .justify_start()
-                            .label(name.clone())
-                            .tooltip(look)
-                            .on_click(move |_, window, cx| {
-                                let op = crate::ui::editor::FormatOp::Inline(intern(&name));
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.with_doc(cx, |d, cx| d.format(op, window, cx))
-                                });
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                if styles.is_empty() {
-                    list = list.child(
-                        div()
-                            .p_2()
-                            .text_xs()
-                            .child("No styles yet. Make one, then apply it to selected text."),
-                    );
-                }
-                let (weak, popover) = (weak.clone(), popover);
-                list.child(
-                    Button::new("style-new")
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .justify_start()
-                        .label("New Style…")
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |this, cx| this.open_style_dialog(window, cx));
-                            popover.update(cx, |p, cx| p.dismiss(window, cx));
-                        }),
-                )
-            })
-            .into_any_element()
+        menu(face, move |_, cx| {
+            let mut rows: Vec<MenuEntry> = vec![];
+            for (name, body) in doc.read(cx).styles() {
+                let weak = weak.clone();
+                rows.push(
+                    MenuItem::new(name.clone())
+                        .label(name.clone())
+                        // its looks, as the preamble writes them
+                        .shortcut(body.replace("#1", "text"))
+                        .on_select(move |window, cx| {
+                            let op = crate::ui::editor::FormatOp::Inline(intern(&name));
+                            let _ = weak.update(cx, |this, cx| {
+                                this.with_doc(cx, |d, cx| d.format(op, window, cx))
+                            });
+                        })
+                        .into(),
+                );
+            }
+            if rows.is_empty() {
+                rows.push(MenuLabel::new("Make a style, then apply it to selected text").into());
+            }
+            rows.push(MenuSeparator::new().into());
+            let weak = weak.clone();
+            rows.push(
+                MenuItem::new("new-style")
+                    .label("New Style…")
+                    .on_select(move |window, cx| {
+                        let _ = weak.update(cx, |this, cx| this.open_style_dialog(window, cx));
+                    })
+                    .into(),
+            );
+            rows
+        })
+        .into_any_element()
     }
 
     /// Changes: mark the selected text as added or deleted (the `changes` package), and accept
@@ -739,67 +689,36 @@ impl Workspace {
             compact,
             enabled,
         );
-        if !enabled {
-            return face.disabled(true).into_any_element();
-        }
-        let weak = cx.entity().downgrade();
-        gpui_kit::component::popover::Popover::new("ins-changes-menu")
-            .trigger(face)
-            .content(move |_, _, cx| {
-                let popover = cx.entity();
-                let mut list = div().flex().flex_col().min_w(px(200.0));
-                for (i, label) in [
-                    "Mark as Added",
-                    "Mark as Deleted",
-                    "Accept All Changes",
-                    "Reject All Changes",
-                    "Review Changes…",
-                    "Set Reviewer ID…",
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let (weak, popover) = (weak.clone(), popover.clone());
-                    list = list.child(
-                        Button::new(("change", i))
-                            .ghost()
-                            .small()
-                            .w_full()
-                            .justify_start()
-                            .label(label)
-                            .on_click(move |_, window, cx| {
-                                let _ = weak.update(cx, |this, cx| {
-                                    if i == 4 {
-                                        return this.review_changes(window, cx);
-                                    }
-                                    if i == 5 {
-                                        return this.set_reviewer(window, cx);
-                                    }
-                                    this.with_doc(cx, |d, cx| match i {
-                                        0 => d.format_with_author(
-                                            crate::ui::editor::FormatOp::Inline("added"),
-                                            &this.reviewer,
-                                            window,
-                                            cx,
-                                        ),
-                                        1 => d.format_with_author(
-                                            crate::ui::editor::FormatOp::Inline("deleted"),
-                                            &this.reviewer,
-                                            window,
-                                            cx,
-                                        ),
-                                        _ => {
-                                            d.resolve_changes(i == 2, cx);
-                                        }
-                                    })
-                                });
-                                popover.update(cx, |p, cx| p.dismiss(window, cx));
-                            }),
-                    );
-                }
-                list
+        type Run = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        fn mark(
+            this: &mut Workspace,
+            with: &'static str,
+            window: &mut Window,
+            cx: &mut Context<Workspace>,
+        ) {
+            let op = crate::ui::editor::FormatOp::Inline(with);
+            this.with_doc(cx, |d, cx| {
+                d.format_with_author(op, &this.reviewer, window, cx)
             })
-            .into_any_element()
+        }
+        fn settle(this: &mut Workspace, accept: bool, cx: &mut Context<Workspace>) {
+            this.with_doc(cx, |d, cx| {
+                d.resolve_changes(accept, cx);
+            })
+        }
+        const CHANGES: &[(&str, Run)] = &[
+            ("Mark as Added", |this, w, cx| mark(this, "added", w, cx)),
+            ("Mark as Deleted", |this, w, cx| {
+                mark(this, "deleted", w, cx)
+            }),
+            ("Accept All Changes", |this, _, cx| settle(this, true, cx)),
+            ("Reject All Changes", |this, _, cx| settle(this, false, cx)),
+            ("Review Changes…", |this, w, cx| {
+                this.review_changes(w, cx)
+            }),
+            ("Set Reviewer ID…", |this, w, cx| this.set_reviewer(w, cx)),
+        ];
+        Self::choices(face, CHANGES, |this, run, w, cx| run(this, w, cx), cx)
     }
 
     /// A dialog to name a style and choose its looks.
@@ -811,7 +730,7 @@ impl Workspace {
             return;
         }
         let name =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Name, letters only (keyterm)"));
+            cx.new(|cx| TextField::new(window, cx).placeholder("Name, letters only (keyterm)"));
         let looks = Rc::new(std::cell::RefCell::new(vec![
             false;
             crate::document::styles::LOOKS
@@ -820,7 +739,7 @@ impl Workspace {
         let ok: Rc<OnOk> = {
             let (doc, name, looks) = (doc.clone(), name.clone(), looks.clone());
             Rc::new(move |window, cx| {
-                let n = name.read(cx).value().trim().to_string();
+                let n = name.read(cx).text().trim().to_string();
                 let chosen: Vec<&str> = crate::document::styles::LOOKS
                     .iter()
                     .zip(looks.borrow().iter())
@@ -838,20 +757,16 @@ impl Workspace {
         self._dialog_subs = {
             let ok = ok.clone();
             vec![
-                cx.subscribe_in(&name, window, move |_, _, ev: &InputEvent, window, cx| {
-                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                cx.subscribe_in(&name, window, move |_, _, ev: &FieldEvent, window, cx| {
+                    if matches!(ev, FieldEvent::Submit) {
                         ok(window, cx);
                     }
                 }),
             ]
         };
-        let first = std::cell::Cell::new(true);
-        window.open_dialog(cx, move |dialog, window, cx| {
-            if first.replace(false) {
-                name.focus_handle(cx).focus(window, cx);
-            }
+        window.open_dialog(cx, move |dialog, _, cx| {
             let ok = ok.clone();
-            let n = name.read(cx).value().trim().to_string();
+            let n = name.read(cx).text().trim().to_string();
             let problem = if n.is_empty() {
                 None
             } else {
@@ -883,7 +798,7 @@ impl Workspace {
                         .flex_col()
                         .gap_2()
                         .child(div().text_xs().child("Name"))
-                        .child(Input::new(&name))
+                        .child(text_input(&name))
                         .when_some(problem, |d, p| {
                             d.child(div().text_xs().text_color(cx.theme().danger).child(p))
                         })
@@ -892,40 +807,23 @@ impl Workspace {
                         .child(div().text_xs().child(
                             "It is saved in the preamble as a macro: change it there to change every use.",
                         )),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(
+                ).action(
                             Button::new("style-cancel")
                                 .label("Cancel")
                                 .outline()
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
+                        ).action(
                             Button::new("style-ok")
                                 .label("Create")
                                 .primary()
                                 .disabled(problem.is_some())
                                 .on_click(move |_, window, cx| ok(window, cx)),
-                        ),
-                )
+                        )
         });
     }
 
     /// Table: a grid to size it, as in Word.
     fn table_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
-        if !enabled {
-            return self
-                .big_tool(
-                    "ins-table-off",
-                    "icons/table.svg",
-                    "Table",
-                    false,
-                    cx,
-                    |_, _, _| {},
-                )
-                .into_any_element();
-        }
         let weak = cx.entity().downgrade();
         let face = widgets::big_button(
             "ins-table",
@@ -976,17 +874,17 @@ impl Workspace {
         }
         let selected = doc.read(cx).selected_text();
         let text = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextField::new(window, cx)
                 .placeholder("Text to show (optional)")
-                .default_value(selected)
+                .with_text(selected)
         });
-        let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://"));
+        let url = cx.new(|cx| TextField::new(window, cx).placeholder("https://"));
         let ok: Rc<OnOk> = {
             let (doc, text, url) = (doc, text.clone(), url.clone());
             Rc::new(move |window, cx| {
                 let (t, u) = (
-                    text.read(cx).value().to_string(),
-                    url.read(cx).value().to_string(),
+                    text.read(cx).text().to_string(),
+                    url.read(cx).text().to_string(),
                 );
                 // no address yet: the dialog stays for one
                 if u.trim().is_empty() {
@@ -1001,18 +899,14 @@ impl Workspace {
             .into_iter()
             .map(|input| {
                 let ok = ok.clone();
-                cx.subscribe_in(input, window, move |_, _, ev: &InputEvent, window, cx| {
-                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                cx.subscribe_in(input, window, move |_, _, ev: &FieldEvent, window, cx| {
+                    if matches!(ev, FieldEvent::Submit) {
                         ok(window, cx);
                     }
                 })
             })
             .collect();
-        let first = std::cell::Cell::new(true);
-        window.open_dialog(cx, move |dialog, window, cx| {
-            if first.replace(false) {
-                url.focus_handle(cx).focus(window, cx);
-            }
+        window.open_dialog(cx, move |dialog, _, _| {
             let ok = ok.clone();
             dialog
                 .title("Insert Link")
@@ -1023,24 +917,21 @@ impl Workspace {
                         .flex_col()
                         .gap_2()
                         .child(div().text_xs().child("Address"))
-                        .child(Input::new(&url))
+                        .child(text_input(&url))
                         .child(div().text_xs().child("Text"))
-                        .child(Input::new(&text)),
+                        .child(text_input(&text)),
                 )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("link-cancel")
-                                .label("Cancel")
-                                .outline()
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("link-ok")
-                                .label("Insert")
-                                .primary()
-                                .on_click(move |_, window, cx| ok(window, cx)),
-                        ),
+                .action(
+                    Button::new("link-cancel")
+                        .label("Cancel")
+                        .outline()
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .action(
+                    Button::new("link-ok")
+                        .label("Insert")
+                        .primary()
+                        .on_click(move |_, window, cx| ok(window, cx)),
                 )
         });
     }
@@ -1151,7 +1042,7 @@ impl Workspace {
             MatchMode::Commands { .. } => "Search commands…",
             _ => "Search",
         };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let input = cx.new(|cx| TextField::new(window, cx).placeholder(placeholder));
         let read = cx.background_executor().spawn(async move { items() });
         let picker = cx.new(|cx| {
             let read = cx.spawn(async move |p, cx| {
@@ -1164,9 +1055,9 @@ impl Workspace {
             let sub = cx.subscribe_in(
                 &input,
                 window,
-                |p: &mut Picker, _, ev: &InputEvent, window, cx| match ev {
-                    InputEvent::PressEnter { .. } => p.take(window, cx),
-                    InputEvent::Change => {
+                |p: &mut Picker, _, ev: &FieldEvent, window, cx| match ev {
+                    FieldEvent::Submit => p.take(window, cx),
+                    FieldEvent::Change => {
                         p.selected = 0;
                         cx.notify();
                     }
@@ -1185,15 +1076,10 @@ impl Workspace {
                 _sub: sub,
             }
         });
-        let first = std::cell::Cell::new(true);
-        window.open_dialog(cx, move |dialog, window, cx| {
-            if first.replace(false) {
-                input.focus_handle(cx).focus(window, cx);
-            }
+        window.open_dialog(cx, move |dialog, window, _| {
             if matches!(mode, MatchMode::Commands { .. }) {
                 dialog
-                    .close_button(false)
-                    .p_0()
+                    .bare()
                     .w(px(600.).min(window.viewport_size().width - px(32.)))
                     .child(picker.clone())
             } else {

@@ -5,15 +5,11 @@
 // in the window, so it asks, as a Mac document app does.
 use super::*;
 use crate::ui::clip;
+use crate::ui::dialog::WindowExt;
 use crate::ui::editor::{Kept, Notice};
-use gpui_kit::component::WindowExt;
-use gpui_kit::component::notification::Notification;
+use beui::animated_toast_stack::{Toast, ToastId, ToastStatus};
 
-/// One notification per kind of message and file: a new one replaces the last.
-struct NoticeId;
-
-/// Room above the status bar for the notifications, and from the pages' right edge (the kit's own
-/// margin).
+/// Room above the status bar for the notifications, and from the pages' right edge.
 const ABOVE_STATUS_BAR: f32 = STATUS_BAR_H + 12.0;
 const EDGE: f32 = 16.0;
 
@@ -41,9 +37,9 @@ impl Workspace {
 
     /// Edits that were kept aside when their file could not be saved, and where.
     pub(super) fn show_kept(&self, kept: Kept, window: &mut Window, cx: &mut App) {
-        let note = Notification::warning(kept.message.clone())
+        let note = note(ToastStatus::Warning, kept.message.clone())
             .title("Unsaved edits kept")
-            .id1::<NoticeId>(SharedString::from(kept.message));
+            .id(notice_id(&kept.message, window));
         let label = if kept.path.is_some() {
             "Show"
         } else {
@@ -66,7 +62,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let file = file_name(path);
-        let key = |kind: &str| SharedString::from(format!("{kind}:{path}"));
+        let window_name = dialog::toaster_of(window);
+        let key = |kind: &str| ToastId::from(format!("{window_name}:{kind}:{path}"));
         // the problems of this file: its tab first, which may not be the one shown
         let problems = {
             let (ws, doc) = (cx.entity().downgrade(), doc.clone());
@@ -85,8 +82,8 @@ impl Workspace {
             }
         };
         let note = match n {
-            Notice::Recovery => Notification::warning("Open File → Version History to compare and restore the draft.")
-                .title(format!("Recovered edits for {file}")).id1::<NoticeId>(key("recovery")),
+            Notice::Recovery => note(ToastStatus::Warning, "Open File → Version History to compare and restore the draft.")
+                .title(format!("Recovered edits for {file}")).id(key("recovery")),
             Notice::SaveFailed(_) | Notice::Deleted => {
                 type Run = fn(&mut Doc, &mut Context<Doc>);
                 let (why, label, run) = match n {
@@ -103,12 +100,12 @@ impl Workspace {
                     return save_alert(doc, &file, &why, (label, run), window, cx);
                 }
                 with_action(
-                    Notification::error(clip(
+                    note(ToastStatus::Error, clip(
                         &format!("{why}. Your edits are only in this window until the file saves."),
                         MESSAGE_MAX,
                     ))
                     .title(format!("Couldn’t save {file}"))
-                    .id1::<NoticeId>(key("save")),
+                    .id(key("save")),
                     label,
                     move |_, cx| {
                         let _ = doc.update(cx, run);
@@ -116,9 +113,9 @@ impl Workspace {
                 )
             }
             Notice::EngineMissing(why) => with_action(
-                Notification::error(clip(&why, MESSAGE_MAX))
+                note(ToastStatus::Error, clip(&why, MESSAGE_MAX))
                     .title("rtex couldn’t start")
-                    .id1::<NoticeId>(key("engine")),
+                    .id(key("engine")),
                 "Open Settings",
                 |_, cx| open_settings(cx),
             ),
@@ -132,9 +129,9 @@ impl Workspace {
                     ),
                 };
                 with_action(
-                    Notification::error(message)
+                    note(ToastStatus::Error, message)
                         .title("rtex stopped")
-                        .id1::<NoticeId>(key("engine")),
+                        .id(key("engine")),
                     "Restart",
                     move |window, cx| {
                         let _ = doc.update(cx, |d, cx| d.recompile(window, cx));
@@ -142,7 +139,7 @@ impl Workspace {
                 )
             }
             Notice::TypesetFailed(why) => with_action(
-                Notification::warning(match why {
+                note(ToastStatus::Warning, match why {
                     Some(why) => format!(
                         "{why} The pages still show the document from before it. Undo it, or fix the TeX."
                     ),
@@ -150,18 +147,18 @@ impl Workspace {
                         .to_string(),
                 })
                 .title("LaTeX couldn’t typeset your last change")
-                .id1::<NoticeId>(key("typeset")),
+                .id(key("typeset")),
                 "Undo",
                 move |window, cx| {
                     let _ = doc.update(cx, |d, cx| d.undo(window, cx));
                 },
             ),
             // no longer so: what said it goes by itself (and a later failed save asks again)
-            Notice::Typeset => return withdraw(key("typeset"), window, cx),
-            Notice::EngineRunning => return withdraw(key("engine"), window, cx),
+            Notice::Typeset => return Toast::dismiss(key("typeset"), cx),
+            Notice::EngineRunning => return Toast::dismiss(key("engine"), cx),
             Notice::Saved => {
                 self.save_alerted.remove(path);
-                return withdraw(key("save"), window, cx);
+                return Toast::dismiss(key("save"), cx);
             }
             Notice::Exported {
                 path: Some(pdf),
@@ -169,15 +166,15 @@ impl Workspace {
             } => {
                 let (name, folder) = (file_name(&pdf), folder_name(&pdf));
                 let note = if ok {
-                    Notification::success(format!("Saved in {folder}"))
+                    note(ToastStatus::Success, format!("Saved in {folder}"))
                         .title(format!("Exported {name}"))
                 } else {
-                    Notification::warning(format!(
+                    note(ToastStatus::Warning, format!(
                         "Saved in {folder}. Parts may be wrong: Problems lists what LaTeX reported."
                     ))
                     .title(format!("Exported {name}, with LaTeX errors"))
                 }
-                .id1::<NoticeId>(key("export"));
+                .id(key("export"));
                 if !ok {
                     with_action(note, "Show Problems", problems)
                 } else if settings::AppSettings::get(cx).open_after_export {
@@ -188,19 +185,19 @@ impl Workspace {
                     with_action(note, "Open PDF", move |_, cx| {
                         cx.open_with_system(Path::new(&pdf))
                     })
-                    .autohide(true)
+                    .duration(DONE)
                 }
             }
             Notice::Exported { path: None, .. } => with_action(
-                Notification::error(
+                note(ToastStatus::Error,
                     "LaTeX made none. Fix the errors in Problems, then export again.",
                 )
                 .title("Couldn’t export the PDF")
-                .id1::<NoticeId>(key("export")),
+                .id(key("export")),
                 "Show Problems",
                 problems,
             ),
-            Notice::Failed { what, why } => failed(what, why),
+            Notice::Failed { what, why } => failed(what, why, window),
         };
         push(note, window, cx);
     }
@@ -213,17 +210,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut App,
     ) {
-        push(failed(what, why), window, cx);
+        push(failed(what, why, window), window, cx);
     }
 }
 
 /// A failure with nothing to do about it: it stays until dismissed, with a button for that, so
 /// the keyboard and VoiceOver reach it (the corner's close button shows only under the pointer).
-fn failed(what: String, why: String) -> Notification {
+fn failed(what: String, why: String, window: &Window) -> Toast {
     with_action(
-        Notification::error(clip(&why, MESSAGE_MAX))
-            .title(what.clone())
-            .id1::<NoticeId>(SharedString::from(what)),
+        note(ToastStatus::Error, clip(&why, MESSAGE_MAX))
+            .id(notice_id(&what, window))
+            .title(what),
         "Dismiss",
         |_, _| {},
     )
@@ -246,20 +243,28 @@ fn save_alert(
             MESSAGE_MAX,
         ),
     );
-    window.defer(cx, move |window, cx| {
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let doc = doc.clone();
-            alert
-                .title(title.clone())
-                .description(description.clone())
-                .ok_text(label)
-                .cancel_text("Not Now")
-                .show_cancel(true)
-                .on_ok(move |_, _, cx| {
-                    let _ = doc.update(cx, run);
-                    true
-                })
-        });
+    window.open_dialog(cx, move |alert, _, _| {
+        let doc = doc.clone();
+        alert
+            .title(title.clone())
+            .description(description.clone())
+            // the one that saves first, so that it has the keys, and at the right
+            .child(
+                div()
+                    .flex()
+                    .flex_row_reverse()
+                    .gap_2()
+                    .child(
+                        Button::new("save-alert-ok")
+                            .label(label)
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                let _ = doc.update(cx, run);
+                                window.close_dialog(cx);
+                            }),
+                    )
+                    .child(dialog::cancel("save-alert-cancel").label("Not Now")),
+            )
     });
 }
 
@@ -279,61 +284,52 @@ fn folder_name(path: &str) -> String {
         })
 }
 
-/// `note` with one button that runs `run` and closes it (it then stays until answered or
-/// closed, unless set to hide again).
+/// How long a notice of something done stays.
+const DONE: std::time::Duration = std::time::Duration::from_secs(8);
+
+fn note(status: ToastStatus, message: impl Into<SharedString>) -> Toast {
+    let message: SharedString = message.into();
+    let stays = status != ToastStatus::Success;
+    Toast::new("")
+        .status(status)
+        .description(message)
+        .duration(if stays {
+            std::time::Duration::ZERO
+        } else {
+            DONE
+        })
+}
+
+/// `note` with one button that runs `run` and closes it. It stays until answered or closed.
 fn with_action(
-    note: Notification,
+    note: Toast,
     label: &'static str,
     run: impl Fn(&mut Window, &mut App) + 'static,
-) -> Notification {
-    let run = Rc::new(run);
-    note.action(move |_, _, cx| {
-        let run = run.clone();
-        Button::new("notice-action")
-            .label(label)
-            .primary()
-            .on_click(cx.listener(move |n, _, window, cx| {
-                run(window, cx);
-                n.dismiss(window, cx);
-            }))
-    })
+) -> Toast {
+    note.duration(std::time::Duration::ZERO)
+        .action(label, move |_, window, cx| run(window, cx))
 }
 
-/// The notification `key` taken back, once what it said is no longer so.
-fn withdraw(key: SharedString, window: &mut Window, cx: &mut App) {
-    window.defer(cx, move |window, cx| {
-        window.remove_notification1::<NoticeId>(key, cx)
-    });
+/// The name of a window's notice about `key`: a new one replaces the last.
+fn notice_id(key: &str, window: &Window) -> ToastId {
+    ToastId::from(format!("{}:{key}", dialog::toaster_of(window)))
 }
 
-/// Shown once the window is built: a file opening with it (rtex not found) tells before the
-/// window's root, which draws the notifications, exists.
-fn push(note: Notification, window: &mut Window, cx: &mut App) {
-    window.defer(cx, move |window, cx| window.push_notification(note, cx));
+fn push(note: Toast, window: &mut Window, cx: &mut App) {
+    note.toaster(dialog::toaster_of(window)).show(cx);
 }
 
-/// Where the notifications go: the bottom-right corner, clear of the status bar.
-pub fn place_notifications(cx: &mut App) {
-    gpui_kit::component::Theme::update(cx, |t| {
-        t.notification.placement = Anchor::BottomRight;
-        t.notification.margins.bottom = px(ABOVE_STATUS_BAR);
-    });
-}
-
-/// The corner of the pages: above the panel under them (`below` px tall) and left of the
-/// sidebar (`beside` px wide), in a window `width` px wide; never so far left that a
-/// notification runs out of the window. Changed only when it moves: a change redraws every
-/// window.
-pub(super) fn fit_notifications(below: f32, beside: f32, width: f32, cx: &mut App) {
-    let room = width - f32::from(cx.theme().notification.width) - 2.0 * EDGE;
-    let beside = beside.min(room).max(0.0);
-    let (bottom, right) = (px(ABOVE_STATUS_BAR + below), px(EDGE + beside));
-    let m = &cx.theme().notification.margins;
-    if (m.bottom - bottom).abs() > px(0.5) || (m.right - right).abs() > px(0.5) {
-        gpui_kit::component::Theme::update(cx, |t| {
-            t.notification.margins.bottom = bottom;
-            t.notification.margins.right = right;
-        });
+/// Where the notices go: the corner of the pages, above the status bar and the panel under them
+/// (`below` px tall) and left of the sidebar (`beside` px wide); never so far left that one runs
+/// out of the window.
+pub(super) fn corner(below: f32, beside: f32, window: &Window) -> Edges<Pixels> {
+    const WIDTH: f32 = 380.0;
+    let room = f32::from(window.viewport_size().width) - WIDTH - 2.0 * EDGE;
+    Edges {
+        bottom: px(ABOVE_STATUS_BAR + below),
+        right: px(EDGE + beside.min(room).max(0.0)),
+        top: px(EDGE),
+        left: px(EDGE),
     }
 }
 
@@ -341,10 +337,9 @@ pub(super) fn fit_notifications(below: f32, beside: f32, width: f32, cx: &mut Ap
 #[cfg(all(test, unix))]
 mod e2e {
     use super::super::Workspace;
-    use super::place_notifications;
+    use crate::ui::dialog::WindowExt;
     use crate::ui::settings::AppSettings;
-    use gpui_kit::component::WindowExt;
-    use gpui_kit::test::TestWindowExt;
+    use beui::animated_toast_stack::Toast;
     use gpui_kit::{AppContext, TestAppContext, WindowOptions, px};
     use std::os::unix::fs::PermissionsExt;
 
@@ -361,7 +356,6 @@ mod e2e {
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
-            place_notifications(cx);
         });
         // as the app opens it: in a Root, which draws dialogs and notifications
         let d = dir.clone();
@@ -411,19 +405,14 @@ mod e2e {
                 !window.has_active_dialog(cx),
                 "the dialog does not come back"
             );
-            window.render_frame(cx);
-            let size = window.viewport_size();
-            let b = window.find("notice-action").bounds();
+            assert_eq!(Toast::all(cx).len(), 1, "a notification says it");
+            let fit = &ws.read(cx).fit;
+            let panel = fit.bottom_h.get();
+            assert!(panel > 50.0, "the panel was measured: {panel:?}");
+            let corner = super::corner(panel, fit.right_w.get(), window);
             assert!(
-                b.origin.x > size.width / 2.0 && b.origin.y > size.height / 2.0,
-                "bottom right: {b:?} in {size:?}"
-            );
-            let panel = px(ws.read(cx).fit.bottom_h.get());
-
-            assert!(panel > px(50.0), "the panel was measured: {panel:?}");
-            assert!(
-                b.origin.y + b.size.height < size.height - px(super::super::STATUS_BAR_H) - panel,
-                "clear of the status bar and the panel ({panel:?}): {b:?} in {size:?}"
+                corner.bottom > px(super::super::STATUS_BAR_H + panel),
+                "clear of the status bar and the panel ({panel:?}): {corner:?}"
             );
         })
         .unwrap();
@@ -441,9 +430,8 @@ mod e2e {
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            assert!(window.try_find("notice-action").is_none(), "taken back");
+        cx.update_window(window, |_, _, cx| {
+            assert!(Toast::all(cx).is_empty(), "taken back");
         })
         .unwrap();
         assert!(cx.read(|cx| ws.read(cx).save_alerted.is_empty()));
@@ -454,8 +442,8 @@ mod e2e {
 #[cfg(test)]
 mod tests {
     use super::super::search::tests::{project, untouched};
+    use crate::ui::dialog::WindowExt;
     use gpui_kit::TestAppContext;
-    use gpui_kit::component::WindowExt;
     use gpui_kit::test::TestWindowExt;
 
     /// A file deleted while open: the dialog's button writes it again, and after Not Now the
@@ -480,6 +468,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         save(cx);
         assert!(asked(cx));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
         // the dialog's button takes Enter as a button does, when the key is let go
         cx.update(|window, cx| window.press("enter", cx));
         cx.run_until_parked();
@@ -494,7 +483,7 @@ mod tests {
         assert!(!asked(cx) && !file.exists());
         save(cx);
         assert!(!asked(cx));
-        let shown = cx.update(|window, cx| window.notifications(cx).len());
+        let shown = cx.update(|_, cx| beui::animated_toast_stack::Toast::all(cx).len());
         assert_eq!(shown, 1, "the corner offers it");
         std::fs::remove_dir_all(dir).unwrap();
     }

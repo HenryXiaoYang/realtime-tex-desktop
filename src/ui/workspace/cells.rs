@@ -1,6 +1,6 @@
 use super::*;
 use crate::document::{format, scan, table};
-use gpui_kit::component::WindowExt;
+use crate::ui::dialog::WindowExt;
 use std::ops::Range;
 
 fn contents(text: &str) -> Option<Vec<String>> {

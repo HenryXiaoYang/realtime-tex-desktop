@@ -4,8 +4,10 @@
 // tab folds the ribbon to its tab row.
 use super::*;
 use crate::document::format::{Align, Font, SIZES, Size, Style};
+use crate::ui::controls::{keep_focus, menu, tooltip};
 use crate::ui::editor::{FormatOp, RibbonState};
-use crate::ui::{Tip, font_names};
+use crate::ui::font_names;
+use beui::tabs::{Tab, Tabs};
 use gpui_kit::component::input::{Copy, Cut, Paste};
 
 /// The ribbon's tabs.
@@ -70,7 +72,11 @@ impl Workspace {
     }
 
     /// Keep file review available in source mode, including during merge conflicts.
-    pub(super) fn render_ribbon(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_ribbon(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         use RibbonTab::*;
         if self.focus_mode {
             return Some(
@@ -102,6 +108,8 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        let folded = settings::AppSettings::get(cx).ribbon_collapsed;
+        let open = layout::slide("ribbon-open", !folded, window, cx);
         let doc = self.doc()?.read(cx);
         let available: &[_] = if self.visual(cx) {
             &[
@@ -141,60 +149,65 @@ impl Workspace {
             }
         }
         let theme = cx.theme().clone();
-        let collapsed = settings::AppSettings::get(cx).ribbon_collapsed;
         let tab_ix = available
             .iter()
             .position(|(_, tab)| *tab == self.ribbon_tab)
             .unwrap_or(0);
         let tab = available[tab_ix].1;
-        // the whole width, so its hairline divides the tabs from the tools rather than stopping
-        // after the last tab
-        let mut bar = TabBar::new("ribbon-tabs")
-            .underline()
-            .small()
-            .flex_1()
-            .selected_index(tab_ix);
-        for &(name, t) in &available {
-            bar = bar.child(
-                Tab::new()
-                    .label(name)
-                    .debug_selector(move || format!("ribbon-tab-{name}"))
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                        // a double-click folds it or opens it again; a click on a folded one
-                        // (or another tab) opens it
-                        let folded = settings::AppSettings::get(cx).ribbon_collapsed;
-                        if ev.click_count() >= 2 || folded {
-                            settings::AppSettings::set(cx, |s| s.ribbon_collapsed = !folded);
-                        }
-                        this.fit.ribbon_scroll.set_offset(point(px(0.), px(0.)));
-                        this.ribbon_tab = t;
-                        cx.notify();
-                    })),
-            );
-        }
+        // a double-click folds it or opens it again; a click on a folded one (or another tab)
+        // opens it
+        let clicks = Rc::new(std::cell::Cell::new(0));
+        let pressed = clicks.clone();
+        let named = available.clone();
+        let bar = Tabs::new("ribbon-tabs")
+            .aria_label("Ribbon")
+            .list_style(|row| row.gap_0().p_0p5())
+            .value(available[tab_ix].0)
+            .tabs(available.iter().map(|&(name, _)| {
+                Tab::new(name, name)
+                    .px_3()
+                    .py(px(4.0))
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+            }))
+            .on_change(cx.listener(move |this, name: &SharedString, _, cx| {
+                let folded = settings::AppSettings::get(cx).ribbon_collapsed;
+                if clicks.take() >= 2 || folded {
+                    settings::AppSettings::set(cx, |s| s.ribbon_collapsed = !folded);
+                }
+                this.fit.ribbon_scroll.set_offset(point(px(0.), px(0.)));
+                if let Some((_, tab)) = named.iter().find(|(n, _)| *n == name.as_ref()) {
+                    this.ribbon_tab = *tab;
+                }
+                cx.notify();
+            }));
         let tabs = div()
             .id("ribbon-tabs-row")
             .debug_selector(|| "ribbon-tabs-row".into())
             .flex()
             .items_center()
-            .gap_1()
             .px_2()
-            // room under the title bar's hairline
-            .pt_1()
-            .tooltip(|window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("Double-click a tab to fold the ribbon")
-                    .build(window, cx)
-            })
-            .child(bar);
-        // folded, the tabs' own hairline is the ribbon's edge
+            .pt_2()
+            .pb(px(6.0))
+            .child(tooltip(
+                "ribbon-tabs-tip",
+                "Double-click a tab to fold the ribbon",
+                // (an arrow key picks a tab too: only a press counts its clicks)
+                keep_focus(div().min_w_0())
+                    .debug_selector(|| "ribbon-tabs".into())
+                    .on_mouse_down(MouseButton::Left, move |ev, _, _| {
+                        pressed.set(ev.click_count)
+                    })
+                    .child(bar),
+            ));
         let ribbon = div()
             .flex()
             .flex_col()
-            .when(!collapsed, |d| d.border_b_1())
+            .border_b_1()
             .border_color(theme.border)
-            .bg(theme.title_bar)
             .child(tabs);
-        if collapsed {
+        // folding, its tools are drawn until they are gone
+        if open == 0.0 {
             return Some(ribbon.into_any_element());
         }
         let groups = match tab {
@@ -223,28 +236,29 @@ impl Workspace {
             .gap_3()
             .px_3()
             .when(tab == Insert && self.insert_compact(), |d| d.gap_1().px_1())
-            .pt_2()
             .pb_2()
             .overflow_x_scroll()
             .track_scroll(&self.fit.ribbon_scroll)
             .children(groups);
-        // the ribbon's width, and whether its buttons' names fit, for next frame
-        // the tools on a card a step up from the bar they sit in: white on light, lifted gray
-        // on dark
+        // the ribbon's width, and whether its buttons' names fit, for next frame; and its height,
+        // which it folds by
         let body = div()
             .relative()
-            .m_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme.border)
-            .bg(if theme.mode.is_dark() {
-                theme.muted
-            } else {
-                theme.background
-            })
             .child(self.measure_ribbon())
             .child(body)
-            .child(self.watch_labels(tab, self.visual(cx)));
+            .child(self.watch_labels(tab, self.visual(cx)))
+            .child(layout::measure_height(self.fit.ribbon_h.clone()));
+        let body = if open < 1.0 {
+            div()
+                .h(px(open * self.fit.ribbon_h.get()))
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(body.flex_none())
+        } else {
+            div().child(body)
+        };
         Some(ribbon.child(body).into_any_element())
     }
 
@@ -381,7 +395,7 @@ impl Workspace {
             let weak = weak.clone();
             move |op: FormatOp| {
                 let weak = weak.clone();
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                move |window: &mut Window, cx: &mut App| {
                     let _ = weak.update(cx, |this, cx| this.format(op.clone(), window, cx));
                 }
             }
@@ -389,83 +403,99 @@ impl Workspace {
         let font_menu = {
             let pick = pick.clone();
             let now = st.font.clone();
-            Button::new("rb-font")
-                .child(
-                    div()
-                        .w(px(104.0))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .font_family(face)
-                        .child(family),
-                )
-                .outline()
-                .small()
-                .disabled(!en)
-                .dropdown_caret(true)
-                .tooltip("Font")
-                .accessibility_label(format!("Font: {spoken_family}"))
-                .dropdown_menu(move |mut menu, _, cx| {
+            menu(
+                Button::new("rb-font")
+                    .child(
+                        div()
+                            .w(px(100.0))
+                            .truncate()
+                            .font_family(face)
+                            .child(family),
+                    )
+                    .outline()
+                    .small()
+                    .disabled(!en)
+                    .caret()
+                    .tooltip("Font")
+                    .accessibility_label(format!("Font: {spoken_family}")),
+                move |_, cx| {
                     // each name in its own face, as Word shows them
-                    let face_item = |label: SharedString, face: SharedString| {
-                        PopupMenuItem::element(move |_, _| {
-                            div().font_family(face.clone()).child(label.clone())
-                        })
+                    let named = |id: String, name: &str, face: &str| {
+                        let face: SharedString = face.to_string().into();
+                        let name: SharedString = name.to_string().into();
+                        (id, name.clone(), div().font_family(face).child(name))
                     };
-                    menu = menu.label("Document fonts");
+                    let mut rows: Vec<MenuEntry> = vec![MenuLabel::new("Document fonts").into()];
                     for (label, face, f) in [
                         ("Serif", SERIF_FACE, Font::Serif),
                         ("Sans", SANS_FACE, Font::Sans),
                         ("Mono", MONO_FACE, Font::Mono),
                     ] {
-                        menu = menu.item(
-                            face_item(label.into(), face.into()).on_click(pick(FormatOp::Font(f))),
+                        let (id, name, shown) = named(format!("own-{label}"), label, face);
+                        rows.push(
+                            MenuItem::new(id)
+                                .text_value(name)
+                                .child(shown)
+                                .on_select(pick(FormatOp::Font(f)))
+                                .into(),
                         );
                     }
-                    menu = menu.separator().label("Installed fonts (LuaLaTeX)");
-                    for n in font_names(cx).iter().cloned() {
-                        let checked = now.as_deref() == Some(n.as_str());
-                        menu = menu.item(
-                            face_item(n.clone().into(), n.clone().into())
-                                .checked(checked)
-                                .on_click(pick(FormatOp::Font(Font::Named(n)))),
+                    rows.push(MenuSeparator::new().into());
+                    rows.push(MenuLabel::new("Installed fonts (LuaLaTeX)").into());
+                    for n in font_names(cx) {
+                        let (id, name, shown) = named(n.clone(), n, n);
+                        let pick = pick(FormatOp::Font(Font::Named(n.clone())));
+                        rows.push(
+                            MenuCheckboxItem::new(id, now.as_deref() == Some(n.as_str()))
+                                .text_value(name)
+                                .close_on_select(true)
+                                .child(shown)
+                                .on_change(move |_, window, cx| pick(window, cx))
+                                .into(),
                         );
                     }
-                    menu.scrollable(true).max_h(px(480.0)).min_w(px(240.0))
-                })
+                    rows
+                },
+            )
+            .max_h(px(480.0))
         };
         let size_menu = {
             let pick = pick.clone();
             let now = st.size;
-            Button::new("rb-size")
-                .label(size_label(now))
-                .outline()
-                .small()
-                .w(px(90.0))
-                .disabled(!en)
-                .dropdown_caret(true)
-                .tooltip("Size")
-                .accessibility_label(format!("Size: {}", size_label(now)))
-                .dropdown_menu(move |mut menu, _, _| {
-                    for s in SIZES {
-                        let px_size = px(size_px(s));
-                        menu = menu.item(
-                            PopupMenuItem::element(move |_, _| {
-                                div().text_size(px_size).child(size_label(s))
-                            })
-                            .checked(*s == now)
-                            .on_click(pick(FormatOp::Size(Size::Named(s)))),
-                        );
-                    }
-                    menu = menu.separator().label("Points");
-                    for p in POINTS {
-                        menu = menu.item(
-                            PopupMenuItem::new(format!("{p} pt"))
-                                .on_click(pick(FormatOp::Size(Size::Pt(*p)))),
-                        );
-                    }
-                    menu.scrollable(true).max_h(px(420.0))
-                })
+            menu(
+                Button::new("rb-size")
+                    .label(size_label(now))
+                    .outline()
+                    .small()
+                    .disabled(!en)
+                    .caret()
+                    .tooltip("Size")
+                    .accessibility_label(format!("Size: {}", size_label(now))),
+                move |_, _| {
+                    let named = SIZES.iter().map(|s| {
+                        let pick = pick(FormatOp::Size(Size::Named(s)));
+                        let name = size_label(s);
+                        MenuCheckboxItem::new(name, *s == now)
+                            .text_value(name)
+                            .close_on_select(true)
+                            .child(div().text_size(px(size_px(s))).child(name))
+                            .on_change(move |_, window, cx| pick(window, cx))
+                            .into()
+                    });
+                    let points = POINTS.iter().map(|p| {
+                        let name = format!("{p} pt");
+                        MenuItem::new(name.clone())
+                            .label(name)
+                            .on_select(pick(FormatOp::Size(Size::Pt(*p))))
+                            .into()
+                    });
+                    named
+                        .chain([MenuSeparator::new().into(), MenuLabel::new("Points").into()])
+                        .chain(points)
+                        .collect()
+                },
+            )
+            .max_h(px(420.0))
         };
         let color_menu = {
             let (pick, put) = (weak.clone(), weak);

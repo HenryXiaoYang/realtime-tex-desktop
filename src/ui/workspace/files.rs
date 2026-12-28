@@ -2,6 +2,7 @@
 // (new, rename, duplicate, trash).
 use super::*;
 use crate::ui::unsaved;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// A file command on a project path.
 type FileAction = dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>);
@@ -305,20 +306,33 @@ impl Workspace {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         // the name without its extension is selected, as in Finder
-        let stem = Path::new(&name).file_stem().map_or(name.len(), |s| s.len());
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        state.update(cx, |s, cx| {
-            s.set_selected_range(0..stem, cx);
-            s.focus(window, cx);
+        let stem = Path::new(&name)
+            .file_stem()
+            .map_or(0, |s| s.to_string_lossy().graphemes(true).count());
+        let state = cx.new(|cx| TextField::new(window, cx).with_text(name));
+        state.update(cx, |s, cx| s.move_to(0, cx));
+        window.focus(&state.focus_handle(cx), cx);
+        // (by its keys, once it is there: a field tells its selection but does not take one)
+        let field = state.downgrade();
+        window.on_next_frame(move |window, cx| {
+            let select = Keystroke::parse("shift-right").expect("a key");
+            for _ in 0..stem {
+                let there = field
+                    .upgrade()
+                    .is_some_and(|f| f.focus_handle(cx).is_focused(window));
+                if there {
+                    window.dispatch_keystroke(select.clone(), cx);
+                }
+            }
         });
         self._rename_sub = Some(cx.subscribe_in(
             &state,
             window,
-            |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.commit_rename(true, window, cx),
-                InputEvent::Blur => this.commit_rename(false, window, cx),
+            |this, _, ev: &FieldEvent, window, cx| match ev {
+                FieldEvent::Submit => this.commit_rename(true, window, cx),
+                FieldEvent::Blur => this.commit_rename(false, window, cx),
                 // typing again: the error under the field goes
-                InputEvent::Change if this.rename_error.take().is_some() => cx.notify(),
+                FieldEvent::Change if this.rename_error.take().is_some() => cx.notify(),
                 _ => {}
             },
         ));
@@ -346,7 +360,7 @@ impl Workspace {
         let Some((rel, state)) = self.rename.clone() else {
             return;
         };
-        let name = state.read(cx).value().trim().to_string();
+        let name = state.read(cx).text().trim().to_string();
         let old = self.root.join(&rel);
         let new = old.with_file_name(&name);
         let invalid = if name.contains('/') || name.starts_with('.') {
@@ -496,14 +510,15 @@ impl Workspace {
         root: &Path,
         rel: &str,
         folder: bool,
-        menu: PopupMenu,
-    ) -> PopupMenu {
+    ) -> Vec<MenuEntry> {
         let item = |label: &'static str, f: Rc<FileAction>| {
             let (weak, rel) = (weak.clone(), rel.to_string());
-            PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                let rel = rel.clone();
-                let _ = weak.update(cx, |this, cx| f(this, rel, window, cx));
-            })
+            MenuItem::new(label)
+                .label(label)
+                .on_select(move |window, cx| {
+                    let rel = rel.clone();
+                    let _ = weak.update(cx, |this, cx| f(this, rel, window, cx));
+                })
         };
         let abs = root.join(rel);
         let shell = |label: &'static str, reveal: bool| {
@@ -536,44 +551,49 @@ impl Workspace {
                 .map_or(String::new(), |p| p.to_string_lossy().to_string())
         };
         let (d1, d2) = (dir.clone(), dir);
-        let mut menu = menu;
+        let mut menu: Vec<MenuEntry> = vec![];
         if !folder {
-            menu = menu
-                .item(item(
-                    "Open",
-                    Rc::new(|this, rel, w, cx| this.open(rel, w, cx)),
-                ))
-                .item(shell("Open in Default App", false))
-                .separator();
+            menu.extend([
+                item("Open", Rc::new(|this, rel, w, cx| this.open(rel, w, cx))).into(),
+                shell("Open in Default App", false).into(),
+                MenuSeparator::new().into(),
+            ]);
         }
-        menu.item(item(
-            "New File",
-            Rc::new(move |this, _, w, cx| this.new_entry(&d1, false, w, cx)),
-        ))
-        .item(item(
-            "New Folder",
-            Rc::new(move |this, _, w, cx| this.new_entry(&d2, true, w, cx)),
-        ))
-        .separator()
-        .item(shell(REVEAL, true))
-        .item(copy("Copy Path", abs.to_string_lossy().to_string()))
-        .item(copy("Copy Relative Path", rel.to_string()))
-        .separator()
-        .item(item(
-            "Rename…",
-            Rc::new(|this, rel, w, cx| this.start_rename(rel, w, cx)),
-        ))
-        .item(
+        menu.extend([
+            item(
+                "New File",
+                Rc::new(move |this, _, w, cx| this.new_entry(&d1, false, w, cx)),
+            )
+            .into(),
+            item(
+                "New Folder",
+                Rc::new(move |this, _, w, cx| this.new_entry(&d2, true, w, cx)),
+            )
+            .into(),
+            MenuSeparator::new().into(),
+            shell(REVEAL, true).into(),
+            copy("Copy Path", abs.to_string_lossy().to_string()).into(),
+            copy("Copy Relative Path", rel.to_string()).into(),
+            MenuSeparator::new().into(),
+            item(
+                "Rename…",
+                Rc::new(|this, rel, w, cx| this.start_rename(rel, w, cx)),
+            )
+            .into(),
             item(
                 "Duplicate",
                 Rc::new(|this, rel, w, cx| this.duplicate(rel, w, cx)),
             )
-            .disabled(folder),
-        )
-        .item(item(
-            "Move to Trash",
-            Rc::new(|this, rel, w, cx| this.trash(rel, w, cx)),
-        ))
+            .disabled(folder)
+            .into(),
+            item(
+                "Move to Trash",
+                Rc::new(|this, rel, w, cx| this.trash(rel, w, cx)),
+            )
+            .tone(beui::dropdown_menu::MenuTone::Destructive)
+            .into(),
+        ]);
+        menu
     }
 
     pub(super) fn collapse_tree(&mut self, cx: &mut Context<Self>) {
@@ -1054,7 +1074,7 @@ mod e2e {
             ws.update(cx, |this, cx| {
                 this.start_rename("a.txt".into(), window, cx);
                 let field = this.rename.clone().unwrap().1;
-                field.update(cx, |s, cx| s.set_value("b.txt", window, cx));
+                field.update(cx, |s, cx| s.set_text("b.txt", cx));
                 this.commit_rename(true, window, cx);
                 assert!(this.rename.is_some(), "the field stays open");
                 let why = this.rename_error.clone().unwrap_or_default();
@@ -1087,7 +1107,7 @@ mod e2e {
             ] {
                 this.start_rename(old.into(), window, cx);
                 let field = this.rename.clone().unwrap().1;
-                field.update(cx, |s, cx| s.set_value(name, window, cx));
+                field.update(cx, |s, cx| s.set_text(name, cx));
                 this.commit_rename(true, window, cx);
                 let doc = this.doc().unwrap().read(cx);
                 assert_eq!(doc.path, now);

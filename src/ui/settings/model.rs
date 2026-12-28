@@ -206,7 +206,6 @@ impl AppSettings {
             .and_then(|t| serde_json::from_str::<AppSettings>(&t).ok())
             .unwrap_or_default();
         cx.set_global::<AppSettings>(s);
-        crate::ui::workspace::place_notifications(cx);
         // where the system does not hide scrollbars the kit shows them all the time: here on hover
         if !cx.should_auto_hide_scrollbars() {
             Theme::set_scrollbar_mode(ScrollbarMode::Hover, cx);

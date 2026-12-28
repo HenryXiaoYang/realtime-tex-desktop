@@ -3,8 +3,8 @@ use crate::document::{
     academic::{self, Operation, Revision},
     insert, preamble, scan,
 };
+use crate::ui::dialog::WindowExt;
 use crate::ui::editor::read_text;
-use gpui_kit::component::WindowExt;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,

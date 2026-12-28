@@ -1,6 +1,6 @@
 use super::{insert_tab::MatchMode, navigate::row, *};
 use crate::document::{insert, scan};
-use gpui_kit::component::WindowExt;
+use crate::ui::dialog::WindowExt;
 use std::collections::{HashMap, HashSet};
 
 fn comparison(current: &str, old: &str) -> String {
@@ -46,18 +46,18 @@ impl Workspace {
             return;
         };
         doc.update(cx, |d, cx| d.leave(w, cx));
-        let name = cx.new(|cx| InputState::new(w, cx).placeholder("Checkpoint name"));
+        let name = cx.new(|cx| TextField::new(w, cx).placeholder("Checkpoint name"));
         w.open_dialog(cx, move |dialog, _, _| {
             let (name, doc) = (name.clone(), doc.clone());
             dialog
                 .title("Save Checkpoint")
-                .child(Input::new(&name))
+                .child(text_input(&name))
                 .child(
                     Button::new("save-version")
                         .primary()
                         .label("Save")
                         .on_click(move |_, w, cx| {
-                            let value = name.read(cx).value().to_string();
+                            let value = name.read(cx).text().to_string();
                             if !value.trim().is_empty() {
                                 doc.update(cx, |d, cx| d.named_version(value.trim(), cx));
                                 w.close_dialog(cx);

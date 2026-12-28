@@ -1,5 +1,5 @@
 use super::{discussions::decision, insert_tab::MatchMode, navigate::row, *};
-use gpui_kit::component::WindowExt;
+use crate::ui::dialog::WindowExt;
 use std::ops::Range;
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -643,6 +643,7 @@ mod tests {
         let (ws, cx) = untouched(&root, Some("notes.txt"), cx);
         ws.update_in(cx, |ws, w, cx| ws.git_conflicts(w, cx));
         cx.run_until_parked();
+        cx.update(|w, cx| w.simulate_next_frame(cx));
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let button = cx.debug_bounds("review-1").unwrap();

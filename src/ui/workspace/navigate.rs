@@ -494,6 +494,7 @@ mod tests {
         };
         let pick = |cx: &mut VisualTestContext, key: &str, text: &str| {
             press(cx, key);
+            cx.update(|w, cx| w.simulate_next_frame(cx));
             cx.simulate_input(text);
             cx.run_until_parked();
             press(cx, "enter");
@@ -538,6 +539,7 @@ mod tests {
         assert_eq!(file(cx), "first.txt");
         pick(cx, "cmd-p", "notes/scnd");
         pick(cx, "cmd-shift-p", "showbookmarks");
+        cx.update(|w, cx| w.simulate_next_frame(cx));
         press(cx, "enter");
         assert_eq!(file(cx), "first.txt");
         press(cx, "cmd-alt-b");

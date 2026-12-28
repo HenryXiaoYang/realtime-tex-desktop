@@ -1,10 +1,4 @@
 use super::*;
-use crate::ui::Tip;
-
-/// A press on a button in the bar is the button's: it neither moves nor zooms the window.
-fn own_press(_: &MouseDownEvent, _: &mut Window, cx: &mut App) {
-    cx.stop_propagation();
-}
 
 impl Workspace {
     pub(super) fn read_mode(&mut self, w: &mut Window, c: &mut Context<Self>) {
@@ -154,7 +148,7 @@ impl Workspace {
                     })
                     .child(
                         Button::new("reader-outline")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .debug_selector(|| "reader-outline".into())
                             .small()
                             .selected(self.reader_outline)
@@ -166,7 +160,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-minus")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .small()
                             .label("−")
                             .tip("Zoom Out (⌘-)")
@@ -182,7 +176,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-plus")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .small()
                             .label("+")
                             .tip("Zoom In (⌘=)")
@@ -204,7 +198,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-note")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .debug_selector(|| "reader-note".into())
                             .small()
                             .label("Annotate")
@@ -212,14 +206,14 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-notes")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .small()
                             .label("Notes")
                             .on_click(c.listener(|s, _, w, c| s.show_threads(w, c))),
                     )
                     .child(
                         Button::new("reader-exit")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .debug_selector(|| "reader-exit".into())
                             .primary()
                             .small()

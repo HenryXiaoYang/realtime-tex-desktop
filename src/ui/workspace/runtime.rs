@@ -138,7 +138,7 @@ impl Workspace {
 }
 
 use crate::engine::packages;
-use gpui_kit::component::WindowExt;
+use crate::ui::dialog::WindowExt;
 type Action = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
 fn action(label: &'static str, c: &Context<Workspace>, f: Action) -> Button {
     let weak = c.entity().downgrade();

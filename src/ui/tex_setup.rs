@@ -3,10 +3,10 @@
 // it is, how fast and how long is left) or the system's own way; it may close while the install
 // goes on, and comes back when it is done.
 use crate::engine::{self, Stage, TexCandidate, TexProgress, TexSource};
+use crate::ui::controls::Button;
 use crate::ui::projects;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, TitleBar};
+use gpui_kit::component::{ActiveTheme, Icon, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 

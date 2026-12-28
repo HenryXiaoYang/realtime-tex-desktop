@@ -4,7 +4,8 @@
 // The canvas keeps its scale while a dot is held, so it does not run away from the pointer.
 use super::*;
 use crate::document::tikz;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use crate::ui::controls::{focus, small_input};
+use beui::field::{Field as TextField, FieldEvent};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -98,7 +99,7 @@ pub(super) struct Ui {
 
 struct LabelEdit {
     ix: usize,
-    input: Entity<InputState>,
+    input: Entity<TextField>,
     _sub: Subscription,
 }
 
@@ -239,20 +240,18 @@ impl Doc {
         self.tikz_ui.stmt = tikz::statements(&text)
             .iter()
             .position(|s| s.range.contains(&l.text.start));
-        let input = cx.new(|cx| InputState::new(window, cx));
-        input.update(cx, |s, cx| {
-            s.set_value(text[l.text.clone()].to_string(), window, cx);
-            s.focus(window, cx);
-        });
+        let label = text[l.text.clone()].to_string();
+        let input = cx.new(|cx| TextField::new(window, cx).with_text(label));
+        focus(&input, window, cx);
         let sub = cx.subscribe_in(
             &input,
             window,
-            move |this, state, ev: &InputEvent, window, cx| {
-                if !matches!(ev, InputEvent::Change) {
+            move |this, state, ev: &FieldEvent, window, cx| {
+                if !matches!(ev, FieldEvent::Change) {
                     return;
                 }
                 let (Some(text), value) =
-                    (this.picture_text(cx), state.read(cx).value().to_string())
+                    (this.picture_text(cx), state.read(cx).text().to_string())
                 else {
                     return;
                 };
@@ -290,7 +289,7 @@ impl Doc {
     }
 
     #[cfg(test)]
-    pub(super) fn tikz_ui_label_input(&self) -> Option<Entity<InputState>> {
+    pub(super) fn tikz_ui_label_input(&self) -> Option<Entity<TextField>> {
         self.tikz_ui.label.as_ref().map(|l| l.input.clone())
     }
 
@@ -746,7 +745,7 @@ impl Doc {
                         .text_color(theme.muted_foreground)
                         .child("Label"),
                 )
-                .child(div().flex_1().child(Input::new(&l.input).small()))
+                .child(div().flex_1().child(small_input(&l.input)))
         });
         // what the check says of the picture's TeX as it stands, and of a change it turned down
         let problems = tikz::check(&text);

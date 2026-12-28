@@ -1,11 +1,9 @@
 // The window around the documents: the title bar (the project's name, the tabs, the view switches
 // and Export), the status bar.
 use super::*;
-use crate::ui::Tip;
-use gpui_kit::component::{
-    progress::Progress,
-    scroll::{Scrollbar, ScrollbarAxis},
-};
+use crate::ui::controls::{self, menu, progress, tooltip};
+use beui::tabs::{Tab, Tabs, TabsVariant};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 
 /// The title bar's left inset, clear of the traffic lights (gpui-component's own padding).
 pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
@@ -14,11 +12,37 @@ pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
     12.0
 };
 
+/// An open file's tab on its way to another place among them.
+struct DraggedTab {
+    doc: EntityId,
+    name: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .h(px(28.0))
+            .px_3()
+            .flex()
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .font_family(beui::font::SANS)
+            .text_xs()
+            .shadow_md()
+            .child(self.name.clone())
+    }
+}
+
 impl Workspace {
     /// One row: the project's name over the project panel, the tabs, then the tools.
     pub(super) fn render_title_bar(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -27,48 +51,34 @@ impl Workspace {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         let can_export = self.doc().is_some_and(|d| d.read(cx).tex);
-        // the name's right edge on the project panel's, so the divider carries on its border
-        let title_w = if self.fit.left {
-            self.fit.left_w.get().max(TRAFFIC_LIGHTS)
-        } else {
-            TRAFFIC_LIGHTS
-        };
+        // the name over the project panel, so that the first tab starts where the card does
         let title = div()
             .flex()
             .flex_none()
-            .w(px(title_w))
             .h_full()
             .items_center()
             .gap_1p5()
             .pl(px(TRAFFIC_LIGHTS))
             .overflow_hidden()
-            .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
-            // the tabs' hairline carries on under the name
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.title_bar)
+            .text_xs()
             .when(self.fit.left, |d| {
-                d.pr_2()
-                    .child(Icon::default().path("icons/folder-open.svg").small())
+                d.w(px(self.fit.left_w.get().max(TRAFFIC_LIGHTS)))
+                    .pr_2()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Icon::default()
+                            .path("icons/folder-open.svg")
+                            .xsmall()
+                            .text_color(theme.muted_foreground),
+                    )
                     .child(div().min_w_0().truncate().child(project.clone()))
             })
             .when(!self.fit.left, |d| {
-                d.w_auto()
-                    .max_w(px(180.0))
+                d.max_w(px(TRAFFIC_LIGHTS + 100.0))
                     .pr_2()
-                    .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(div().min_w_0().truncate().child(project))
             });
-        let divider = self.fit.left.then(|| {
-            div()
-                .flex_none()
-                .w(px(1.0))
-                .h_full()
-                .bg(theme.border)
-                .debug_selector(|| "title-divider".into())
-        });
         let tex = self.doc().filter(|d| d.read(cx).tex);
         let tools = div()
             .flex()
@@ -76,7 +86,7 @@ impl Workspace {
             .h_full()
             .items_center()
             .gap_2()
-            .pr_2()
+            .pr(px(CARD_GAP))
             .debug_selector(|| "title-tools".into())
             // a press on a tool is the tool's: it neither moves the window nor keeps the box open
             .on_mouse_down(
@@ -94,7 +104,7 @@ impl Workspace {
                         .child(
                             Button::new("recompile")
                                 .icon(Icon::default().path("icons/refresh-cw.svg"))
-                                .xsmall()
+                                .small()
                                 .ghost()
                                 .tip("Recompile: run the full LaTeX compile now (⌘⇧R)")
                                 .on_click(
@@ -124,7 +134,7 @@ impl Workspace {
             );
         TitleBar::new()
             .h(px(TITLE_BAR_H))
-            // the row draws its own padding and hairline: the tabs' line, open under the active tab
+            // the row draws its own padding, on the window's backdrop
             .pl_0()
             .border_b_0()
             .bg(transparent_black())
@@ -149,57 +159,72 @@ impl Workspace {
                         }
                     })
                     .child(title)
-                    .children(divider)
-                    // the tabs' bar paints where the layout puts it, never at last frame's width
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .bg(theme.title_bar)
-                            .debug_selector(|| "title-tabs".into())
-                            .child(
-                                self.render_tabs(cx)
-                                    .flex_1()
-                                    .h_full()
-                                    .items_end()
-                                    .bg(transparent_black())
-                                    // past the tabs, room to grab the window however many are open
-                                    .suffix(
-                                        div()
-                                            .flex()
-                                            .h_full()
-                                            .child(div().flex_none().w(px(40.0)))
-                                            .child(tools),
-                                    ),
-                            ),
-                    ),
+                    .child(self.render_tabs(window, cx))
+                    // past the tabs, room to grab the window however many are open
+                    .child(div().flex_none().w(px(40.0)))
+                    .child(tools),
             )
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> TabBar {
-        let weak = cx.entity().downgrade();
-        // Zed's tabs: an unsaved file shows a dot before its name; the close button stays at the end
-        let accent = cx.theme().blue;
-        let tabs: Vec<Tab> = self
+    /// The open files, each a pill; the one shown is on a raised one, which glides from tab to
+    /// tab. Too many scroll sideways; a tab dragged takes another's place.
+    fn render_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use beui::interaction::bounds_tracker;
+        use beui::motion::{SPRING_GLIDE, Transition, animated, reduced_motion};
+        let theme = cx.theme().clone();
+        let row = bounds_tracker("file-tabs-row", window, cx);
+        let places: Vec<_> = self
             .tabs
             .iter()
+            .map(|d| bounds_tracker(("file-tab-place", d.entity_id()), window, cx))
+            .collect();
+        // where the shown tab is in the row, known once both have been drawn
+        let place = |ix: usize, cx: &App| {
+            let (tab, row) = (places.get(ix)?.get(cx)?, row.get(cx)?);
+            Some((
+                f32::from(tab.left() - row.left()),
+                f32::from(tab.size.width),
+            ))
+        };
+        let pill = place(self.active, cx).map(|(left, width)| {
+            let glide = if reduced_motion(cx) {
+                Transition::NONE
+            } else {
+                SPRING_GLIDE
+            };
+            let left = animated("file-tabs-left", left, glide, window, cx);
+            let width = animated("file-tabs-width", width, glide, window, cx);
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(left))
+                .w(px(width))
+                .rounded_full()
+                .bg(theme.background)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_xs()
+        });
+        let no_pill = pill.is_none();
+        let count = self.tabs.len();
+        let tabs = self
+            .tabs
+            .iter()
+            .zip(&places)
             .enumerate()
-            .map(|(ix, d)| {
+            .map(|(ix, (d, place))| {
+                let id = d.entity_id();
                 let d = d.read(cx);
-                let close = Button::new(("close", ix))
-                    .icon(Icon::default().path("icons/x.svg"))
-                    .ghost()
-                    .xsmall()
-                    .tip("Close Tab (⌘W)")
-                    .debug_selector(move || format!("tab-close-{ix}"))
-                    .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
+                let active = ix == self.active;
+                let name: SharedString = d.name().to_string().into();
+                // an unsaved file shows a dot before its name
                 let lead = if d.dirty {
                     div()
+                        .mx(px(3.0))
                         .size(px(6.0))
                         .rounded_full()
-                        .bg(accent)
+                        .bg(theme.foreground)
                         .into_any_element()
                 } else {
                     Icon::default()
@@ -208,34 +233,130 @@ impl Workspace {
                         } else {
                             "icons/file.svg"
                         })
-                        .xsmall()
+                        .size(px(12.0))
                         .into_any_element()
                 };
-                Tab::new()
-                    .label(d.name().to_string())
-                    .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
-                    // as far from the tab's right edge as from its top and bottom
-                    .suffix(div().pr_1p5().child(close))
+                let close = Button::new(("close", ix))
+                    .icon(
+                        Icon::default()
+                            .path("icons/x.svg")
+                            .text_color(theme.muted_foreground),
+                    )
+                    .ghost()
+                    .height(18.0)
+                    .tip("Close Tab (⌘W)")
+                    .debug_selector(move || format!("tab-close-{ix}"))
+                    .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
+                div()
+                    .id(("file-tab", id))
                     .debug_selector(move || format!("tab-{ix}"))
-                    // its left border (drawn while active) on the project panel's divider, so the
-                    // two make one line, not a 2 px one
-                    .when(ix == 0 && self.fit.left, |t| t.ml(px(-1.0)))
+                    .role(Role::Tab)
+                    .aria_label(name.clone())
+                    .aria_selected(active)
+                    .aria_position_in_set(ix + 1)
+                    .aria_size_of_set(count)
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1p5()
+                    .h_full()
+                    .max_w(px(200.0))
+                    .pl(px(10.0))
+                    .pr(px(5.0))
+                    .rounded_full()
+                    .text_color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .when(active && no_pill, |d| d.bg(theme.background))
+                    .when(!active, |d| {
+                        d.hover(|d| d.bg(theme.list_hover).text_color(theme.foreground))
+                    })
                     // a press on a tab is the tab's: it neither moves nor zooms the window
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
-            .collect();
-        TabBar::new("tabs")
-            .selected_index(self.active)
-            .on_click(move |ix, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.with_doc(cx, |d, cx| d.leave(window, cx));
-                    if this.active != *ix {
-                        this.remember(cx);
-                    }
-                    this.activate(*ix, cx)
-                });
-            })
-            .children(tabs)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.with_doc(cx, |d, cx| d.leave(window, cx));
+                        if this.active != ix {
+                            this.remember(cx);
+                        }
+                        this.activate(ix, cx)
+                    }))
+                    .on_drag(
+                        DraggedTab {
+                            doc: id,
+                            name: name.clone(),
+                        },
+                        |tab, _, _, cx| {
+                            let (doc, name) = (tab.doc, tab.name.clone());
+                            cx.new(|_| DraggedTab { doc, name })
+                        },
+                    )
+                    .on_drag_move(cx.listener(
+                        move |this, ev: &DragMoveEvent<DraggedTab>, _, cx| {
+                            let from = ev.drag(cx).doc;
+                            this.drag_tab(from, ix, ev.event.position, ev.bounds, cx);
+                        },
+                    ))
+                    .child(place.probe())
+                    .child(lead)
+                    .child(div().min_w_0().truncate().child(name))
+                    .child(close)
+            });
+        let tabs: Vec<_> = tabs.collect();
+        div()
+            .id("file-tabs")
+            .role(Role::TabList)
+            .aria_label("Open files")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .overflow_x_scroll()
+            .track_scroll(&self.fit.tabs_scroll)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .gap_0p5()
+                    .h(px(28.0))
+                    .text_xs()
+                    .child(row.probe())
+                    .children(pill)
+                    .children(tabs),
+            )
+    }
+
+    /// The tab of `doc` held over tab `ix`: past its middle, it takes its place.
+    fn drag_tab(
+        &mut self,
+        doc: EntityId,
+        ix: usize,
+        at: Point<Pixels>,
+        over: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self.tabs.iter().position(|d| d.entity_id() == doc) else {
+            return;
+        };
+        let past = if from < ix {
+            at.x > over.center().x
+        } else {
+            at.x < over.center().x
+        };
+        if from == ix || !over.contains(&at) || !past {
+            return;
+        }
+        let shown = self.doc().map(|d| d.entity_id());
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(ix, tab);
+        if let Some(active) = self.tabs.iter().position(|d| Some(d.entity_id()) == shown) {
+            self.active = active;
+        }
+        cx.notify();
     }
 
     /// Visual (the typeset pages, edited in place) or Source (the file in a code editor).
@@ -244,42 +365,50 @@ impl Workspace {
         source: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let option = |id: &'static str, icon: &'static str, on: bool, to: bool| {
-            Button::new(id)
-                .icon(Icon::default().path(icon))
-                .label(if to { "Source" } else { "Visual" })
-                .xsmall()
-                .ghost()
-                .selected(on)
-                .debug_selector(move || id.into())
-                .tooltip(crate::ui::keys_in(if to {
-                    "Source: edit the LaTeX file (⌘⇧E)"
-                } else {
-                    "Visual: edit on the typeset pages (⌘⇧E)"
-                }))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.with_doc(cx, |d, cx| d.set_source_mode(to, window, cx))
-                }))
+        let option = |id: &'static str, label: &'static str, icon: &'static str| {
+            Tab::new(id, label)
+                .icon(move || Icon::default().path(icon).size(px(12.0)))
+                .px_2p5()
+                .py(px(3.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
         };
-        div()
-            .flex()
-            .items_center()
-            .p_1()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .debug_selector(|| "mode-switch".into())
-            .child(option("mode-visual", "icons/eye.svg", !source, false))
-            .child(option("mode-source", "icons/code.svg", source, true))
+        let switch = Tabs::new("mode-switch")
+            .variant(TabsVariant::Segment)
+            .aria_label("View")
+            .list_style(|row| row.border_1().border_color(cx.theme().border))
+            .value(if source { "mode-source" } else { "mode-visual" })
+            .tab(option("mode-visual", "Visual", "icons/eye.svg"))
+            .tab(option("mode-source", "Source", "icons/code.svg"))
+            .on_change(cx.listener(|this, to: &SharedString, window, cx| {
+                let source = to.as_ref() == "mode-source";
+                this.with_doc(cx, |d, cx| {
+                    if d.source_mode != source {
+                        d.set_source_mode(source, window, cx)
+                    }
+                })
+            }));
+        tooltip(
+            "mode-switch-tip",
+            crate::ui::keys_in("Edit on the typeset pages, or the LaTeX file (⌘⇧E)"),
+            controls::keep_focus(div().debug_selector(|| "mode-switch".into()).child(switch)),
+        )
     }
 
     pub(super) fn render_zoom(&self, zoom: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.entity().downgrade();
+        let set = move |f: fn(&mut Doc, f32, &mut Window, &mut Context<Doc>), z: f32| {
+            let weak = weak.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.with_doc(cx, |d, cx| f(d, z, window, cx))
+                });
+            }
+        };
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_0p5()
             .px_2()
             .child(
                 Button::new("zoom-out")
@@ -293,43 +422,39 @@ impl Workspace {
                     })),
             )
             .child(
-                Button::new("zoom")
-                    .debug_selector(|| "zoom".into())
-                    .label(format!("{}%", (zoom * 100.0).round()))
-                    .ghost()
-                    .xsmall()
-                    .dropdown_caret(true)
-                    // in the status bar: opens upward, its right edge on the button
-                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
+                menu(
+                    Button::new("zoom")
+                        .debug_selector(|| "zoom".into())
+                        .label(format!("{}%", (zoom * 100.0).round()))
+                        .accessibility_label("Zoom")
+                        .ghost()
+                        .xsmall()
+                        .caret(),
+                    move |_, _| {
                         // the page as wide as the column, whatever the window
-                        let fit = weak.clone();
-                        menu = menu
-                            .item(
-                                PopupMenuItem::new("Fit Width").on_click(move |_, window, cx| {
-                                    let _ = fit.update(cx, |this, cx| {
-                                        this.with_doc(cx, |d, cx| {
-                                            d.fit_width(window, cx);
-                                        })
-                                    });
-                                }),
-                            )
-                            .separator();
-                        for z in ZOOMS {
-                            let weak = weak.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(format!("{}%", (z * 100.0).round()))
-                                    .checked((z - zoom).abs() < 0.001)
-                                    .on_click(move |_, window, cx| {
-                                        let _ = weak.update(cx, |this, cx| {
-                                            this.with_doc(cx, |d, cx| {
-                                                d.set_zoom(z, None, window, cx)
-                                            })
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
+                        let fit = MenuItem::new("fit").label("Fit Width").on_select(set(
+                            |d, _, window, cx| {
+                                d.fit_width(window, cx);
+                            },
+                            0.0,
+                        ));
+                        let zooms = ZOOMS.into_iter().map(|z| {
+                            let set = set(|d, z, window, cx| d.set_zoom(z, None, window, cx), z);
+                            let name = format!("{}%", (z * 100.0).round());
+                            MenuCheckboxItem::new(name.clone(), (z - zoom).abs() < 0.001)
+                                .label(name)
+                                .close_on_select(true)
+                                .on_change(move |_, window, cx| set(window, cx))
+                                .into()
+                        });
+                        [fit.into(), MenuSeparator::new().into()]
+                            .into_iter()
+                            .chain(zooms)
+                            .collect()
+                    },
+                )
+                .above()
+                .at_end(),
             )
             .child(
                 Button::new("zoom-in")
@@ -390,12 +515,10 @@ impl Workspace {
             .items_center()
             .justify_between()
             .h(px(STATUS_BAR_H))
-            .p_1()
+            .pl(px(6.0))
+            .pr(px(CARD_GAP))
             .gap_2()
             .text_xs()
-            .bg(theme.status_bar)
-            .border_t_1()
-            .border_color(theme.status_bar_border)
             .debug_selector(|| "status-bar".into())
             .text_color(theme.muted_foreground)
             .child(
@@ -428,19 +551,17 @@ impl Workspace {
                                     .children(self.tour_mark("panel-toggle")),
                             )
                             .children(pages.map(|p| {
-                                div()
-                                    .id("go-to-page")
-                                    .flex_none()
-                                    .cursor_pointer()
-                                    .hover(|d| d.text_color(theme.link))
-                                    .tooltip(|window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(
-                                            "Go to Page (⌥⌘G)",
-                                        )
-                                        .build(window, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
-                                    .child(p)
+                                tooltip(
+                                    "go-to-page",
+                                    crate::ui::keys_in("Go to Page (⌥⌘G)"),
+                                    div()
+                                        .id("go-to-page")
+                                        .flex_none()
+                                        .cursor_pointer()
+                                        .hover(|d| d.text_color(theme.foreground))
+                                        .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
+                                        .child(p),
+                                )
                             })),
                     )
                     .child(
@@ -451,12 +572,18 @@ impl Workspace {
                     )
                     .children(self.text_elsewhere(cx))
                     .children(export.map(|part| {
-                        div().flex_none().w(px(96.0)).child(
-                            Progress::new("export-progress")
-                                .value(part.unwrap_or(0.0) * 100.0)
-                                .loading(part.is_none())
-                                .accessibility_label("PDF exported"),
-                        )
+                        div().flex_none().map(|d| match part {
+                            Some(part) => d.w(px(96.0)).child(progress(
+                                "export-progress",
+                                part,
+                                "PDF exported",
+                            )),
+                            None => d.child(
+                                beui::loader::Loader::new("export-progress")
+                                    .size(px(14.0))
+                                    .aria_label("Exporting the PDF"),
+                            ),
+                        })
                     }))
                     // a long message (a LaTeX error) cut short, whole in its tooltip
                     .child({
@@ -465,15 +592,8 @@ impl Workspace {
                         } else {
                             status
                         };
-                        let tip = text.clone();
-                        div()
-                            .id("status")
-                            .truncate()
-                            .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                    .build(window, cx)
-                            })
-                            .child(text)
+                        let shown = div().id("status").min_w_0().truncate().child(text.clone());
+                        tooltip("status", text, shown)
                     }),
             )
             .child(
@@ -595,11 +715,10 @@ impl Workspace {
                         .px_3()
                         .py_2()
                         .max_w(px(760.0))
-                        .rounded_lg()
+                        .rounded(px(18.0))
                         .border_1()
-                        .border_color(theme.warning)
-                        .bg(theme.popover)
-                        .text_color(theme.popover_foreground)
+                        .border_color(theme.border)
+                        .bg(theme.background)
                         .shadow_lg()
                         .child(
                             Icon::default()
@@ -664,9 +783,6 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(theme.border)
-            .bg(crate::ui::palette::backdrop(&theme))
             .child(
                 div()
                     .flex()
@@ -836,9 +952,6 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::ui::palette::backdrop(&theme))
-            .border_t_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .flex()
@@ -909,9 +1022,6 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::ui::palette::backdrop(&theme))
-            .border_t_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .flex()

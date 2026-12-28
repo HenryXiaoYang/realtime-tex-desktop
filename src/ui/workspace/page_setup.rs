@@ -4,7 +4,6 @@
 use super::*;
 use crate::document::element::Field;
 use crate::document::preamble::{self, PageShape};
-use crate::ui::Tip;
 use gpui_kit::component::input::Editor;
 
 /// The box the paper is drawn in (px).
@@ -98,24 +97,24 @@ impl Workspace {
     }
 
     /// The text field that adds a package on Enter, made the first time.
-    fn package_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn package_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextField> {
         if let Some(i) = &self.inspector.new_package {
             return i.clone();
         }
         let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Add a package, then Enter"));
+            cx.new(|cx| TextField::new(window, cx).placeholder("Add a package, then Enter"));
         let sub = cx.subscribe_in(
             &input,
             window,
-            |this, input, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => {
-                    let name = input.read(cx).value().trim().to_string();
+            |this, input, ev: &FieldEvent, _, cx| match ev {
+                FieldEvent::Change => cx.notify(),
+                FieldEvent::Submit => {
+                    let name = input.read(cx).text().trim().to_string();
                     if !preamble::is_package_name(&name) {
                         return;
                     }
                     this.with_doc(cx, |d, cx| d.add_package(&name, cx));
-                    input.update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                    input.update(cx, |s, cx| s.set_text(String::new(), cx));
                 }
                 _ => {}
             },
@@ -137,7 +136,7 @@ impl Workspace {
             .map(|d| d.read(cx).packages())
             .unwrap_or_default();
         let input = self.package_input(window, cx);
-        let typed = input.read(cx).value().trim().to_string();
+        let typed = input.read(cx).text().trim().to_string();
         let bad = !typed.is_empty() && !preamble::is_package_name(&typed);
         let rows = names.into_iter().enumerate().map(|(i, name)| {
             let tip = format!("Stop loading {name}");
@@ -168,7 +167,7 @@ impl Workspace {
                     .child("Packages"),
             )
             .children(rows)
-            .child(Input::new(&input).small())
+            .child(small_input(&input))
             .when(bad, |d| {
                 d.child(
                     div()

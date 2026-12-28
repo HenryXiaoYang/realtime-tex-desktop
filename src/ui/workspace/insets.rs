@@ -1,8 +1,9 @@
 // No control's hover or hit box touches the edge of the bar, header or tab it sits in.
 use super::Workspace;
+use super::ribbon::RibbonTab;
 use crate::ui::settings::AppSettings;
 use gpui_kit::component::Root;
-use gpui_kit::{AppContext, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, Window, px, size};
 
 /// The least room, in px, between a control's box and each edge of the box it sits in.
 pub(crate) const MIN_INSET: f32 = 4.0;
@@ -48,7 +49,11 @@ pub(crate) fn assert_inset(
 fn workspace<'a>(
     name: &str,
     cx: &'a mut TestAppContext,
-) -> (std::path::PathBuf, &'a mut VisualTestContext) {
+) -> (
+    std::path::PathBuf,
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+) {
     // (a folder for each test: they run side by side)
     let dir = std::env::temp_dir().join(format!("rtd-insets-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -64,8 +69,10 @@ fn workspace<'a>(
     });
     // no rtex: its reader thread would wake the test's scheduler from outside it
     crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+    let mut made = None;
     let (_, cx) = cx.add_window_view(|window: &mut Window, cx| {
         let ws = cx.new(|cx| Workspace::new(dir.clone(), Some("main.tex".into()), window, cx));
+        made = Some(ws.clone());
         Root::new(ws, window, cx)
     });
     cx.simulate_resize(size(px(1460.0), px(900.0)));
@@ -74,16 +81,13 @@ fn workspace<'a>(
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
-    (dir, cx)
+    (dir, made.unwrap(), cx)
 }
 
 #[gpui_kit::test]
 fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
-    let (dir, cx) = workspace("edges", cx);
+    let (dir, _, cx) = workspace("edges", cx);
     assert_inset(cx, "tab-close-0", "tab-0", MIN_INSET);
-    for segment in ["mode-visual", "mode-source"] {
-        assert_inset(cx, segment, "mode-switch", MIN_INSET);
-    }
     assert_inset(cx, "mode-switch", "title-tools", MIN_INSET);
     for button in ["fold-files", "new-file", "new-folder", "collapse"] {
         assert_inset(cx, button, "fold-files-header", MIN_INSET);
@@ -103,42 +107,30 @@ fn controls_keep_clear_of_their_edges(cx: &mut TestAppContext) {
     ] {
         assert_inset(cx, button, "status-bar", MIN_INSET);
     }
-    for tab in [
-        "ribbon-tab-Home",
-        "ribbon-tab-Insert",
-        "ribbon-tab-Review",
-        "ribbon-tab-View",
-    ] {
-        // an underline tab's line lies on the row's hairline: the bottom is the edge it meets
-        for (side, inset) in insets(cx, tab, "ribbon-tabs-row") {
-            assert!(
-                side == "bottom" || inset >= MIN_INSET,
-                "{tab} is {inset}px from the {side} of ribbon-tabs-row, under {MIN_INSET}px"
-            );
-        }
-    }
-    // the active first tab's left border on the project panel's divider, not a second line
-    // beside it
-    let divider = cx.debug_bounds("title-divider").unwrap();
-    let tab = cx.debug_bounds("tab-0").unwrap();
-    assert_eq!(tab.left(), divider.left(), "the first tab on the divider");
-    // the tabs' fill from the divider to the bar's end, where this frame's layout puts it
-    let tabs = cx.debug_bounds("title-tabs").unwrap();
-    let bar = cx.debug_bounds("title-drag").unwrap();
-    assert_eq!(
-        tabs.left(),
-        divider.right(),
-        "the tabs' fill after the divider"
+    assert_inset(cx, "ribbon-tabs", "ribbon-tabs-row", MIN_INSET);
+    // the first tab starts where the document's card does
+    let (tab, card) = (
+        cx.debug_bounds("tab-0").unwrap(),
+        cx.debug_bounds("card").unwrap(),
     );
-    assert_eq!(tabs.right(), bar.right(), "the tabs' fill to the bar's end");
-    assert_eq!((tabs.top(), tabs.bottom()), (bar.top(), bar.bottom()));
+    assert!(
+        (tab.left() - card.left()).abs() < px(1.0),
+        "{tab:?} over {card:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[gpui_kit::test]
 fn ribbon_tools_are_visible_and_operable(cx: &mut TestAppContext) {
-    use gpui_kit::component::WindowExt;
-    let (dir, cx) = workspace("ribbon", cx);
+    use crate::ui::dialog::WindowExt;
+    let (dir, ws, cx) = workspace("ribbon", cx);
+    let show = |cx: &mut VisualTestContext, tab| {
+        ws.update(cx, |ws, cx| {
+            ws.ribbon_tab = tab;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
     let click = |cx: &mut VisualTestContext, id: &'static str| {
         let b = cx
             .debug_bounds(id)
@@ -169,7 +161,7 @@ fn ribbon_tools_are_visible_and_operable(cx: &mut TestAppContext) {
             }
         }
     };
-    click(cx, "ribbon-tab-Review");
+    show(cx, RibbonTab::Review);
     check(
         cx,
         &[
@@ -190,7 +182,7 @@ fn ribbon_tools_are_visible_and_operable(cx: &mut TestAppContext) {
     assert!(cx.update(|w, cx| w.has_active_dialog(cx)));
     cx.update(|w, cx| w.close_dialog(cx));
     cx.run_until_parked();
-    click(cx, "ribbon-tab-View");
+    show(cx, RibbonTab::View);
     check(
         cx,
         &[
@@ -211,7 +203,7 @@ fn ribbon_tools_are_visible_and_operable(cx: &mut TestAppContext) {
     assert!(cx.update(|w, cx| w.has_active_dialog(cx)));
     cx.update(|w, cx| w.close_dialog(cx));
     cx.run_until_parked();
-    click(cx, "ribbon-tab-Insert");
+    show(cx, RibbonTab::Insert);
     check(
         cx,
         &[

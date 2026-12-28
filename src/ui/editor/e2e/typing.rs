@@ -765,7 +765,10 @@ fn format_on_pages(cx: &mut TestAppContext) {
         d.set_caret(0, cx);
         d.open_find(true, window, cx);
         let q = d.find.as_ref().unwrap().query.clone();
-        q.update(cx, |s, cx| s.set_value("together", window, cx));
+        q.update(cx, |s, cx| {
+            s.select_all(cx);
+            s.insert("together", cx)
+        });
         d.refind(cx);
         let n = d.find.as_ref().unwrap().matches.len();
         assert!(n >= 2, "{n} matches");
@@ -778,7 +781,10 @@ fn format_on_pages(cx: &mut TestAppContext) {
             "the next one"
         );
         let w = d.find.as_ref().unwrap().with.clone();
-        w.update(cx, |s, cx| s.set_value("in step", window, cx));
+        w.update(cx, |s, cx| {
+            s.select_all(cx);
+            s.insert("in step", cx)
+        });
         d.replace_all(cx);
         assert!(!d.source.to_lowercase().contains("used together"));
         assert!(d.find.as_ref().unwrap().matches.is_empty(), "none left");
@@ -808,7 +814,10 @@ fn find_marks_the_pages_in_view(cx: &mut TestAppContext) {
         d.set_caret(d.source.find("A zebra").unwrap(), cx);
         d.open_find(false, window, cx);
         let q = d.find.as_ref().unwrap().query.clone();
-        q.update(cx, |s, cx| s.set_value("zebra", window, cx));
+        q.update(cx, |s, cx| {
+            s.select_all(cx);
+            s.insert("zebra", cx)
+        });
         d.refind(cx);
         let last = *d.preview.pages.keys().next_back().unwrap();
         assert!(last > 30, "{last} pages");
