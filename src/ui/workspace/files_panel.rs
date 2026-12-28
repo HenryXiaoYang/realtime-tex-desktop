@@ -1,6 +1,7 @@
 // The project's files as a tree: what is on disk in the folders that are open (read off the main
 // thread), the rows made of it, and what a click, the keys and a right-click do on them.
 use super::file_ops::{Clip, Done, is_in, outermost};
+use super::marks::{GitMarks, OpenMarks, git_marks};
 use super::rows::{self, Look, Row, Rows, Side};
 use super::*;
 use crate::ui::keymap;
@@ -89,6 +90,12 @@ pub(super) struct Files {
     pub over: Option<Over>,
     /// The wait before a closed folder under a drag opens.
     opening: Option<Task<()>>,
+    /// What Git says of the files, and the document's main file, as last looked at.
+    pub git: GitMarks,
+    pub main: Option<String>,
+    /// All the project's files, while the filter shows; and the folders closed in what it finds.
+    all: Rc<[String]>,
+    closed: HashSet<String>,
     /// The looks at the disk asked for, and the last one taken in: a slow one does not undo a
     /// later one.
     asked: usize,
@@ -98,7 +105,7 @@ pub(super) struct Files {
 impl Files {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
-            list: Rows::new("Find a file", window, cx),
+            list: Rows::new(Side::Files, window, cx),
             open: true,
             expanded: HashSet::new(),
             dirs: Dirs::new(),
@@ -111,6 +118,10 @@ impl Files {
             clip: None,
             over: None,
             opening: None,
+            git: GitMarks::default(),
+            main: None,
+            all: Rc::new([]),
+            closed: HashSet::new(),
             asked: 0,
             taken: 0,
         }
@@ -169,15 +180,33 @@ impl Files {
     }
 
     pub fn is_folder(&self, rel: &str) -> bool {
+        if let Some(row) = self.shown.iter().find(|r| *r.id == *rel) {
+            return row.open.is_some();
+        }
         let items = self.dirs.get(parent(rel)).into_iter().flatten();
         items.filter(|i| i.name == base(rel)).any(|i| i.folder)
     }
 
-    fn rebuild(&mut self) {
+    /// The rows made again, of the folders that are open or of what the filter finds.
+    fn rebuild(&mut self, cx: &App) {
         let mut rows = vec![];
-        flatten(&self.dirs, "", 0, &self.expanded, &mut rows);
+        match self.list.query(cx) {
+            Some(query) => found(&self.all, &query, &self.closed, &mut rows),
+            None => flatten(&self.dirs, "", 0, &self.expanded, &mut rows),
+        }
         self.shown = rows.into();
     }
+}
+
+/// What a file's row has to know besides the file.
+struct About {
+    /// A folder that is open with nothing in it shown.
+    empty: bool,
+    /// The file is the one in view.
+    is_open: bool,
+    /// The names before and after it in its folder.
+    siblings: [Option<SharedString>; 2],
+    width: f32,
 }
 
 /// How long a closed folder has something held over it before it opens.
@@ -221,6 +250,39 @@ fn flatten(
         if open == Some(true) {
             flatten(dirs, &path, depth + 1, expanded, rows);
         }
+    }
+}
+
+/// The rows of the files in `all` (in the tree's order) whose name has the words of `query`, or
+/// whose path has when it is one; each in its folders, open but for those in `closed`.
+fn found(all: &[String], query: &str, closed: &HashSet<String>, rows: &mut Vec<FileRow>) {
+    let path = query.contains('/');
+    let mut inside: Vec<&str> = vec![];
+    for file in all {
+        let name = if path { file } else { base(file) };
+        if !rows::matches(&name.to_lowercase(), query) {
+            continue;
+        }
+        let row = |rel: &str, depth: usize, open: Option<bool>| Row {
+            id: rel.to_string().into(),
+            name: base(rel).to_string().into(),
+            depth,
+            open,
+            data: (),
+        };
+        let folders = file.match_indices('/').map(|(i, _)| &file[..i]);
+        let folders: Vec<&str> = folders.collect();
+        let hidden = folders.iter().position(|f| closed.contains(*f));
+        for (depth, folder) in folders.iter().enumerate() {
+            let shown = hidden.is_none_or(|h| depth <= h);
+            if shown && inside.get(depth) != Some(folder) {
+                rows.push(row(folder, depth, Some(!closed.contains(*folder))));
+            }
+        }
+        if hidden.is_none() {
+            rows.push(row(file, folders.len(), None));
+        }
+        inside = folders;
     }
 }
 
@@ -294,7 +356,18 @@ impl Workspace {
     /// the terminal, git) shows up without the user asking.
     pub(super) fn watch_tree(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
-            loop {
+            for tick in 0usize.. {
+                // Git less often, and only for a window that is looked at
+                let look = this.update_in(cx, |this, window, cx| {
+                    let looked_at = tick == 0 || window.is_window_active();
+                    let due = tick.is_multiple_of(3) && looked_at;
+                    due.then(|| this.look_at_git(cx))
+                });
+                match look {
+                    Ok(Some(look)) => look.await,
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(1000))
                     .await;
@@ -307,6 +380,65 @@ impl Workspace {
                 look.await;
             }
         })
+    }
+
+    /// What Git says of the files and which is the main one, off the main thread.
+    fn look_at_git(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let (root, file) = (self.root.clone(), self.doc().map(|d| d.read(cx)));
+        let file = file.filter(|d| d.tex).map(|d| d.path.clone());
+        let look = cx.background_executor().spawn(async move {
+            let main = match file {
+                Some(file) => Some(crate::document::main_for(&root, &file)),
+                None => crate::document::find_main(&root),
+            };
+            (git_marks(&root).unwrap_or_default(), main)
+        });
+        cx.spawn(async move |this, cx| {
+            let (git, main) = look.await;
+            let _ = this.update(cx, |this, cx| {
+                let files = &mut this.files;
+                if files.git != git || files.main != main {
+                    (files.git, files.main) = (git, main);
+                    cx.notify();
+                }
+            });
+        })
+    }
+
+    /// The filter's words are others: what it finds, with the keys to go to the first file.
+    pub(super) fn filter_files(&mut self, cx: &mut Context<Self>) {
+        let files = &mut self.files;
+        files.closed.clear();
+        files.rebuild(cx);
+        if files.list.query(cx).is_some()
+            && let Some(first) = files.shown.iter().find(|r| r.open.is_none())
+        {
+            files.pick(&first.id.clone());
+        }
+        cx.notify();
+    }
+
+    /// The names of all the project's files read for the filter, off the main thread.
+    pub(super) fn look_at_all(&mut self, cx: &mut Context<Self>) {
+        let (root, settings) = (self.root.clone(), settings::AppSettings::get(cx).clone());
+        let look = cx
+            .background_executor()
+            .spawn(async move { search::project_files(&root, &settings, |_| true).0 });
+        cx.spawn(async move |this, cx| {
+            let all = look.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.files.all[..] != all[..] {
+                    let first = this.files.all.is_empty();
+                    this.files.all = all.into();
+                    match first {
+                        true => this.filter_files(cx),
+                        false => this.files.rebuild(cx),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The folders that show read again, off the main thread: the task ends when the tree has
@@ -327,7 +459,10 @@ impl Workspace {
                     files.taken = look;
                     if files.dirs != dirs {
                         files.dirs = dirs;
-                        files.rebuild();
+                        files.rebuild(cx);
+                        if files.list.filtering {
+                            this.look_at_all(cx);
+                        }
                         cx.notify();
                     }
                 }
@@ -341,7 +476,7 @@ impl Workspace {
 
     pub(super) fn collapse_tree(&mut self, cx: &mut Context<Self>) {
         self.files.expanded.clear();
-        self.files.rebuild();
+        self.files.rebuild(cx);
         cx.notify();
     }
 
@@ -354,18 +489,25 @@ impl Workspace {
             dir = parent(dir);
         }
         if added {
-            self.files.rebuild();
+            self.files.rebuild(cx);
             self.refresh_tree(cx);
         }
     }
 
     fn toggle_folder(&mut self, rel: &str, cx: &mut Context<Self>) {
         let files = &mut self.files;
+        if files.list.query(cx).is_some() {
+            if !files.closed.remove(rel) {
+                files.closed.insert(rel.to_string());
+            }
+            files.rebuild(cx);
+            return cx.notify();
+        }
         let opened = !files.expanded.remove(rel);
         if opened {
             files.expanded.insert(rel.to_string());
         }
-        files.rebuild();
+        files.rebuild(cx);
         if opened {
             self.refresh_tree(cx);
         }
@@ -472,6 +614,8 @@ impl Workspace {
         let pinned = renaming.and_then(|rel| rows.iter().position(|r| *r.id == *rel));
         let open = self.shown_file(cx);
         let width = self.fit.left_w.get() - 2.0 * rows::MARGIN;
+        let marks = self.open_marks(cx);
+        let nothing = self.no_files(cx);
         let list = self
             .draw_rows(
                 (Side::Files, "Files"),
@@ -480,8 +624,13 @@ impl Workspace {
                 move |this, i, look, window, cx| {
                     let row = &rows[i];
                     let within = rows.get(i + 1).is_some_and(|r| r.depth > row.depth);
-                    let is_open = open.as_deref() == Some(&*row.id);
-                    this.file_row(i, row, look, (within, is_open), width, window, cx)
+                    let about = About {
+                        empty: row.open == Some(true) && !within,
+                        is_open: open.as_deref() == Some(&*row.id),
+                        siblings: rows::siblings(&rows, i),
+                        width,
+                    };
+                    this.file_row(i, row, look, about, &marks, window, cx)
                 },
                 window,
                 cx,
@@ -535,6 +684,7 @@ impl Workspace {
             // (a press beside the rows: theirs come first)
             .on_mouse_down(MouseButton::Right, beside)
             .child(rows::scrolls(list, &self.files.list.scroll))
+            .children(nothing)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -543,8 +693,8 @@ impl Workspace {
         i: usize,
         row: &FileRow,
         look: Look,
-        (within, is_open): (bool, bool),
-        width: f32,
+        about: About,
+        marks: &OpenMarks,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -560,20 +710,33 @@ impl Workspace {
         let into = over
             .as_ref()
             .is_some_and(|dir| !dir.is_empty() && is_in(&rel, dir));
-        let empty = row.open == Some(true) && !within && self.files.dirs.contains_key(&*rel);
+        let About { is_open, .. } = about;
+        let empty = about.empty && self.files.dirs.contains_key(&*rel);
+        let marks = self.marks_of(&rel, marks);
         let icon = match row.open {
             Some(true) => "icons/folder-open.svg",
             Some(false) => "icons/folder.svg",
+            // the file LaTeX starts from
+            None if marks.main => "icons/book-open-text.svg",
             None => file_icon(&rel),
         };
-        let said = if empty {
-            format!("{}, empty folder", row.name)
-        } else {
-            row.name.to_string()
+        let mut words = marks.words(row.open.is_some());
+        if empty {
+            words.push("Empty folder".into());
+        }
+        let said = [vec![row.name.to_string()], words.clone()]
+            .concat()
+            .join(", ");
+        let (signs, signs_wide) = marks.draw(cx);
+        let gaps = signs.len() as f32 * 6.0;
+        let room = rows::room(about.width, row.depth) - ICON - signs_wide - gaps;
+        let room = room - if empty { 44.0 } else { 0.0 };
+        let cut = rows::cut(&row.name, &about.siblings, room, is_open, window);
+        // what does not show, or shows as a sign only
+        let tip = match cut.is_some() || !words.is_empty() {
+            true => [vec![row.name.to_string()], words].concat().join(" · "),
+            false => String::new(),
         };
-        let room = rows::room(width, row.depth) - ICON - if empty { 44.0 } else { 0.0 };
-        let cut = rows::cut(&row.name, room, is_open, window);
-        let tip = cut.as_ref().map_or("".into(), |_| row.name.clone());
         let arrow = rows::arrow(&rel, row.open, window, cx);
         let body = self
             .row_box(Side::Files, i, row, &look, cx)
@@ -630,6 +793,7 @@ impl Workspace {
                     .text_color(theme.muted_foreground)
                     .child("empty")
             }))
+            .children(signs)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {
@@ -641,14 +805,33 @@ impl Workspace {
                 }),
             )
             .on_click(cx.listener(move |this, ev, window, cx| this.click_file(i, ev, window, cx)))
-            .on_drag(Dragged(dragged), |dragged, _, _, cx| {
+            .on_drag(Dragged(dragged), |dragged, pointer, _, cx| {
                 let label = match &dragged.0[..] {
                     [one] => base(one).to_string(),
                     all => format!("{} items", all.len()),
                 };
-                cx.new(|_| authoring::DragLabel(label))
+                cx.new(|_| authoring::DragLabel::beside(label, pointer))
             });
-        rows::tipped(row.id.clone(), tip, body)
+        rows::tipped(row.id.clone(), tip.into(), body)
+    }
+
+    /// What the list says when it has no rows.
+    fn no_files(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let files = &self.files;
+        if !files.shown.is_empty() || files.taken == 0 {
+            return None;
+        }
+        if let Some(query) = files.list.query(cx) {
+            // (none yet: they are being read)
+            return (!files.all.is_empty())
+                .then(|| rows::nothing(format!("No file named “{query}”"), cx));
+        }
+        let new = Button::new("first-file")
+            .small()
+            .outline()
+            .label("New File");
+        let new = new.on_click(cx.listener(|this, _, w, cx| this.new_entry("", false, w, cx)));
+        Some(rows::nothing("No files in this project yet", cx).child(new))
     }
 
     fn target_of(&self, paths: Vec<String>, cx: &App) -> Target {
@@ -966,7 +1149,7 @@ fn tree_menu(
 
 #[cfg(test)]
 mod tests {
-    use super::{flatten, read_dirs};
+    use super::{flatten, found, read_dirs};
     use crate::ui::settings::AppSettings;
     use std::collections::HashSet;
 
@@ -1016,5 +1199,46 @@ mod tests {
         );
         assert_eq!(read, ["", "empty", "figures"], "only what shows is read");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_filter_finds_files_in_folders_that_are_closed() {
+        let all = [
+            "a/b/fig 2.png",
+            "a/b/fig 10.png",
+            "a/x.tex",
+            "figs/rod.png",
+            "Fig.tex",
+            "main.tex",
+        ];
+        let all: Vec<String> = all.iter().map(|s| s.to_string()).collect();
+        let rows = |query: &str, closed: &[&str]| {
+            let closed = closed.iter().map(|s| s.to_string()).collect();
+            let mut rows = vec![];
+            found(&all, query, &closed, &mut rows);
+            rows.iter()
+                .map(|r| format!("{}{}", " ".repeat(r.depth), r.id))
+                .collect::<Vec<_>>()
+        };
+        // each folder once, on the way to what is found
+        assert_eq!(
+            rows("fig", &[]),
+            [
+                "a",
+                " a/b",
+                "  a/b/fig 2.png",
+                "  a/b/fig 10.png",
+                "Fig.tex"
+            ]
+        );
+        assert_eq!(
+            rows("png 1", &[]),
+            ["a", " a/b", "  a/b/fig 10.png"],
+            "each word"
+        );
+        assert_eq!(rows("fig", &["a/b"]), ["a", " a/b", "Fig.tex"]);
+        assert_eq!(rows("fig", &["a"]), ["a", "Fig.tex"]);
+        assert_eq!(rows("figs/", &[]), ["figs", " figs/rod.png"], "a path");
+        assert!(rows("nothing", &[]).is_empty());
     }
 }

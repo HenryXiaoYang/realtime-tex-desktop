@@ -2,7 +2,7 @@ use super::{discussions::decision, insert_tab::MatchMode, navigate::row, *};
 use crate::ui::dialog::WindowExt;
 use std::ops::Range;
 
-fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = crate::engine::command("git")
         .current_dir(root)
         .args([

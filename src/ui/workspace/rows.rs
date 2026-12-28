@@ -157,6 +157,7 @@ pub(super) struct Rows {
     /// The field that filters it, and whether it shows.
     pub filter: Entity<TextField>,
     pub filtering: bool,
+    _sub: Subscription,
     hovered: Option<SharedString>,
     typed: Option<(String, Instant)>,
     /// A row to scroll into view once it is there, and since when.
@@ -172,12 +173,23 @@ pub(super) struct Rows {
 }
 
 impl Rows {
-    pub fn new(filter: &'static str, window: &mut Window, cx: &mut Context<Workspace>) -> Self {
+    pub fn new(side: Side, window: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        let filter = match side {
+            Side::Files => "Find a file",
+            Side::Outline => "Find a heading",
+        };
+        let filter = cx.new(|cx| TextField::new(window, cx).placeholder(filter));
+        let _sub = cx.subscribe_in(&filter, window, move |this, _, ev: &FieldEvent, _, cx| {
+            if matches!(ev, FieldEvent::Change) {
+                this.filter_rows(side, cx);
+            }
+        });
         Self {
             focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
             cursor: None,
-            filter: cx.new(|cx| TextField::new(window, cx).placeholder(filter)),
+            filter,
+            _sub,
             filtering: false,
             hovered: None,
             typed: None,
@@ -570,6 +582,97 @@ impl Workspace {
         }
     }
 
+    /// The filter gone and all rows back; `keys`: they go to the list.
+    pub(super) fn close_filter(
+        &mut self,
+        side: Side,
+        keys: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.rows(side);
+        state.filtering = false;
+        let (field, focus) = (state.filter.clone(), state.focus.clone());
+        field.update(cx, |f, cx| f.set_text("", cx));
+        self.filter_rows(side, cx);
+        if let Some(id) = self.rows(side).cursor.clone() {
+            // where it was found, among all the others now
+            if side == Side::Files {
+                self.reveal(&id, cx);
+            }
+            self.rows(side).show(id);
+        }
+        if keys {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn filter_rows(&mut self, side: Side, cx: &mut Context<Self>) {
+        match side {
+            Side::Files => self.filter_files(cx),
+            Side::Outline => {}
+        }
+    }
+
+    /// The field that filters a list, under its title: Enter opens the first that is found, Down
+    /// and Tab go to the list, Escape closes it.
+    pub(super) fn filter_bar(&mut self, side: Side, cx: &mut Context<Self>) -> Option<Div> {
+        let state = self.rows(side);
+        if !state.filtering {
+            return None;
+        }
+        let (field, focus) = (state.filter.clone(), state.focus.clone());
+        // (not a `Button`: Tab passes it by, as Escape does the same)
+        let hover = cx.theme().list_hover;
+        let clear = div()
+            .id((side.id(), 1usize))
+            .flex()
+            .flex_none()
+            .size(px(24.0))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
+            .role(Role::Button)
+            .aria_label("Close")
+            .child(Icon::default().path("icons/x.svg").size(px(14.0)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.close_filter(side, true, window, cx)),
+            );
+        let clear = crate::ui::controls::tooltip((side.id(), 2usize), "Close (Esc)", clear);
+        let input = small_input(&field)
+            .aria_label(match side {
+                Side::Files => "Find a file",
+                Side::Outline => "Find a heading",
+            })
+            .on_submit(cx.listener(move |this, _: &str, window, cx| {
+                this.open_row(side, true, window, cx);
+                this.close_filter(side, false, window, cx);
+            }));
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .pb_1()
+                .debug_selector(move || format!("{}-filter", side.id()))
+                .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                    match ev.keystroke.key.as_str() {
+                        "escape" => this.close_filter(side, true, window, cx),
+                        "down" => window.focus(&focus, cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
+                .child(div().flex_1().min_w_0().child(input))
+                .child(clear),
+        )
+    }
+
     /// The filter of a list shown with the keys in it.
     pub(super) fn open_filter(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         match side {
@@ -577,8 +680,11 @@ impl Workspace {
             Side::Outline => self.headings.open = true,
         }
         let state = self.rows(side);
-        state.filtering = true;
+        let first = !std::mem::replace(&mut state.filtering, true);
         let field = state.filter.clone();
+        if first && side == Side::Files {
+            self.look_at_all(cx);
+        }
         crate::ui::controls::focus(&field, window, cx);
         cx.notify();
     }
@@ -750,9 +856,29 @@ fn split(name: &str) -> usize {
     kept.map_or(name.len(), |(i, _)| i)
 }
 
-/// `name` as it fits in `room`: cut short in its middle, one without an extension at its end. None
-/// when the whole of it does.
-pub(super) fn cut(name: &str, room: f32, medium: bool, window: &Window) -> Option<SharedString> {
+/// Where `name` begins to differ from the one of `others` most like it: at the start of the word
+/// or number that does.
+fn differs(name: &str, others: &[Option<SharedString>]) -> usize {
+    let same = |other: &SharedString| {
+        let pairs = name.chars().zip(other.chars());
+        let same = pairs.take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase()));
+        same.map(|(a, _)| a.len_utf8()).sum::<usize>()
+    };
+    let at = others.iter().flatten().map(same).max().unwrap_or(0);
+    let word = name[..at].trim_end_matches(char::is_alphanumeric).len();
+    // (a long word shows from where it differs)
+    if at - word <= 6 { word } else { at }
+}
+
+/// `name` as it fits in `room`: cut short in its middle, one without an extension at its end; but
+/// where it differs from the names beside it, `others`, it shows. None when the whole of it fits.
+pub(super) fn cut(
+    name: &str,
+    others: &[Option<SharedString>],
+    room: f32,
+    medium: bool,
+    window: &Window,
+) -> Option<SharedString> {
     let shape = |text: &str| {
         let mut face = font(beui::font::SANS);
         if medium {
@@ -774,6 +900,13 @@ pub(super) fn cut(name: &str, room: f32, medium: bool, window: &Window) -> Optio
     if f32::from(whole.width()) <= room {
         return None;
     }
+    let wide = |text: &str| f32::from(shape(text).width());
+    // as much of the start of `text` as is `wide`
+    let start = |text: &str, wide: f32| {
+        let line = shape(text);
+        let end = line.index_for_x(px(wide.max(0.0))).unwrap_or(text.len());
+        text[..text.floor_char_boundary(end)].trim_end().to_string()
+    };
     // (more of the ending where there is room: the names of plots differ late)
     let ending = whole.width() - px(room * 0.4);
     let at = match split(name) {
@@ -781,10 +914,21 @@ pub(super) fn cut(name: &str, room: f32, medium: bool, window: &Window) -> Optio
         at => at,
     };
     let (head, tail) = name.split_at(name.floor_char_boundary(at));
-    let left = room - f32::from(shape(&format!("…{tail}")).width());
-    let end = whole.index_for_x(px(left.max(0.0))).unwrap_or(0);
-    let head = head[..head.floor_char_boundary(end.min(head.len()))].trim_end();
-    Some(format!("{head}…{tail}").into())
+    let shown = start(head, room - wide(&format!("…{tail}")));
+    let own = differs(name, others);
+    if own < shown.len() || own >= name.len() - tail.len() {
+        return Some(format!("{shown}…{tail}").into());
+    }
+    // what tells it apart would be cut: from there to the end, or as far as there is room for
+    let rest = &name[own..];
+    let left = room - wide(&format!("…{rest}"));
+    if left > room * 0.1 {
+        return Some(format!("{}…{rest}", start(name, left)).into());
+    }
+    let first = start(name, room * 0.15);
+    let end = &name[split(name)..];
+    let middle = start(rest, room - wide(&format!("{first}……{end}")));
+    Some(format!("{first}…{middle}…{end}").into())
 }
 
 /// The room a row at `depth` has for its name and what stands beside it, `width` wide.
@@ -855,6 +999,46 @@ pub(super) fn scrolls(list: Stateful<Div>, scroll: &ScrollHandle) -> Div {
         .vertical_scrollbar(scroll)
 }
 
+/// Whether each word of `query` is in `name` (both in lower case).
+pub(super) fn matches(name: &str, query: &str) -> bool {
+    query.split_whitespace().all(|word| name.contains(word))
+}
+
+/// The names before and after row `i` among those beside it.
+pub(super) fn siblings<T>(rows: &[Row<T>], i: usize) -> [Option<SharedString>; 2] {
+    // (not far: past the rows of a large open folder the names are alike only by chance)
+    const NEAR: usize = 200;
+    let depth = rows[i].depth;
+    let beside = |rows: &mut dyn Iterator<Item = &Row<T>>| {
+        rows.take(NEAR)
+            .take_while(|r| r.depth >= depth)
+            .find(|r| r.depth == depth)
+            .map(|r| r.name.clone())
+    };
+    [
+        beside(&mut rows[..i].iter().rev()),
+        beside(&mut rows[i + 1..].iter()),
+    ]
+}
+
+/// What an empty list says.
+pub(super) fn nothing(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .p_4()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_3()
+        .text_xs()
+        .text_center()
+        .text_color(cx.theme().muted_foreground)
+        .child(div().w_full().child(text.into()))
+}
+
 /// The rows from `a` to `b`, whichever is first.
 pub(super) fn between(a: usize, b: usize) -> Range<usize> {
     a.min(b)..a.max(b) + 1
@@ -862,7 +1046,7 @@ pub(super) fn between(a: usize, b: usize) -> Range<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Move, Row, Step, split, step, typed};
+    use super::{Move, Row, Step, differs, siblings, split, step, typed};
 
     fn rows(of: &[(&'static str, usize, Option<bool>)]) -> Vec<Row<()>> {
         of.iter()
@@ -948,5 +1132,36 @@ mod tests {
             cut(".gitattributes-and-more"),
             parts(".gitattributes-and-more", "")
         );
+    }
+
+    #[test]
+    fn what_tells_a_name_apart_is_found() {
+        let from = |name: &str, others: [&str; 2]| {
+            let others = others.map(|o| (!o.is_empty()).then(|| o.to_string().into()));
+            name[differs(name, &others)..].to_string()
+        };
+        let ten = "rod-after-ten-minutes.png";
+        assert_eq!(
+            from(ten, ["", "rod-after-twenty-minutes.png"]),
+            "ten-minutes.png"
+        );
+        assert_eq!(
+            from("plot 12.png", ["plot 11.png", "plot 2.png"]),
+            "12.png",
+            "the number"
+        );
+        assert_eq!(from("Größe-a.png", ["größe-b.png", ""]), "a.png");
+        assert_eq!(from("a.png", ["", ""]), "a.png");
+        let rows = rows(&[
+            ("d", 0, Some(true)),
+            ("d/a", 1, None),
+            ("d/b", 1, Some(true)),
+            ("d/b/x", 2, None),
+            ("d/c", 1, None),
+            ("e", 0, None),
+        ]);
+        let of = |i| siblings(&rows, i).map(|s| s.map(|s| s.to_string()).unwrap_or_default());
+        assert_eq!(of(4), ["d/b", ""], "past what is in the folder before it");
+        assert_eq!(of(0), ["", "e"]);
     }
 }

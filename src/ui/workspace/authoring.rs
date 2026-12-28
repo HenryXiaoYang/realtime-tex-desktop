@@ -6,10 +6,19 @@ use crate::document::{
 };
 use crate::ui::controls::text_area;
 
-pub(super) struct DragLabel(pub String);
+/// What a drag has beside the pointer, which is this far into what is dragged.
+pub(super) struct DragLabel(String, Point<Pixels>);
+
+impl DragLabel {
+    /// Below the pointer and to its right, clear of the row it points at.
+    pub fn beside(label: String, pointer: Point<Pixels>) -> Self {
+        Self(label, pointer + point(px(10.0), px(rows::ROW)))
+    }
+}
+
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let label = div()
             .rounded_full()
             .bg(cx.theme().popover)
             .border_1()
@@ -20,18 +29,19 @@ impl Render for DragLabel {
             .font_family(beui::font::SANS)
             .text_size(px(13.0))
             .text_color(cx.theme().foreground)
-            .child(self.0.clone())
+            .child(self.0.clone());
+        div().pl(self.1.x).pt(self.1.y).child(label)
     }
 }
 
 pub(super) struct Section(pub EntityId, pub usize, pub String);
 pub(super) fn section_drag(
     s: &Section,
-    _: Point<Pixels>,
+    pointer: Point<Pixels>,
     _: &mut Window,
     cx: &mut App,
 ) -> Entity<DragLabel> {
-    cx.new(|_| DragLabel(s.2.clone()))
+    cx.new(|_| DragLabel::beside(s.2.clone(), pointer))
 }
 
 // Move the complete subtree before an earlier sibling or after a later one.
@@ -392,7 +402,7 @@ impl Workspace {
                                     .cursor_pointer()
                                     .child(if name == "Indent" { "◆" } else { "▲" })
                                     .on_drag(RulerDrag(name), |h, _, _, cx| {
-                                        cx.new(|_| DragLabel(h.0.to_owned()))
+                                        cx.new(|_| DragLabel(h.0.to_owned(), Point::default()))
                                     }),
                             );
                         }

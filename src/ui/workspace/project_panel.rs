@@ -16,8 +16,10 @@ impl Workspace {
             .flex_col()
             .child(self.panel_header(Side::Files, cx))
             .when(files_open, |d| {
+                let filter = self.filter_bar(Side::Files, cx);
                 let list = self.render_files(window, cx);
-                d.child(div().flex_1().min_h_0().child(list))
+                d.children(filter)
+                    .child(div().flex_1().min_h_0().child(list))
             });
         let outline = div()
             .size_full()
@@ -128,27 +130,61 @@ impl Workspace {
             })
     }
 
+    /// The file tree's buttons; those that make files and fold go in a menu of their own where
+    /// there is no room for them beside the title.
     fn file_tools(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex()
-            .flex_none()
-            .gap_0p5()
-            .child(
-                tool("new-file", "icons/file-plus.svg", "New File").on_click(cx.listener(
-                    |this, _, w, cx| this.new_entry(&this.target_folder(), false, w, cx),
-                )),
-            )
-            .child(
-                tool("new-folder", "icons/folder-plus.svg", "New Folder").on_click(
-                    cx.listener(|this, _, w, cx| {
-                        this.new_entry(&this.target_folder(), true, w, cx)
-                    }),
-                ),
-            )
-            .child(
-                tool("collapse", "icons/list-collapse.svg", "Collapse All")
-                    .on_click(cx.listener(|this, _, _, cx| this.collapse_tree(cx))),
-            )
+        let filtering = self.files.list.filtering;
+        let find = tool("find-file", "icons/search.svg", "Find a File")
+            .selected(filtering)
+            .on_click(cx.listener(move |this, _, w, cx| match filtering {
+                true => this.close_filter(Side::Files, true, w, cx),
+                false => this.open_filter(Side::Files, w, cx),
+            }));
+        let tools = div().flex().flex_none().gap_0p5().child(find);
+        type Act = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        let acts: [(&'static str, &'static str, &'static str, Act); 3] = [
+            (
+                "new-file",
+                "icons/file-plus.svg",
+                "New File",
+                |this, w, cx| this.new_entry(&this.target_folder(), false, w, cx),
+            ),
+            (
+                "new-folder",
+                "icons/folder-plus.svg",
+                "New Folder",
+                |this, w, cx| this.new_entry(&this.target_folder(), true, w, cx),
+            ),
+            (
+                "collapse",
+                "icons/list-collapse.svg",
+                "Collapse All",
+                |this, _, cx| this.collapse_tree(cx),
+            ),
+        ];
+        // (0: not measured yet)
+        if !(1.0..185.0).contains(&self.fit.left_w.get()) {
+            return tools.children(acts.map(|(id, icon, tip, act)| {
+                tool(id, icon, tip).on_click(cx.listener(move |this, _, w, cx| act(this, w, cx)))
+            }));
+        }
+        let weak = cx.entity().downgrade();
+        let more = tool(
+            "more-files",
+            "icons/ellipsis.svg",
+            "New File, New Folder, Collapse All",
+        );
+        tools.child(crate::ui::controls::menu(more, move |_, _| {
+            let item = |(id, _, label, act): (&'static str, &str, &'static str, Act)| {
+                let weak = weak.clone();
+                let item = MenuItem::new(id).label(label);
+                let item = item.on_select(move |w, cx| {
+                    let _ = weak.update(cx, |this, cx| act(this, w, cx));
+                });
+                MenuEntry::from(item)
+            };
+            Vec::from(acts.map(item))
+        }))
     }
 }
 
@@ -257,6 +293,7 @@ mod tests {
     use super::super::Workspace;
     use super::super::rows::ROW;
     use super::super::search::tests::{project, untouched};
+    use super::Side;
     use crate::ui::keymap::platform_key;
     use gpui_kit::{
         Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, TestAppContext,
@@ -628,5 +665,51 @@ mod tests {
         for d in [dir, from] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// The filter finds a file in a closed folder; Escape takes it away, the file still picked, and
+    /// Enter opens the file.
+    #[gpui_kit::test]
+    fn the_filter_finds_and_opens_a_file(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = tree("tree-filter", cx);
+        let rows = |cx: &mut VisualTestContext| {
+            cx.read(|cx| {
+                let rows = ws.read(cx).files.shown.iter();
+                rows.map(|r| r.id.to_string()).collect::<Vec<_>>()
+            })
+        };
+        let shown = |cx: &mut VisualTestContext| cx.read(|cx| ws.read(cx).shown_file(cx).unwrap());
+        press(&platform_key("cmd-f"), cx);
+        press("i n t", cx);
+        assert_eq!(rows(cx), ["chapters", "chapters/intro.txt"]);
+        assert_eq!(state(&ws, cx).0, "chapters/intro.txt");
+        // Tab goes to the list, and its keys are the list's
+        press("tab", cx);
+        press("left", cx);
+        assert_eq!(state(&ws, cx).0, "chapters");
+        press("left", cx);
+        assert_eq!(rows(cx), ["chapters"], "folded among what is found");
+        press("right", cx);
+        press(&platform_key("cmd-f"), cx);
+        press("escape", cx);
+        assert_eq!(rows(cx).len(), 43);
+        assert_eq!(shown(cx), "a.txt");
+        press(&platform_key("cmd-f"), cx);
+        press("e n d enter", cx);
+        assert_eq!(shown(cx), "chapters/end.txt");
+        assert!(
+            cx.debug_bounds("files-filter").is_none(),
+            "its work is done"
+        );
+        assert_eq!(
+            rows(cx).len(),
+            45,
+            "its folder is open, all the rows are back"
+        );
+        // nothing found: said
+        ws.update_in(cx, |ws, w, cx| ws.open_filter(Side::Files, w, cx));
+        press("z z z", cx);
+        assert!(rows(cx).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -25,7 +25,7 @@ pub(super) struct Headings {
 impl Headings {
     pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         Self {
-            list: Rows::new("Find a heading", window, cx),
+            list: Rows::new(Side::Outline, window, cx),
             open: true,
             shown: Rc::new([]),
             seen: None,
@@ -148,7 +148,13 @@ impl Workspace {
             Some(n) => format!("{n} {title}").into(),
             None => row.name.clone(),
         };
-        let cut = rows::cut(&full, rows::room(width, row.depth) - 6.0, current, window);
+        let cut = rows::cut(
+            &full,
+            &[],
+            rows::room(width, row.depth) - 6.0,
+            current,
+            window,
+        );
         let tip = cut.map_or("".into(), |_| full.clone());
         let target = self.headings.target.clone();
         let body = self
