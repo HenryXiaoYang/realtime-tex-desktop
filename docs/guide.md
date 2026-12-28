@@ -81,6 +81,7 @@ take until the next full compile to appear.
   “(Author, year)” and “Author (year)”. **New Entry** and **Import DOI** are in the same window.
 - **Cross-reference** lists every numbered heading, figure, table and equation, with its number
   and its caption or formula. One without a label is given one as the reference to it goes in.
+  Its number shows at once; a full LaTeX run, started by itself, then prints it.
 - **References → Bibliography** searches project BibTeX records and edits the complete
   entry. **New Entry** can create a project-relative file. Link a new file from your
   main document. **Print Bibliography** uses biblatex.

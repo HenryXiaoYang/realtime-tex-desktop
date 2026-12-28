@@ -294,3 +294,77 @@ fn a_graph_by_the_keyboard(cx: &mut TestAppContext) {
     p.click("drawing-save");
     assert_eq!(p.source(), source);
 }
+
+impl Paper<'_> {
+    /// Runs rtex until page 1 has `text`; what was drawn over it on the way.
+    fn page_has(&mut self, text: &str) -> Vec<bool> {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut covered = vec![];
+        loop {
+            self.settle();
+            let page = self.cx.read(|cx| {
+                let doc = self.ws.read(cx).doc().unwrap().read(cx);
+                doc.text_of_page(1).to_string()
+            });
+            if page.contains(text) {
+                return covered;
+            }
+            if page.contains("??") {
+                covered.push(self.cx.debug_bounds("awaited").is_some());
+            }
+            assert!(std::time::Instant::now() < until, "no {text:?} in {page:?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
+/// A new label's number, and a source not cited before, come to the page by themselves, in the
+/// file and in another one: `cargo test numbers_come -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn numbers_come_to_the_page(cx: &mut TestAppContext) {
+    crate::engine::configure("", "/Library/TeX/texbin");
+    let figure = "\\begin{figure}[h]\n  A drawing.\n  \\caption{Rod}\n\\end{figure}\n";
+    let text = |preamble: &str, end: &str| {
+        format!(
+            "\\documentclass[twocolumn]{{article}}\n{preamble}\\begin{{document}}\nSee it here.\n\n{end}\\end{{document}}\n"
+        )
+    };
+    let here = text("", figure);
+    let there = text("", "\\input{ch/one}\n");
+    for (main, chapter) in [(&here, ""), (&there, figure)] {
+        let files = [("main.tex", main.as_str()), ("ch/one.tex", chapter)];
+        let mut p = Paper::new("numbers", &files, "See", cx);
+        p.page_has("See it here");
+        p.caret("here");
+        p.open(Workspace::open_reference_picker);
+        p.keys("rod|enter");
+        let covered = p.page_has("See it Figure 1here");
+        // (the page's text is a frame ahead of what is drawn)
+        assert!(
+            covered.len() > 2 && covered[1..].iter().all(|c| *c),
+            "{covered:?}"
+        );
+        p.settle();
+        assert!(p.cx.debug_bounds("awaited").is_none());
+        let source = p.source();
+        assert!(source.contains("it Figure~\\ref{fig:rod}here"), "{source}");
+        assert_eq!(chapter.is_empty(), source.contains("\\label{fig:rod}"));
+    }
+    let bib = "\\bibliographystyle{plainnat}\n\\bibliography{refs}\n";
+    let cited = text("\\usepackage{natbib}\n", bib);
+    let mut p = Paper::new(
+        "numbers",
+        &[("main.tex", &cited), ("refs.bib", BIB)],
+        "See",
+        cx,
+    );
+    p.page_has("See it here");
+    p.caret("here");
+    p.open(Workspace::open_citation_picker);
+    p.keys("crank|enter");
+    p.page_has("Crank and Nicolson");
+    p.open(Workspace::open_citation_picker);
+    p.keys("fourier|enter");
+    p.page_has("Fourier");
+}

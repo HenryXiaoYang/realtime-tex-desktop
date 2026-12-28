@@ -23,6 +23,7 @@ mod image_resize;
 mod inserting;
 mod menu;
 mod navigation;
+mod numbers;
 mod references;
 pub use references::Follow;
 mod pages;
@@ -589,6 +590,7 @@ pub struct Doc {
     caret: Option<Caret>,
     /// Text typed since the pages last caught up, drawn at the caret until they do.
     overlay: Option<Overlay>,
+    awaited: Option<numbers::Awaited>,
     /// The undo step typing is in.
     typing: Option<Typing>,
     /// Caret maps by (block start, page), until the blocks or the source change.
@@ -833,6 +835,7 @@ impl Doc {
             active: None,
             caret: None,
             overlay: None,
+            awaited: None,
             typing: None,
             maps: Default::default(),
             page_text: Default::default(),
@@ -941,7 +944,7 @@ impl Doc {
                     || r.waiting()
                     || std::fs::read_to_string(file).is_ok_and(|t| t != self.source)
                 {
-                    r.set_document(&self.source);
+                    r.set_document(&self.path, &self.source);
                 }
                 r.request_spans();
                 self.spans_pending = 1;

@@ -100,6 +100,7 @@ impl Doc {
                 // a full run that caught up with the source
                 if stale_since.is_none() {
                     self.full_run_done();
+                    self.numbers_came(source_revision);
                     self.read_toc(cx);
                     self.quit_run_done(cx);
                     self.image_pending = None;
@@ -172,6 +173,7 @@ impl Doc {
                     });
                 }));
                 self.compiling = false;
+                self.awaited = None;
                 self.full_since = None;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;

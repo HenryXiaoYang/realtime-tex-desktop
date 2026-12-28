@@ -68,7 +68,8 @@ impl Workspace {
             after.insert_str(at, &label.text);
             if doc.read(cx).is_file(file) {
                 return doc.update(cx, |d, cx| {
-                    d.insert_labelled((before, at, &label.text), &tex, cx)
+                    d.insert_labelled((before, at, &label.text), &tex, cx);
+                    d.await_number(&key, &target.number, cx);
                 });
             }
             // a label in another file is a step of its own there
@@ -82,9 +83,14 @@ impl Workspace {
                 after,
                 count: 1,
             };
-            if this.apply_plan(&[change], window, cx) {
-                doc.update(cx, |d, cx| d.insert_inline(&tex, &[], cx));
+            if !this.apply_plan(std::slice::from_ref(&change), window, cx) {
+                return;
             }
+            doc.update(cx, |d, cx| {
+                d.set_other_file(&change.path, &change.after);
+                d.insert_inline(&tex, &[], cx);
+                d.await_number(&key, &target.number, cx);
+            });
         });
         let picker = Picker::new(
             (

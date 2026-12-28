@@ -617,6 +617,9 @@ impl Doc {
         }
         let (start, end) = (region.start + p, region.end - s);
         let text = &new[p..new.len() - s];
+        if numbers::brings_numbers(text, &self.source) {
+            self.run_after_edits(cx);
+        }
         if let Some(r) = self.rtex.as_mut() {
             r.edit(start, end, text);
             self.edits_sent += 1;
