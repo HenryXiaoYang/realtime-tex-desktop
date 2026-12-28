@@ -2,7 +2,7 @@
 use super::pages::pages;
 use super::rows::{Group, Page};
 use crate::ui::controls::{Button, small_input};
-use crate::ui::dialog::window_root;
+use crate::ui::dialog::{layers, window_root};
 use crate::ui::palette;
 use crate::ui::workspace::{CARD_RADIUS, CloseTab, bare_split, round_corners};
 use beui::ActiveTheme as _;
@@ -361,6 +361,8 @@ impl Render for SettingsView {
                         ),
                 ),
             )
+            // a question or an error of the app's own, which asks in the window in front
+            .children(layers(window, cx))
     }
 }
 
@@ -368,6 +370,7 @@ impl Render for SettingsView {
 mod tests {
     use super::SettingsView;
     use crate::ui::controls::focus;
+    use crate::ui::dialog;
     use crate::ui::keymap;
     use crate::ui::settings::model::{AppSettings, OutlineDepth, Zoom};
     use gpui_kit::component::Root;
@@ -463,6 +466,19 @@ mod tests {
         vcx.update(|window, cx| window.press(&keymap::platform_key("cmd-w"), cx));
         vcx.run_until_parked();
         assert_eq!(vcx.cx.update(|cx| cx.windows()), [*other]);
+    }
+
+    /// What goes wrong while Settings is in front is said there, and Return closes it.
+    #[gpui_kit::test]
+    fn an_error_shows_in_front(cx: &mut TestAppContext) {
+        let (_, cx) = open(cx);
+        cx.update(|window, cx| drop(dialog::prompt("Couldn’t open", None, &["OK"], window, cx)));
+        draw(cx);
+        assert!(found("answer-0", cx).is_some());
+        // the frame that hands it the keys
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        press("enter", cx);
+        assert!(!cx.update(|window, cx| dialog::asking(window, cx)));
     }
 
     /// Every page draws all its rows' controls, at the smallest and largest interface font too.

@@ -67,8 +67,6 @@ fn config(t: &Beui, mode: ThemeMode) -> ThemeConfig {
     c.list_active = set(t.foreground.opacity(0.08));
     c.list_active_border = set(t.border_strong);
     c.list_hover = set(t.foreground.opacity(0.05));
-    // the thumb alone, over what it scrolls
-    c.scrollbar = set(gpui_kit::transparent_black());
     c.sidebar = set(t.card);
     c.sidebar_foreground = set(t.foreground);
     c.sidebar_border = set(t.border);
