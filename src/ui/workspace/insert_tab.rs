@@ -811,7 +811,11 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(text_input(&name).label("Name").error(problem))
+                        .child(text_input(&name).label("Name").invalid(problem.is_some()))
+                        // (Input's own message reads under 4.5:1)
+                        .when_some(problem, |d, p| {
+                            d.child(div().px_1().text_xs().text_color(cx.theme().danger).child(p))
+                        })
                         .child(field_label("Looks").mt_2())
                         .child(row)
                         .child(

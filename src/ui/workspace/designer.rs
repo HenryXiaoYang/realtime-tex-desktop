@@ -664,7 +664,7 @@ impl Render for Designer {
         }
         let bounds = self.bounds.clone();
         let (line, grid, axis) = (theme.foreground, theme.border, theme.muted_foreground);
-        let picked = beui::ActiveTheme::theme(&**c).accent;
+        let picked = crate::ui::palette::marks(theme.mode.is_dark(), c).accent;
         let weight = if d.tool == Bars { 8. } else { 2. };
         let mut sheet = div()
             .id("drawing-sheet")
