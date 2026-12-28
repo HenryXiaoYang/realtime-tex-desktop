@@ -1272,6 +1272,15 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 .find("\\documentclass")
                 .and_then(|_| find_cmd(src, 0..src.len(), "documentclass"));
             let hf = pagelayout::head_foot(src);
+            // (what a journal sets by itself is not known here, and not the document's to change)
+            let journal = super::preamble::journal(src).is_some();
+            let by_class = |mut choices: Vec<(&'static str, &'static str)>| {
+                if journal {
+                    choices.insert(0, ("", "Set by the class"));
+                }
+                Input::Choice(choices)
+            };
+            let or_class = |default: &'static str| if journal { "" } else { default };
             let opts = class
                 .as_ref()
                 .and_then(|c| c.opts.clone())
@@ -1281,17 +1290,28 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
             let size = ["10pt", "11pt", "12pt"]
                 .into_iter()
                 .find(|s| has(s))
-                .unwrap_or("10pt");
+                .unwrap_or(or_class("10pt"));
             let paper = ["a4paper", "letterpaper", "a5paper", "legalpaper"]
                 .into_iter()
                 .find(|s| has(s))
-                .unwrap_or("letterpaper");
+                .unwrap_or(or_class("letterpaper"));
             let side = |k: &str| geometry_opt(src, k).unwrap_or_default();
             let name = class
                 .and_then(|c| c.arg)
                 .map(|a| src[a].to_string())
                 .unwrap_or_default();
-            vec![
+            // LaTeX's own place for it says nothing of a journal's
+            let number = match hf.number {
+                "center" if journal && !super::preamble::loads(src, "fancyhdr") => "",
+                n => n,
+            };
+            const NUMBERS: [(&str, &str); 4] = [
+                ("center", "Bottom centre"),
+                ("right", "Bottom right"),
+                ("headright", "Top right"),
+                ("none", "None"),
+            ];
+            let mut out = vec![
                 f(
                     "class",
                     "Class",
@@ -1308,7 +1328,7 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 f(
                     "fontsize",
                     "Font size",
-                    Input::Choice(vec![
+                    by_class(vec![
                         ("10pt", "10 pt"),
                         ("11pt", "11 pt"),
                         ("12pt", "12 pt"),
@@ -1319,7 +1339,7 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 f(
                     "paper",
                     "Paper",
-                    Input::Choice(vec![
+                    by_class(vec![
                         ("a4paper", "A4"),
                         ("letterpaper", "Letter"),
                         ("a5paper", "A5"),
@@ -1339,7 +1359,14 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     "spacing",
                     "Line spacing",
                     Input::Choice(vec![
-                        ("", "Single"),
+                        (
+                            "",
+                            if journal {
+                                "Set by the class"
+                            } else {
+                                "Single"
+                            },
+                        ),
                         ("onehalf", "1.5 lines"),
                         ("double", "Double"),
                     ]),
@@ -1390,14 +1417,12 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 f(
                     "pagenumber",
                     "Page number",
-                    Input::Choice(vec![
-                        ("center", "Bottom centre"),
-                        ("right", "Bottom right"),
-                        ("headright", "Top right"),
-                        ("none", "None"),
-                    ]),
+                    match number {
+                        "" => by_class(NUMBERS.to_vec()),
+                        _ => Input::Choice(NUMBERS.to_vec()),
+                    },
                     false,
-                    hf.number.into(),
+                    number.into(),
                 ),
                 f("header", "Header", Input::Text, false, hf.header),
                 f("footer", "Footer", Input::Text, false, hf.footer),
@@ -1426,7 +1451,16 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     true,
                     has("twocolumn").to_string(),
                 ),
-            ]
+            ];
+            let margins = super::preamble::sets_margins(src).is_none();
+            out.retain(|f| match f.key {
+                "margin" | "top" | "bottom" | "left" | "right" => margins,
+                "landscape" | "twoside" | "twocolumn" => !journal,
+                // (one field for several would change the last alone)
+                "author" => pagelayout::authors(src) < 2,
+                _ => true,
+            });
+            out
         }
     }
 }
@@ -1518,6 +1552,76 @@ fn geometry_opt(src: &str, key: &str) -> Option<String> {
 // --- setting a field ---
 
 /// A TeX length: `2cm`, `.5in`, `0.8\linewidth`, `\textwidth`.
+/// The fields that take a length.
+const LENGTHS: [&str; 7] = [
+    "height", "margin", "top", "bottom", "left", "right", "parskip",
+];
+
+/// `v` with the unit in use when it is a number for a field that takes a length: that of the
+/// field, of another margin, or the paper's.
+fn with_unit(src: &str, el: &Element, key: &str, v: &str) -> String {
+    if !LENGTHS.contains(&key) || v.parse::<f64>().is_err() {
+        return v.into();
+    }
+    let unit = |v: String| {
+        let at = v.find(|c: char| c.is_ascii_alphabetic() || c == '\\')?;
+        Some(v[at..].to_string())
+    };
+    let used = match key {
+        "height" => graphics(src, el)
+            .and_then(|g| opt_of(src, &g, key))
+            .flatten(),
+        "parskip" => Some(pagelayout::parskip(src)),
+        _ => [key, "margin", "left", "right", "top", "bottom"]
+            .iter()
+            .find_map(|k| geometry_opt(src, k)),
+    };
+    let american = || {
+        let class = find_cmd(src, 0..src.len(), "documentclass").and_then(|c| c.opts);
+        class.is_some_and(|o| {
+            ["letterpaper", "legalpaper"]
+                .iter()
+                .any(|p| src[o.clone()].contains(p))
+        })
+    };
+    let unit = used.and_then(unit).unwrap_or_else(|| match key {
+        "parskip" => "pt".into(),
+        "height" => "cm".into(),
+        _ if american() => "in".into(),
+        _ => "cm".into(),
+    });
+    format!("{v}{unit}")
+}
+
+/// What an arrow key makes of the number or length `v` in field `key`: a step of what one sets it
+/// by, up or down, or ten.
+pub fn step(key: &str, v: &str, steps: f64) -> Option<String> {
+    let v = v.trim();
+    let end = v.find(|c: char| !(c.is_ascii_digit() || "+-.".contains(c)));
+    let (number, unit) = v.split_at(end.unwrap_or(v.len()));
+    let by = match (key, unit.trim()) {
+        ("width", "" | "%") => 5.0,
+        ("scale", "") => 0.1,
+        ("angle" | "page" | "start", "") => 1.0,
+        (_, "") if key.starts_with("crop_") => 1.0,
+        (_, "cm") => 0.1,
+        (_, "in") => 0.05,
+        (_, "mm" | "pt" | "bp") => 1.0,
+        (_, "em" | "ex") => 0.1,
+        (_, u) if u.starts_with('\\') => 0.05,
+        _ => return None,
+    };
+    let least = if matches!(key, "angle" | "parskip") {
+        f64::MIN
+    } else {
+        0.0
+    };
+    let now = number.parse::<f64>().ok()?;
+    let next = ((now + by * steps).max(least) * 1000.0).round() / 1000.0;
+    let next = format!("{next}{unit}");
+    checked(key, &next).filter(|_| next != v)
+}
+
 fn is_length(s: &str) -> bool {
     let s = s.trim();
     let num_end = s
@@ -1586,7 +1690,8 @@ fn checked(key: &str, v: &str) -> Option<String> {
             v.parse::<f64>().is_ok_and(|n| (0.0..=90.0).contains(&n))
         }
         "page" | "start" => v.parse::<u32>().is_ok(),
-        "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => is_length(v),
+        // (a number alone gets a unit)
+        _ if LENGTHS.contains(&key) => number(v) || is_length(v),
         "trim" => {
             let parts: Vec<&str> = v.split_whitespace().collect();
             parts.len() == 4 && parts.iter().all(|p| number(p) || is_length(p))
@@ -1619,9 +1724,7 @@ pub fn hint(kind: Kind, key: &str, value: &str) -> Option<&'static str> {
             "A number from 0 to 90 (percent of the picture)"
         }
         "page" | "start" => "A whole number",
-        "height" | "margin" | "top" | "bottom" | "left" | "right" | "parskip" => {
-            "A length like 2cm, 1in or 0.5\\textheight"
-        }
+        _ if LENGTHS.contains(&key) => "A length like 2cm, 1in or 0.5\\textheight",
         "trim" => "Four lengths: left bottom right top",
         "placement" => "Letters from h t b p !, or H alone",
         "label" => "No \\ { } # % ~ $ & ^ or commas",
@@ -1639,6 +1742,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         key
     };
     let v = &checked(checked_key, value.trim())?;
+    let v = &with_unit(src, el, key, v);
     let v = v.as_str();
     // a float whose head is not finished is left alone
     if matches!(el.kind, Kind::Figure | Kind::Table) && (key != "lines" || is_float(src, el)) {
@@ -1836,11 +1940,15 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                         opts.push((key.to_string(), None))
                     }
                     "landscape" | "twoside" | "twocolumn" => {}
+                    _ if v.is_empty() => {}
                     _ => opts.push((v.to_string(), None)),
                 }
             })
         }
         (Kind::Document, "margin" | "top" | "bottom" | "left" | "right") => {
+            if super::preamble::sets_margins(src).is_some() {
+                return None;
+            }
             set_geometry(src, key, v)
         }
         (Kind::Document, "spacing") => pagelayout::set_spacing(src, v),
@@ -2260,6 +2368,72 @@ mod tests {
     }
 
     const FIG: &str = "\\begin{figure}[h]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{cat.png}\n  \\caption{A cat}\n\\end{figure}";
+
+    #[test]
+    fn a_journal_sets_its_page_by_itself() {
+        let doc = |class: &str, front: &str| {
+            format!(
+                "\\documentclass{class}\n\\begin{{document}}\n{front}\\maketitle\nx\n\\end{{document}}"
+            )
+        };
+        let front = "\\title{Heat}\n\\author{A}\n\\author{B}\n";
+        let s = doc("[conference]{IEEEtran}", front);
+        let el = element_at(&s, None, 0);
+        for key in ["margin", "top", "landscape", "twocolumn", "author"] {
+            assert!(!fields(&s, &el).iter().any(|f| f.key == key), "{key}");
+        }
+        for (key, now) in [
+            ("fontsize", ""),
+            ("paper", ""),
+            ("pagenumber", ""),
+            ("title", "Heat"),
+        ] {
+            assert_eq!(value(&s, &el, key), now, "{key}");
+        }
+        assert_eq!(set(&s, &el, "margin", "2cm"), None);
+        // the title where it is, not another in the preamble
+        let c = set(&s, &el, "title", "Cold").unwrap();
+        assert_eq!(apply(&s, c), s.replace("Heat", "Cold"));
+        // its own geometry is its own
+        let g = s.replace(
+            "\\begin{doc",
+            "\\usepackage[margin=1in]{geometry}\n\\begin{doc",
+        );
+        assert_eq!(value(&g, &el, "margin"), "1in");
+        let c = set(&g, &el, "margin", "2").unwrap();
+        assert_eq!(apply(&g, c), g.replace("1in", "2in"));
+    }
+
+    #[test]
+    fn a_number_alone_is_a_length() {
+        let doc = |opts: &str| {
+            format!("\\documentclass[{opts}]{{article}}\n\\begin{{document}}\nx\n\\end{{document}}")
+        };
+        for (opts, key, v, now) in [
+            ("a4paper", "margin", "2", "2cm"),
+            ("letterpaper", "left", "1.5", "1.5in"),
+            ("", "parskip", "6", "6pt"),
+            ("", "top", "30mm", "30mm"),
+        ] {
+            let s = doc(opts);
+            let el = element_at(&s, None, 0);
+            assert_eq!(hint(Kind::Document, key, v), None);
+            let new = apply(&s, set(&s, &el, key, v).unwrap());
+            assert_eq!(value(&new, &element_at(&new, None, 0), key), now);
+        }
+        for (key, v, steps, next) in [
+            ("margin", "2cm", 1.0, Some("2.1cm")),
+            ("margin", "1in", -1.0, Some("0.95in")),
+            ("height", "0.5\\textheight", 1.0, Some("0.55\\textheight")),
+            ("width", "80", 1.0, Some("85")),
+            ("width", "2", -1.0, Some("0")),
+            ("angle", "-1", -10.0, Some("-11")),
+            ("caption", "2", 1.0, None),
+            ("margin", "", 1.0, None),
+        ] {
+            assert_eq!(step(key, v, steps).as_deref(), next, "{key} {v}");
+        }
+    }
 
     #[test]
     fn a_float_goes_over_one_column_or_both() {

@@ -207,13 +207,23 @@ impl Doc {
 
     /// Load package `name` (already loaded: nothing), as an undo step.
     pub fn add_package(&mut self, name: &str, cx: &mut Context<Self>) {
-        if !preamble::is_package_name(name) {
+        if preamble::is_package_name(name) {
+            self.load_packages(&[name.to_string()], cx);
+        }
+    }
+
+    /// Load those of `names` that are not loaded yet, as one undo step.
+    pub fn load_packages(&mut self, names: &[String], cx: &mut Context<Self>) {
+        let have = self.packages();
+        let names = names.iter().map(String::as_str);
+        let new: Vec<&str> = names.filter(|n| !have.iter().any(|h| h == n)).collect();
+        if new.is_empty() {
             return;
         }
         self.checkpoint();
         self.typing = None;
         self.overlay = None;
-        self.add_packages(&[name], cx);
+        self.add_packages(&new, cx);
         cx.notify();
     }
 

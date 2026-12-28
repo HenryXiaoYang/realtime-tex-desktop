@@ -192,6 +192,12 @@ impl Doc {
             kind: Kind::Document,
             range: 0..self.source.len(),
         };
+        let margin = matches!(key, "margin" | "left" | "right" | "top" | "bottom");
+        if let Some(class) = preamble::sets_margins(&self.source).filter(|_| margin) {
+            self.status = format!("{class} sets the margins");
+            cx.notify();
+            return;
+        }
         self.set_field_of(&el, key, value, cx);
     }
 

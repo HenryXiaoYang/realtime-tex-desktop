@@ -25,6 +25,7 @@ mod menu;
 mod navigation;
 mod numbers;
 mod references;
+pub(crate) use complete::PACKAGES;
 pub use references::Follow;
 mod pages;
 mod performance;
@@ -591,6 +592,8 @@ pub struct Doc {
     /// Text typed since the pages last caught up, drawn at the caret until they do.
     overlay: Option<Overlay>,
     awaited: Option<numbers::Awaited>,
+    /// The packages that what was put into this file needs, which its main file is to load.
+    pub wanted: Vec<String>,
     /// The undo step typing is in.
     typing: Option<Typing>,
     /// Caret maps by (block start, page), until the blocks or the source change.
@@ -836,6 +839,7 @@ impl Doc {
             caret: None,
             overlay: None,
             awaited: None,
+            wanted: vec![],
             typing: None,
             maps: Default::default(),
             page_text: Default::default(),

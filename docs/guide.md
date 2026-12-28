@@ -215,8 +215,13 @@ fonts and ticks. Check the typeset pages for the final result.
   kept out, with a note under the field saying what it takes.
 - With nothing selected the sidebar is the document's page setup: the paper drawn to scale with
   its text area, a margin field for all sides and one per side (written as `geometry` options,
-  which are added when missing), landscape, and the packages the preamble loads — × stops
-  loading one, the field below adds one on Enter. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
+  which are added when missing; a number alone takes the unit in use, and ↑ and ↓ change it),
+  landscape, and the packages the preamble loads — × stops
+  loading one, and the list below adds one, from those often used or any other typed by name; one
+  that the TeX installation does not have says so. A journal's class sets its own page, so there
+  the margins say **Set by** it, and nothing is put over them. With a chapter open these are the
+  main file's settings, and a change goes there, in its tab; so do the packages that a table or a
+  picture put into the chapter needs. The Layout tab's menus set the same, the choice in use checked. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
   1.5 lines or double, by `setspace`), the space between paragraphs, where the page number goes
   (bottom centre, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
   are not listed: they stay in the preamble's source, the editor under the controls, which

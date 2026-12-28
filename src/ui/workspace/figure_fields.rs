@@ -3,7 +3,7 @@
 // words; and the way there from the ribbon.
 use super::*;
 use crate::document::element::{self, Field, Input as FieldInput};
-use crate::ui::controls::{small_input, small_select};
+use crate::ui::controls::small_select;
 use beui::combobox::{Combobox, ComboboxItem};
 use beui::select::SelectItem;
 use std::path::PathBuf;
@@ -154,7 +154,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let span = fields.iter().find(|f| f.key == "span");
-        let input = self.inspector.inputs.get(f.key);
         Some(match f.key {
             "placement" => {
                 let both = self.doc()?.read(cx).element_spans_both();
@@ -209,11 +208,17 @@ impl Workspace {
                 div()
                     .flex()
                     .gap_1p5()
-                    .child(div().w(px(64.0)).flex_none().child(small_input(input?)))
+                    .child(
+                        div()
+                            .w(px(64.0))
+                            .flex_none()
+                            .child(self.field_input(f.key, cx)),
+                    )
                     .child(div().flex_1().min_w_0().child(common))
                     .into_any_element()
             }
             "angle" => {
+                let input = self.field_input(f.key, cx).flex_1().min_w_0();
                 let turn = |id: &'static str, icon: &'static str, tip: &'static str, by: f64| {
                     let now = f.value.parse::<f64>().unwrap_or(0.0);
                     let to = (now + by + 180.0).rem_euclid(360.0) - 180.0;
@@ -236,7 +241,7 @@ impl Workspace {
                 div()
                     .flex()
                     .gap_1p5()
-                    .child(div().flex_1().min_w_0().child(small_input(input?)))
+                    .child(input)
                     .child(turn(
                         "turn-left",
                         "icons/rotate-ccw.svg",

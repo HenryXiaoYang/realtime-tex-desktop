@@ -222,34 +222,6 @@ impl Workspace {
                 )
         });
     }
-    pub(super) fn page_choices(
-        &self,
-        key: &'static str,
-        title: &'static str,
-        options: &'static [(&'static str, &'static str)],
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let pick = Self::chosen(cx, move |this, v, _, cx| {
-            this.with_doc(cx, |d, cx| d.page_field(key, v, cx))
-        });
-        Self::show_picker(
-            (title, "No matching setting"),
-            insert_tab::MatchMode::Words,
-            move || {
-                options
-                    .iter()
-                    .map(|(name, value)| {
-                        navigate::row(title, (*name).into(), (*value).into(), (*value).into())
-                    })
-                    .collect()
-            },
-            pick,
-            w,
-            cx,
-        )
-    }
-
     pub(super) fn render_ruler(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.ruler || self.focus_mode || !self.visual(cx) {
             return None;

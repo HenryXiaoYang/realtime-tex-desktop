@@ -212,18 +212,41 @@ pub fn set_spacing(src: &str, v: &str) -> Option<Change> {
     })
 }
 
-/// The title page's `key` (`title`, `author` or `date`) as the preamble has it. A `\date{}` reads
+/// Where the title page's commands end: with the preamble, or as many journals have them, after it
+/// and before the text.
+fn front_end(src: &str) -> Option<usize> {
+    let begin = preamble_end(src)?;
+    let ends = [
+        "\\maketitle",
+        "\\end{frontmatter}",
+        "\\section",
+        "\\chapter",
+    ];
+    let ends = ends
+        .into_iter()
+        .filter_map(|e| super::preamble::find_live(&src[begin..], e));
+    Some(ends.min().map_or(begin, |e| begin + e))
+}
+
+/// How many `\author` commands the title page has: a journal's may have one for each.
+pub fn authors(src: &str) -> usize {
+    front_end(src).map_or(0, |end| find_cmds(&src[..end], "\\author").len())
+}
+
+/// The title page's `key` (`title`, `author` or `date`) as the document has it. A `\date{}` reads
 /// as "none" (no date printed); no `\date` at all as "" (LaTeX prints today's).
 pub fn meta(src: &str, key: &str) -> String {
     let prefix = format!("\\{key}");
-    match line_arg(src, &prefix) {
+    let front = &src[..front_end(src).unwrap_or(0)];
+    let last = find_cmds(front, &prefix).pop();
+    match last.map(|c| front[c.arg].trim().to_string()) {
         Some(v) if v.is_empty() && key == "date" => "none".into(),
         Some(v) => v,
         None => String::new(),
     }
 }
 
-/// `\title{…}`, `\author{…}` or `\date{…}` in the preamble made to say `v`; "" takes it out, and
+/// `\title{…}`, `\author{…}` or `\date{…}` made to say `v`, where it is or else in the preamble; "" takes it out, and
 /// for the date "none" is `\date{}`.
 pub fn set_meta(src: &str, key: &str, v: &str) -> Option<Change> {
     // a value must be one balanced group, or the rest of the preamble is swallowed
@@ -232,6 +255,15 @@ pub fn set_meta(src: &str, key: &str, v: &str) -> Option<Change> {
         return None;
     }
     let prefix = format!("\\{key}");
+    // (after the preamble: the one that counts)
+    let last = find_cmds(&src[..front_end(src)?], &prefix).pop();
+    if let Some(c) = last.filter(|c| Some(c.range.start) >= preamble_end(src)) {
+        return match (key, v) {
+            ("date", "none") => change(c.arg, ""),
+            (_, "") => change(c.range, ""),
+            _ => change(c.arg, v),
+        };
+    }
     rewrite(src, vec![], |pre| match (key, v) {
         // (no date at all is an argument like any other)
         ("date", "none") => match find_cmds(pre, &prefix).pop() {

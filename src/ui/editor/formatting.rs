@@ -222,6 +222,10 @@ impl Doc {
     /// The packages `packages` before `\begin{document}` when the preamble lacks them, with a
     /// note in the status bar (the caret and selection follow); fontspec also names LuaLaTeX.
     pub(super) fn add_packages(&mut self, packages: &[&str], cx: &mut Context<Self>) {
+        if document::preamble::begin_document(&self.source).is_none() {
+            self.wanted.extend(packages.iter().map(|p| p.to_string()));
+            return;
+        }
         let mut added = vec![];
         for p in packages {
             if let Some((at, text)) = format::add_package(&self.source, p) {

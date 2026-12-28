@@ -560,3 +560,180 @@ fn a_missing_picture_is_named(cx: &mut TestAppContext) {
     assert!(p.cx.debug_bounds("file-missing").is_none());
     assert_eq!(p.source(), main);
 }
+
+const CHAPTER: &str =
+    "\\section{Heat}\n\nIt spreads.\n\n\\begin{tabular}{l}\n  a \\\\\n  b \\\\\n\\end{tabular}\n";
+
+impl Paper<'_> {
+    /// The text of `path`: its tab's, else the file's.
+    fn text_of(&mut self, path: &str) -> (bool, String) {
+        let tab = self.cx.read(|cx| {
+            let tabs = self.ws.read(cx).tabs.iter().map(|t| t.read(cx));
+            tabs.filter(|t| t.path == path)
+                .map(|t| t.source.clone())
+                .next()
+        });
+        let file = || std::fs::read_to_string(self.dir.join(path)).unwrap();
+        (tab.is_some(), tab.unwrap_or_else(file))
+    }
+
+    fn undo_in(&mut self, path: &str) {
+        self.ws.update_in(self.cx, |s, w, c| {
+            let doc = s
+                .tabs
+                .iter()
+                .find(|t| t.read(c).path == path)
+                .unwrap()
+                .clone();
+            doc.update(c, |d, c| d.undo(w, c));
+        });
+        self.settle();
+    }
+
+    fn shown(&mut self, key: &str) -> Option<String> {
+        self.cx.read(|cx| {
+            let ws = self.ws.read(cx);
+            let (_, src) = ws.setup(cx)?;
+            let el = crate::document::element::element_at(src, None, 0);
+            let fields = crate::document::element::fields(src, &el);
+            fields.into_iter().find(|f| f.key == key).map(|f| f.value)
+        })
+    }
+}
+
+/// With a chapter open the sidebar shows the main file's setup, and a change goes there, as one
+/// undo step, whether a tab has it or not. The chapter itself stays as it is.
+#[gpui_kit::test]
+fn a_chapter_has_its_main_files_setup(cx: &mut TestAppContext) {
+    let main = "\\documentclass[a4paper, 12pt]{article}\n\\title{Heat in Rods}\n\\begin{document}\n\\maketitle\n\\input{ch/one}\n\\end{document}\n";
+    let files = [("ch/one.tex", CHAPTER), ("main.tex", main)];
+    for open in [false, true] {
+        let mut p = Paper::new("chapter", &files, "It spreads", cx);
+        p.cx.update(|w, _| w.activate_window());
+        if open {
+            p.ws.update_in(p.cx, |s, w, c| {
+                s.open("main.tex".into(), w, c);
+                s.activate(0, c);
+            });
+        }
+        p.on("It spreads");
+        for (key, value) in [
+            ("class", "article"),
+            ("fontsize", "12pt"),
+            ("paper", "a4paper"),
+            ("title", "Heat in Rods"),
+        ] {
+            assert_eq!(p.shown(key).as_deref(), Some(value), "{key}");
+        }
+        let typed = p.cx.read(|cx| {
+            p.ws.read(cx).inspector.inputs["title"]
+                .read(cx)
+                .text()
+                .to_string()
+        });
+        assert_eq!(typed, "Heat in Rods");
+        // typed, with the keys kept in the field
+        p.field("title", "Cold Rods");
+        let (tab, text) = p.text_of("main.tex");
+        assert_eq!((tab, text), (true, main.replace("Heat in", "Cold")));
+        assert_eq!(p.source(), CHAPTER);
+        let said = p.cx.read(|cx| p.ws.read(cx).status.clone());
+        assert_eq!(said, "Changed main.tex. Undo it in its tab");
+        p.cx.update(|w, cx| {
+            let input = p.ws.read(cx).inspector.inputs["title"].clone();
+            assert!(input.read(cx).is_focused(w));
+        });
+        p.undo_in("main.tex");
+        assert_eq!(p.text_of("main.tex").1, main);
+        // a length, by its arrow key and Enter
+        p.field("margin", "1.9cm|up|enter");
+        assert_eq!(p.shown("margin").as_deref(), Some("2cm"));
+        p.undo_in("main.tex");
+        // a switch, a choice
+        p.ws.update_in(p.cx, |s, w, c| s.set_page("landscape", "true", w, c));
+        assert_eq!(
+            p.text_of("main.tex").1,
+            main.replace("12pt]", "12pt, landscape]")
+        );
+        p.undo_in("main.tex");
+        // what the chapter's own table needs is loaded there too
+        p.on("a \\\\");
+        p.field("lines", "space|up|up|enter");
+        assert!(p.source().contains("\\toprule"), "{}", p.source());
+        let booktabs = "\\usepackage{booktabs}\n\\begin{document}";
+        assert_eq!(
+            p.text_of("main.tex").1,
+            main.replace("\\begin{document}", booktabs)
+        );
+    }
+    // a file of no document
+    let mut p = Paper::new("chapter", &files[..1], "It spreads", cx);
+    p.on("It spreads");
+    assert_eq!(p.shown("class"), None);
+    p.ws.update_in(p.cx, |s, w, c| s.set_page("landscape", "true", w, c));
+    assert_eq!(p.source(), CHAPTER);
+}
+
+/// The Layout tab's menus: the choice there is checked, one is taken by the arrow keys, and a
+/// journal's page is left to its class.
+#[gpui_kit::test]
+fn the_page_is_set_from_menus(cx: &mut TestAppContext) {
+    let doc = |head: &str| {
+        format!("\\documentclass{head}\\begin{{document}}\nHeat.\n\\end{{document}}\n")
+    };
+    let plain = doc("{article}\n");
+    let cases = [
+        (
+            "layout-margin",
+            "down|down|enter",
+            "{article}\n\\usepackage[margin=20mm]{geometry}\n",
+        ),
+        ("layout-orient", "down|down|enter", "[landscape]{article}\n"),
+        ("layout-size", "down|enter", "[a4paper]{article}\n"),
+        (
+            "layout-columns",
+            "down|down|enter",
+            "[twocolumn]{article}\n",
+        ),
+        (
+            "layout-spacing",
+            "down|down|down|enter",
+            "{article}\n\\usepackage{setspace}\n\\doublespacing\n",
+        ),
+    ];
+    for (button, keys, head) in cases {
+        let mut p = Paper::new("menus", &[("main.tex", &plain)], "Heat", cx);
+        p.ws.update(p.cx, |s, c| {
+            s.ribbon_tab = super::ribbon::RibbonTab::Layout;
+            c.notify();
+        });
+        p.settle();
+        p.click(button);
+        p.keys(keys);
+        assert_eq!(p.source(), doc(head), "{button}");
+        p.undoes_to(&plain);
+    }
+    let journal = doc("[conference]{IEEEtran}\n");
+    let mut p = Paper::new("menus", &[("main.tex", &journal)], "Heat", cx);
+    p.ws.update_in(p.cx, |s, w, c| s.set_page("margin", "2cm", w, c));
+    assert_eq!(p.source(), journal);
+}
+
+/// A package from the list, or any other by its name.
+#[gpui_kit::test]
+fn a_package_from_the_list_or_typed(cx: &mut TestAppContext) {
+    let main = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\nHeat.\n\\end{document}\n";
+    for (typed, name) in [("siu", "siunitx"), ("mhchem", "mhchem")] {
+        let mut p = Paper::new("packages", &[("main.tex", main)], "Heat", cx);
+        p.ws.update(p.cx, |s, c| {
+            let package = Some(("insp-package", c.focus_handle()));
+            s.inspector.wanted = package;
+            c.notify();
+        });
+        p.settle();
+        p.keys(&format!("{typed}|enter"));
+        let with = main.replace("\\begin", &format!("\\usepackage{{{name}}}\n\\begin"));
+        assert_eq!(p.source(), with);
+        p.undoes_to(main);
+    }
+}

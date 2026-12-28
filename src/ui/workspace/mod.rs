@@ -25,6 +25,7 @@ mod designer;
 mod discussions;
 mod git_review;
 mod library;
+mod main_file;
 mod navigate;
 mod project_panel;
 mod review;
@@ -140,6 +141,7 @@ pub struct Workspace {
     thumbs: thumbnails::Panel,
     /// The sidebar on the right, for the element at the caret.
     inspector: inspector::Inspector,
+    main: main_file::MainFile,
     /// The ribbon's open tab.
     ribbon_tab: ribbon::RibbonTab,
     /// What the window's width allows: which panels show, how wide the ribbon is.
@@ -221,6 +223,7 @@ impl Workspace {
             sidebar: true,
             thumbs: Default::default(),
             inspector: Default::default(),
+            main: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
             color_hex: cx.new(|cx| TextField::new(window, cx).placeholder("e.g. 1A2B3C")),
