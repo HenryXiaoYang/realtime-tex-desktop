@@ -65,6 +65,9 @@ pub struct Job {
     /// Dark paper with light ink, for the dark theme; included graphics keep their colours.
     /// None: white paper, black ink.
     pub dark: Option<DarkPaper>,
+    /// Vertical reflow shifts for `other` items (images, rules) below a live-edited
+    /// paragraph whose line count changed before the background pass caught up.
+    pub other_reflow: Vec<crate::document::ReflowShift>,
 }
 
 /// Dark pages' paper, and the ink black text turns into on it.
@@ -243,13 +246,13 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
         dark: job.dark,
     };
     match job.other.as_ref() {
-        Some(dl) if from_pdf.is_none() => p.draw(dl, &dl.other, 0.0, 0.0),
+        Some(dl) if from_pdf.is_none() => p.draw_items(dl, &dl.other, 0.0, 0.0, &job.other_reflow),
         // included graphics keep their colours on dark paper: the inversion flipped them
-        Some(dl) if job.dark.is_some() => p.draw(dl, &pictures(dl), 0.0, 0.0),
+        Some(dl) if job.dark.is_some() => p.draw_items(dl, &pictures(dl), 0.0, 0.0, &[]),
         _ => {}
     }
     for r in &job.rows {
-        p.draw(&r.dl, &r.dl.lines[r.line].items, r.dx, r.dy);
+        p.draw_items(&r.dl, &r.dl.lines[r.line].items, r.dx, r.dy, &[]);
     }
     let mut data = pix.take();
     for px in data.as_chunks_mut::<4>().0 {
@@ -304,7 +307,30 @@ impl Painter<'_> {
         paint
     }
 
-    fn draw(&mut self, dl: &DisplayList, items: &[Value], dx: f64, dy: f64) {
+    fn draw_items(
+        &mut self,
+        dl: &DisplayList,
+        items: &[Value],
+        dx: f64,
+        dy: f64,
+        shifts: &[crate::document::ReflowShift],
+    ) {
+        // `cur` moved with the text around an item at `y`; None when the item waits undrawn
+        let shift_mat = |cur: Mat, x0: f64, x1: f64, y: f64, top: f64, bottom: f64| {
+            if shifts.is_empty() {
+                return Some(cur);
+            }
+            let px0 = cur[0] * x0 + cur[2] * y + cur[4];
+            let px1 = cur[0] * x1 + cur[2] * y + cur[4];
+            let (x0, x1, py) = (px0.min(px1), px0.max(px1), |v: f64| {
+                cur[1] * x0 + cur[3] * v + cur[5]
+            });
+            if crate::document::waits(shifts, [x0, x1], py(y), py(top), py(bottom)) {
+                return None;
+            }
+            let extra = crate::document::reflow_dy(shifts, x0, x1, py(y));
+            Some(mul([1.0, 0.0, 0.0, 1.0, 0.0, extra], cur))
+        };
         let font_by_id: HashMap<i64, &FontDesc> = dl
             .fonts
             .iter()
@@ -324,7 +350,11 @@ impl Painter<'_> {
                     let (desc_slant, desc_extend) =
                         (desc.slant.unwrap_or(0.0), desc.extend.unwrap_or(0.0));
                     let paint = self.paint();
-                    let m0 = mul(self.base, self.cur);
+                    let (gx, gy) = (num(&a[4]) + dx, num(&a[5]) + dy);
+                    let Some(cur) = shift_mat(self.cur, gx, gx, gy, gy - size, gy) else {
+                        continue;
+                    };
+                    let m0 = mul(self.base, cur);
                     let Some(f) = self.fonts.load(desc) else {
                         continue;
                     };
@@ -342,26 +372,23 @@ impl Painter<'_> {
                             slant = f.slant;
                         }
                     }
-                    let m = mul(
-                        m0,
-                        [s * hx, 0.0, s * slant, -s, num(&a[4]) + dx, num(&a[5]) + dy],
-                    );
+                    let m = mul(m0, [s * hx, 0.0, s * slant, -s, gx, gy]);
                     if let Some(path) = f.path(char, index) {
                         self.pix
                             .fill_path(path, &paint, FillRule::Winding, transform(m), None);
                     }
                 }
                 Some("r") if a.len() >= 5 => {
-                    let m = mul(self.base, self.cur);
+                    let (rx, ry, rw, rh) =
+                        (num(&a[1]) + dx, num(&a[2]) + dy, num(&a[3]), num(&a[4]));
+                    let Some(cur) = shift_mat(self.cur, rx, rx + rw, ry, ry, ry + rh) else {
+                        continue;
+                    };
+                    let m = mul(self.base, cur);
                     // keep hairlines visible: at least 0.75 device px
                     let min_w = 0.75 / m[0].hypot(m[1]);
                     let min_h = 0.75 / m[2].hypot(m[3]);
-                    let (x, y, w, h) = (
-                        num(&a[1]) + dx,
-                        num(&a[2]) + dy,
-                        num(&a[3]).max(min_w),
-                        num(&a[4]).max(min_h),
-                    );
+                    let (x, y, w, h) = (rx, ry, rw.max(min_w), rh.max(min_h));
                     // device-space rect for axis-aligned transforms keeps f32 precision
                     let t = |px: f64, py: f64| {
                         (m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5])
@@ -379,14 +406,14 @@ impl Painter<'_> {
                     }
                 }
                 Some("i") if a.len() >= 6 => {
-                    let m = mul(self.base, self.cur);
-                    let (x, y) = (num(&a[2]) + dx, num(&a[3]) + dy);
-                    let (ax, ay, aw, ah) = (
-                        m[0] * x + m[4],
-                        m[3] * y + m[5],
-                        num(&a[4]) * m[0],
-                        num(&a[5]) * m[3],
-                    );
+                    let (x, y, iw_sp) = (num(&a[2]) + dx, num(&a[3]) + dy, num(&a[4]));
+                    let ih_sp = num(&a[5]);
+                    let Some(cur) = shift_mat(self.cur, x, x + iw_sp, y, y, y + ih_sp) else {
+                        continue;
+                    };
+                    let m = mul(self.base, cur);
+                    let (ax, ay, aw, ah) =
+                        (m[0] * x + m[4], m[3] * y + m[5], iw_sp * m[0], ih_sp * m[3]);
                     let (iw, ih) = (aw.round().max(1.0) as u32, ah.round().max(1.0) as u32);
                     let img = image_info(dl, a[1].as_i64().unwrap_or(0))
                         .filter(|i| !i.cached_picture)
@@ -524,6 +551,7 @@ mod tests {
             pdf: None,
             clear: vec![],
             dark: None,
+            other_reflow: vec![],
         };
         let (w, h, px) = render(&mut Resources::default(), &job);
         assert_eq!((w, h, px), (1, 1, vec![255; 4]));
@@ -543,6 +571,7 @@ mod tests {
             pdf: Some(("layout.pdf".into(), 0)),
             clear: vec![],
             dark: None,
+            other_reflow: vec![],
         };
         assert!(glyph_lists(&job).is_empty());
         // a line typed on it is drawn from glyphs, its list once however many rows it has
@@ -619,6 +648,7 @@ mod tests {
                 pdf: Some((file.to_path_buf(), 0)),
                 clear: vec![],
                 dark: Some(DARK),
+                other_reflow: vec![],
             };
             let (w, _, px) = render(&mut Resources::default(), &job);
             let i = (10 * w as usize + x) * 4;
@@ -659,6 +689,7 @@ mod tests {
             pdf: None,
             clear: vec![],
             dark,
+            other_reflow: vec![],
         };
         // BGRA
         let at = |dark, x: usize, y: usize| {
@@ -677,6 +708,46 @@ mod tests {
         };
         assert_eq!(at(Some(navy), 15, 15), navy.paper);
         assert_eq!(at(Some(navy), 5, 5), navy.ink);
+    }
+
+    #[test]
+    fn a_picture_pushed_onto_the_foot_waits() {
+        let pt = 65536.0;
+        // two pictures without a file, so grey boxes, and the rule of a footnote
+        let dl: DisplayList = serde_json::from_value(serde_json::json!({
+            "other": [
+                ["i", 1, 0, 20.0 * pt, 20.0 * pt, 20.0 * pt],
+                ["i", 1, 60.0 * pt, 50.0 * pt, 20.0 * pt, 20.0 * pt],
+                ["r", 0, 85.0 * pt, 50.0 * pt, 2.0 * pt],
+            ],
+        }))
+        .unwrap();
+        let job = Job {
+            rows: vec![],
+            other: Some(Arc::new(dl)),
+            region: [0.0, 0.0, 100.0 * pt, 100.0 * pt],
+            scale: 1.0 / pt,
+            pdf: None,
+            clear: vec![],
+            dark: None,
+            // 20pt down, over a foot that starts at 80pt
+            other_reflow: vec![crate::document::ReflowShift {
+                after_y: 10.0 * pt,
+                foot_y: 80.0 * pt,
+                live_y: 15.0 * pt,
+                col_x0: 0.0,
+                col_x1: 100.0 * pt,
+                dy: 20.0 * pt,
+            }],
+        };
+        let (w, _, px) = render(&mut Resources::default(), &job);
+        let white = |x: usize, y: usize| px[(y * w as usize + x) * 4] == 255;
+        assert!(white(5, 30) && !white(5, 50), "the one that fits moves");
+        assert!(
+            white(65, 60) && white(65, 75),
+            "the one that does not waits"
+        );
+        assert!(!white(5, 86), "the rule stays");
     }
 
     #[test]
