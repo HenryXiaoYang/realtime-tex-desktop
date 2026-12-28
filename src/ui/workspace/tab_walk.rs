@@ -470,6 +470,19 @@ fn f6_goes_from_part_to_part(cx: &mut TestAppContext) {
             });
             go("ribbon", cx);
             check("ribbon", stops, cx);
+            // the drawing tool has its name everywhere, and the code to start from another
+            if *tab == RibbonTab::Insert {
+                for (group, second) in [("Graph", "Diagram"), ("Picture", "TikZ Templates")] {
+                    for _ in 0..stops.len() {
+                        if at(cx) != group {
+                            press("tab", cx);
+                        }
+                    }
+                    press("right", cx);
+                    assert_eq!(at(cx), second);
+                    press("left", cx);
+                }
+            }
         }
         press("escape", cx);
         press(&platform_key("cmd-alt-f"), cx);

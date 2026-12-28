@@ -595,7 +595,7 @@ impl Workspace {
                             widgets::big_button(
                                 "design-tikz",
                                 "icons/shapes.svg",
-                                "TikZ Canvas",
+                                "Diagram",
                                 false,
                                 self.insert_compact(),
                                 true,
@@ -659,12 +659,12 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// TikZ: a menu of pictures to start from, each edited in the TikZ panel once it is in.
+    /// TikZ Templates: a menu of pictures to start from, each edited as code once it is in.
     fn tikz_menu(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let face = widgets::big_button(
             "ins-tikz",
             "icons/network.svg",
-            "TikZ",
+            "TikZ Templates",
             true,
             self.insert_compact(),
             enabled,

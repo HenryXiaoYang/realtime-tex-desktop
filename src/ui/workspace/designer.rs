@@ -271,11 +271,7 @@ impl Workspace {
                 None => dialog,
             };
             dialog
-                .title(if plot {
-                    "Graph · PGFPlots"
-                } else {
-                    "TikZ Canvas"
-                })
+                .title(if plot { "Graph · PGFPlots" } else { "Diagram" })
                 .w(px(694.))
                 .child(design.clone())
         });

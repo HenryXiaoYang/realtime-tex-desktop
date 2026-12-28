@@ -125,7 +125,7 @@ x beside it (`-2pi` will do). It knows sin, cos, tan, their inverses and hyperbo
 exp, ln, log10, log2, sqrt, abs, pi and e. What is wrong is said under the field that has it. The
 TeX has the formula itself, for pgfplots to draw.
 
-**Insert → TikZ Canvas** offers rectangles, rounded boxes and circles. Type a label,
+**Insert → Diagram** opens a canvas with rectangles, rounded boxes and circles. Type a label,
 choose a shape and click to place it. Drag to move it or select it and use **Apply**
 to relabel it. Choose **Connect** and click two shapes in order for an arrow.
 Continue to another shape or click empty space to end the chain. Removing a node
@@ -305,8 +305,8 @@ Images and linked files still need to be available in the destination project.
   has a grip (⋮⋮) in the left margin by its first line: drag it to move that block among the others (no alignment
   change). While you drag a figure, a block or a text selection, the pages scroll by themselves when the pointer
   is near the top or bottom edge of the view.
-- TikZ pictures: Insert → TikZ starts one from a template (shapes, axes and a curve, a flowchart,
-  a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
+- TikZ pictures: Insert → TikZ Templates puts in ready-made code to change (shapes, axes and a curve,
+  a flowchart, a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
   (TikZ is not on the millisecond path, so after a moment). Escape closes it. Under the code, a
   canvas shows each point as a draggable dot. Choose a line, rectangle, circle, text label,
