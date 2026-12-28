@@ -4,7 +4,7 @@
 // typing stops). It shows unless closed (⌘⌥\ or its ×), which is remembered.
 use super::*;
 use crate::document::element::{self, Field, Input as FieldInput, Kind};
-use crate::ui::controls::small_select;
+use crate::ui::controls::{OwnSize, small_select};
 use beui::collapsible::{Collapsible, CollapsibleContent, CollapsibleTrigger};
 use beui::select::SelectItem;
 use beui::switch::Switch;
@@ -321,15 +321,16 @@ impl Workspace {
                     .items_center()
                     .justify_between()
                     .child(div().text_sm().child(f.label))
-                    .child(
+                    .child(OwnSize(
                         Switch::new(SharedString::from(format!("insp-{key}")))
                             .aria_label(f.label)
                             .checked(on)
                             .on_change(cx.processor(move |this, on: bool, _, cx| {
                                 let v = if on { "true" } else { "false" };
                                 this.with_doc(cx, |d, cx| d.set_element_field(key, v, cx));
-                            })),
-                    )
+                            }))
+                            .into_any_element(),
+                    ))
                     .into_any_element();
             }
             FieldInput::Choice(options) => {

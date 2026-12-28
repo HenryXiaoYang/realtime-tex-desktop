@@ -509,7 +509,7 @@ impl Workspace {
                             .gap_4()
                             .py_1p5()
                             .child(div().flex_1().min_w_0().child(label.clone()))
-                            .child(
+                            .child(crate::ui::controls::OwnSize(
                                 Switch::new(("package-toggle", i))
                                     .aria_label(label)
                                     .checked(on)
@@ -528,8 +528,9 @@ impl Workspace {
                                                 },
                                             );
                                         });
-                                    }),
-                            );
+                                    })
+                                    .into_any_element(),
+                            ));
                         list = list.child(row);
                     }
                     list = list

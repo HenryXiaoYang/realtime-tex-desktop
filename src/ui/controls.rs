@@ -672,6 +672,61 @@ pub fn small_select(id: impl Into<ElementId>) -> Select {
     Select::new(id).trigger_style(|t| t.h(px(28.0)).pl_3p5().pr_3().text_xs())
 }
 
+/// A control at beui's own size: some of beui's parts follow the interface's font size (a rem) and
+/// some do not, and a switch's thumb would miss its track's end.
+pub struct OwnSize(pub AnyElement);
+
+const REM: Option<Pixels> = Some(px(16.0));
+
+impl Element for OwnSize {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout = window.with_rem_size(REM, |window| self.0.request_layout(window, cx));
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(REM, |window| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_rem_size(REM, |window| self.0.paint(window, cx));
+    }
+}
+
 /// A bar filled as far as `part` (0 to 1) of the work `name` says is done.
 pub fn progress(id: impl Into<ElementId>, part: f32, name: &'static str) -> impl IntoElement {
     Progress {

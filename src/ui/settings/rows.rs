@@ -1,5 +1,6 @@
 // What the Settings window lists: pages of groups of rows, each a title and its control.
 use super::model::AppSettings;
+use crate::ui::controls::OwnSize;
 use beui::ActiveTheme as _;
 use beui::card::Card;
 use gpui_kit::prelude::*;
@@ -161,60 +162,5 @@ impl Group {
                     .gap_0()
                     .children(rows),
             )
-    }
-}
-
-/// A control at beui's own size: some of beui's parts follow the interface's font size (a rem) and
-/// some do not, and a switch's thumb would miss its track's end.
-struct OwnSize(AnyElement);
-
-const REM: Option<Pixels> = Some(px(16.0));
-
-impl Element for OwnSize {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let layout = window.with_rem_size(REM, |window| self.0.request_layout(window, cx));
-        (layout, ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.with_rem_size(REM, |window| self.0.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        window.with_rem_size(REM, |window| self.0.paint(window, cx));
     }
 }
