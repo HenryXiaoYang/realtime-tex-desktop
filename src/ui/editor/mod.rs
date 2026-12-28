@@ -41,8 +41,10 @@ mod typing;
 use crate::document::{self, glyphmap};
 use crate::engine;
 use crate::render::{self, viewer};
+use crate::ui::controls::{Button, context_menu, tooltip};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+use beui::loader::Loader;
 pub(crate) use disk::read as read_text;
 pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
@@ -51,11 +53,9 @@ use gpui_kit::component::input::{
     Copy, Cut, Editor, EditorState, InputEvent, Paste, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle, SelectAll, highlight_characters,
 };
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use gpui_kit::component::{
     ActiveTheme, Icon, ResizableState, Sizable, Size, h_resizable, resizable_panel,
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -557,6 +557,7 @@ pub struct Doc {
     /// What the last right-click hit: page, y (sp) and the start of the block there, for the
     /// context menu. Its actions find the block again by that offset when they run.
     menu_target: Rc<Cell<Option<MenuTarget>>>,
+    menu_facts: menu::MenuFacts,
     /// The selected blocks (outlined) while no box is open: the anchor and head blocks, by the
     /// source offsets of their starts. Right-click selects one; Shift extends; ⌘A takes all.
     selected: Option<(usize, usize)>,
@@ -812,6 +813,7 @@ impl Doc {
             first_revision: None,
             edited_at: Instant::now(),
             menu_target: Default::default(),
+            menu_facts: Default::default(),
             selected: None,
             undo: vec![],
             redo: vec![],
@@ -1405,12 +1407,7 @@ impl Doc {
                     .items_center()
                     .gap_2()
                     .when(self.rtex.is_some(), |d| {
-                        d.child(
-                            Spinner::new()
-                                .icon(Icon::default().path("icons/loader-circle.svg"))
-                                .with_size(Size::Medium)
-                                .color(muted),
-                        )
+                        d.child(Loader::new("typesetting").size(px(24.0)).text_color(muted))
                     })
                     .child(div().text_sm().child(title))
                     .child(
@@ -1617,8 +1614,8 @@ impl Doc {
                     .px_8()
                     .relative()
                     .min_w(px(self.column_min_width()))
-                    .children(pages)
-                    .context_menu(self.page_menu(cx)),
+                    .child(context_menu("page-menu", self.page_menu(cx)))
+                    .children(pages),
             );
         // the scrollbars sit over the scroll area as a sibling, so they do not scroll with the
         // pages; always shown, like an editor's

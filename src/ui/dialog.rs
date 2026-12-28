@@ -42,7 +42,8 @@ impl Dialog {
         self
     }
 
-    /// No padding and no close button: the content is the whole panel.
+    /// No padding, heading or close button: the content is the whole panel, and the title only
+    /// names it for VoiceOver.
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self

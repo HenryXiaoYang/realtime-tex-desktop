@@ -438,11 +438,9 @@ impl Doc {
         let text = shown.label()?;
         let theme = cx.theme();
         let spinner = (shown != Shown::Failed).then(|| {
-            Spinner::new()
-                .icon(Icon::default().path("icons/loader-circle.svg"))
-                .ease(|t| t)
-                .with_size(Size::Small)
-                .color(theme.muted_foreground)
+            Loader::new("saved-loading")
+                .size(px(14.0))
+                .text_color(theme.muted_foreground)
         });
         Some(
             div()
@@ -463,7 +461,7 @@ impl Doc {
                         .gap_2()
                         .px_3()
                         .py_1()
-                        .rounded_md()
+                        .rounded_full()
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.popover)

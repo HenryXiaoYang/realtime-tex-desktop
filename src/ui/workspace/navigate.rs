@@ -457,10 +457,27 @@ mod tests {
             );
         };
         check(cx);
+        // the frame that hands the field the keys
+        cx.update(|w, cx| w.simulate_next_frame(cx));
         cx.simulate_keystrokes("down down down down down down down down down down down down");
         check(cx);
+        // the wheel scrolls away from the selected row, which does not pull the list back
+        let list = cx.debug_bounds("palette-list").unwrap();
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: list.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-400.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("palette-selected").unwrap().bottom() < list.top());
         cx.simulate_input("showbookmarks");
         check(cx);
+        let selected = cx.debug_bounds("palette-selected").unwrap();
+        assert!(
+            selected.top() > list.top(),
+            "the first result, under its heading"
+        );
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         std::fs::remove_dir_all(dir).unwrap();

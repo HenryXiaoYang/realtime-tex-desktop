@@ -77,6 +77,10 @@ fn config(t: &Beui, mode: ThemeMode) -> ThemeConfig {
     c.title_bar = set(t.card);
     c.title_bar_border = set(t.border);
     c.window_border = set(t.border);
+    // no track: left out, it is the background's colour and covers the edge of what scrolls
+    c.scrollbar = set(t.foreground.opacity(0.0));
+    c.scrollbar_thumb = set(t.foreground.opacity(0.25));
+    c.scrollbar_thumb_hover = set(t.foreground.opacity(0.4));
     // the kit's syntax colours, the one that is too pale on beui's light background darkened
     let kit = if t.dark {
         HighlightTheme::default_dark()

@@ -4,6 +4,7 @@
 // formula or by typing `$`; Escape or a second `$` closes it.
 use super::*;
 use crate::document::math;
+use crate::ui::controls::keep_focus;
 
 /// The caret's place in a symbol's TeX.
 const HERE: char = '‸';
@@ -397,61 +398,41 @@ impl Doc {
         let top = page_px(bottom, self.zoom) + 6.0;
         let formula = panel == Some(Panel::Formula);
         let tab = self.formula_tab.min(TABS.len() - 1);
-        let tabs = TABS.iter().enumerate().map(|(i, (name, _))| {
-            div()
-                .id(("formula-tab", i))
-                .role(Role::Button)
-                .aria_label(*name)
-                .px_2()
-                .py_0p5()
-                .rounded_md()
-                .text_xs()
-                .cursor_pointer()
-                .when(i == tab, |d| {
-                    d.bg(theme.secondary).text_color(theme.foreground)
-                })
-                .when(i != tab, |d| {
-                    d.text_color(theme.muted_foreground)
-                        .hover(|s| s.bg(theme.secondary))
-                })
-                .child(*name)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
+        let tabs = || {
+            use beui::tabs::{Tab, Tabs, TabsVariant};
+            Tabs::new("formula-tabs")
+                .variant(TabsVariant::Segment)
+                .aria_label("Symbols")
+                .value(TABS[tab].0)
+                .tabs(TABS.iter().map(|(name, _)| {
+                    Tab::new(*name, *name)
+                        .px_2()
+                        .py(px(3.0))
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                }))
+                .on_change(cx.listener(|this, name: &SharedString, _, cx| {
+                    if let Some(i) = TABS.iter().position(|(tab, _)| name == tab) {
                         this.formula_tab = i;
                         cx.notify();
-                    }),
-                )
-        });
+                    }
+                }))
+        };
         let symbols = TABS[tab].1.iter().enumerate().map(|(i, (shown, tex))| {
             let tex = *tex;
-            div()
-                .id(("formula-symbol", i))
-                .role(Role::Button)
-                .aria_label(tex.replace(HERE, ""))
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(tex.replace(HERE, ""))
-                        .build(window, cx)
-                })
-                .min_w(px(30.0))
-                .h(px(28.0))
+            let name = tex.replace(HERE, "");
+            Button::new(("formula-symbol", i))
+                .ghost()
+                .small()
                 .px_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .text_sm()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.secondary))
+                .min_w(px(30.0))
+                // (not its label, which would clip a tall sign such as ∫)
                 .child(*shown)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.insert_symbol(tex, window, cx);
-                    }),
-                )
+                .accessibility_label(name.clone())
+                .tooltip(name)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.insert_symbol(tex, window, cx);
+                }))
         });
         Some(
             div()
@@ -464,7 +445,7 @@ impl Doc {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .rounded_lg()
+                .rounded(px(16.0))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
@@ -486,13 +467,13 @@ impl Doc {
                 )
                 .child(
                     div()
-                        .rounded_md()
+                        .rounded(px(10.0))
                         .bg(box_bg)
                         .text_color(box_fg)
                         .child(self.box_editor(width - 18.0, fs, fs * 1.4, fs * 1.4, family, cx)),
                 )
                 .when(formula, |d| {
-                    d.child(div().flex().gap_1().children(tabs))
+                    d.child(keep_focus(div().flex()).child(tabs()))
                         .child(div().flex().flex_wrap().gap_0p5().children(symbols))
                 })
                 .when(!formula, |d| {

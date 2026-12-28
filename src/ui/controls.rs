@@ -16,6 +16,7 @@ use gpui_kit::accesskit::HasPopup;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::time::Duration;
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -519,7 +520,7 @@ impl RenderOnce for Popover {
 
 /// A right-click menu over the box it is put in, which has to be `relative()`. Put it before the
 /// box's other children: what they do with the press then comes first, so that `entries`, made
-/// as the menu opens, can be about what was pressed.
+/// as the menu opens, can be about what was pressed. Without any, no menu opens.
 pub fn context_menu(
     id: impl Into<ElementId>,
     entries: impl FnOnce(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
@@ -540,14 +541,29 @@ impl RenderOnce for RightClick {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = opened(&self.id, window, cx);
         let open = state.read(cx).open;
-        let entries = shows(&self.id, open, window, cx).then(|| (self.entries)(window, cx));
-        let entries = entries.unwrap_or_default();
+        let (entries, closed) = match shows(&self.id, open, window, cx) {
+            true => ((self.entries)(window, cx), None),
+            false => (vec![], Some(self.entries)),
+        };
+        // the press reaches this before the menu, which it opens
+        let closed = Cell::new(closed);
+        let none = move |window: &mut Window, cx: &mut App| {
+            if closed.take().is_some_and(|e| e(window, cx).is_empty()) {
+                cx.stop_propagation();
+            }
+        };
+        let area = div().size_full();
+        // Windows opens menus as the button is let go
+        let area = if cfg!(target_os = "windows") {
+            area.on_mouse_up(MouseButton::Right, move |_, window, cx| none(window, cx))
+        } else {
+            area.on_mouse_down(MouseButton::Right, move |_, window, cx| none(window, cx))
+        };
         div().absolute().inset_0().grid().child(
             ContextMenu::new(self.id)
-                // (nothing pressed that has commands: no menu)
-                .open(open && !entries.is_empty())
+                .open(open)
                 .on_open_change(move |open, window, cx| set_open(&state, open, window, cx))
-                .trigger(|_, _, _| div().size_full())
+                .trigger(|_, _, _| area)
                 .entries(entries),
         )
     }
@@ -693,7 +709,7 @@ impl RenderOnce for Progress {
 
 #[cfg(test)]
 mod tests {
-    use super::context_menu;
+    use super::{MenuEntry, context_menu};
     use beui::dropdown_menu::MenuItem;
     use gpui_kit::component::Root;
     use gpui_kit::{
@@ -739,5 +755,41 @@ mod tests {
         let row = cx.debug_bounds("open").expect("the menu shows");
         cx.simulate_click(row.center(), Modifiers::default());
         assert!(picked.get());
+    }
+
+    struct Page {
+        rows: usize,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = self.rows;
+            div()
+                .relative()
+                .size_full()
+                .child(context_menu("menu", move |_, _| {
+                    (0..rows)
+                        .map(|i| MenuEntry::from(MenuItem::new(i).label("Row")))
+                        .collect()
+                }))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_right_click_menu_opens_only_with_rows(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        for rows in [0, 2] {
+            let (_, cx) = cx.add_window_view(|_, _| Page { rows });
+            let at = point(px(50.0), px(50.0));
+            cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+            cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+            }
+            // an open menu has the keys
+            let open = cx.update(|window, cx| window.focused(cx).is_some());
+            assert_eq!(open, rows > 0);
+        }
     }
 }

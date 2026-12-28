@@ -133,8 +133,8 @@ impl Render for Picker {
                 cx.stop_propagation();
                 cx.notify();
             }));
-        if let MatchMode::Commands { recent } = self.mode {
-            return shell.child(self.command_palette(recent, window, cx));
+        if !matches!(self.mode, MatchMode::Words) {
+            return shell.child(self.command_palette(window, cx));
         }
         let theme = cx.theme().clone();
         let mut list = div()
@@ -1048,7 +1048,8 @@ impl Workspace {
         let placeholder = match mode {
             MatchMode::Page => "Page number",
             MatchMode::Commands { .. } => "Search commands…",
-            _ => "Search",
+            MatchMode::Fuzzy => title,
+            MatchMode::Words => "Search",
         };
         let input = cx.new(|cx| TextField::new(window, cx).placeholder(placeholder));
         let read = cx.background_executor().spawn(async move { items() });
@@ -1085,13 +1086,14 @@ impl Workspace {
             }
         });
         window.open_dialog(cx, move |dialog, window, _| {
-            if matches!(mode, MatchMode::Commands { .. }) {
+            let dialog = dialog.title(title);
+            if !matches!(mode, MatchMode::Words) {
                 dialog
                     .bare()
                     .w(px(600.).min(window.viewport_size().width - px(32.)))
                     .child(picker.clone())
             } else {
-                dialog.title(title).w(px(460.0)).child(picker.clone())
+                dialog.w(px(460.0)).child(picker.clone())
             }
         });
     }

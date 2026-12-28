@@ -527,7 +527,7 @@ impl Doc {
             .w(px(width))
             .h(px(CANVAS_H))
             .overflow_hidden()
-            .rounded_md()
+            .rounded(px(12.0))
             .border_1()
             .border_color(theme.border)
             .bg(theme.secondary)
@@ -588,20 +588,7 @@ impl Doc {
             .children(drag_label);
         // the tool rows: a button of them is filled when what it sets is what is picked
         let chip = |id: (&'static str, usize), label: &'static str, on: bool| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label)
-                .px_2()
-                .h(px(22.0))
-                .flex()
-                .items_center()
-                .rounded_md()
-                .text_xs()
-                .cursor_pointer()
-                .when(on, |d| d.bg(theme.secondary))
-                .hover(|s| s.bg(theme.secondary))
-                .child(label)
+            Button::new(id).ghost().xsmall().label(label).selected(on)
         };
         let shapes: Vec<_> = [
             (tikz::Shape::Line, "+ Line"),
@@ -614,28 +601,30 @@ impl Doc {
         .into_iter()
         .enumerate()
         .map(|(i, (shape, name))| {
-            chip(("tikz-add", i), name, placing == Some(shape)).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
+            chip(("tikz-add", i), name, placing == Some(shape)).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.tikz_place_next(shape, cx);
-                }),
-            )
+                },
+            ))
         })
         .collect();
         let look = sel.as_ref().map(|s| tikz::look(&text, s));
         let swatch = |id: (&'static str, usize), name: &'static str, rgb: u32, on: bool| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(name)
-                .size(px(16.0))
-                .flex_none()
-                .rounded_sm()
-                .border_1()
-                .border_color(if on { theme.ring } else { theme.border })
-                .bg(gpui::rgb(rgb))
-                .cursor_pointer()
+            Button::new(id)
+                .ghost()
+                .height(22.0)
+                .w(px(22.0))
+                .p_0()
+                .selected(on)
+                .tip(name)
+                .child(
+                    div()
+                        .size(px(16.0))
+                        .rounded_full()
+                        .bg(gpui::rgb(rgb))
+                        .border_1()
+                        .border_color(if on { theme.primary } else { theme.border }),
+                )
         };
         let style_row = look.map(|look| {
             let strokes: Vec<_> = STROKES
@@ -648,13 +637,9 @@ impl Doc {
                         *rgb,
                         look.stroke.as_deref() == Some(*tex),
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.tikz_style(tikz::Style::Stroke(Some(tex)), window, cx);
-                        }),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.tikz_style(tikz::Style::Stroke(Some(tex)), window, cx);
+                    }))
                 })
                 .collect();
             let fills: Vec<_> = FILLS
@@ -667,27 +652,20 @@ impl Doc {
                         *rgb,
                         look.fill.as_deref() == Some(*tex),
                     )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.tikz_style(tikz::Style::Fill(Some(tex)), window, cx);
-                        }),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.tikz_style(tikz::Style::Fill(Some(tex)), window, cx);
+                    }))
                 })
                 .collect();
             let widths: Vec<_> = WIDTHS
                 .iter()
                 .enumerate()
                 .map(|(i, (tex, name))| {
-                    chip(("tikz-width", i), name, look.width.as_deref() == Some(*tex))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.tikz_style(tikz::Style::Width(Some(tex)), window, cx);
-                            }),
-                        )
+                    chip(("tikz-width", i), name, look.width.as_deref() == Some(*tex)).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.tikz_style(tikz::Style::Width(Some(tex)), window, cx);
+                        }),
+                    )
                 })
                 .collect();
             div()
@@ -709,30 +687,31 @@ impl Doc {
                         .child("Fill"),
                 )
                 .children(fills)
-                .child(chip(("tikz-nofill", 0), "No fill", false).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.tikz_style(tikz::Style::Fill(None), window, cx);
-                    }),
-                ))
+                .child(
+                    Button::new("tikz-nofill")
+                        .ghost()
+                        .xsmall()
+                        .text_xs()
+                        .label("No fill")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.tikz_style(tikz::Style::Fill(None), window, cx);
+                        })),
+                )
                 .children(widths)
                 .child(
-                    chip(("tikz-dashed", 0), "Dashed", look.dashed).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
+                    chip(("tikz-dashed", 0), "Dashed", look.dashed).on_click(cx.listener(
+                        |this, _, window, cx| {
                             this.tikz_style(tikz::Style::Dashed, window, cx);
-                        }),
-                    ),
+                        },
+                    )),
                 )
-                .child(chip(("tikz-arrow", 0), "Arrow", look.arrow).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.tikz_style(tikz::Style::Arrow, window, cx);
-                    }),
-                ))
+                .child(
+                    chip(("tikz-arrow", 0), "Arrow", look.arrow).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.tikz_style(tikz::Style::Arrow, window, cx);
+                        },
+                    )),
+                )
         });
         let label_row = ui.label.as_ref().map(|l| {
             div()
@@ -784,25 +763,19 @@ impl Doc {
                         .text_xs()
                         .child("Snap")
                         .children(STEPS.iter().enumerate().map(|(i, (_, label))| {
-                            chip(("tikz-grid", i), label, ui.grid == i).on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
+                            chip(("tikz-grid", i), label, ui.grid == i).on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.tikz_ui.grid = i;
                                     cx.notify();
-                                }),
-                            )
+                                },
+                            ))
                         }))
-                        .child(
-                            chip(("tikz-align", 0), "Align points", ui.align).on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.tikz_ui.align = !this.tikz_ui.align;
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
+                        .child(chip(("tikz-align", 0), "Align points", ui.align).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.tikz_ui.align = !this.tikz_ui.align;
+                                cx.notify();
+                            }),
+                        )),
                 )
                 .child(
                     div()
