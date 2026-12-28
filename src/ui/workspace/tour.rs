@@ -307,8 +307,8 @@ impl Workspace {
             .context_stack
             .last()
             .is_some_and(|c| c.contains("Pages") || c.contains("Caret"));
-        let elsewhere =
-            window.has_active_dialog(cx) || window.focused(cx).is_some_and(|focus| focus.tab_stop);
+        let elsewhere = window.has_active_dialog(cx)
+            || !pages && window.focused(cx).is_some_and(|focus| focus.tab_stop);
         match ks.key.as_str() {
             "escape" if ev.action.is_none() || pages => self.tour_end(cx),
             "enter"
@@ -654,7 +654,7 @@ impl Workspace {
                 .position(point(px(x), px(y)))
                 .anchor(anchor)
                 .snap_to_window_with_margin(px(GAP))
-                .child(card)
+                .child(tab::region("tour").child(card))
         };
         let Some(step) = STEPS.get(t.step) else {
             return place(card.aria_label("That’s the tour").child(content
@@ -668,6 +668,7 @@ impl Workspace {
                         .child(
                             Button::new("tour-close")
                                 .label("Close the Tour")
+                                .after_main()
                                 .ghost()
                                 .small()
                                 .on_click(|_, window, cx| {
@@ -677,6 +678,7 @@ impl Workspace {
                         .child(
                             Button::new("tour-new")
                                 .label("Start Your Own Project")
+                                .main()
                                 .primary()
                                 .small()
                                 .on_click(|_, _, cx| crate::ui::projects::new_project(cx)),
@@ -703,6 +705,7 @@ impl Workspace {
                             .child(
                                 Button::new("tour-skip")
                                     .label("Skip Tour")
+                                    .after_main()
                                     .ghost()
                                     .small()
                                     .on_click(cx.listener(|this, _, _, cx| this.tour_end(cx))),
@@ -712,6 +715,7 @@ impl Workspace {
                                 d.child(
                                     Button::new("tour-back")
                                         .label("Back")
+                                        .after_main()
                                         .ghost()
                                         .small()
                                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -729,6 +733,7 @@ impl Workspace {
                                 } else {
                                     Button::new("tour-next").label("Next").primary().small()
                                 }
+                                .main()
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| this.tour_go(n + 1, window, cx),
                                 )),

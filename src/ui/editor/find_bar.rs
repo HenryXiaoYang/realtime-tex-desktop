@@ -3,6 +3,7 @@
 // before, and the replacement put in as typed, keeping the markup a match runs through.
 use super::*;
 use crate::ui::controls::{focus, small_input};
+use crate::ui::tab::{self, TabExt as _};
 use beui::field::{Field as TextField, FieldEvent};
 use document::find;
 
@@ -64,6 +65,12 @@ impl Doc {
         self.select_match(r.clone(), cx);
         self.reveal = Some(r.start);
         self.reveal_waiting(cx);
+    }
+
+    /// Where the caret is on the pages.
+    #[cfg(test)]
+    pub fn caret_offset(&self) -> Option<usize> {
+        self.caret.as_ref().map(|c| c.off)
     }
 
     /// The selected source, and whether the pages have it in view.
@@ -300,7 +307,11 @@ impl Doc {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().w(px(220.0)).child(small_input(&f.query)))
+            .child(
+                div()
+                    .w(px(220.0))
+                    .child(small_input(&f.query).aria_label("Find")),
+            )
             .child(
                 div()
                     .w(px(70.0))
@@ -309,35 +320,45 @@ impl Doc {
                     .child(count),
             )
             .child(
-                tool("find-prev", "icons/chevron-up.svg", "Previous (⌘⇧G)")
-                    .on_click(cx.listener(|d, _, w, cx| d.find_step(-1, w, cx))),
-            )
-            .child(
-                tool("find-next", "icons/chevron-down.svg", "Next (⌘G)")
-                    .on_click(cx.listener(|d, _, w, cx| d.find_step(1, w, cx))),
-            )
-            .child(
-                tool("find-case", "icons/case-sensitive.svg", "Match case")
-                    .selected(f.case)
-                    .on_click(cx.listener(|d, _, _, cx| {
-                        if let Some(f) = d.find.as_mut() {
-                            f.case = !f.case;
-                        }
-                        d.refind(cx);
-                    })),
-            )
-            .child(
-                tool("find-replace", "icons/replace.svg", "Replace (⌘⌥F)")
-                    .selected(f.replacing)
-                    .on_click(cx.listener(|d, _, _, cx| {
-                        if let Some(f) = d.find.as_mut() {
-                            f.replacing = !f.replacing;
-                        }
-                        cx.notify();
-                    })),
+                div()
+                    .flex()
+                    .gap_1()
+                    // after the fields and their buttons
+                    .tools("find", 1)
+                    .tab_index(3)
+                    .tab_group()
+                    .child(
+                        tool("find-prev", "icons/chevron-up.svg", "Previous (⌘⇧G)")
+                            .on_click(cx.listener(|d, _, w, cx| d.find_step(-1, w, cx))),
+                    )
+                    .child(
+                        tool("find-next", "icons/chevron-down.svg", "Next (⌘G)")
+                            .on_click(cx.listener(|d, _, w, cx| d.find_step(1, w, cx))),
+                    )
+                    .child(
+                        tool("find-case", "icons/case-sensitive.svg", "Match case")
+                            .selected(f.case)
+                            .on_click(cx.listener(|d, _, _, cx| {
+                                if let Some(f) = d.find.as_mut() {
+                                    f.case = !f.case;
+                                }
+                                d.refind(cx);
+                            })),
+                    )
+                    .child(
+                        tool("find-replace", "icons/replace.svg", "Replace (⌘⌥F)")
+                            .selected(f.replacing)
+                            .on_click(cx.listener(|d, _, _, cx| {
+                                if let Some(f) = d.find.as_mut() {
+                                    f.replacing = !f.replacing;
+                                }
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 tool("find-close", "icons/x.svg", "Close (Esc)")
+                    .aside()
                     .on_click(cx.listener(|d, _, w, cx| d.close_find(w, cx))),
             );
         let replace = f.replacing.then(|| {
@@ -345,10 +366,15 @@ impl Doc {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().w(px(220.0)).child(small_input(&f.with)))
+                .child(
+                    div()
+                        .w(px(220.0))
+                        .child(small_input(&f.with).aria_label("Replace with")),
+                )
                 .child(
                     Button::new("replace-one")
                         .label("Replace")
+                        .main()
                         .small()
                         .text_xs()
                         .outline()
@@ -357,6 +383,8 @@ impl Doc {
                 .child(
                     Button::new("replace-all")
                         .label("All")
+                        .accessibility_label("Replace All")
+                        .after_main()
                         .small()
                         .text_xs()
                         .outline()
@@ -371,9 +399,6 @@ impl Doc {
                 .absolute()
                 .top_2()
                 .right_6()
-                .flex()
-                .flex_col()
-                .gap_1()
                 .p_2()
                 .rounded(px(16.0))
                 .border_1()
@@ -381,8 +406,14 @@ impl Doc {
                 .bg(theme.popover)
                 .shadow_md()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(row)
-                .children(replace)
+                .child(
+                    tab::region("find")
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(row)
+                        .children(replace),
+                )
                 .into_any_element(),
         )
     }

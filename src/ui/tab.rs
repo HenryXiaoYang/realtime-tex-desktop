@@ -4,10 +4,12 @@
 // - a region keeps Tab inside, and F6 goes on to the next one;
 // - a row of tools is one stop, with the arrow keys inside;
 // - what only helps a field is passed by.
+use beui::ActiveTheme as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 
 const REGION: &str = "region";
 const TOOLS: &str = "tools";
@@ -33,12 +35,12 @@ fn mark(name: &'static str) -> KeyContext {
 
 /// A part of the window that Tab stays in, to give children to.
 pub fn region(name: impl Into<SharedString>) -> Div {
-    div().key_context(context(REGION, name)).tab_group()
+    div().key_context(context(REGION, name))
 }
 
 pub trait TabExt: InteractiveElement + ParentElement + Styled + Sized {
     /// Tools that Tab takes for one, their `name` its own in the region: the arrow keys go from
-    /// one to the next, ↑ and ↓ by `per_line`.
+    /// one to the next, ↑ and ↓ by `per_line`. Not on a region itself, which has one name for keys.
     fn tools(self, name: impl Into<SharedString>, per_line: usize) -> Self {
         self.key_context(context(TOOLS, name))
             .on_key_down(move |ev, window, cx| along(per_line, ev, window, cx))
@@ -54,9 +56,10 @@ pub trait TabExt: InteractiveElement + ParentElement + Styled + Sized {
         self.key_context(mark(START))
     }
 
-    /// Scrolled by `by` pixels, so that what the keys come to shows in `view`.
+    /// Scrolled by `by` pixels, so that what the keys come to shows in `view`, with some `room`.
     fn reveals(
         self,
+        room: Pixels,
         view: impl Fn() -> Bounds<Pixels> + 'static,
         by: impl Fn(Point<Pixels>) + 'static,
     ) -> Self {
@@ -66,10 +69,10 @@ pub trait TabExt: InteractiveElement + ParentElement + Styled + Sized {
             // only what this area cuts off scrolls with it: not a popover over it
             let mut shift = Point::default();
             if clip.left() >= view.left() && clip.right() <= view.right() {
-                shift.x = into_view(at.left(), at.right(), view.left(), view.right());
+                shift.x = into_view(room, at.left()..at.right(), view.left()..view.right());
             }
             if clip.top() >= view.top() && clip.bottom() <= view.bottom() {
-                shift.y = into_view(at.top(), at.bottom(), view.top(), view.bottom());
+                shift.y = into_view(room, at.top()..at.bottom(), view.top()..view.bottom());
             }
             if shift != Point::default() {
                 by(shift);
@@ -83,6 +86,7 @@ pub trait TabExt: InteractiveElement + ParentElement + Styled + Sized {
     fn reveals_in(self, scroll: &ScrollHandle) -> Self {
         let (view, scroll) = (scroll.clone(), scroll.clone());
         self.reveals(
+            px(8.0),
             move || view.bounds(),
             move |by| {
                 let (to, most) = (scroll.offset() + by, scroll.max_offset());
@@ -97,14 +101,14 @@ pub trait TabExt: InteractiveElement + ParentElement + Styled + Sized {
 
 impl<E: InteractiveElement + ParentElement + Styled> TabExt for E {}
 
-/// How far to move what goes from `from` to `to`, to have it between `start` and `end`, with some
-/// room: its start, if it is too long.
-fn into_view(from: Pixels, to: Pixels, start: Pixels, end: Pixels) -> Pixels {
-    let room = px(8.0).min((end - start - (to - from)) / 2.0);
-    if from - room < start || to - from > end - start {
-        start + room.max(px(0.0)) - from
+/// How far to move `control`, to have it in `view` with `room` around: its start, if it is too long.
+fn into_view(room: Pixels, control: Range<Pixels>, view: Range<Pixels>) -> Pixels {
+    let spare = view.end - view.start - (control.end - control.start);
+    let room = room.min(spare / 2.0).max(px(0.0));
+    if control.start - room < view.start || spare < px(0.0) {
+        view.start + room - control.start
     } else {
-        (end - room - to).min(px(0.0))
+        (view.end - room - control.end).min(px(0.0))
     }
 }
 
@@ -215,6 +219,49 @@ impl RenderOnce for Seen {
     }
 }
 
+/// Makes `row`, something of the app's own to click such as a line of a list, a stop with a ring
+/// and a name, which Return and Space press too.
+pub fn pressable(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    row: Stateful<Div>,
+) -> impl IntoElement {
+    Pressable {
+        id: id.into(),
+        name: name.into(),
+        row,
+    }
+}
+
+#[derive(IntoElement)]
+struct Pressable {
+    id: ElementId,
+    name: SharedString,
+    row: Stateful<Div>,
+}
+
+impl RenderOnce for Pressable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window.use_keyed_state((self.id, "press"), cx, |_, cx| cx.focus_handle());
+        let focus = focus.read(cx).clone().tab_stop(true);
+        let ring = BoxShadow {
+            color: cx.theme().ring,
+            offset: Point::default(),
+            blur_radius: px(0.0),
+            spread_radius: px(2.0),
+            inset: false,
+        };
+        self.row
+            .relative()
+            .aria_label(self.name)
+            .track_focus(&focus)
+            .focus_visible(|s| s.shadow(vec![ring]))
+            // a press leaves the keys where they are, as one on a button does
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(in_sight(move |window, _| focus.is_focused(window)))
+    }
+}
+
 /// Whether `key` is Tab, and if so whether it goes back.
 fn tab(key: &Keystroke) -> Option<bool> {
     let m = key.modifiers;
@@ -249,125 +296,162 @@ pub fn on_key(ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The value of `key` nearest to what has the keys.
-fn here(key: &str, window: &Window) -> Option<SharedString> {
-    let around = window.context_stack();
-    around.iter().rev().find_map(|c| c.get(key).cloned())
-}
-
 /// The region that has the keys.
 pub fn region_of(window: &Window) -> Option<SharedString> {
-    here(REGION, window)
+    let around = window.context_stack();
+    around.iter().rev().find_map(|c| c.get(REGION).cloned())
+}
+
+/// The row of tools that has the keys: one around the region, as the ribbon's is around what opens
+/// from it, does not count.
+fn tools_of(window: &Window) -> Option<SharedString> {
+    let around = window.context_stack();
+    let inside = around.iter().rev().take_while(|c| c.get(REGION).is_none());
+    inside.filter_map(|c| c.get(TOOLS).cloned()).next()
 }
 
 fn is(name: &str, window: &Window) -> bool {
     window.context_stack().iter().any(|c| c.contains(name))
 }
 
-/// Moves the keys along GPUI's order to the next stop that is `there`; without one they stay.
-fn seek(
-    back: bool,
-    window: &mut Window,
-    cx: &mut App,
-    there: impl Fn(&Window, &App) -> bool,
-) -> bool {
+/// Somewhere Tab can go.
+struct Stop {
+    focus: FocusHandle,
+    region: Option<SharedString>,
+    tools: Option<SharedString>,
+    main: bool,
+}
+
+/// The window's stops in GPUI's order. It tells what is around one only while that has the keys,
+/// so they go round once, and back.
+fn stops(window: &mut Window, cx: &mut App) -> Vec<Stop> {
     let start = window.focused(cx);
-    let mut first = None;
+    window.blur(cx);
+    let (mut seen, mut stops) = (Vec::new(), Vec::new());
+    loop {
+        window.focus_next(cx);
+        let Some(focus) = window.focused(cx).filter(|f| !seen.contains(f)) else {
+            break;
+        };
+        seen.push(focus.clone());
+        if !is(ASIDE, window) && !is(START, window) {
+            stops.push(Stop {
+                focus,
+                region: region_of(window),
+                tools: tools_of(window),
+                main: is(MAIN, window),
+            });
+        }
+    }
+    match start {
+        Some(start) => window.focus(&start, cx),
+        None => window.blur(cx),
+    }
+    stops
+}
+
+/// Goes on to the next stop, round in its region.
+pub fn step(back: bool, window: &mut Window, cx: &mut App) {
+    let start = window.focused(cx);
+    let (from, tools) = (region_of(window), tools_of(window));
+    let mut to = stops(window, cx);
+    // a window or a popover that has the keys itself: Tab goes into it
+    let area = start.clone().filter(|f| !f.tab_stop);
+    let inside = |stop: &Stop| {
+        area.as_ref()
+            .is_some_and(|a| a.contains(&stop.focus, window))
+    };
+    if to.iter().any(inside) {
+        to.retain(inside);
+    } else {
+        to.retain(|stop| stop.region == from && (tools.is_none() || stop.tools != tools));
+    }
+    // a row of tools is come into at its first
+    let mut rows = Vec::new();
+    to.retain(|stop| {
+        let new = stop.tools.is_none() || !rows.contains(&stop.tools);
+        rows.push(stop.tools.clone());
+        new
+    });
+    if to.is_empty() && from.is_none() {
+        return step_region(back, window, cx);
+    }
+    // on from where the keys are, which may be no stop any more
+    let mut seen = Vec::new();
     loop {
         match back {
             true => window.focus_prev(cx),
             false => window.focus_next(cx),
         }
         let now = window.focused(cx);
-        if now == start || now == first {
-            match start {
-                Some(start) => window.focus(&start, cx),
-                None => window.blur(cx),
-            }
-            return false;
+        if to.iter().any(|stop| Some(&stop.focus) == now.as_ref()) {
+            return;
         }
-        if there(window, cx) && !is(ASIDE, window) && !is(START, window) {
-            return true;
+        if now.is_none() || seen.contains(&now) {
+            break;
         }
-        first = first.or(now);
+        seen.push(now);
     }
-}
-
-/// Goes on to the next stop, round in its region.
-pub fn step(back: bool, window: &mut Window, cx: &mut App) {
-    // a window or a popover that has the keys itself: Tab goes into it
-    if let Some(area) = window.focused(cx).filter(|f| !f.tab_stop)
-        && seek(back, window, cx, |window, cx| {
-            area.contains_focused(window, cx)
-        })
-    {
-        return;
-    }
-    let (from, tools) = (region_of(window), here(TOOLS, window));
-    let found = seek(back, window, cx, |window, _| {
-        region_of(window) == from && (tools.is_none() || here(TOOLS, window) != tools)
-    });
-    if !found && from.is_none() {
-        step_region(back, window, cx);
-    } else if found && back {
-        to_first(TOOLS, window, cx);
+    if let Some(start) = start {
+        window.focus(&start, cx);
     }
 }
 
 /// Goes on to the next region, F6.
 pub fn step_region(back: bool, window: &mut Window, cx: &mut App) {
     let from = region_of(window);
-    let found = seek(back, window, cx, |window, _| {
-        region_of(window).is_some_and(|to| Some(to) != from)
+    let stops = stops(window, cx);
+    let mut regions: Vec<_> = stops.iter().filter_map(|s| s.region.clone()).collect();
+    let mut seen = Vec::new();
+    regions.retain(|r| {
+        !seen.contains(r) && {
+            seen.push(r.clone());
+            true
+        }
     });
-    if found && back {
-        to_first(REGION, window, cx);
+    if back {
+        regions.reverse();
     }
-}
-
-/// From a stop in a row of tools or a region to the first of them.
-fn to_first(key: &str, window: &mut Window, cx: &mut App) {
-    let Some(name) = here(key, window) else {
-        return;
-    };
-    let inside = |window: &Window, _: &App| here(key, window).as_ref() == Some(&name);
-    if seek(true, window, cx, |window, cx| !inside(window, cx)) {
-        seek(false, window, cx, inside);
+    let at = regions.iter().position(|r| Some(r) == from.as_ref());
+    let to = regions.get(at.map_or(0, |at| (at + 1) % regions.len()));
+    let first = stops
+        .iter()
+        .find(|s| to.is_some() && s.region.as_ref() == to);
+    if let Some(first) = first {
+        window.focus(&first.focus, cx);
     }
 }
 
 /// An arrow key in a row of tools.
 fn along(per_line: usize, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-    let lines = per_line as isize;
+    let line = per_line as isize;
     let by = match ev.keystroke.key.as_str() {
         _ if ev.keystroke.modifiers.modified() => return,
         "left" => -1,
         "right" => 1,
-        "up" => -lines,
-        "down" => lines,
+        "up" => -line,
+        "down" => line,
         _ => return,
     };
-    let (Some(start), Some(name)) = (window.focused(cx), here(TOOLS, window)) else {
+    if tools_of(window).is_none() {
+        return;
+    }
+    cx.stop_propagation();
+    let (region, tools) = (region_of(window), tools_of(window));
+    let mut row = stops(window, cx);
+    row.retain(|s| s.region == region && s.tools == tools);
+    let now = window.focused(cx);
+    let Some(at) = row.iter().position(|s| Some(&s.focus) == now.as_ref()) else {
         return;
     };
-    cx.stop_propagation();
-    to_first(TOOLS, window, cx);
-    // the tools in order, up to where it comes round
-    let mut all = Vec::new();
-    while let Some(now) = window.focused(cx).filter(|now| !all.contains(now)) {
-        all.push(now);
-        seek(false, window, cx, |window, _| {
-            here(TOOLS, window).as_ref() == Some(&name)
-        });
-    }
-    let at = all.iter().position(|f| *f == start).unwrap_or(0) as isize;
-    let to = match by {
-        -1 | 1 => (at + by).rem_euclid(all.len() as isize),
+    let to = match (at as isize + by, by.abs()) {
+        (to, 1) => to.rem_euclid(row.len() as isize),
         // no line above or under: it stays
-        _ => at + by,
+        (to, _) => to,
     };
-    let to = all.get(to as usize).unwrap_or(&start);
-    window.focus(to, cx);
+    if let Some(to) = usize::try_from(to).ok().and_then(|to| row.get(to)) {
+        window.focus(&to.focus, cx);
+    }
 }
 
 #[derive(Action, Clone, PartialEq)]
@@ -387,17 +471,12 @@ pub fn enter(_: &str, window: &mut Window, cx: &mut App) {
 }
 
 fn press_main(window: &mut Window, cx: &mut App) -> bool {
-    let (start, from) = (window.focused(cx), region_of(window));
-    let found = is(MAIN, window)
-        || seek(false, window, cx, |window, _| {
-            region_of(window) == from && is(MAIN, window)
-        });
-    let main = window.focused(cx).filter(|_| found);
-    if let Some(start) = start {
-        window.focus(&start, cx);
-    }
+    let from = region_of(window);
+    let main = stops(window, cx)
+        .into_iter()
+        .find(|s| s.main && s.region == from);
     if let Some(main) = &main {
-        main.dispatch_action(&Press, window, cx);
+        main.focus.dispatch_action(&Press, window, cx);
     }
     main.is_some()
 }
@@ -412,7 +491,11 @@ pub mod walk {
 
     /// Draws until what opened has the keys, has been measured and has scrolled to them.
     pub fn settle(cx: &mut VisualTestContext) {
-        for _ in 0..3 {
+        frames(3, cx);
+    }
+
+    fn frames(count: usize, cx: &mut VisualTestContext) {
+        for _ in 0..count {
             // (long enough for what moves to be there)
             cx.executor().advance_clock(Duration::from_millis(300));
             cx.run_until_parked();
@@ -426,7 +509,8 @@ pub mod walk {
 
     pub fn press(key: &str, cx: &mut VisualTestContext) {
         cx.update(|window, cx| window.press(key, cx));
-        settle(cx);
+        // (one to scroll, one to be there)
+        frames(2, cx);
     }
 
     /// What has the keys: its name for VoiceOver, or what is wrong with it as a stop.
@@ -510,7 +594,7 @@ pub mod walk {
                     return Ok(names);
                 }
                 names.push(name.map_err(|e| format!("{e}, after {names:?}"))?);
-                if names.len() > 60 {
+                if names.len() > 150 {
                     return Err(format!("{key} never comes round: {names:?}"));
                 }
             }
@@ -753,14 +837,13 @@ mod tests {
         }
     }
 
-    /// Tab goes into a popover that a key opened, round in it, and Escape back to its button.
+    /// A popover that a key opened has the keys, and gives them back to its button on Escape.
     #[gpui_kit::test]
-    fn tab_goes_into_a_popover(cx: &mut TestAppContext) {
+    fn tab_stays_in_a_popover(cx: &mut TestAppContext) {
         let (form, cx) = form(cx);
         open(&form, cx);
         (0..3).for_each(|_| press("tab", cx));
         press("enter", cx);
-        press("tab", cx);
         assert_eq!(walk(cx).unwrap(), ["In 1", "In 2"]);
         press("escape", cx);
         assert_eq!(at(cx), "More");

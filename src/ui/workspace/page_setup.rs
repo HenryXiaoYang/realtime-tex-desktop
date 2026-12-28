@@ -214,7 +214,7 @@ impl Workspace {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Preamble"),
                 )
-                .child(
+                .child(tab::seen("preamble",
                     div()
                         .h(px(220.0))
                         .border_1()
@@ -230,7 +230,7 @@ impl Workspace {
                                 .text_size(px(fs))
                                 .h_full(),
                         ),
-                )
+                ))
                 .child(
                     div()
                         .text_xs()

@@ -124,6 +124,8 @@ const CARD_GAP: f32 = 8.0;
 
 /// The sidebar on the right, for the Tab key.
 const SIDE_PANEL: &str = "side panel";
+/// The pages, or the source, where Escape brings the keys back to.
+const PAGES: &str = "pages";
 
 pub struct Workspace {
     root: PathBuf,
@@ -162,6 +164,7 @@ pub struct Workspace {
     terminal: Option<Entity<crate::ui::terminal::Terminal>>,
     log_scroll: ScrollHandle,
     problems_scroll: ScrollHandle,
+    reader_scroll: ScrollHandle,
     log_seen: usize,
     /// Folders open in the project panel (paths): only they are read from disk, so a large
     /// folder (node_modules) costs nothing until it is opened.
@@ -235,6 +238,7 @@ impl Workspace {
             terminal: None,
             log_scroll: ScrollHandle::new(),
             problems_scroll: ScrollHandle::new(),
+            reader_scroll: ScrollHandle::new(),
             log_seen: 0,
             rename: None,
             rename_error: None,
@@ -500,13 +504,13 @@ impl Render for Workspace {
             Some(chrome::Bottom::Problems) => self.render_problems(cx).into_any_element(),
             None => div().into_any_element(),
         };
-        let bottom = div()
+        let bottom = tab::region("bottom")
             .relative()
             .size_full()
             .child(bottom)
             .child(layout::measure_height(self.fit.bottom_h.clone()))
             .children(self.tour_mark("bottom"));
-        let pages = div()
+        let pages = tab::region(PAGES)
             .relative()
             .size_full()
             .children(self.tour_mark("pages"))
@@ -527,7 +531,7 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .child(
-                div()
+                tab::region("ribbon")
                     .relative()
                     .children(self.render_ribbon(window, cx))
                     .children(self.tour_mark("ribbon")),
@@ -700,12 +704,14 @@ impl Render for Workspace {
                     } else if this.focus_mode {
                         this.focus_mode = false;
                         cx.notify();
+                    } else if tab::region_of(w).is_some_and(|r| r != PAGES) {
+                        this.take_keys(w, cx);
                     }
                 }
             }))
             .when_some(reading_doc.clone(), |d, doc| d.child(self.reader(&doc, cx)))
             .when(reading_doc.is_none(), |d| {
-                d.child(self.render_title_bar(window, cx))
+                d.child(tab::region("title bar").child(self.render_title_bar(window, cx)))
                     // the project panel on the backdrop, the document's card beside it with the
                     // status bar under it
                     .child(
@@ -718,7 +724,7 @@ impl Render for Workspace {
                                         .visible(left_part > 0.0)
                                         .ml(px((left_part - 1.0) * self.fit.left_w.get()))
                                         .child(
-                                            div()
+                                            tab::region("project panel")
                                                 .relative()
                                                 .size_full()
                                                 .on_mouse_down(
@@ -733,7 +739,7 @@ impl Render for Workspace {
                                 .child(
                                     resizable_panel().child(
                                         div().size_full().flex().flex_col().child(card).child(
-                                            div()
+                                            tab::region("status bar")
                                                 .on_mouse_down(
                                                     MouseButton::Left,
                                                     cx.listener(leave),
@@ -763,7 +769,7 @@ impl Render for Workspace {
             .bg(backdrop)
             .child(main)
             .children(dialog::layers(window, cx))
-            .children(notices)
+            .children(notices.map(|n| tab::region("notices").child(n)))
     }
 }
 

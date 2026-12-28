@@ -121,6 +121,15 @@ fn shortcut_keys(id: &'static str, cx: &mut App) -> AnyElement {
                 .small()
                 .outline()
                 .w(px(120.0))
+                .accessibility_label(format!(
+                    "{}: {}",
+                    c.label,
+                    if key.is_empty() {
+                        "none".into()
+                    } else {
+                        keymap::display(&key)
+                    }
+                ))
                 .tooltip("Click, then press the new shortcut (Escape cancels)")
                 .on_click(move |_, window, cx| {
                     keymap::record(id, cx);
@@ -134,6 +143,7 @@ fn shortcut_keys(id: &'static str, cx: &mut App) -> AnyElement {
                 .ghost()
                 .xsmall()
                 .tip("Back to the default")
+                .accessibility_label(format!("{}: back to the default", c.label))
                 .disabled(!changed)
                 .on_click(move |_, window, cx| {
                     keymap::set_key(id, &default, cx);

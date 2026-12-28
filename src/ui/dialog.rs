@@ -424,7 +424,18 @@ pub fn window_root(cx: &App) -> Div {
         .font_family(beui::font::SANS)
         .bg(theme.background)
         .text_color(theme.foreground)
-        .on_key_down(tab::on_key);
+        .on_key_down(tab::on_key)
+        // (a dialog keeps the keys)
+        .on_action(|_: &tab::NextRegion, window, cx| {
+            if !window.has_active_dialog(cx) {
+                tab::step_region(false, window, cx)
+            }
+        })
+        .on_action(|_: &tab::PreviousRegion, window, cx| {
+            if !window.has_active_dialog(cx) {
+                tab::step_region(true, window, cx)
+            }
+        });
     let root = edit::<Copy>(root, "secondary-c");
     let root = edit::<Cut>(root, "secondary-x");
     let root = edit::<Paste>(root, "secondary-v");

@@ -5,6 +5,9 @@
 - Draw the app with [beui](https://github.com/HenryXiaoYang/beui-for-gpui): its light and dark
   themes, Inter, the document on a rounded card, and its motion. Drag a file's tab to move it.
   The other themes, theme files, accent and page colours are gone.
+- Tab goes from field to field, then to a dialog's main button, and stays in the dialog or panel;
+  F6 goes to the next part of the window and Escape back to the page. ⌘Return presses the main
+  button from a field of several lines.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies

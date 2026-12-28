@@ -119,7 +119,7 @@ impl Terminal {
             error: None,
             exited: false,
             title: "Terminal".into(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             bounds: Default::default(),
             cell: (8.0, 17.0),
             size: DEFAULT,

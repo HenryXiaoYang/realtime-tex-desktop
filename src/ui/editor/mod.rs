@@ -730,7 +730,8 @@ impl Doc {
         let keys = cx.intercept_keystrokes(move |ev, window, cx| {
             let _ = weak.update(cx, |this, cx| this.on_box_key(&ev.keystroke, window, cx));
         });
-        let focus = cx.focus_handle();
+        // (F6 comes to the pages; their Tab is their own)
+        let focus = cx.focus_handle().tab_stop(true);
         // the caret's blink stops while nothing shows it; focus (again on reactivating the window)
         // starts it again
         let pages_focused = cx.on_focus(&focus, window, |this, _, cx| this.restart_blink(cx));

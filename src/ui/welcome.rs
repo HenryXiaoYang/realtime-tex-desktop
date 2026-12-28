@@ -5,6 +5,7 @@ use crate::ui::controls::{Button, focus, text_input};
 use crate::ui::dialog::{self, WindowExt as _};
 use crate::ui::palette::{backdrop, readable_on};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
+use crate::ui::tab::in_sight;
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
 use crate::ui::workspace::{CloseTab, open_settings};
 use beui::alert::{Alert, AlertVariant};
@@ -101,7 +102,7 @@ impl Welcome {
         });
         let mut this = Self {
             search,
-            list: cx.focus_handle(),
+            list: cx.focus_handle().tab_stop(true),
             selected: 0,
             scroll: ScrollHandle::new(),
             missing: HashSet::new(),
@@ -330,6 +331,7 @@ impl Welcome {
     fn header(&self) -> impl IntoElement {
         div().p_3().child(
             text_input(&self.search)
+                .aria_label("Search projects")
                 .left_icon(Icon::default().path("icons/search.svg").size(px(14.0))),
         )
     }
@@ -444,6 +446,7 @@ impl Welcome {
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
+                            .aside()
                             .tip("Remove from the list (⌘⌫)")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -464,6 +467,9 @@ impl Welcome {
     fn brand(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         div()
+            // Tab comes to it after the search and the projects, which are what the window is for
+            .tab_index(1)
+            .tab_group()
             .w(px(280.0))
             .flex_shrink_0()
             .flex()
@@ -655,8 +661,11 @@ impl Render for Welcome {
                 .map(|(i, r)| self.row(i, r, in_list, cx))
                 .collect();
             let q = self.search.read(cx).text().trim().to_string();
+            let list = self.list.clone();
             div()
                 .id("projects")
+                .relative()
+                .child(in_sight(move |window, _| list.is_focused(window)))
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -734,6 +743,7 @@ impl Render for Welcome {
                                 .ghost()
                                 .small()
                                 .icon(Icon::default().path("icons/settings.svg"))
+                                .after_main()
                                 .tip("Settings (⌘,)")
                                 .on_click(|_, _, cx| open_settings(cx)),
                         ),
@@ -797,5 +807,56 @@ mod tests {
             tilde(Path::new(&format!("{home}2/x"))),
             format!("{home}2/x")
         );
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod walk {
+    use super::Welcome;
+    use crate::ui::projects::{Projects, Recent};
+    use crate::ui::settings::AppSettings;
+    use crate::ui::tab::walk::{settle, walk};
+    use gpui_kit::component::Root;
+    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+
+    /// The search opens with the keys; then what sets LaTeX up, the projects and the ways in.
+    #[gpui_kit::test]
+    fn tab_walks_through_the_welcome_window(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+            let mut projects = Projects::default();
+            projects.list = ["/tmp/a", "/tmp/b"]
+                .map(|root| Recent {
+                    root: root.into(),
+                    file: None,
+                    open: false,
+                })
+                .into();
+            cx.set_global(projects);
+        });
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let welcome = cx.new(|cx| Welcome::new(window, cx));
+            view = Some(welcome.clone());
+            Root::new(welcome, window, cx)
+        });
+        let view = view.unwrap();
+        for (missing, h) in [(false, 520.0), (true, 470.0)] {
+            view.update(cx, |view, cx| {
+                (view.no_rtex, view.no_tex) = (missing, missing);
+                cx.notify();
+            });
+            cx.simulate_resize(size(px(780.0), px(h)));
+            settle(cx);
+            let setup: &[&str] = if missing {
+                &["Download rtex", "Set Up LaTeX…"]
+            } else {
+                &[]
+            };
+            let ways = &["Recent projects", "New Project", "Open", "Tour", "Settings"][..];
+            let want = [&["Search projects"][..], setup, ways].concat();
+            assert_eq!(walk(cx).unwrap(), want);
+        }
     }
 }

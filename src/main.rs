@@ -174,6 +174,8 @@ fn main() {
                     MenuItem::action("Command Palette", CommandPalette),
                     MenuItem::action("Quick Open", QuickOpen),
                     MenuItem::action("Go to Page", GoToPage),
+                    MenuItem::action("Next Part of the Window", ui::tab::NextRegion),
+                    MenuItem::action("Previous Part of the Window", ui::tab::PreviousRegion),
                     MenuItem::action("Go Back", GoBack),
                     MenuItem::action("Go Forward", GoForward),
                     MenuItem::action("Toggle Bookmark", ToggleBookmark),

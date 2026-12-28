@@ -19,6 +19,9 @@ impl Workspace {
         let theme = c.theme();
         let mut list = div()
             .id("reader-headings")
+            .tools("headings", 1)
+            .track_scroll(&self.reader_scroll)
+            .reveals_in(&self.reader_scroll)
             .w(px(238.))
             .flex_none()
             .h_full()
@@ -73,9 +76,12 @@ impl Workspace {
                                 })),
                         )
                     }))
-                    .child(
+                    .child(tab::pressable(
+                        ("jump", i),
+                        h.title.clone(),
                         div()
                             .id(("jump", i))
+                            .role(Role::Button)
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -92,7 +98,7 @@ impl Workspace {
                                     c.notify()
                                 });
                             })),
-                    ),
+                    )),
             );
         }
         let zoom_pct = format!("{:.0}%", d.zoom * 100.0);
@@ -128,7 +134,7 @@ impl Workspace {
                 }
             }))
             .child(
-                div()
+                tab::region("reader")
                     .flex()
                     .flex_none()
                     .h(px(TITLE_BAR_H))
@@ -225,7 +231,14 @@ impl Workspace {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(self.reader_outline, |v| v.child(list))
+                    .when(self.reader_outline, |v| {
+                        v.child(
+                            tab::region("reader outline")
+                                .flex_none()
+                                .h_full()
+                                .child(list),
+                        )
+                    })
                     .child(
                         div()
                             .relative()

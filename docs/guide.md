@@ -27,9 +27,9 @@ This page lists what the app does and how to reach each feature. To build and ru
   BibTeX files also have a References tab.
   PDFs and images show View. Double-click a tab to fold or expand the ribbon.
 - The menu bar holds common commands (Edit → Find, Insert, Format, View, Window), each with its
-  shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), the
-  ribbon, the sidebar and the pickers work from the keyboard (↑/↓ in the cross-reference and
-  citation lists, a typed size for a table), and each page exposes its text to VoiceOver.
+  shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), and each
+  page exposes its text to VoiceOver. Everything but the pages, the source and the terminal works
+  with Tab: see [Moving with the keyboard](#moving-with-the-keyboard).
 - Zoom: pinch on the trackpad, ⌘= / ⌘- / ⌘0, or the controls at the right of the tab bar. A pinch
   keeps the spot under the pointer where it is, and a page wider than the window scrolls
   sideways to both of its edges.
@@ -404,6 +404,7 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌘⇧P / ⌘P | Command Palette / Quick Open |
 | ⌘⌥G | Go to Page |
 | ⌘[ / ⌘] | Go Back / Go Forward; in the source box and Source mode, outdent / indent |
+| F6 / ⇧F6 | Next / previous part of the window (fn F6 where the top row has other uses) |
 | ⌘⌥B / ⌘⌥⇧B | Toggle Bookmark / Show Bookmarks |
 | ⌘S | Save |
 | ⌘Z / ⌘⇧Z | Undo / redo: in the source box or Source mode, its own edits; on the pages, a whole edit (a box's changes, a menu action) at a time |
@@ -425,6 +426,24 @@ Every shortcut above except the plain editing keys can be changed in Settings �
 shortcuts: click a key and press the new one (Escape cancels); a key another command has asks
 whether to take it from that one; each row and the whole list reset to the defaults. Only the
 changes are saved, under `shortcuts` in the settings file.
+
+### Moving with the keyboard
+
+- **Tab** goes to the next thing to fill in, and its text is selected, so typing replaces it. What
+  you typed is kept and applied. After the last one comes the main button (Insert, Save, Apply),
+  then the others, then the first again. **⇧Tab** goes back.
+- **Return** in a one-line field presses the main button. In a field of several lines it starts a
+  new line; **⌘Return** presses the main button from anywhere in a dialog.
+- In an open list, ↑ and ↓ choose and Tab takes what is highlighted and moves on.
+- A row of tools, a group of the ribbon, a grid of colours is one stop: the arrow keys go
+  through it, and Space or Return presses. Buttons that only help, such as − and + beside a number,
+  are not stops.
+- A dialog, and each part of the window, keeps Tab to itself. **F6** goes to the next part: the
+  pages, the side panel, the preamble, the terminal, the status bar, the title bar, the project
+  panel and the ribbon. **Escape** closes a dialog, and from any other part but the terminal it goes
+  back to the page, with the caret where it was.
+- The pages, the source and the terminal use Tab for themselves: the next table cell, a list level,
+  an indent, a completion. F6 leaves them.
 
 ## Settings
 

@@ -142,16 +142,24 @@ const GAP: f32 = 2.;
 
 impl Render for Grid {
     fn render(&mut self, w: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
+        let scroll = w.use_keyed_state("cells-scroll", c, |_, _| ScrollHandle::new());
+        let scroll = scroll.read(c).clone();
         let theme = c.theme();
         let mut view = div()
             .id("cell-view")
             .max_h((w.viewport_size().height - px(280.)).clamp(px(96.), px(315.)))
             .overflow_scroll()
+            .track_scroll(&scroll)
+            .reveals_in(&scroll)
             .flex()
             .flex_col()
             .gap(px(GAP));
         let mut info = String::new();
         if let Some(t) = table::find(&self.text, 0..self.text.len()) {
+            // shortcut: ↑ and ↓ count cells, so they go aslant past a merged one, until a cell
+            // says which column it is in
+            let across = t.rows.iter().map(|r| r.cells.len()).max().unwrap_or(1);
+            view = view.tools("grid", across);
             for (r, row) in t.rows.iter().enumerate() {
                 let mut line = div()
                     .flex()
@@ -177,9 +185,14 @@ impl Render for Grid {
                             t.row_space(&self.text, r)
                         )
                     }
-                    line = line.child(
+                    let name = format!("Row {}, column {}: {body}", r + 1, col + 1);
+                    let id = (SharedString::from(format!("cell-{r}")), i);
+                    line = line.child(tab::pressable(
+                        id,
+                        name,
                         div()
                             .id((SharedString::from(format!("cell-{r}")), i))
+                            .role(Role::Button)
                             .flex_none()
                             .flex()
                             .items_center()
@@ -202,7 +215,7 @@ impl Render for Grid {
                                 s.error = false;
                                 c.notify()
                             })),
-                    );
+                    ));
                 }
                 view = view.child(line)
             }

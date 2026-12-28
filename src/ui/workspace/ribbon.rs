@@ -198,7 +198,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, move |ev, _, _| {
                         pressed.set(ev.click_count)
                     })
-                    .child(bar),
+                    .child(tab::seen("ribbon-tabs", bar)),
             ));
         let ribbon = div()
             .flex()
@@ -239,6 +239,7 @@ impl Workspace {
             .pb_2()
             .overflow_x_scroll()
             .track_scroll(&self.fit.ribbon_scroll)
+            .reveals_in(&self.fit.ribbon_scroll)
             .children(groups);
         // the ribbon's width, and whether its buttons' names fit, for next frame; and its height,
         // which it folds by
@@ -290,6 +291,7 @@ impl Workspace {
             .flex_shrink_0()
             .items_center()
             .gap_1()
+            .tools(name, 1)
             .when(rule, |d| d.pr_2().border_r_1().border_color(theme.border))
             .children(rows)
             .child(
@@ -331,7 +333,13 @@ impl Workspace {
                 .ghost()
                 .small()
                 .tip(tip)
-                .on_click(move |_, window, cx| window.dispatch_action(a.boxed_clone(), cx))
+                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                    // pressed by a key, it has the keys itself: what it is for is on the pages
+                    if matches!(ev, ClickEvent::Keyboard(_)) {
+                        this.take_keys(window, cx);
+                    }
+                    window.dispatch_action(a.boxed_clone(), cx)
+                }))
         };
         // paste, cut and copy above; undo and redo centred under them
         let top = div()

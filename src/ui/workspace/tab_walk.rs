@@ -1,10 +1,14 @@
 // Tab through every dialog and panel of the workspace: a line for each, with how it opens and the
 // names of its stops in order, the first of which has the keys as it opens.
+use super::PAGES;
 use super::Workspace;
+use super::ribbon::RibbonTab;
 use super::search::tests::{project, untouched};
 use crate::ui::dialog::WindowExt;
-use crate::ui::tab::step_region;
+use crate::ui::keymap::platform_key;
 use crate::ui::tab::walk::{at, press, settle, walk};
+use crate::ui::tab::{region_of, step_region};
+use beui::animated_toast_stack::Toast;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Context, TestAppContext, VisualTestContext, Window, px, size};
 use std::process::Command;
@@ -96,7 +100,11 @@ const DIALOGS: &[(&str, Open, &[&str])] = &[
     ("Git conflicts", Workspace::git_conflicts, &["Search"]),
     ("Git stage", Workspace::git_stage, &["Stage File", "Cancel"]),
     ("Branches", Workspace::branches, &["Create"]),
-    ("Cells", open_cells, &["Merge →", "Apply", "Cancel"]),
+    (
+        "Cells",
+        open_cells,
+        &["Merge →", "Row 1, column 1: a", "Apply", "Cancel"],
+    ),
     (
         "Replace in project",
         Workspace::replace_project,
@@ -270,5 +278,332 @@ fn tab_applies_a_field_of_the_side_panel(cx: &mut TestAppContext) {
             |ws: &Workspace, cx: &gpui_kit::App| ws.inspector.typed(&name.to_lowercase(), cx);
         assert_eq!(ws.read_with(cx, field).as_deref(), Some(typed));
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The ribbon's tabs, each with a stop for the tabs and one for each group.
+const RIBBON: &[(RibbonTab, &[&str])] = &[
+    (
+        RibbonTab::Home,
+        &[
+            "Home",
+            "Paste",
+            "Copy Format",
+            "Font: Serif",
+            "Bullets",
+            "Style: Normal",
+        ],
+    ),
+    (
+        RibbonTab::Insert,
+        &[
+            "Insert",
+            "Graph",
+            "Page Break",
+            "Table",
+            "Styles",
+            "Picture",
+            "Formula",
+            "Link",
+            "Footnote",
+        ],
+    ),
+    (
+        RibbonTab::Layout,
+        &["Layout", "Section Breaks", "Page Numbers"],
+    ),
+    (
+        RibbonTab::References,
+        &[
+            "References",
+            "Caption",
+            "Bibliography",
+            "Rename Label",
+            "Table of Contents",
+            "Health",
+        ],
+    ),
+    (
+        RibbonTab::Review,
+        &[
+            "Review",
+            "Track Changes",
+            "New Thread",
+            "Health",
+            "Branches",
+        ],
+    ),
+    (
+        RibbonTab::View,
+        &[
+            "View",
+            "Reading",
+            "Chapter Only",
+            "Quick Open",
+            "Go to Page",
+            "Fit Width",
+        ],
+    ),
+];
+
+/// F6 goes through the parts of the window, and Tab stays in each; ⇧F6 goes back; Escape comes back
+/// to the page.
+#[gpui_kit::test]
+fn f6_goes_from_part_to_part(cx: &mut TestAppContext) {
+    let dir = project(
+        "parts",
+        &[("main.tex", SRC.as_bytes()), ("b.tex", b"Hello")],
+    );
+    crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+    let mut wrong = vec![];
+    for (w, h) in [(1460.0, 900.0), (720.0, 480.0)] {
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        // the small one with motion
+        cx.update(|_, cx| cx.set_reduce_motion(w > 1000.0));
+        cx.simulate_resize(size(px(w), px(h)));
+        ws.update_in(cx, |s, w, c| {
+            s.open("b.tex".into(), w, c);
+            s.activate(0, c);
+            visit("Hello", s, w, c);
+            s.take_keys(w, c);
+        });
+        settle(cx);
+        // (that there is no rtex, over what is in that corner)
+        cx.update(|_, cx| Toast::dismiss_all(cx));
+        settle(cx);
+        let part = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| region_of(window).unwrap().to_string())
+        };
+        let go = |to: &str, cx: &mut VisualTestContext| {
+            for _ in 0..9 {
+                if part(cx) == to {
+                    return;
+                }
+                press("f6", cx);
+            }
+            panic!("no {to}");
+        };
+        let mut check = |what: &str, stops: &[&str], cx: &mut VisualTestContext| {
+            let found = walk(cx);
+            if !found.as_deref().is_ok_and(|found| fits(found, stops)) {
+                wrong.push(format!("{what} at {w} × {h}: {found:?}"));
+            }
+        };
+        let wide = w > 1000.0;
+        let parts: &[(&str, &[&str])] = &[
+            ("side panel", DOCUMENT_PANEL),
+            // (its Tab is its own)
+            ("preamble", &[]),
+            ("status bar", &["Show or Hide Project Panel"]),
+            (
+                "title bar",
+                &[
+                    "main.tex",
+                    "Recompile: run the full LaTeX compile now",
+                    "Visual",
+                    "Export PDF",
+                ],
+            ),
+            ("project panel", &["New File", "New Folder", "Collapse All"]),
+            ("ribbon", RIBBON[0].1),
+        ];
+        let parts = parts.iter().filter(|(name, _)| {
+            wide || !["side panel", "preamble", "project panel"].contains(name)
+        });
+        for (name, stops) in parts.clone() {
+            press("f6", cx);
+            assert_eq!(part(cx), *name);
+            if !stops.is_empty() {
+                check(name, stops, cx);
+            }
+        }
+        press("f6", cx);
+        assert_eq!(part(cx), "pages");
+        for (name, _) in parts.rev() {
+            press("shift-f6", cx);
+            assert_eq!(part(cx), *name);
+        }
+        for (tab, stops) in RIBBON {
+            press("escape", cx);
+            assert_eq!(part(cx), "pages");
+            ws.update(cx, |ws, cx| {
+                ws.ribbon_tab = *tab;
+                cx.notify();
+            });
+            go("ribbon", cx);
+            check("ribbon", stops, cx);
+        }
+        press("escape", cx);
+        press(&platform_key("cmd-alt-f"), cx);
+        check(
+            "find",
+            &["Find", "Replace with", "Replace", "Replace All", "Previous"],
+            cx,
+        );
+        press("escape", cx);
+        assert_eq!(part(cx), "pages");
+        press(&platform_key("cmd-shift-f"), cx);
+        cx.simulate_input("l");
+        for _ in 0..100 {
+            settle(cx);
+            if cx.debug_bounds("search-hit-0").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        check("search", &["Search Project", "Match case", "b.tex"], cx);
+        press("escape", cx);
+        assert_eq!(part(cx), "pages");
+        ws.update_in(cx, |ws, w, cx| ws.tour_start(w, cx));
+        go("tour", cx);
+        check("tour", &["Next", "Skip Tour"], cx);
+        cx.update(|window, _| window.remove_window());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// The source, the preamble and the terminal keep Tab for themselves; F6 leaves them. A dialog gives
+/// the keys back to the page, with its caret where it was.
+#[gpui_kit::test]
+fn what_has_its_own_tab_keeps_it(cx: &mut TestAppContext) {
+    let dir = project("own", &[("main.tex", SRC.as_bytes())]);
+    crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+    let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+    cx.update(|window, cx| {
+        window.activate_window();
+        cx.set_reduce_motion(false);
+    });
+    let part =
+        |cx: &mut VisualTestContext| cx.update(|window, _| region_of(window).unwrap().to_string());
+    let source = |cx: &mut VisualTestContext| {
+        cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).source.clone())
+    };
+    ws.update_in(cx, |s, w, c| {
+        visit("Hello", s, w, c);
+        s.take_keys(w, c);
+    });
+    settle(cx);
+    let caret = |cx: &mut VisualTestContext| {
+        cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).caret_offset())
+    };
+    let before = caret(cx);
+    assert!(before.is_some());
+    for key in ["tab", "shift-tab"] {
+        press(key, cx);
+        assert_eq!(part(cx), "pages", "{key}");
+    }
+    ws.update_in(cx, |s, w, c| s.open_link_dialog(w, c));
+    settle(cx);
+    assert_eq!(at(cx), "Address");
+    press("tab", cx);
+    press("escape", cx);
+    assert_eq!((part(cx).as_str(), caret(cx)), ("pages", before));
+
+    press("f6", cx);
+    press("f6", cx);
+    assert_eq!(part(cx), "preamble");
+    press("tab", cx);
+    assert_eq!(part(cx), "preamble");
+    press("escape", cx);
+    assert_eq!((part(cx).as_str(), caret(cx)), ("pages", before));
+
+    press(&platform_key("cmd-shift-e"), cx);
+    let was = source(cx);
+    press("tab", cx);
+    assert_eq!(part(cx), "pages");
+    assert_ne!(source(cx), was, "indented");
+
+    ws.update_in(cx, |s, w, c| s.toggle_terminal(w, c));
+    settle(cx);
+    assert_eq!(part(cx), "terminal");
+    let shell = cx.update(|window, cx| window.focused(cx));
+    for key in ["tab", "shift-tab"] {
+        press(key, cx);
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), shell);
+    }
+    press("f6", cx);
+    assert_ne!(part(cx), "terminal");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The ribbon's two panels, opened by key: a grid of colours is one stop, with the arrow keys inside.
+#[gpui_kit::test]
+fn tab_walks_through_the_ribbons_panels(cx: &mut TestAppContext) {
+    let dir = project("panels", &[("main.tex", SRC.as_bytes())]);
+    crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+    let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+    settle(cx);
+    ws.update_in(cx, |s, w, c| {
+        visit("Hello", s, w, c);
+        s.take_keys(w, c);
+    });
+    for (tab, button, stops) in [
+        (
+            RibbonTab::Home,
+            "More colours",
+            &["Automatic", "Black", "Very light red", "Hex colour"][..],
+        ),
+        (RibbonTab::Insert, "Table", &["Rows", "Columns", "Insert"]),
+    ] {
+        ws.update(cx, |ws, cx| {
+            ws.ribbon_tab = tab;
+            cx.notify();
+        });
+        settle(cx);
+        press("shift-f6", cx);
+        // through the groups, and the tools of each
+        let mut tries = 0..12;
+        'found: loop {
+            tries.next().expect(button);
+            press("tab", cx);
+            let first = at(cx);
+            loop {
+                if at(cx) == button {
+                    break 'found;
+                }
+                press("right", cx);
+                if at(cx) == first {
+                    break;
+                }
+            }
+        }
+        press("enter", cx);
+        assert_eq!(walk(cx).unwrap(), stops);
+        press("escape", cx);
+        assert_eq!(at(cx), button);
+        // back to the page
+        press("escape", cx);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Reading, F6 goes from the bar to the outline, and Escape ends it.
+#[gpui_kit::test]
+fn tab_walks_through_reading(cx: &mut TestAppContext) {
+    let dir = project("reading", &[("main.tex", SRC.as_bytes())]);
+    crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+    let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+    settle(cx);
+    ws.update_in(cx, |s, w, c| s.read_mode(w, c));
+    settle(cx);
+    cx.update(|_, cx| Toast::dismiss_all(cx));
+    let part =
+        |cx: &mut VisualTestContext| cx.update(|window, _| region_of(window).unwrap().to_string());
+    let bar = [
+        "Outline",
+        "Zoom Out",
+        "Zoom In",
+        "Annotate",
+        "Notes",
+        "Exit Reading",
+    ];
+    for (name, stops) in [("reader", &bar[..]), ("reader outline", &["One"])] {
+        press("f6", cx);
+        assert_eq!(part(cx), name);
+        assert_eq!(walk(cx).unwrap(), stops);
+    }
+    press("escape", cx);
+    assert_eq!(part(cx), PAGES);
     std::fs::remove_dir_all(dir).unwrap();
 }

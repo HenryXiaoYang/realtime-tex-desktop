@@ -187,7 +187,10 @@ pub(super) fn slide(id: &'static str, open: bool, window: &mut Window, cx: &mut 
     } else {
         Transition::tween(0.22, Ease::OUT)
     };
-    animated(id, f32::from(u8::from(open)), glide, window, cx).clamp(0.0, 1.0)
+    // one that opens is drawn from its first frame: a field in it may have been given the keys,
+    // which would go back to the page
+    let least = if open { 0.001 } else { 0.0 };
+    animated(id, f32::from(u8::from(open)), glide, window, cx).clamp(least, 1.0)
 }
 
 /// Panels side by side on the backdrop: no line between them, a grip under the pointer.

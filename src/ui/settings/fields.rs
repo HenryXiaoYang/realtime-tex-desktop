@@ -3,6 +3,7 @@
 use super::model::AppSettings;
 use super::rows::{FIELD, Row};
 use crate::ui::controls::{Button, small_input, small_select};
+use crate::ui::tab;
 use beui::combobox::{Combobox, ComboboxItem};
 use beui::field::{Field as TextField, FieldEvent};
 use beui::input::Input;
@@ -104,6 +105,7 @@ pub(super) fn number(
                 .ghost()
                 .height(22.0)
                 .accessibility_label(format!("{what} {title}"))
+                .aside()
                 .disabled(row.disabled || value == end)
                 .on_click(move |_, _, cx| change(way, step, cx))
         };
@@ -188,13 +190,14 @@ pub(super) fn choice<T: PartialEq + Clone + 'static, L: Into<SharedString>>(
     Row::new(title, move |row, _, cx| {
         let picked = options.clone();
         let items = options.labels();
-        small_select(row.key("list"))
+        let list = small_select(row.key("list"))
             .aria_label(title)
             .items(items.map(|(place, label)| SelectItem::new(place).label(label)))
             .value(Some(options.now(cx)))
             .disabled(row.disabled)
             .on_change(move |place, _, cx| picked.pick(place, cx))
-            .w(FIELD)
+            .w(FIELD);
+        tab::list(title, list)
     })
     .resets(get, set)
 }
@@ -420,7 +423,7 @@ pub(super) fn font(
             .pr_3()
             .text_size(px(12.0))
             .when_some(shown, |c, f| c.font_family(f));
-        div().w(FIELD).child(list)
+        div().w(FIELD).child(tab::list(title, list))
     })
     .resets(get, set)
 }

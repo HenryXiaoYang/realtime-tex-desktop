@@ -205,4 +205,21 @@ mod tests {
         assert!(!v.starts_with('v') && v.split('.').count() == 3, "{v}");
         assert!(v.split('.').all(|n| n.parse::<u32>().is_ok()), "{v}");
     }
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn tab_walks_through_its_links(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::tab::walk::{press, settle, walk};
+        use gpui_kit::component::Root;
+        use gpui_kit::{AppContext as _, px, size};
+        cx.update(crate::ui::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let about = cx.new(|_| super::About::new());
+            Root::new(about, window, cx)
+        });
+        cx.simulate_resize(size(px(420.0), px(560.0)));
+        settle(cx);
+        press("tab", cx);
+        assert_eq!(walk(cx).unwrap(), ["Project on GitHub", "About rtex"]);
+    }
 }

@@ -1,6 +1,7 @@
 // What the Settings window lists: pages of groups of rows, each a title and its control.
 use super::model::AppSettings;
 use crate::ui::controls::OwnSize;
+use crate::ui::tab;
 use beui::ActiveTheme as _;
 use beui::card::Card;
 use gpui_kit::prelude::*;
@@ -110,7 +111,10 @@ impl Row {
     fn draw(&self, window: &mut Window, cx: &mut App) -> Div {
         let control = div()
             .debug_selector(|| format!("control-{}", self.title))
-            .child(OwnSize((self.draw)(self, window, cx)));
+            .child(tab::seen(
+                self.title,
+                OwnSize((self.draw)(self, window, cx)),
+            ));
         let title = div()
             .text_sm()
             .when(self.disabled, |d| d.opacity(0.5))

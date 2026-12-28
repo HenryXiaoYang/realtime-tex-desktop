@@ -233,7 +233,12 @@ pub(super) fn color_palette(
                     popover.close(window, cx);
                 }
             };
-            let mut named = div().flex().flex_wrap().gap_0p5().w(px(10.0 * 24.0));
+            let mut named = div()
+                .flex()
+                .flex_wrap()
+                .gap_0p5()
+                .w(px(10.0 * 24.0))
+                .tools("named", 10);
             for (i, (name, label, x)) in XCOLORS.iter().enumerate() {
                 let on = now.as_deref() == Some(*name);
                 named = named.child(
@@ -242,7 +247,7 @@ pub(super) fn color_palette(
                 );
             }
             // ten hues, from light to dark
-            let mut shades = div().flex().flex_col().gap_0p5();
+            let mut shades = div().flex().flex_col().gap_0p5().tools("shades", 10);
             for l in [0.85, 0.7, 0.5, 0.35, 0.2] {
                 let mut row = div().flex().gap_0p5();
                 for h in 0..10 {
@@ -286,7 +291,7 @@ pub(super) fn color_palette(
                 .child(label("More colours"))
                 .child(shades)
                 .child(label("Hex (Enter to apply)"))
-                .child(small_input(&hex))
+                .child(small_input(&hex).aria_label("Hex colour"))
         },
     );
     div()
@@ -363,7 +368,7 @@ fn grid(
         n.filter(|n| (1..=50).contains(n))
     };
     let popover = popover.clone();
-    let field = |field| div().w(px(48.0)).child(small_input(field));
+    let field = |field, name| div().w(px(48.0)).child(small_input(field).aria_label(name));
     div()
         .flex()
         .flex_col()
@@ -380,13 +385,14 @@ fn grid(
                 .items_center()
                 .gap_1()
                 .text_xs()
-                .child(field(&rows))
+                .child(field(&rows, "Rows"))
                 .child("×")
-                .child(field(&cols))
+                .child(field(&cols, "Columns"))
                 .child(div().flex_1())
                 .child(
                     Button::new("ins-table-ok")
                         .label("Insert")
+                        .main()
                         .small()
                         .outline()
                         .tooltip("1 to 50 rows and columns")

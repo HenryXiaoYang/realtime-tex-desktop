@@ -7,6 +7,7 @@ use crate::ui::controls::{Button, progress};
 use crate::ui::dialog;
 use crate::ui::palette::backdrop;
 use crate::ui::projects;
+use crate::ui::tab::TabExt as _;
 use beui::alert::{Alert, AlertVariant};
 use beui::card::{Card, CardContent, CardFooter, CardHeader, CardSize, CardTitle};
 use beui::loader::Loader;
@@ -378,6 +379,8 @@ impl Render for TexSetup {
                 .child(self.own_way(cx))
                 .into_any_element(),
         };
+        let scroll = window.use_keyed_state("scroll", cx, |_, _| ScrollHandle::new());
+        let scroll = scroll.read(cx).clone();
         dialog::window_root(cx)
             .flex()
             .flex_col()
@@ -400,6 +403,8 @@ impl Render for TexSetup {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .reveals_in(&scroll)
                     .p_6()
                     .flex()
                     .flex_col()
@@ -424,5 +429,31 @@ mod tests {
         assert_eq!(super::duration(3900), "1 h 5 min");
         assert_eq!(super::duration(700), "12 min");
         assert_eq!(super::duration(40), "40 s");
+    }
+
+    /// Tab goes through what installs LaTeX, which scrolls into sight in the smallest window.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn tab_walks_through_the_setup(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::tab::walk::{press, settle, walk};
+        use gpui_kit::component::Root;
+        use gpui_kit::{AppContext as _, px, size};
+        cx.update(crate::ui::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let setup = cx.new(|_| super::TexSetup {
+                tex: None,
+                _subs: vec![],
+            });
+            Root::new(setup, window, cx)
+        });
+        for (w, h) in [(620.0, 560.0), (480.0, 420.0)] {
+            cx.simulate_resize(size(px(w), px(h)));
+            settle(cx);
+            // (from nothing, or from Install, round to it)
+            while w == 620.0 && !cx.update(|window, cx| window.focused(cx).is_some()) {
+                press("tab", cx);
+            }
+            assert_eq!(walk(cx).unwrap()[0], "Install TeX Live");
+        }
     }
 }

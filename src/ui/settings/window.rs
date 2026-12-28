@@ -4,6 +4,7 @@ use super::rows::{Group, Page};
 use crate::ui::controls::{Button, small_input};
 use crate::ui::dialog::{layers, window_root};
 use crate::ui::palette;
+use crate::ui::tab::{self, TabExt as _};
 use crate::ui::workspace::{CARD_RADIUS, CloseTab, bare_split, round_corners};
 use beui::ActiveTheme as _;
 use beui::bounce_sidebar::{BounceSidebar, BounceSidebarItem};
@@ -50,8 +51,9 @@ impl SettingsView {
             search,
             page: 0,
             group: None,
-            // (measured whole: where its end is decides which group is marked)
-            list: ListState::new(0, ListAlignment::Top, px(100.0)).measure_all(),
+            // (measured whole: where its end is decides which group is marked; and drawn to its
+            // end, where ⇧Tab goes from the search)
+            list: ListState::new(0, ListAlignment::Top, px(10_000.0)).measure_all(),
             listed: Default::default(),
             top: ListOffset::default(),
             jumped: false,
@@ -199,6 +201,7 @@ impl SettingsView {
                 .children(groups.get(ix).map(|group: &Group| group.draw(window, cx)))
                 .into_any_element()
         });
+        let (view, scroll) = (self.list.clone(), self.list.clone());
         div()
             .id(title)
             .size_full()
@@ -241,6 +244,12 @@ impl SettingsView {
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    // the room lets the group over the control be drawn, for ⇧Tab
+                    .reveals(
+                        px(96.0),
+                        move || view.viewport_bounds(),
+                        move |by| scroll.scroll_by(-by.y),
+                    )
                     .child(ScrollBounce::new("bounce", &self.list, groups.size_full()))
                     .vertical_scrollbar(&self.list),
             )
@@ -302,7 +311,8 @@ impl Render for SettingsView {
                     .overflow_y_scroll()
                     .px_2()
                     .pb_3()
-                    .child(names),
+                    .tools("pages", 1)
+                    .child(tab::seen("pages", names)),
             );
         let backdrop = palette::backdrop(Theme::global(cx));
         window_root(cx)
@@ -373,11 +383,10 @@ mod tests {
     use crate::ui::dialog;
     use crate::ui::keymap;
     use crate::ui::settings::model::{AppSettings, OutlineDepth, Zoom};
-    use gpui_kit::component::Root;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{
-        AppContext as _, Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent,
-        TestAppContext, VisualTestContext, point, px, size,
+        Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
+        VisualTestContext, point, px, size,
     };
 
     const GENERAL: usize = 0;
@@ -678,37 +687,97 @@ mod tests {
         assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "bold");
     }
 
-    /// Tab goes from the search through the pages' names to the page's controls, which the
-    /// keyboard sets.
+    /// Tab goes from the search to the pages' names, one stop with the arrow keys inside, and through
+    /// all of a page's controls; it applies what is typed in one.
     #[gpui_kit::test]
     fn tab_reaches_every_control(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::ui::init(cx);
-            cx.set_global(AppSettings::default());
-        });
-        let mut view = None;
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let settings = cx.new(|cx| SettingsView::new(window, cx));
-            view = Some(settings.clone());
-            Root::new(settings, window, cx)
-        });
-        cx.simulate_resize(size(px(860.0), px(620.0)));
-        draw(cx);
-        let view = view.unwrap();
+        use crate::ui::tab::walk::{at as on, press, walk};
+        const PAGES: [&[&str]; 5] = [
+            &[
+                "On launch",
+                "Recent projects kept",
+                "Auto-save",
+                "Auto-save delay (seconds)",
+                "Compile when quitting",
+                "Open the PDF after export",
+                "Export the PDF when quitting",
+            ],
+            &[
+                "System",
+                "Interface font size",
+                "Dark pages",
+                "Blinking caret",
+                "Show ribbon tools",
+                "Show sidebar",
+            ],
+            &[
+                "Open files at",
+                "Visual",
+                "Live formula preview",
+                r"Enter makes a gap with \\\\ (no first-line indent), not a paragraph",
+                "Underline misspelled words",
+                "Typing \\ opens the source",
+                "Pinch to zoom",
+                "Source font",
+                "Source font size",
+                "Source box font",
+                "Line numbers",
+                "Soft wrap",
+                "Autocomplete",
+                "Match case by default",
+            ],
+            &["Show hidden files", "Hide files matching", "Outline depth"],
+            &[
+                "rtex binary",
+                "Choose…",
+                "TeX folder",
+                "Choose…",
+                "Download rtex automatically",
+                "Paragraph time limit (ms)",
+                "Reuse drawn pictures",
+                "Diagnostics folder",
+                "Choose…",
+                "Clear",
+            ],
+        ];
+        let (view, cx) = open(cx);
+        cx.update(|window, _| window.activate_window());
         press("tab", cx);
-        assert!(cx.update(|window, cx| view.read(cx).search.read(cx).is_focused(window)));
-        // General, its three groups and Appearance
-        for _ in 0..5 {
-            press("tab", cx);
+        for (page, controls) in PAGES.into_iter().enumerate() {
+            for h in [620.0, 480.0] {
+                cx.simulate_resize(size(px(720.0), px(h)));
+                show(&view, page, cx);
+                let stops = walk(cx).unwrap();
+                assert_eq!(stops[..2], ["Search settings", "General"]);
+                assert_eq!(stops[2..], *controls);
+            }
         }
-        press("enter", cx);
-        assert_eq!(at(&view, cx), (1, None));
-        // its two groups, the four other pages, the theme and the size with its two buttons
-        for _ in 0..11 {
-            press("tab", cx);
+        show(&view, 5, cx);
+        let shortcuts = keymap::commands().len();
+        assert_eq!(walk(cx).unwrap().len(), 2 + shortcuts);
+
+        show(&view, 1, cx);
+        ["tab", "up", "enter"].iter().for_each(|key| press(key, cx));
+        assert_eq!(on(cx), "Keyboard shortcuts");
+        assert_eq!(at(&view, cx), (5, None));
+        while on(cx) != "General" {
+            press("up", cx);
         }
+        ["enter", "tab", "tab"]
+            .iter()
+            .for_each(|key| press(key, cx));
+        assert_eq!(
+            (on(cx).as_str(), at(&view, cx)),
+            ("Recent projects kept", (0, None))
+        );
+        cx.simulate_input("7");
+        press("tab", cx);
+        assert_eq!(on(cx), "Auto-save");
+        let before = cx.update(|_, cx| AppSettings::get(cx).clone());
         press("space", cx);
-        assert!(!cx.update(|_, cx| AppSettings::get(cx).dark_pages));
+        let after = cx.update(|_, cx| AppSettings::get(cx).clone());
+        assert_eq!(before.recent_kept, 7);
+        assert_ne!(before.autosave, after.autosave);
     }
 
     /// The controls, with their 3 px focus rings, stay clear of the scrollbar's track, which

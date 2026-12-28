@@ -5,6 +5,7 @@
 use crate::ui::editor::*;
 use crate::ui::projects::{NewProject, OpenProject};
 use crate::ui::settings::AppSettings;
+use crate::ui::tab::{NextRegion, PreviousRegion};
 use crate::ui::workspace::*;
 use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
@@ -304,6 +305,22 @@ pub fn commands() -> Vec<Command> {
         ),
         cmd!("quick-open", "Go", "Quick Open", ANY, "cmd-p", QuickOpen),
         cmd!("go-page", "Go", "Go to Page", ANY, "cmd-alt-g", GoToPage),
+        cmd!(
+            "next-part",
+            "Go",
+            "Next Part of the Window",
+            ANY,
+            "f6",
+            NextRegion
+        ),
+        cmd!(
+            "previous-part",
+            "Go",
+            "Previous Part of the Window",
+            ANY,
+            "shift-f6",
+            PreviousRegion
+        ),
         cmd!("back", "Go", "Go Back", UNDER_FIELDS, "cmd-[", GoBack),
         cmd!(
             "save-checkpoint",

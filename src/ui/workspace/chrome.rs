@@ -247,14 +247,14 @@ impl Workspace {
                     )
                     .ghost()
                     .height(18.0)
+                    .aside()
                     .tip("Close Tab (⌘W)")
                     .debug_selector(move || format!("tab-close-{ix}"))
                     .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
-                div()
+                let tab = div()
                     .id(("file-tab", id))
                     .debug_selector(move || format!("tab-{ix}"))
                     .role(Role::Tab)
-                    .aria_label(name.clone())
                     .aria_selected(active)
                     .aria_position_in_set(ix + 1)
                     .aria_size_of_set(count)
@@ -304,8 +304,9 @@ impl Workspace {
                     ))
                     .child(place.probe())
                     .child(lead)
-                    .child(div().min_w_0().truncate().child(name))
-                    .child(close)
+                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .child(close);
+                tab::pressable(("file-tab", id), name, tab)
             });
         let tabs: Vec<_> = tabs.collect();
         div()
@@ -319,6 +320,8 @@ impl Workspace {
             .items_center()
             .overflow_x_scroll()
             .track_scroll(&self.fit.tabs_scroll)
+            .reveals_in(&self.fit.tabs_scroll)
+            .tools("files", 1)
             .child(
                 div()
                     .relative()
@@ -399,7 +402,7 @@ impl Workspace {
                 .rounded_full()
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(switch),
+                .child(tab::seen("mode-switch", switch)),
         )
     }
 
@@ -528,6 +531,7 @@ impl Workspace {
             .gap_2()
             .text_xs()
             .debug_selector(|| "status-bar".into())
+            .tools("status", 1)
             .text_color(theme.muted_foreground)
             .child(
                 div()
@@ -563,14 +567,21 @@ impl Workspace {
                                 tooltip(
                                     "go-to-page",
                                     crate::ui::keys_in("Go to Page (⌥⌘G)"),
-                                    div()
-                                        .id("go-to-page")
-                                        .min_w_0()
-                                        .truncate()
-                                        .cursor_pointer()
-                                        .hover(|d| d.text_color(theme.foreground))
-                                        .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
-                                        .child(p),
+                                    tab::pressable(
+                                        "go-to-page",
+                                        "Go to Page",
+                                        div()
+                                            .id("go-to-page")
+                                            .role(Role::Button)
+                                            .min_w_0()
+                                            .truncate()
+                                            .cursor_pointer()
+                                            .hover(|d| d.text_color(theme.foreground))
+                                            .on_click(
+                                                cx.listener(|this, _, w, cx| this.go_page(w, cx)),
+                                            )
+                                            .child(p),
+                                    ),
                                 )
                             })),
                     )
@@ -710,7 +721,7 @@ impl Workspace {
         let theme = cx.theme().clone();
         let (mine, disk) = (doc.clone(), doc);
         Some(
-            div()
+            tab::region("conflict")
                 .absolute()
                 .top_2()
                 .left_0()
@@ -830,6 +841,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
+                            .aside()
                             .tip("Hide Terminal (⌃`)")
                             .on_click(c.listener(|s, _, w, c| s.close_terminal(w, c))),
                     ),
@@ -911,7 +923,8 @@ impl Workspace {
                     (Some(f), None) => f.trim_start_matches("./").to_string(),
                     (None, None) => String::new(),
                 };
-                div()
+                let name = format!("{}, {place}", p.message);
+                let row = div()
                     .id(("problem", i))
                     .flex()
                     .items_start()
@@ -955,7 +968,12 @@ impl Workspace {
                                     .truncate()
                                     .child(c)
                             })),
-                    )
+                    );
+                match off {
+                    Some(_) => tab::pressable(("problem", i), name, row.role(Role::Button))
+                        .into_any_element(),
+                    None => row.into_any_element(),
+                }
             });
         let rows: Vec<_> = rows.collect();
         let count = rows.len();
@@ -986,6 +1004,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
+                            .aside()
                             .tip("Close Problems")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bottom = None;
@@ -1004,6 +1023,8 @@ impl Workspace {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.problems_scroll)
+                            .reveals_in(&self.problems_scroll)
+                            .tools("problems", 1)
                             .p_1()
                             .text_xs()
                             .when(rows.is_empty(), |d| {
@@ -1064,6 +1085,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
+                            .aside()
                             .tip("Close rtex Log")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bottom = None;

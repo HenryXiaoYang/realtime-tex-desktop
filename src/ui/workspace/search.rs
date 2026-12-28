@@ -331,6 +331,7 @@ impl Workspace {
             .child("Search Project")
             .child(
                 tool("search-close", "icons/x.svg", "Close (Esc)")
+                    .aside()
                     .on_click(cx.listener(|this, _, w, cx| this.close_search(w, cx))),
             );
         let query = div()
@@ -338,7 +339,12 @@ impl Workspace {
             .items_center()
             .gap_1()
             .px_2()
-            .child(div().flex_1().min_w_0().child(small_input(&p.query)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(small_input(&p.query).aria_label("Search Project")),
+            )
             .child(
                 tool("search-case", "icons/case-sensitive.svg", "Match case")
                     .selected(case)
@@ -359,42 +365,49 @@ impl Workspace {
         for (path, hits) in &p.found.files {
             let folded = p.folded.contains(path);
             let of = path.clone();
+            let id = ElementId::Name(format!("search-file {path}").into());
             rows.push(
-                div()
-                    .id(ElementId::Name(format!("search-file {path}").into()))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .h(px(24.0))
-                    .px_1p5()
-                    .rounded_lg()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.sidebar_accent))
-                    .child(
-                        Icon::default()
-                            .path(if folded {
-                                "icons/chevron-right.svg"
-                            } else {
-                                "icons/chevron-down.svg"
-                            })
-                            .size_3(),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(path.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(hits.len().to_string()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(p) = this.search.as_mut()
-                            && !p.folded.remove(&of)
-                        {
-                            p.folded.insert(of.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+                tab::pressable(
+                    id.clone(),
+                    path.clone(),
+                    div()
+                        .id(id)
+                        .role(Role::Button)
+                        .aria_expanded(!folded)
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .h(px(24.0))
+                        .px_1p5()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.sidebar_accent))
+                        .child(
+                            Icon::default()
+                                .path(if folded {
+                                    "icons/chevron-right.svg"
+                                } else {
+                                    "icons/chevron-down.svg"
+                                })
+                                .size_3(),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(path.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(hits.len().to_string()),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(p) = this.search.as_mut()
+                                && !p.folded.remove(&of)
+                            {
+                                p.folded.insert(of.clone());
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
             );
             if folded {
                 n += hits.len();
@@ -404,46 +417,55 @@ impl Workspace {
                 let (of, to) = (path.clone(), hit.clone());
                 let id = n;
                 n += 1;
+                let name = format!(
+                    "Line {}: {}{}{}",
+                    hit.line, hit.before, hit.found, hit.after
+                );
                 rows.push(
-                    div()
-                        .id(("search-hit", id))
-                        .debug_selector(move || format!("search-hit-{id}"))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(24.0))
-                        .pl_6()
-                        .pr_1p5()
-                        .rounded_lg()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.sidebar_accent))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(hit.line.to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(hit.before.clone())
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::BOLD)
-                                        .bg(theme.selection)
-                                        .child(hit.found.clone()),
-                                )
-                                .child(hit.after.clone()),
-                        )
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.open_hit(of.clone(), to.clone(), w, cx)
-                        }))
-                        .into_any_element(),
+                    tab::pressable(
+                        ("search-hit", id),
+                        name,
+                        div()
+                            .id(("search-hit", id))
+                            .role(Role::Button)
+                            .debug_selector(move || format!("search-hit-{id}"))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .h(px(24.0))
+                            .pl_6()
+                            .pr_1p5()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.sidebar_accent))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(hit.line.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(hit.before.clone())
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::BOLD)
+                                            .bg(theme.selection)
+                                            .child(hit.found.clone()),
+                                    )
+                                    .child(hit.after.clone()),
+                            )
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.open_hit(of.clone(), to.clone(), w, cx)
+                            })),
+                    )
+                    .into_any_element(),
                 );
             }
         }
@@ -475,6 +497,8 @@ impl Workspace {
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&p.scroll)
+                        .reveals_in(&p.scroll)
+                        .tools("results", 1)
                         .px_1()
                         .text_sm()
                         .children(rows),
