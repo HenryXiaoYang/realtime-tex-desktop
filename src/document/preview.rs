@@ -2,6 +2,7 @@
 // A port of realtime-tex-vsc-plugin webview/model.ts.
 use crate::engine::{DisplayList, Fragment, Line, PageUpdate, Placement};
 use crate::render::Row;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -13,8 +14,10 @@ const MATCH_TOLERANCE: f64 = 64.0; // sp
 pub struct ReflowShift {
     /// Page-space baseline (sp) below which items shift.
     pub after_y: f64,
-    /// Top (sp) of what stays in place at the foot of the column: footnotes and all below them.
+    /// Top (sp) of what stays in place at the foot of the column: footnotes, the page number.
     pub foot_y: f64,
+    /// Bottom (sp) of the edited paragraph as it is now.
+    pub live_y: f64,
     /// Horizontal span (sp) of the edited paragraph's column, so multi-column pages stay independent.
     pub col_x0: f64,
     pub col_x1: f64,
@@ -23,13 +26,14 @@ pub struct ReflowShift {
 }
 
 impl ReflowShift {
+    fn in_column(&self, x0: f64, x1: f64) -> bool {
+        const COL_PAD: f64 = 2.0 * 65536.0;
+        x1 >= self.col_x0 - COL_PAD && x0 <= self.col_x1 + COL_PAD
+    }
+
     /// Whether it moves an item spanning `[x0, x1]` at page-space `y`.
     fn moves(&self, x0: f64, x1: f64, y: f64) -> bool {
-        const COL_PAD: f64 = 2.0 * 65536.0;
-        y > self.after_y
-            && y < self.foot_y
-            && x1 >= self.col_x0 - COL_PAD
-            && x0 <= self.col_x1 + COL_PAD
+        y > self.after_y && y < self.foot_y && self.in_column(x0, x1)
     }
 }
 
@@ -42,13 +46,40 @@ pub fn reflow_dy(shifts: &[ReflowShift], x0: f64, x1: f64, y: f64) -> f64 {
         .sum()
 }
 
-/// Whether the shifts push a line at `y`, reaching down to `bottom`, over the foot of its column.
-fn over_foot(shifts: &[ReflowShift], x0: f64, x1: f64, y: f64, bottom: f64) -> bool {
+/// Whether an item at `y`, from `top` to `bottom`, waits undrawn for the full pass: pushed over the
+/// foot of its column, or at the foot where the edited paragraph itself has grown over it.
+pub fn waits(shifts: &[ReflowShift], [x0, x1]: [f64; 2], y: f64, top: f64, bottom: f64) -> bool {
     let dy = reflow_dy(shifts, x0, x1, y);
-    dy > 0.0
-        && shifts
+    shifts.iter().any(|s| {
+        (dy > 0.0 && s.moves(x0, x1, y) && bottom + dy > s.foot_y)
+            || (y >= s.foot_y && top < s.live_y && s.in_column(x0, x1))
+    })
+}
+
+/// Top (sp) of a page number that is no line of its own, as in LaTeX's plain page style: the
+/// glyphs that end `other`, low on the page and clear of all above them. The last row of a body
+/// table or a centred line in `other` is as near the row above as any text.
+fn page_number_top(dl: &DisplayList, page_h: f64) -> Option<f64> {
+    let num = |it: &Value, i: usize| it[i].as_f64().unwrap_or(0.0);
+    let drawn = || {
+        dl.other
             .iter()
-            .any(|s| s.moves(x0, x1, y) && bottom + dy > s.foot_y)
+            .filter(|it| matches!(it[0].as_str(), Some("g" | "r" | "i")))
+    };
+    let last = drawn().next_back().filter(|it| it[0] == "g")?;
+    let y = num(last, 5);
+    let font = dl.fonts.get(&last[1].to_string());
+    let size = font.and_then(|f| f.size).unwrap_or(655360.0);
+    let bottoms = drawn()
+        .map(|it| match it[0].as_str() {
+            Some("g") => num(it, 5),
+            Some("r") => num(it, 2) + num(it, 4),
+            _ => num(it, 3) + num(it, 5),
+        })
+        .filter(|b| (b - y).abs() > MATCH_TOLERANCE)
+        .chain(dl.lines.iter().map(|l| l.y + l.d));
+    let clear = bottoms.fold(0.0, f64::max) < y - 1.5 * size;
+    (clear && y > 0.75 * page_h).then_some(y - size)
 }
 
 /// How far a line of the layout moves; one without a unit (a footnote's) stays.
@@ -239,6 +270,8 @@ impl Preview {
             return Vec::new();
         };
         let page_h = dl.page_height.unwrap_or(792.0 * 65536.0);
+        // in every column: it can stand between two
+        let page_foot = page_number_top(dl, page_h).unwrap_or(page_h - 36.0 * 65536.0);
 
         let mut shifts = Vec::new();
         for (&par_id, ov) in &self.overlays {
@@ -281,18 +314,23 @@ impl Preview {
                 continue;
             }
             let after_y = old_bottom + MATCH_TOLERANCE;
-            // lines without a unit stay in place: footnotes, their rule 3pt above them
+            // lines without a unit stay in place: footnotes and footers, their rule up to 4pt above
             let foot_y = dl
                 .lines
                 .iter()
                 .filter(|l| {
                     l.unit.is_none() && l.y > after_y && l.x <= col_x1 && l.x + l.w >= col_x0
                 })
-                .map(|l| l.y - l.h - 4.0 * 65536.0)
-                .fold(page_h - 36.0 * 65536.0, f64::min);
+                .map(|l| l.y - l.h - 5.0 * 65536.0)
+                .fold(page_foot, f64::min);
+            let last_line = ov
+                .dl
+                .lines
+                .get(new_f.first_line + new_f.baselines.len() - 2);
             shifts.push(ReflowShift {
                 after_y,
                 foot_y,
+                live_y: new_bottom + last_line.map_or(0.0, |l| l.d),
                 col_x0,
                 col_x1,
                 dy,
@@ -302,7 +340,7 @@ impl Preview {
         shifts
     }
 
-    /// The live rows of `ov`, each with its page and whether it is pushed over the page's foot.
+    /// The live rows of `ov`, each with its page and whether it waits undrawn.
     fn overlay_rows(&self, ov: &Overlay, page: Option<u32>) -> Vec<(u32, Row, bool)> {
         let mut out = vec![];
         for f in ov
@@ -336,7 +374,13 @@ impl Preview {
                         dx: x - line.x,
                         dy: base - line.y + extra_dy,
                     },
-                    over_foot(shifts, col_x0, col_x1, first_base, base + line.d),
+                    waits(
+                        shifts,
+                        [col_x0, col_x1],
+                        first_base,
+                        base - line.h,
+                        base + line.d,
+                    ),
                 ));
             }
         }
@@ -345,7 +389,7 @@ impl Preview {
 
     /// What `page` draws: its own lines minus those replaced by overlays, the overlay rows, and
     /// the boxes (sp) of the replaced lines. Lines pushed over the page's foot wait, undrawn, for
-    /// the layout that moves them to the next page.
+    /// the layout that moves them to the next page, and the foot for an edited paragraph over it.
     pub fn page_parts(&self, page: u32) -> (Vec<Row>, Vec<Row>, Vec<[f64; 4]>) {
         let Some(dl) = self.pages.get(&page) else {
             return Default::default();
@@ -362,7 +406,7 @@ impl Preview {
             .filter(|i| !hidden.contains(i))
             .filter(|&i| {
                 let l = &dl.lines[i];
-                l.unit.is_none() || !over_foot(shifts, l.x, l.x + l.w, l.y, l.y + l.d)
+                !waits(shifts, [l.x, l.x + l.w], l.y, l.y - l.h, l.y + l.d)
             })
             .map(|i| Row {
                 dl: dl.clone(),
@@ -375,7 +419,7 @@ impl Preview {
             .overlays
             .values()
             .flat_map(|ov| self.overlay_rows(ov, Some(page)))
-            .filter(|(.., over)| !over)
+            .filter(|(.., waits)| !waits)
             .map(|(_, r, _)| r)
             .collect();
         let boxes = hidden
@@ -891,5 +935,107 @@ mod tests {
         let (own, live, _) = p.page_parts(1);
         assert_eq!(drawn(&own), [636.0, 669.0, 669.0]);
         assert_eq!(drawn(&live), [600.0, 612.0, 624.0, 648.0]);
+    }
+
+    #[test]
+    fn the_page_number_stays_while_the_text_above_it_moves() {
+        let pt = 65536.0;
+        let g = |x: f64, y: f64| serde_json::json!(["g", 1, 49, 1, x * pt, y * pt, 5.0 * pt, 0]);
+        // paragraphs 1 and 2, with a table's row and rule in `other` between them
+        let page = page_of(
+            &[
+                (Some(1), 72.0, 612.0, 400.0),
+                (Some(1), 72.0, 624.0, 400.0),
+                (Some(2), 72.0, 663.0, 400.0),
+                (Some(2), 72.0, 675.0, 400.0),
+            ],
+            serde_json::json!([
+                g(100.0, 640.0),
+                ["r", 90.0 * pt, 643.0 * pt, 50.0 * pt, 0.4 * pt],
+                g(304.0, 705.0)
+            ]),
+        );
+        let placement = |par_id, baselines: &[f64]| Placement {
+            par_id,
+            fragments: vec![fragment(1, 72.0, baselines)],
+        };
+        let mut p = Preview::default();
+        let placements = vec![placement(1, &[612.0, 624.0]), placement(2, &[663.0, 675.0])];
+        p.apply_layout(vec![page], 1, placements, None);
+        // how far a glyph of `other` at (x, y) moves; None: it waits
+        let moved = |p: &Preview, x: f64, y: f64| {
+            let (s, x, y) = (p.reflow_for_page(1), x * pt, y * pt);
+            let gone = waits(s, [x, x], y, y - 10.0 * pt, y);
+            (!gone).then(|| reflow_dy(s, x, x, y) / pt)
+        };
+        // two lines longer: the last line would reach the number, so it waits
+        let longer = [612.0, 624.0, 636.0, 648.0];
+        p.apply_paragraph(1, live_lines(4), vec![fragment(1, 72.0, &longer)], 2);
+        assert_eq!(moved(&p, 304.0, 705.0), Some(0.0), "the page number stays");
+        assert_eq!(moved(&p, 100.0, 640.0), Some(24.0), "the table moves");
+        assert_eq!(drawn(&p.page_parts(1).0), [687.0]);
+        // a line shorter
+        p.apply_paragraph(1, live_lines(1), vec![fragment(1, 72.0, &[612.0])], 3);
+        assert_eq!(moved(&p, 304.0, 705.0), Some(0.0), "the page number stays");
+        assert_eq!(moved(&p, 100.0, 640.0), Some(-12.0), "the table moves");
+        assert_eq!(drawn(&p.page_parts(1).0), [651.0, 663.0]);
+    }
+
+    #[test]
+    fn only_a_page_number_is_taken_for_one() {
+        let pt = 65536.0;
+        let g = |y: f64| serde_json::json!(["g", 1, 49, 1, 304.0 * pt, y * pt, 5.0 * pt, 0]);
+        let rule = |y: f64| serde_json::json!(["r", 72.0 * pt, y * pt, 50.0 * pt, 0.4 * pt]);
+        let top = |other: &[Value]| {
+            let line = [(Some(1), 72.0, 675.0, 400.0)];
+            let dl = page_of(&line, serde_json::json!(other)).dl;
+            page_number_top(&dl, 792.0 * pt).map(|y| y / pt)
+        };
+        assert_eq!(top(&[g(100.0), g(705.0), g(705.0)]), Some(695.0));
+        assert_eq!(
+            top(&[g(690.0), rule(694.0)]),
+            None,
+            "a table ends in its rule"
+        );
+        assert_eq!(
+            top(&[g(687.0), g(699.0)]),
+            None,
+            "rows of a table without rules"
+        );
+        assert_eq!(top(&[g(687.0)]), None, "a centred line below the text");
+        assert_eq!(top(&[g(100.0)]), None, "a running head");
+        assert_eq!(top(&[]), None);
+    }
+
+    #[test]
+    fn a_footnote_gives_way_to_the_paragraph_typed_over_it() {
+        let pt = 65536.0;
+        let page = page_of(
+            &[
+                (Some(1), 72.0, 640.0, 200.0),
+                (None, 72.0, 669.0, 200.0),
+                (None, 72.0, 679.0, 200.0),
+            ],
+            serde_json::json!([]),
+        );
+        let mut p = Preview::default();
+        let placement = Placement {
+            par_id: 1,
+            fragments: vec![fragment(1, 72.0, &[640.0])],
+        };
+        p.apply_layout(vec![page], 1, vec![placement], None);
+        let mut grow = |lines: &[f64]| {
+            let live = live_lines(lines.len());
+            p.apply_paragraph(1, live, vec![fragment(1, 72.0, lines)], 2);
+            let (own, live, _) = p.page_parts(1);
+            assert_eq!(drawn(&live), lines, "what is typed shows");
+            let rule = [659.0 * pt, 659.4 * pt];
+            let column = [72.0 * pt, 152.0 * pt];
+            let no_rule = waits(p.reflow_for_page(1), column, rule[0], rule[0], rule[1]);
+            (drawn(&own), no_rule)
+        };
+        assert_eq!(grow(&[640.0, 652.0]), (vec![669.0, 679.0], false));
+        // over the note's rule and its first line, not its second
+        assert_eq!(grow(&[640.0, 652.0, 664.0]), (vec![679.0], true));
     }
 }

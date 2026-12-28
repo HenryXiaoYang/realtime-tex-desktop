@@ -1484,3 +1484,44 @@ fn typing_across_columns_moves_one_column(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// The page number of a plain article stays where it is while a paragraph above it grows and
+/// shrinks: `cargo test the_page_number_stays_while_typing -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn the_page_number_stays_while_typing(cx: &mut TestAppContext) {
+    let par = "Plain words that run on for a few lines of the page. ".repeat(9);
+    let body = format!("{par}\n\n").repeat(12);
+    // the count at the end keeps the full pass busy, so the live paragraph is seen before it
+    let tex = format!(
+        "\\documentclass{{article}}\n\\newcount\\n\n\\begin{{document}}\n{body}\
+         \\loop\\advance\\n1 \\ifnum\\n<9000000 \\repeat\n\\end{{document}}\n"
+    );
+    let (doc, cx) = open(cx, scratch("page-number", &tex), "main.tex", 6);
+    // page 1 as drawn, a pixel a point: its text, and the band with the number at 705pt
+    let drawn = |d: &Doc| {
+        let job = d.page_job(1, 1.0 / 65536.0, None).unwrap();
+        let (w, _, px) = crate::render::render(&mut d.resources.lock().unwrap(), &job);
+        let band = |a: usize, b: usize| px[a * w as usize * 4..b * w as usize * 4].to_vec();
+        (band(100, 693), band(693, 780))
+    };
+    let (text, number) = cx.read(|cx| drawn(doc.read(cx)));
+    assert!(number.iter().any(|v| *v < 128), "a page number at the foot");
+    let live = |d: &Doc| !d.preview.reflow_for_page(1).is_empty();
+    let added = "More words typed at its end to make it longer. ".repeat(4);
+    let at = cx.read(|cx| doc.read(cx).blocks[1].range.end);
+    doc.update(cx, |d, cx| {
+        d.set_caret(at, cx);
+        d.type_text(&added, false, cx);
+    });
+    wait(cx, &doc, "the longer live paragraph", live);
+    let (longer, foot) = cx.read(|cx| drawn(doc.read(cx)));
+    assert!(longer != text, "the text moves");
+    assert!(foot == number, "growing leaves the page number alone");
+    // calm() can return before the full pass starts
+    wait(cx, &doc, "the longer layout", |d| !live(d));
+    doc.update(cx, |d, cx| d.replace(at..at + added.len(), "", cx));
+    wait(cx, &doc, "the shorter live paragraph", live);
+    let (_, foot) = cx.read(|cx| drawn(doc.read(cx)));
+    assert!(foot == number, "shrinking leaves the page number alone");
+}
