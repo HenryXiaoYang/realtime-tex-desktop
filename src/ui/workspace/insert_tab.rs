@@ -344,8 +344,26 @@ impl Workspace {
         })
     }
 
+    /// The document, with a caret for what is about to be chosen; None once it is said why not.
+    pub(super) fn ready_doc(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Doc>> {
+        if !self.visual_ready(cx) {
+            return None;
+        }
+        let doc = self.doc()?.clone();
+        doc.update(cx, |d, cx| d.ready_caret(window, cx))
+            .then_some(doc)
+    }
+
     /// The Insert tab's groups.
     pub(super) fn insert_body(&self, enabled: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // (what goes into the text makes itself a caret)
+        let inline = self.doc().is_some_and(|d| d.read(cx).can_insert());
+        // (its button opens the signs at once)
+        let symbols = self.doc().is_some_and(|d| d.read(cx).has_text_block());
         let pages = div()
             .flex()
             .gap_1()
@@ -400,16 +418,16 @@ impl Workspace {
                 "ins-math",
                 "icons/radical.svg",
                 "Formula",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_math(window, cx)),
             ))
-            .child(self.symbol_menu(enabled, cx))
+            .child(self.symbol_menu(inline && symbols, cx))
             .child(self.big_tool(
                 "ins-display",
                 "icons/sigma.svg",
                 "Equation",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_display_math(window, cx)),
             ))
@@ -421,7 +439,7 @@ impl Workspace {
                 "ins-link",
                 "icons/link.svg",
                 "Link",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.open_link_dialog(window, cx),
             ))
@@ -429,7 +447,7 @@ impl Workspace {
                 "ins-ref",
                 "icons/bookmark.svg",
                 "Cross-reference",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.open_reference_picker(window, cx),
             ))
@@ -441,7 +459,7 @@ impl Workspace {
                 "ins-footnote",
                 "icons/superscript.svg",
                 "Footnote",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_footnote(window, cx)),
             ))
@@ -449,7 +467,7 @@ impl Workspace {
                 "ins-comment",
                 "icons/message-square.svg",
                 "Comment",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_comment(window, cx)),
             ))
@@ -457,7 +475,7 @@ impl Workspace {
                 "ins-cite",
                 "icons/quote.svg",
                 "Citation",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.open_citation_picker(window, cx),
             ))
@@ -616,7 +634,9 @@ impl Workspace {
                         .accessibility_label(*tex)
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |this, cx| {
-                                this.with_doc(cx, |d, cx| d.insert_inline(tex, &[], cx))
+                                if let Some(doc) = this.ready_doc(window, cx) {
+                                    doc.update(cx, |d, cx| d.insert_inline(tex, &[], cx))
+                                }
                             });
                             popover.close(window, cx);
                         }),
@@ -895,12 +915,9 @@ impl Workspace {
 
     /// ⌘K: a link at the caret, its text the selection's.
     pub(super) fn open_link_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
+        let Some(doc) = self.ready_doc(window, cx) else {
             return;
         };
-        if !self.visual(cx) {
-            return;
-        }
         let selected = doc.read(cx).selected_text();
         let text = cx.new(|cx| {
             TextField::new(window, cx)
@@ -960,7 +977,7 @@ impl Workspace {
 
     /// Insert → Cross-reference: the document's labels, by kind.
     pub(super) fn open_reference_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
+        let Some(doc) = self.ready_doc(window, cx) else {
             return;
         };
         let files = doc.read(cx).files();
@@ -1008,7 +1025,7 @@ impl Workspace {
 
     /// Insert → Citation: the entries of the document's .bib files.
     pub(super) fn open_citation_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
+        let Some(doc) = self.ready_doc(window, cx) else {
             return;
         };
         let files = doc.read(cx).files();
@@ -1135,7 +1152,11 @@ mod tests {
             &[("main.tex", SRC.as_bytes()), ("refs.bib", bib.as_bytes())],
         );
         let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
-        ws.update_in(cx, |s, w, c| s.open_citation_picker(w, c));
+        ws.update_in(cx, |s, w, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, c| d.visit_offset(SRC.find("Hello").unwrap(), w, c));
+            s.open_citation_picker(w, c)
+        });
         let frames = |cx: &mut gpui_kit::VisualTestContext| {
             for _ in 0..3 {
                 cx.run_until_parked();
@@ -1157,6 +1178,49 @@ mod tests {
         frames(cx);
         let row = cx.debug_bounds("picker-selected").unwrap();
         assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// With nowhere in the text for it, nothing is asked for, and it says what to do.
+    #[gpui_kit::test]
+    fn nothing_opens_without_a_place_for_it(cx: &mut TestAppContext) {
+        let dir = project("nowhere", &[("main.tex", SRC.as_bytes()), ("a.txt", b"")]);
+        type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        let opens: [Open; 7] = [
+            Workspace::open_link_dialog,
+            Workspace::open_reference_picker,
+            Workspace::open_citation_picker,
+            Workspace::symbols,
+            |s, w, c| s.with_doc(c, |d, c| d.insert_math(w, c)),
+            |s, w, c| s.with_doc(c, |d, c| d.insert_display_math(w, c)),
+            |s, w, c| s.with_doc(c, |d, c| d.insert_footnote(w, c)),
+        ];
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        for (i, open) in opens.iter().enumerate() {
+            ws.update_in(cx, |s, w, c| {
+                s.with_doc(c, |d, _| d.forget_layout());
+                open(s, w, c)
+            });
+            cx.run_until_parked();
+            assert!(!cx.update(|w, cx| w.has_active_dialog(cx)), "{i}");
+            cx.read(|cx| {
+                let d = ws.read(cx).doc().unwrap().read(cx);
+                assert_eq!(
+                    (d.status.as_str(), &*d.source),
+                    ("Click in the text first", SRC)
+                );
+            });
+            ws.update(cx, |s, c| s.with_doc(c, |d, _| d.status.clear()));
+        }
+        // nor in a file that is no document
+        ws.update_in(cx, |s, w, c| s.open("a.txt".into(), w, c));
+        for open in &opens[..4] {
+            ws.update_in(cx, open);
+            assert!(!cx.update(|w, cx| w.has_active_dialog(cx)));
+            ws.update(cx, |s, _| {
+                assert!(!std::mem::take(&mut s.status).is_empty())
+            });
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

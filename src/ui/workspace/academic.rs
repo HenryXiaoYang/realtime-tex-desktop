@@ -487,6 +487,9 @@ impl Workspace {
     }
 
     pub(super) fn symbols(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.ready_doc(w, cx).is_none() {
+            return;
+        }
         let pick = Self::chosen(cx, |s, k, _, c| {
             s.with_doc(c, |d, c| {
                 d.insert_inline(

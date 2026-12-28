@@ -568,7 +568,7 @@ impl Doc {
     }
 
     /// The first (or last) stop at (`bi`, `page`).
-    fn edge_stop(&self, bi: usize, page: u32, last: bool) -> Option<usize> {
+    pub(super) fn edge_stop(&self, bi: usize, page: u32, last: bool) -> Option<usize> {
         let m = self.map_of(bi, page)?;
         let s = if last {
             m.stops.last()
@@ -1180,6 +1180,9 @@ impl Doc {
 
     /// ⌘M: a formula at the caret, edited as source in its paragraph's box.
     pub fn insert_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready_caret(window, cx) {
+            return;
+        }
         let text = format!("${}$", complete::MARK);
         self.edit_tex_at_caret(&text, window, cx);
     }

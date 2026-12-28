@@ -120,7 +120,7 @@ impl Workspace {
         });
     }
 
-    fn visual_ready(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn visual_ready(&mut self, cx: &mut Context<Self>) -> bool {
         if self.visual(cx) {
             return true;
         }

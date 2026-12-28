@@ -136,9 +136,59 @@ impl Doc {
         self.add_packages(packages, cx);
     }
 
+    /// A caret for what goes into the text: the one there is, else one at the end of the block
+    /// being edited or selected (of the text nearest to a picture or a formula), else of the
+    /// first text in view. False, and it says so, with no text to put it in.
+    pub fn ready_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let edited = self.active_block().map(|b| b.range.start);
+        if let Some(after) = self.close_box(window, cx) {
+            self.set_caret(after, cx);
+        }
+        if self.caret.is_none() {
+            let text = |bi: &usize| self.is_text_block(*bi);
+            let prose = |bi: &usize| caret::is_prose(&self.source[self.blocks[*bi].range.clone()]);
+            let near = edited
+                .and_then(|at| self.block_of(at))
+                .or_else(|| self.selection().map(|(_, last)| last));
+            let at = match near {
+                Some(near) => (0..=near)
+                    .rev()
+                    .chain(near + 1..self.blocks.len())
+                    .find(text),
+                None => {
+                    let seen = |bi: &usize| self.block_in_view(*bi) && text(bi);
+                    let mut seen = (0..self.blocks.len()).filter(seen).peekable();
+                    let first = seen.peek().copied();
+                    seen.find(prose).or(first)
+                }
+            };
+            let end = at.and_then(|bi| self.edge_stop(bi, self.pages_of(bi).last()?, true));
+            let Some(end) = end else {
+                self.status = "Click in the text first".into();
+                cx.notify();
+                return false;
+            };
+            self.set_caret(end, cx);
+        }
+        self.take_focus(window, cx);
+        true
+    }
+
+    /// Whether some of block `bi` is in view.
+    fn block_in_view(&self, bi: usize) -> bool {
+        let top = -f32::from(self.scroll.offset().y);
+        let bottom = top + f32::from(self.scroll.bounds().size.height);
+        self.blocks[bi].rows.iter().any(|r| {
+            let y = |sp| self.page_y(r.page) + page_px(sp, self.zoom);
+            y(r.bbox[3]) > top && y(r.bbox[1]) < bottom
+        })
+    }
+
     /// `tex` at the caret, over the selection, the caret after it.
     pub fn insert_inline(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
         if self.caret.is_none() {
+            self.status = "Click in the text first".into();
+            cx.notify();
             return;
         }
         // one undo step with the selection it replaces
@@ -186,6 +236,9 @@ impl Doc {
 
     /// A footnote at the caret, written in the source box.
     pub fn insert_footnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready_caret(window, cx) {
+            return;
+        }
         let p = if self.caret_for_box(true) {
             "\\protect"
         } else {
@@ -197,7 +250,7 @@ impl Doc {
     /// A comment at the caret (a note to yourself or a co-author, shown in a box in the text by
     /// `todonotes`), written in the source box.
     pub fn insert_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.caret.is_none() {
+        if !self.ready_caret(window, cx) {
             return;
         }
         // one undo step, the package with it
@@ -226,6 +279,9 @@ impl Doc {
 
     /// A numbered display formula at the caret, written in the source box.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready_caret(window, cx) {
+            return;
+        }
         let m = complete::MARK;
         self.caret_for_box(false);
         self.edit_tex_at_caret(

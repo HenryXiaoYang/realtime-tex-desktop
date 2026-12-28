@@ -83,6 +83,16 @@ impl Doc {
         self.active.is_none() && self.format_target().is_some()
     }
 
+    /// Whether nothing is open in a box: what goes into the text finds itself a caret.
+    pub fn can_insert(&self) -> bool {
+        self.active.is_none()
+    }
+
+    /// Whether [`Doc::ready_caret`] has somewhere to put one.
+    pub fn has_text_block(&self) -> bool {
+        self.caret.is_some() || (0..self.blocks.len()).any(|bi| self.is_text_block(bi))
+    }
+
     /// What the ribbon shows for the caret.
     pub fn ribbon_state(&self) -> RibbonState {
         let headings = format::heading_levels(&self.source);

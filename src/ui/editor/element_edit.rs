@@ -290,6 +290,12 @@ impl Doc {
 
 #[cfg(test)]
 impl Doc {
+    /// Nothing on the pages, as before rtex's first layout.
+    pub fn forget_layout(&mut self) {
+        (self.spans, self.blocks) = (vec![], vec![]);
+        self.caret = None;
+    }
+
     /// The blocks rtex would give the body: one for each paragraph, nowhere on a page.
     pub fn lay_paragraphs(&mut self) {
         let mut at = preamble::begin_document(&self.source)

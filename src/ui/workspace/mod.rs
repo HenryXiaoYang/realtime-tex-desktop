@@ -37,7 +37,7 @@ use crate::render;
 use crate::render::viewer;
 use crate::ui::controls::{Button, small_input, text_input};
 use crate::ui::dialog::{self, WindowExt};
-use crate::ui::editor::{Doc, ZOOMS};
+use crate::ui::editor::{Doc, InsertMath, ZOOMS};
 use crate::ui::{count, settings};
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
 use beui::field::{Field as TextField, FieldEvent};
@@ -658,6 +658,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &InsertPicture, _, cx| this.choose_picture(cx)))
             .on_action(cx.listener(|this, _: &InsertTable, _, cx| {
                 this.with_doc(cx, |d, cx| d.insert_table(3, 3, cx))
+            }))
+            .on_action(cx.listener(|this, _: &InsertMath, window, cx| {
+                this.with_doc(cx, |d, cx| d.insert_math(window, cx))
             }))
             .on_action(cx.listener(|this, _: &InsertEquation, window, cx| {
                 this.with_doc(cx, |d, cx| d.insert_display_math(window, cx))

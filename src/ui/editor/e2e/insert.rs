@@ -277,3 +277,42 @@ fn insert_everywhere(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
+
+/// With no caret, what goes into the text goes to the end of the block selected, of the text
+/// before a picture or a formula, or else of the first text in view, whatever the class.
+/// `cargo test without_a_caret -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn without_a_caret_it_goes_after_the_text(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{report}\n\\usepackage[numbers]{natbib}\n\\begin{document}\n\\section{Heat}\n\nFirst words.\n\nSecond words.\n\n\\[ a = b \\]\n\nThird words.\n\\end{document}\n";
+    let dir = scratch("no-caret", tex);
+    let (doc, cx) = open(cx, dir.clone(), "main.tex", 3);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(800.0)));
+    calm(cx, &doc);
+    // what is selected, and what text it goes after
+    for (selected, after) in [
+        (None, "First words."),
+        (Some("a = b"), "Second words."),
+        (Some("Third"), "Third words."),
+        (Some("Heat"), "Heat"),
+    ] {
+        doc.update_in(cx, |d, window, cx| {
+            d.caret = None;
+            d.selected = selected.map(|text| {
+                let bi = d.block_of(d.source.find(text).unwrap()).unwrap();
+                (d.blocks[bi].range.start, d.blocks[bi].range.start)
+            });
+            assert!(d.ready_caret(window, cx), "{after}: {}", d.status);
+            d.insert_citation("k", cx);
+            assert_eq!(
+                d.source,
+                tex.replace(after, &format!("{after}\\cite{{k}}")),
+                "{after}"
+            );
+            d.undo(window, cx);
+            assert_eq!(d.source, tex);
+        });
+        calm(cx, &doc);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
