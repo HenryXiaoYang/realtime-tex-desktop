@@ -220,6 +220,28 @@ fn a_first_citation_links_its_sources(cx: &mut TestAppContext) {
     }
 }
 
+/// From a chapter the main file is given the sources, a step of its own to undo there.
+#[gpui_kit::test]
+fn a_first_citation_in_a_chapter(cx: &mut TestAppContext) {
+    let main = article("").replace("Heat", "\\input{ch/one}");
+    let files = [
+        ("ch/one.tex", CHAPTER),
+        ("main.tex", &main),
+        ("refs.bib", BIB),
+    ];
+    let mut p = Paper::new("cite-chapter", &files, "It spreads", cx);
+    p.open(Workspace::open_citation_picker);
+    p.keys("heat|down|space|MULL|enter");
+    let cited = CHAPTER.replace("It spreads", "\\cite{fourier,muller}It spreads");
+    assert_eq!((p.source(), p.dialog()), (cited, false));
+    let end = "\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}";
+    let linked = main.replace("\\end{document}", end);
+    assert_eq!(p.text_of("main.tex"), (true, linked));
+    p.undoes_to(CHAPTER);
+    p.undo_in("main.tex");
+    assert_eq!(p.text_of("main.tex").1, main);
+}
+
 #[gpui_kit::test]
 fn a_reference_to_anything_labels_it_too(cx: &mut TestAppContext) {
     let src = "\\documentclass[twocolumn]{article}\n\\begin{document}\n\\section{Heat Flow}\nHeat spreads.\n\n\\begin{equation}\n  q = -k T\n\\end{equation}\n\n\\begin{figure*}\n  \\caption{A rod}\n\\end{figure*}\n\\begin{table}\n  \\caption{Metals}\\label{t}\n\\end{table}\n\\end{document}\n";

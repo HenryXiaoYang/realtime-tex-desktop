@@ -3,7 +3,7 @@
 use super::paper::Paper;
 use crate::ui::editor::Doc;
 use crate::ui::settings::AppSettings;
-use gpui_kit::{Entity, TestAppContext};
+use gpui_kit::{Entity, MouseButton, TestAppContext};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -115,9 +115,232 @@ impl<'a> Thesis<'a> {
         crate::render::pdf_sizes(&pdf).unwrap().len()
     }
 
+    /// The middle of the printed `text`, in the window.
+    fn point(&mut self, text: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
+        let doc = self.doc();
+        self.p.cx.read(|cx| doc.read(cx).spot(text))
+    }
+
+    /// The + beside the block of `text` pressed and `what` chosen in its menu.
+    fn add_after(&mut self, text: &str, what: &str) {
+        let (none, doc) = (gpui_kit::Modifiers::default(), self.doc());
+        let at = self.point(text);
+        self.p.cx.simulate_mouse_move(at, None, none);
+        self.p.settle();
+        let plus = self.p.cx.read(|cx| doc.read(cx).plus());
+        self.p.cx.simulate_mouse_move(plus, None, none);
+        self.p.cx.simulate_click(plus, none);
+        self.p.settle();
+        self.p.type_text(what);
+        self.p.press("enter");
+    }
+
+    /// The question that comes is answered with Return.
+    fn answered(&mut self) {
+        for _ in 0..200 {
+            self.p.settle();
+            if self.p.dialog() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.p.press("enter");
+    }
+
     fn end(self) {
         assert!(self.missing.is_empty(), "\n{}", self.missing.join("\n"));
     }
+}
+
+/// An afternoon with a paper of two chapters, each step undone: a paragraph and an equation by the
+/// +, a row by the right-click menu, a section renamed and a chapter moved in the outline, a chapter
+/// moved to a folder. Then a word is changed in a chapter and is in the PDF exported from main.tex.
+#[gpui_kit::test]
+#[ignore]
+fn a_writer_goes_through_a_paper(cx: &mut TestAppContext) {
+    const MAIN: &str = "\\documentclass{article}\n\\begin{document}\nOpening words.\n\n\\input{ch/one}\n\n\\input{ch/two}\n\\end{document}\n";
+    const ONE: &str = "\\section{Rods}\n\nCopper spreads heat.\n\n\\begin{tabular}{lr}\n  alpha & beta \\\\\n  gamma & delta \\\\\n\\end{tabular}\n\nIt cools.\n";
+    const TWO: &str = "\\section{Plates}\n\nThe other chapter ends.\n";
+    let files = [
+        ("main.tex", MAIN),
+        ("ch/one.tex", ONE),
+        ("ch/two.tex", TWO),
+        ("parts/a.txt", ""),
+    ];
+    let mut t = Thesis::new("writer", &files, cx);
+    t.p.cx.update(|w, _| w.activate_window());
+    t.prints("Copper spreads", "main.tex opened");
+    t.show("ch/one.tex");
+    t.prints("Copper spreads", "chapter opened");
+    t.calm();
+    fn undone(t: &mut Thesis, source: &str, what: &str) {
+        // (typing goes back a word at a time)
+        for _ in 0..9 {
+            let doc = t.doc();
+            doc.update_in(t.p.cx, |d, w, cx| d.undo(w, cx));
+            t.p.settle();
+            if t.p.source() == source {
+                break;
+            }
+        }
+        assert_eq!(t.p.source(), source, "{what}");
+        t.calm();
+        t.prints("It cools", what);
+    }
+
+    t.add_after("Copper spreads", "paragraph");
+    t.p.type_text("Words of my own.");
+    let added = ONE.replace("heat.\n", "heat.\n\nWords of my own.\n");
+    assert_eq!(t.p.source(), added);
+    t.prints("Words of my own", "a paragraph added");
+    undone(&mut t, ONE, "the paragraph undone");
+
+    t.add_after("Copper spreads", "equation");
+    t.p.type_text("a=b");
+    t.p.press("escape");
+    let source = t.p.source();
+    assert!(source.contains("heat.\n\n\\begin{equation}\n"), "{source}");
+    assert!(source.contains("a=b"), "{source}");
+    t.prints("(1)", "an equation added");
+    undone(&mut t, ONE, "the equation undone");
+
+    let cell = t.point("alpha");
+    let none = gpui_kit::Modifiers::default();
+    t.p.cx.simulate_mouse_move(cell, None, none);
+    t.p.cx.simulate_mouse_down(cell, MouseButton::Right, none);
+    t.p.cx.simulate_mouse_up(cell, MouseButton::Right, none);
+    t.p.settle();
+    let doc = t.doc();
+    doc.update_in(t.p.cx, |d, w, cx| d.choose(&["Add", "Row Below"], w, cx));
+    t.p.settle();
+    t.p.press("escape");
+    let rows = t.p.source().matches("\\\\").count();
+    assert_eq!(rows, 3, "{}", t.p.source());
+    undone(&mut t, ONE, "the row undone");
+
+    t.show("main.tex");
+    t.prints("1 Rods", "main.tex again");
+    let list = |t: &mut Thesis| {
+        t.p.ws
+            .update_in(t.p.cx, |s, w, cx| s.headings.list.focus.focus(w, cx));
+        t.p.settle();
+    };
+    list(&mut t);
+    t.p.press(
+        "home f2 secondary-a B a r s enter"
+            .replace(
+                "secondary",
+                if cfg!(target_os = "macos") {
+                    "cmd"
+                } else {
+                    "ctrl"
+                },
+            )
+            .as_str(),
+    );
+    let one = t.p.text_of("ch/one.tex").1;
+    assert_eq!(one, ONE.replace("{Rods}", "{Bars}"));
+    t.show("main.tex");
+    t.prints("1 Bars", "a section renamed");
+    t.p.undo_in("ch/one.tex");
+    assert_eq!(t.p.text_of("ch/one.tex").1, ONE);
+    t.prints("1 Rods", "the name undone");
+
+    // (the sections are in files of their own: their commands change places)
+    list(&mut t);
+    t.p.press("home alt-shift-down");
+    t.show("main.tex");
+    let source = t.p.source();
+    assert!(
+        source.find("{ch/two}") < source.find("{ch/one}"),
+        "{source}"
+    );
+    t.prints("1 Plates", "a chapter moved in the outline");
+    undone(&mut t, MAIN, "the move undone");
+    t.prints("1 Rods", "the move undone");
+
+    t.p.ws.update_in(t.p.cx, |s, w, cx| {
+        s.move_into(vec!["ch/two.tex".into()], "parts".into(), w, cx)
+    });
+    t.answered();
+    t.show("main.tex");
+    t.run(Duration::from_secs(5), |d| d.source.contains("{parts/two}"));
+    assert_eq!(t.p.source(), MAIN.replace("ch/two", "parts/two"));
+    t.calm();
+    t.prints("other chapter ends", "a chapter moved to a folder");
+    t.p.ws.update_in(t.p.cx, |s, w, cx| s.undo_files(w, cx));
+    t.run(Duration::from_secs(5), |d| d.source.contains("{ch/two}"));
+    assert_eq!(t.p.source(), MAIN);
+    assert_eq!(t.on_disk("ch/two.tex"), TWO);
+    t.calm();
+    t.prints("other chapter ends", "the folder undone");
+
+    t.show("ch/two.tex");
+    t.edit("ends", "hums");
+    t.show("main.tex");
+    t.prints("chapter hums", "a word changed");
+    assert_eq!(t.exported(), 1);
+    #[cfg(target_os = "macos")]
+    {
+        let read = "ObjC.import('Quartz'); function run(a) { return $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0])).string.js }";
+        let out = std::process::Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", read])
+            .arg(t.p.dir.join("out.pdf"))
+            .output();
+        let text = String::from_utf8(out.unwrap().stdout).unwrap();
+        assert!(text.contains("The other chapter hums."), "{text}");
+    }
+    t.end();
+}
+
+/// What a chapter needs of the main file, put there by the side panel, comes to the pages of both
+/// without a full run asked for: a package its table takes, and the title.
+#[gpui_kit::test]
+#[ignore]
+fn the_main_files_setup_is_changed_from_a_chapter(cx: &mut TestAppContext) {
+    const MAIN: &str = "\\documentclass{article}\n\\title{Heat in Rods}\n\\begin{document}\n\\maketitle\n\\input{ch/one}\n\\end{document}\n";
+    const ONE: &str = "\\section{Heat}\n\nIt spreads.\n\n\\begin{tabular}{l}\n  alpha \\\\\n  beta \\\\\n\\end{tabular}\n";
+    let files = [("main.tex", MAIN), ("ch/one.tex", ONE)];
+    let mut t = Thesis::new("ch-setup", &files, cx);
+    t.p.cx.update(|w, _| w.activate_window());
+    t.prints("Heat in Rods", "opened");
+    t.show("ch/one.tex");
+    t.prints("Heat in Rods", "chapter opened");
+    t.p.caret("alpha");
+    t.p.field("lines", "space|up|up|enter");
+    assert!(t.p.source().contains("\\toprule"), "{}", t.p.source());
+    let loaded = MAIN.replace(
+        "\\begin{document}",
+        "\\usepackage{booktabs}\n\\begin{document}",
+    );
+    assert_eq!(t.p.text_of("main.tex").1, loaded);
+    for file in ["ch/one.tex", "main.tex"] {
+        let doc = t.show(file);
+        t.calm();
+        t.prints("alpha", "the table with its lines");
+        let (page, problems) =
+            t.p.cx
+                .read(|cx| (doc.read(cx).printed(), doc.read(cx).problems.clone()));
+        assert!(
+            !page.contains("rule") && problems.iter().all(|p| p.severity != "error"),
+            "{file}: {page:?} {problems:?}"
+        );
+    }
+    t.show("ch/one.tex");
+    t.p.ws
+        .update_in(t.p.cx, |s, w, cx| s.set_page("title", "Cold Bars", w, cx));
+    assert_eq!(
+        t.p.text_of("main.tex").1,
+        loaded.replace("Heat in Rods", "Cold Bars")
+    );
+    t.prints("Cold Bars", "a new title in the chapter's tab");
+    t.show("main.tex");
+    t.prints("Cold Bars", "a new title in the main file's tab");
+    t.p.undoes_to(&loaded);
+    t.prints("Heat in Rods", "undone in the main file's tab");
+    t.show("ch/one.tex");
+    t.prints("Heat in Rods", "undone in the chapter's tab");
+    t.end();
 }
 
 /// Full LaTeX runs that came back.
@@ -222,14 +445,7 @@ fn a_renamed_chapter_goes_on_reaching_the_pages(cx: &mut TestAppContext) {
         s.rename_to("ch/one.tex".into(), "uno.tex", w, cx)
     });
     // Update: the name in main.tex follows
-    for _ in 0..200 {
-        t.p.settle();
-        if t.p.dialog() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    t.p.press("enter");
+    t.answered();
     t.show("main.tex");
     t.run(Duration::from_secs(5), |d| d.source.contains("{ch/uno}"));
     assert!(t.p.source().contains("{ch/uno}"), "{}", t.p.source());

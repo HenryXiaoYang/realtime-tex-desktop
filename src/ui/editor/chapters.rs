@@ -94,6 +94,32 @@ impl Doc {
         text
     }
 
+    /// The middle of the printed `text`, in the window.
+    pub(crate) fn spot(&self, text: &str) -> Point<Pixels> {
+        let at = self.source.find(text).expect(text);
+        let over = |page| self.boxes_over(page, at..at + text.len(), true);
+        let mut pages = self.preview.pages.keys();
+        let (page, [l, t, r, b]) = pages
+            .find_map(|&p| Some((p, *over(p).first()?)))
+            .expect(text);
+        let sp = |v: f64| px(page_px(v, self.zoom));
+        self.page_origin(page) + point(sp((l + r) / 2.0), sp((t + b) / 2.0))
+    }
+
+    /// The middle of the + beside what the pointer is over.
+    pub(crate) fn plus(&self) -> Point<Pixels> {
+        let over = self.hover.as_ref().expect("a + shows");
+        let (x, y) = self.plus_at(over);
+        self.page_origin(over.page) + point(px(x + 12.0), px(y + 12.0))
+    }
+
+    fn page_origin(&self, page: u32) -> Point<Pixels> {
+        let bounds = self.page_bounds.take();
+        self.page_bounds.set(bounds.clone());
+        let page = bounds.iter().find(|p| p.0 == page);
+        page.expect("the page is in view").1.origin
+    }
+
     /// One undo step: `from` made `to`.
     pub(crate) fn swap(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         let at = self.source.find(from).expect(from);
