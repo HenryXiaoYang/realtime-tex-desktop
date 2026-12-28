@@ -43,8 +43,9 @@ pub(super) struct Room {
     pub(super) gap: f64,
     /// The column that moves.
     pub(super) cover: (f64, f64),
-    /// Where its text starts, its baseline, size and font.
+    /// Where its text starts and ends, its baseline, size and font.
     pub(super) x: f64,
+    pub(super) right: f64,
     pub(super) base: f64,
     pub(super) size: f64,
     pub(super) font: Option<engine::FontDesc>,
@@ -99,7 +100,7 @@ const BASE: f64 = 1.0;
 
 /// The column of `rows` that a line with box `of` is in: from where to where it has the page to
 /// itself, and where its text starts and ends. A page has columns where lines stand side by side.
-fn column(rows: &[(usize, [f64; 4])], of: [f64; 4]) -> ((f64, f64), (f64, f64)) {
+pub(super) fn column(rows: &[(usize, [f64; 4])], of: [f64; 4]) -> ((f64, f64), (f64, f64)) {
     let beside = |a: &[f64; 4], b: &[f64; 4]| a[2] <= b[0] && a[1] < b[3] && b[1] < a[3];
     let (mut from, mut to) = (0.0, f64::INFINITY);
     for (_, a) in rows {
@@ -523,6 +524,7 @@ impl Doc {
             gap,
             cover,
             x: text.0 + blank.item.indent() * size,
+            right: text.1,
             base,
             size,
             font,
@@ -546,15 +548,42 @@ impl Doc {
 
     /// The room on `page` now: the empty block's, or the one the block typed last still needs.
     pub(super) fn room_on(&self, page: u32) -> Option<Room> {
-        self.blank_room()
+        let mut r = self
+            .blank_room()
             .or_else(|| self.room.clone())
-            .filter(|r| r.page == page)
+            .filter(|r| r.page == page)?;
+        // (under the last block nothing has to move)
+        if r.gap > 0.0 {
+            r.gap += self.wrapped;
+        }
+        Some(r)
+    }
+
+    /// How much more room the text at `spot` needs than its first line (sp): that of the lines it
+    /// goes on over, before the page has them.
+    pub(super) fn more_room(&self, spot: Option<&CaretSpot>, cx: &App) -> f64 {
+        if self.room.is_none() && !self.in_blank() {
+            return 0.0;
+        }
+        spot.and_then(|spot| self.typed_text(spot, cx))
+            .map_or(0.0, |t| {
+                let more = t.lines.len().saturating_sub(1) as f32 * t.step;
+                f64::from(more / self.zoom) * SP_PER_BP
+            })
     }
 
     /// `y` on `page` at `x` (sp, as drawn) where the page has it without the room made on it.
     pub(super) fn under_room(&self, page: u32, x: f64, y: f64) -> f64 {
         match self.room_on(page) {
-            Some(r) if y > r.cut && x > r.cover.0 && x < r.cover.1 => (y - r.gap).max(r.cut),
+            Some(r) if y > r.cut && x > r.cover.0 && x < r.cover.1 => {
+                // (rtex's quick answer has moved the blocks already, the picture has not)
+                let moved = if r.was.is_some() {
+                    self.preview.made_room(page)
+                } else {
+                    0.0
+                };
+                (y - r.gap + moved).max(r.cut)
+            }
             _ => y,
         }
     }
@@ -909,6 +938,13 @@ impl Doc {
         let ascent = f32::from(ts.ascent(id, px(fs)));
         let descent = f32::from(ts.descent(id, px(fs))).abs();
         let top = zoomed(r.base) - (lh - ascent - descent) / 2.0 - ascent;
+        // what stays in place at the page's foot does, and lines that would reach it wait
+        let foot = self.preview.foot(n, r.cut, r.cover).max(r.cut);
+        let rows = self.rows_on(n);
+        let over = rows.iter().map(|row| row.1).filter(|b| {
+            b[1] >= r.cut && b[2] > r.cover.0 && b[0] < r.cover.1 && b[3] + r.gap > foot
+        });
+        let end = over.map(|b| b[1] + r.gap).fold(foot, f64::min);
         let line = move |x: f32, text: &'static str| {
             div()
                 .absolute()
@@ -936,6 +972,8 @@ impl Doc {
                     column: (left, right),
                     cut: zoomed(r.cut),
                     gap: zoomed(r.gap),
+                    end: zoomed(end),
+                    foot: zoomed(foot),
                     paper: palette::paper(dark),
                 }))
                 .child(mark)
@@ -966,7 +1004,8 @@ fn quick(seconds: f32, cx: &App) -> Transition {
     }
 }
 
-/// A page's column (from, to; px) drawn over it again from `cut` down, `gap` lower.
+/// A page's column (from, to; px) drawn over it again from `cut` down, `gap` lower: up to `end`,
+/// and nothing from there to `foot`.
 #[derive(IntoElement)]
 struct Parted {
     image: Arc<RenderImage>,
@@ -974,6 +1013,8 @@ struct Parted {
     column: (f32, f32),
     cut: f32,
     gap: f32,
+    end: f32,
+    foot: f32,
     paper: Hsla,
 }
 
@@ -981,12 +1022,16 @@ impl RenderOnce for Parted {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = animated_from("room", 0.0, 1.0, quick(0.16, cx), window, cx);
         let ((w, h), (left, right)) = (self.page, self.column);
+        let blank = |top: f32, height: f32| {
+            let blank = div().absolute().left_0().w_full().bg(self.paper);
+            blank.top(px(top)).h(px(height.max(0.0)))
+        };
         div()
             .absolute()
             .left(px(left))
             .top(px(self.cut))
             .w(px(right - left))
-            .h(px((h - self.cut).max(0.0)))
+            .h(px((self.foot - self.cut).max(0.0)))
             .overflow_hidden()
             .bg(self.paper)
             .child(
@@ -998,15 +1043,8 @@ impl RenderOnce for Parted {
                     .h(px(h)),
             )
             // the last of the page as it was, over the image's part from above the cut
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w_full()
-                    .h(px(self.gap * open))
-                    .bg(self.paper),
-            )
+            .child(blank(0.0, self.gap * open))
+            .child(blank(self.end - self.cut, self.foot - self.end))
     }
 }
 

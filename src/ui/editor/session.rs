@@ -149,6 +149,8 @@ impl Doc {
                 if self.spans_pending != 0 {
                     return;
                 }
+                let moved = self.preview.set_order(spans.iter().map(|s| s.id).collect());
+                self.bump(moved);
                 rebuild = self.spans != spans;
                 if rebuild {
                     self.spans = spans;

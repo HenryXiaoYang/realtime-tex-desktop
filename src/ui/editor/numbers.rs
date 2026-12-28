@@ -81,8 +81,10 @@ impl Doc {
         let a = self.awaited.as_ref()?;
         let at = self.source.find(&format!("\\ref{{{}}}", a.key))?;
         let map = self.map_of(self.block_of(at)?, n)?;
-        // the text before it, then two marks that no source prints
-        let before = |c: &document::caret::Char| c.src.as_ref().is_some_and(|r| r.end <= at);
+        // the letters before it, then two marks that no source prints (a space typed on after it
+        // is taken for the tie before it)
+        let before =
+            |c: &document::caret::Char| c.ch != ' ' && c.src.as_ref().is_some_and(|r| r.end <= at);
         let from = map.chars.iter().rposition(before)?;
         let mark = |c: &document::caret::Char| c.ch == '?' && c.src.is_none();
         let marks = map.chars[from..].windows(2).take(3);

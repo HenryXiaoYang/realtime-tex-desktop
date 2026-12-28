@@ -637,6 +637,8 @@ pub struct Doc {
     caret: Option<Caret>,
     /// Text typed since the pages last caught up, drawn at the caret until they do.
     overlay: Option<Overlay>,
+    /// How much more than a line it takes in the room for a new block (sp).
+    wrapped: f64,
     awaited: Option<numbers::Awaited>,
     /// A full run is to number what was typed, once the key it was typed in is left.
     numbers_due: bool,
@@ -900,6 +902,7 @@ impl Doc {
             active: None,
             caret: None,
             overlay: None,
+            wrapped: 0.0,
             awaited: None,
             numbers_due: false,
             aux_cleared: None,
@@ -1400,6 +1403,7 @@ impl Doc {
             }
         });
         let spot = self.caret_spot();
+        self.wrapped = self.more_room(spot.as_ref(), cx);
         let saved = self.saved_up().is_some();
         let mut pages: Vec<AnyElement> = if saved {
             self.render_saved_pages(cx)

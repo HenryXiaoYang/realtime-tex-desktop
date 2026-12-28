@@ -249,3 +249,176 @@ fn the_menu_covers_neither_the_new_line_nor_its_paragraph(cx: &mut TestAppContex
         cx.run_until_parked();
     }
 }
+
+/// How a new paragraph is written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Written {
+    Typed,
+    /// By an input method, all at once after it was composed.
+    Composed,
+    /// With Track Changes on.
+    Tracked,
+}
+
+/// A paragraph typed under a short one until its line wraps, and one after it: at no letter is a line
+/// drawn over another, the footnote, the page number and the other column stay, and so does the next
+/// page. Undone, all is as it was: `cargo test a_new_paragraph_wraps -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn a_new_paragraph_wraps_and_covers_nothing(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+    const WORDS: &str =
+        "New words typed at once until the line is full and wraps to a second line of the page";
+    let par = "Plain words that run on for a few lines of the page. ".repeat(4);
+    for (columns, written) in [
+        ("", Written::Typed),
+        ("[twocolumn]", Written::Typed),
+        ("", Written::Composed),
+        ("[twocolumn]", Written::Composed),
+        ("", Written::Tracked),
+        ("[twocolumn]", Written::Tracked),
+    ] {
+        let what = format!("{columns} {written:?}");
+        let rest = format!("{par}\n\n").repeat(if columns.is_empty() { 3 } else { 14 });
+        let tex = format!(
+            "\\documentclass{columns}{{article}}\n\\usepackage{{changes}}\n\\begin{{document}}\n{par}\n\n\
+             Short one.\\footnote{{A note at the foot.}}\n\n{rest}\\newpage\n\nThe next page.\n\\end{{document}}\n"
+        );
+        let (doc, cx) = open(cx, scratch("new-wraps", &tex), "main.tex", 4);
+        cx.update(|window, _| window.activate_window());
+        doc.update_in(cx, |d, window, cx| {
+            if written == Written::Tracked {
+                d.toggle_tracking("Alex", window, cx);
+            }
+            d.focus.focus(window, cx);
+        });
+        calm(cx, &doc);
+        let base = src(cx, &doc);
+        // what is drawn on page `n`: each line's box (bp), whether it is a paragraph's, and its text
+        type Lines = Vec<([f64; 4], bool, String)>;
+        let lines = |d: &Doc, n: u32| -> Lines {
+            let (own, live, _) = d.preview.page_parts(n);
+            let line = |(r, live): (&crate::render::Row, bool)| {
+                let l = &r.dl.lines[r.line];
+                let (x, y) = (l.x + r.dx, l.y + r.dy);
+                let text = crate::document::glyphmap::plain_text_of(&[r]);
+                (
+                    [x, y - l.h, x + l.w, y + l.d].map(|v| v / SP_PER_BP),
+                    live || l.unit.is_some(),
+                    text,
+                )
+            };
+            let own = own.iter().map(|r| (r, false));
+            let all = own.chain(live.iter().map(|r| (r, true)));
+            let mut lines: Lines = all.map(line).collect();
+            lines.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+            lines
+        };
+        let shown =
+            |cx: &mut VisualTestContext| cx.read(|cx| [1, 2, 3].map(|n| lines(doc.read(cx), n)));
+        let before = shown(cx);
+        let short = cx.read(|cx| {
+            let d = doc.read(cx);
+            let short = |b: &crate::document::Block| d.source[b.range.clone()].starts_with("Short");
+            d.blocks.iter().position(short).unwrap()
+        });
+        // (LaTeX rounds places a little differently from run to run)
+        let same = |now: &Lines, was: &Lines, at: &str| {
+            let near =
+                |a: &[f64; 4], b: &[f64; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.1);
+            let mut lines = now.iter().zip(was);
+            let same = now.len() == was.len() && lines.all(|(a, b)| near(&a.0, &b.0) && a.2 == b.2);
+            assert!(same, "{what} at {at:?}: {now:?} was {was:?}");
+        };
+        let new_rows = |d: &Doc| -> Vec<usize> {
+            let new = |b: &&crate::document::Block| d.source[b.range.clone()].contains("New words");
+            let new = d.blocks.iter().filter(new);
+            new.map(|b| b.rows.len()).collect()
+        };
+        let foot = |page: &Lines| -> Lines { page.iter().filter(|l| !l.1).cloned().collect() };
+        let right = |page: &Lines| -> Lines {
+            let middle = 306.0;
+            page.iter().filter(|l| l.0[0] > middle).cloned().collect()
+        };
+        assert!(!foot(&before[0]).is_empty(), "{what}: a footnote");
+        assert_eq!(right(&before[0]).is_empty(), columns.is_empty(), "{what}");
+        let last = std::cell::RefCell::new((0, before.clone()));
+        let check = |cx: &mut VisualTestContext, at: &str| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            // (until rtex has answered, the picture of the page is moved, not its lines)
+            if cx.read(|cx| doc.read(cx).room.is_some()) {
+                return;
+            }
+            let now = shown(cx);
+            for (i, (a, _, text)) in now[0].iter().enumerate() {
+                for (b, _, under) in &now[0][i + 1..] {
+                    let beside = a[2] <= b[0] || b[2] <= a[0];
+                    assert!(
+                        beside || (b[3] - a[3]).abs() > 7.0,
+                        "{what} at {at:?}: {under:?} over {text:?}"
+                    );
+                }
+            }
+            same(&foot(&now[0]), &foot(&before[0]), at);
+            // the other column and the next pages, but for a full run
+            let run = cx.read(|cx| doc.read(cx).layout_version);
+            let mut last = last.borrow_mut();
+            if last.0 == run {
+                same(&right(&now[0]), &right(&last.1[0]), at);
+                same(&now[1], &last.1[1], at);
+                same(&now[2], &last.1[2], at);
+            }
+            *last = (run, now);
+        };
+        doc.update_in(cx, |d, window, cx| {
+            d.at_spot(Spot::Below(short), window, cx, |_, _, _| {})
+        });
+        check(cx, "the empty block");
+        for (i, first) in ["", "And then "].into_iter().enumerate() {
+            let words = format!("{first}{WORDS}");
+            if i == 1 {
+                doc.update(cx, |d, cx| d.enter(false, cx));
+            }
+            if written == Written::Composed {
+                doc.update_in(cx, |d, window, cx| {
+                    d.replace_and_mark_text_in_range(None, &words, None, window, cx)
+                });
+                check(cx, "composed");
+                if i == 0 {
+                    let more = cx.read(|cx| doc.read(cx).wrapped);
+                    assert!(more > 10.0 * SP_PER_BP, "{what}: room for the second line");
+                }
+                doc.update_in(cx, |d, window, cx| {
+                    d.replace_text_in_range(None, &words, window, cx)
+                });
+                assert_eq!(src(cx, &doc).matches(&words).count(), 1, "{what}");
+            } else {
+                for (at, letter) in words.char_indices() {
+                    cx.simulate_input(letter.encode_utf8(&mut [0; 4]));
+                    check(cx, &words[..=at]);
+                }
+            }
+            // rtex has answered, no full run has: the lines are where they stay
+            wait(cx, &doc, &format!("{what}: the lines"), |d| {
+                d.spans_pending == 0 && new_rows(d) == vec![2; i + 1]
+            });
+            check(cx, "the end");
+        }
+        calm(cx, &doc);
+        check(cx, "the full run");
+        assert_eq!(cx.read(|cx| new_rows(doc.read(cx))), [2, 2], "{what}");
+        for _ in 0..60 {
+            if src(cx, &doc) == base {
+                break;
+            }
+            doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+            check(cx, "undone");
+        }
+        assert_eq!(src(cx, &doc), base, "{what}: undone");
+        calm(cx, &doc);
+        for (now, was) in shown(cx).iter().zip(&before) {
+            same(now, was, "undone");
+        }
+    }
+}

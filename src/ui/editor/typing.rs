@@ -921,8 +921,10 @@ impl Doc {
             }
             None => {
                 self.overlay = at.map(|(page, x, y, size)| {
-                    let (margin_left, margin_right, line_step) =
-                        self.overlay_column(off, page, x, size);
+                    let (margin_left, margin_right, line_step) = match &self.room {
+                        Some(r) if r.need == need && r.base == y => (r.x, r.right, 1.2 * size),
+                        _ => self.overlay_column(off, page, x, size),
+                    };
                     Overlay {
                         page,
                         x,
@@ -1374,7 +1376,8 @@ impl Doc {
         // the room made for a new block closes once the page has the block, and what is typed on
         // since goes on where the page put it
         if let Some(r) = self.room.as_ref()
-            && (r.seen || late)
+            // (what follows is moved for it once the spans have said where it is)
+            && (r.seen && self.spans_pending == 0 || late)
             && fresh(r.page)
         {
             let (page, cut) = (r.page, r.cut);
@@ -1472,94 +1475,85 @@ impl Doc {
         }
     }
 
-    /// Column bounds `(margin_left, margin_right, line_step)` in sp for wrapping optimistic
-    /// typing on `page` so it never overflows past the paragraph or page right margin.
+    /// Column bounds `(margin_left, margin_right, line_step)` in sp for wrapping what is typed at
+    /// `off` on `page` as TeX will, from the lines around `x`.
     fn overlay_column(&self, off: usize, page: u32, x: f64, size: f64) -> (f64, f64, f64) {
-        let page_w: f64 = self
-            .preview
-            .pages
-            .get(&page)
-            .and_then(|dl| dl.page_width)
-            .unwrap_or(612.0 * 65536.0);
-        let edge_pad = 18.0 * 65536.0;
-        let max_right = (page_w - edge_pad).max(x + size);
-
-        let mut block_left = f64::INFINITY;
-        let mut block_right = 0.0_f64;
-        let mut ys: Vec<f64> = Vec::new();
-        let bi = self.block_of(off);
-        if let Some(bi) = bi {
-            for r in self.blocks[bi]
-                .rows
-                .iter()
-                .filter(|r| r.page == page && r.bbox[2] > r.bbox[0])
-            {
-                block_left = block_left.min(r.bbox[0]);
-                block_right = block_right.max(r.bbox[2]);
-                ys.push(r.row.dl.lines[r.row.line].y + r.row.dy);
+        // (a paragraph can go on in the next column)
+        let around = |r: &&document::PlacedRow| {
+            r.page == page && r.bbox[0] <= x + size && x <= r.bbox[2] + size
+        };
+        let rows = self.block_of(off).map(|bi| &self.blocks[bi].rows);
+        let rows: Vec<_> = rows.into_iter().flatten().filter(around).collect();
+        let base = |r: &&document::PlacedRow| r.row.dl.lines[r.row.line].y + r.row.dy;
+        let mut ys: Vec<f64> = rows.iter().map(base).collect();
+        ys.sort_by(f64::total_cmp);
+        // the leading, not the wider space between the paragraphs of a block
+        let steps = ys.windows(2).map(|w| w[1] - w[0]);
+        let step = steps
+            .filter(|d| (size * 0.9..=size * 2.5).contains(d))
+            .fold(f64::INFINITY, f64::min);
+        let step = if step.is_finite() { step } else { size * 1.2 };
+        // a line is as wide as its column, but for a box of its own, such as a table's
+        let own = union(rows.iter().map(|r| r.bbox));
+        let (left, right) = match own.filter(|b| b[2] - b[0] >= 12.0 * size) {
+            Some(b) => (b[0], b[2]),
+            None => {
+                let text = blank::column(&self.rows_on(page), [x, 0.0, x, 0.0]).1;
+                (own.map_or(text.0, |b| b[0]), text.1)
             }
-        }
-        ys.sort_by(|a, b| a.total_cmp(b));
-        // Prefer intra-paragraph leading over larger inter-paragraph \parskip gaps so wrapped
-        // overlay lines land on the exact baseline of the next TeX line.
-        let mut tight: Vec<f64> = ys
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .filter(|&d| d >= size * 0.9 && d <= size * 1.6)
-            .collect();
-        let mut deltas: Vec<f64> = ys
-            .windows(2)
-            .map(|w| w[1] - w[0])
-            .filter(|&d| d >= size * 0.9 && d <= size * 2.5)
-            .collect();
-        tight.sort_by(|a, b| a.total_cmp(b));
-        deltas.sort_by(|a, b| a.total_cmp(b));
-        let line_step = if !tight.is_empty() {
-            tight[0]
-        } else if !deltas.is_empty() {
-            deltas[0]
-        } else {
-            size * 1.2
         };
+        let page_w = self.preview.pages.get(&page).and_then(|dl| dl.page_width);
+        let page_w = page_w.unwrap_or(612.0 * 65536.0);
+        let edge = (page_w - 18.0 * 65536.0).max(x + size);
+        // nothing beside it to go by: margins as wide as each other
+        let right = match right > left + 4.0 * size {
+            true => right,
+            false => page_w - left,
+        };
+        (left, right.min(edge).max(left + 4.0 * size), step)
+    }
 
-        let left = if block_left.is_finite() {
-            block_left
-        } else {
-            x
+    /// The text typed at the caret, which is at `spot`, that is not typeset yet, and an input
+    /// method's text being composed after it, as they go over the lines.
+    pub(super) fn typed_text(&self, spot: &CaretSpot, cx: &App) -> Option<Typed> {
+        let c = self.caret.as_ref()?;
+        let overlay = self.overlay.as_ref().filter(|o| o.end == c.off);
+        let &(page, x, _, size, ref desc) = spot;
+        let fs = page_px(size, self.zoom);
+        let face = self
+            .doc_font(desc.as_ref(), cx)
+            .unwrap_or_else(|| font(MONO));
+        let typed: String = overlay.map_or(String::new(), |o| {
+            o.units.iter().map(|u| u.0.as_str()).collect()
+        });
+        let (marked, sel) = c.marked.clone().unwrap_or_default();
+        // the caret inside composed text: where the input method's selection ends
+        let in_marked = match sel {
+            Some(r) => byte_of(&marked, r.end),
+            None => marked.len(),
         };
-        let multi_line_column = !deltas.is_empty() && block_right - left >= 12.0 * size;
-        let (mut margin_left, mut margin_right) = if multi_line_column {
-            (left, block_right)
-        } else {
-            // 1-line or short paragraph: infer the surrounding text column on this page.
-            let mut col_left = f64::INFINITY;
-            let mut col_right = 0.0_f64;
-            for b in &self.blocks {
-                for r in b
-                    .rows
-                    .iter()
-                    .filter(|r| r.page == page && r.bbox[2] > r.bbox[0])
-                {
-                    if r.bbox[0] >= left - 4.0 * size && r.bbox[0] <= left + 4.0 * size {
-                        col_left = col_left.min(r.bbox[0]);
-                        col_right = col_right.max(r.bbox[2]);
-                    }
-                }
-            }
-            let ml = if deltas.is_empty() && col_left.is_finite() && col_left < left {
-                col_left
-            } else {
-                left
-            };
-            (ml, block_right.max(col_right))
+        let (left, right, step) = match (overlay, self.blank_room()) {
+            (Some(o), _) => (o.margin_left, o.margin_right, o.line_step),
+            (None, Some(r)) => (r.x, r.right, 1.2 * size),
+            _ => self.overlay_column(c.off, page, x, size),
         };
-
-        if margin_right <= margin_left + 4.0 * size {
-            margin_right = (page_w - margin_left).max(margin_left + 4.0 * size);
-        }
-        margin_right = margin_right.min(max_right).max(margin_left + 2.0 * size);
-        margin_left = margin_left.clamp(edge_pad.min(x), margin_right - 2.0 * size);
-        (margin_left, margin_right, line_step)
+        let zoomed = |v: f64| page_px(v, self.zoom);
+        let (left, right, step) = (zoomed(left), zoomed(right), zoomed(step));
+        let full = format!("{typed}{marked}");
+        let at = typed.len() + in_marked;
+        let (lines, line, caret_x) = wrap_overlay(&full, at, zoomed(x), left, right, |s| {
+            Self::text_width(&face, fs, s, cx)
+        });
+        Some(Typed {
+            face,
+            size: fs,
+            typed: typed.len(),
+            full,
+            lines,
+            caret: (line, caret_x),
+            right,
+            step,
+        })
     }
 
     /// The caret on page `n`, if `spot` (`caret_spot`, worked out once for all pages: it reads
@@ -1572,32 +1566,25 @@ impl Doc {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let c = self.caret.as_ref().filter(|_| self.active.is_none())?;
+        self.caret.as_ref().filter(|_| self.active.is_none())?;
         // in Source mode it shows where the code editor's cursor is
         if !(self.source_mode || self.focus.is_focused(window)) {
             return None;
         }
-        let overlay = self.overlay.as_ref().filter(|o| o.end == c.off);
-        let (page, x, y, size, desc) = spot?.clone();
+        let (page, _, y, ..) = *spot?;
         if page != n {
             return None;
         }
-        let fs = page_px(size, self.zoom);
-        let face = self
-            .doc_font(desc.as_ref(), cx)
-            .unwrap_or_else(|| font(MONO));
-        let typed: String = overlay.map_or(String::new(), |o| {
-            o.units.iter().map(|u| u.0.as_str()).collect()
-        });
-        let (marked, sel) = c.marked.clone().unwrap_or_default();
-        // the caret inside composed text: where the input method's selection ends
-        let in_marked: String = match sel {
-            Some(r) => {
-                let s: Vec<u16> = marked.encode_utf16().collect();
-                String::from_utf16_lossy(&s[..r.end.min(s.len())])
-            }
-            None => marked.clone(),
-        };
+        let Typed {
+            face,
+            size: fs,
+            full,
+            typed,
+            lines: wrapped,
+            caret: (caret_line, caret_x),
+            right: margin_right,
+            step: line_step,
+        } = self.typed_text(spot?, cx)?;
         // on TeX's baseline: GPUI sets a line's baseline its ascent below the line's top, after
         // half the line height the font's ascent and descent leave
         let lh = fs * 1.25;
@@ -1610,42 +1597,23 @@ impl Doc {
             )
         };
         let baseline = (lh - ascent - descent) / 2.0 + ascent;
-        let left = page_px(x, self.zoom);
         let top = page_px(y, self.zoom) - baseline;
-        let (margin_left, margin_right, line_step) = match overlay {
-            Some(o) => (
-                page_px(o.margin_left, self.zoom),
-                page_px(o.margin_right, self.zoom),
-                page_px(o.line_step, self.zoom),
-            ),
-            None => {
-                let (ml, mr, ls) = self.overlay_column(c.off, page, x, size);
-                (
-                    page_px(ml, self.zoom),
-                    page_px(mr, self.zoom),
-                    page_px(ls, self.zoom),
-                )
-            }
-        };
-        let full = format!("{typed}{marked}");
-        let caret_byte = typed.len() + in_marked.len();
-        let (wrapped, caret_line, caret_x) =
-            wrap_overlay(&full, caret_byte, left, margin_left, margin_right, |s| {
-                Self::text_width(&face, fs, s, cx)
-            });
         // the renderer's ink on its paper
         let fg = palette::ink(self.dark_pages(cx));
         let paper = palette::paper(self.dark_pages(cx));
         let bounds = self.caret_bounds.clone();
+        let covers = self.room_on(n).is_none();
         let line_count = wrapped.len();
         let text_lines: Vec<AnyElement> = wrapped
             .into_iter()
             .enumerate()
             .filter(|(_, line)| !line.range.is_empty())
+            // the paper of a line under what hangs from the one over it
+            .rev()
             .map(|(idx, line)| {
-                let t_end = line.range.end.min(typed.len());
+                let t_end = line.range.end.min(typed);
                 let t_start = line.range.start.min(t_end);
-                let m_start = line.range.start.max(typed.len()).min(line.range.end);
+                let m_start = line.range.start.max(typed).min(line.range.end);
                 let line_typed = full[t_start..t_end].to_string();
                 let line_marked = full[m_start..line.range.end].to_string();
                 let line_top = top + (idx as f32) * line_step;
@@ -1666,7 +1634,10 @@ impl Doc {
                     .when(face.style == FontStyle::Italic, |d| d.italic())
                     .text_size(px(fs))
                     .text_color(fg)
-                    .bg(paper)
+                    // (in the room for a new block there is nothing to hide)
+                    .when(covers, |d| d.bg(paper))
+                    // (side by side: composed text goes on where the typed text ends)
+                    .flex()
                     .child(line_typed)
                     .when(!line_marked.is_empty(), |d| {
                         d.child(div().underline().child(line_marked))
@@ -1702,7 +1673,22 @@ impl Doc {
     }
 }
 
-struct OverlayLine {
+/// The text that `render_caret` draws, in px.
+pub(super) struct Typed {
+    face: Font,
+    size: f32,
+    /// What was typed, then what is being composed, and where that begins.
+    full: String,
+    typed: usize,
+    pub(super) lines: Vec<OverlayLine>,
+    /// The line the caret is on, and how far across.
+    caret: (usize, f32),
+    /// The column's right edge, and from line to line.
+    right: f32,
+    pub(super) step: f32,
+}
+
+pub(super) struct OverlayLine {
     x: f32,
     range: Range<usize>,
 }
@@ -2208,6 +2194,88 @@ mod tests {
             d.settle_overlay();
             assert!(d.overlay.is_none(), "all on the page");
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn typed_text_wraps_in_its_own_column(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-column-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Title\n\nfirst second\n\nother", cx);
+        doc.update(cx, |d, _| {
+            // a title over two columns, and a paragraph that goes on in the second
+            let line = |x: f64, y: f64, w: f64| {
+                serde_json::json!({"unit": 1, "x": x * PT, "y": y * PT, "w": w * PT,
+                    "h": 7.0 * PT, "d": 2.0 * PT, "items": []})
+            };
+            let lines = [
+                line(72.0, 90.0, 460.0),
+                line(72.0, 688.0, 220.0),
+                line(72.0, 700.0, 220.0),
+                line(312.0, 112.0, 220.0),
+                line(312.0, 124.0, 220.0),
+                line(312.0, 136.0, 220.0),
+                line(72.0, 124.0, 220.0),
+            ];
+            let page = serde_json::json!({"page": 1, "dl": {"lines": lines}});
+            let page = serde_json::from_value(page).unwrap();
+            d.preview.apply_layout(vec![page], 1, vec![], None);
+            let mut rows = d.preview.unplaced_rows();
+            let mut block = |text: &str, n: usize| {
+                let start = d.source.find(text).unwrap();
+                document::Block {
+                    span: 1,
+                    range: start..start + text.len(),
+                    rows: rows.drain(..n).collect(),
+                }
+            };
+            d.blocks = vec![
+                block("Title", 1),
+                block("first second", 4),
+                block("other", 2),
+            ];
+            d.maps.borrow_mut().clear();
+            d.blocks_changed();
+            let off = |text: &str| d.source.find(text).unwrap() + 1;
+            let column = |off: usize, x: f64| {
+                let (left, right, step) = d.overlay_column(off, 1, x * PT, 10.0 * PT);
+                (left / PT, right / PT, step / PT)
+            };
+            assert_eq!(column(off("first"), 100.0), (72.0, 292.0, 12.0));
+            assert_eq!(column(off("first"), 400.0), (312.0, 532.0, 12.0));
+            // in no block yet: the column it is in, not the title's width
+            let between = d.source.find("\n\nother").unwrap() + 1;
+            assert_eq!(column(between, 312.0), (312.0, 532.0, 12.0));
+            assert_eq!(column(between, 72.0), (72.0, 292.0, 12.0));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A selected block has a button that opens it, in the menus' words; not a table.
+    #[gpui_kit::test]
+    fn the_selected_block_opens_by_its_button(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-edit-button-{}", std::process::id()));
+        let body = "Words \\emph{here}.";
+        let (doc, cx) = doc_of(&dir, body, cx);
+        doc.update(cx, |d, cx| {
+            typeset(d, body, &[("Words here.", 200.0)]);
+            cx.notify();
+        });
+        let button = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("edit-selected-block")
+        };
+        assert!(button(cx).is_none(), "nothing is selected");
+        doc.update(cx, |d, cx| {
+            let start = d.blocks[0].range.start;
+            d.selected = Some((start, start));
+            cx.notify();
+        });
+        let at = button(cx).expect("the button");
+        cx.simulate_click(at.center(), Default::default());
+        cx.run_until_parked();
+        cx.read(|cx| assert!(doc.read(cx).active.is_some(), "its LaTeX is open"));
+        assert!(button(cx).is_none(), "not while it is");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

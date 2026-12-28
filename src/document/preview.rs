@@ -97,6 +97,14 @@ struct Overlay {
     revision: u64,
 }
 
+impl Overlay {
+    /// How far the last line of `f` goes under its baseline.
+    fn last_depth(&self, f: &Fragment) -> f64 {
+        let last = f.first_line + f.baselines.len() - 2;
+        self.dl.lines.get(last).map_or(0.0, |l| l.d)
+    }
+}
+
 #[derive(Default)]
 pub struct Preview {
     pub pages: BTreeMap<u32, Arc<DisplayList>>,
@@ -110,6 +118,36 @@ pub struct Preview {
     free_lines: Vec<(u32, usize)>,
     // The shifts on each page with live paragraphs, worked out when either changes.
     reflow: BTreeMap<u32, Vec<ReflowShift>>,
+    // The units as they come in the source, and where those the layout does not have yet go.
+    order: Vec<u64>,
+    new: HashMap<u64, NewUnit>,
+}
+
+/// Where a live paragraph that the layout does not have goes. (rtex puts it a line under the one
+/// before it, over what follows that.)
+#[derive(Clone, Copy, Default)]
+struct NewUnit {
+    /// How much lower than rtex put it (sp).
+    dy: f64,
+    /// How much room it takes.
+    room: f64,
+    /// Its rows under this wait for the full pass: what is above it has pushed it down there.
+    foot_y: Option<f64>,
+}
+
+/// The last row of a unit: where the layout has it, and where it is drawn now (sp).
+#[derive(Clone, Copy)]
+struct Tail {
+    page: u32,
+    old_y: f64,
+    /// Where rtex has it now, not moved with the page.
+    live_y: f64,
+    y: f64,
+    /// What is above it has grown and moved it down.
+    pushed: bool,
+    /// How far from the row before it, if there is one.
+    step: Option<f64>,
+    column: (f64, f64),
 }
 
 /// A line of a unit where it is drawn now, with its box on the page in sp.
@@ -249,6 +287,28 @@ impl Preview {
         self.reflow.get(&page).map_or(&[], Vec::as_slice)
     }
 
+    /// The units as they come in the source; returns the pages to redraw.
+    pub fn set_order(&mut self, order: Vec<u64>) -> BTreeSet<u32> {
+        if self.order == order {
+            return BTreeSet::new();
+        }
+        self.order = order;
+        let placed = |id: &&u64| !self.placements.contains_key(id);
+        let new = self.overlays.iter().filter(|(id, _)| placed(id));
+        let pages = new
+            .flat_map(|(_, o)| o.fragments.iter().map(|f| f.page))
+            .collect();
+        self.index_reflow();
+        pages
+    }
+
+    /// How much room the paragraphs that the layout does not have take on `page` (sp).
+    pub fn made_room(&self, page: u32) -> f64 {
+        let on_page = |id: &&u64| self.overlays[id].fragments.iter().any(|f| f.page == page);
+        let new = self.new.iter().filter(|(id, _)| on_page(id));
+        new.map(|(_, n)| n.room).sum()
+    }
+
     fn index_reflow(&mut self) {
         let pages: BTreeSet<u32> = self
             .overlays
@@ -259,20 +319,52 @@ impl Preview {
             .into_iter()
             .map(|p| (p, self.page_shifts(p)))
             .collect();
+        self.place_new();
+    }
+
+    /// Where what stays in place at the foot of a column of `page` begins (sp), under `after_y`:
+    /// its footnotes, with their rule up to 4pt above, or the page number.
+    pub fn foot(&self, page: u32, after_y: f64, (x0, x1): (f64, f64)) -> f64 {
+        let Some(dl) = self.pages.get(&page) else {
+            return f64::INFINITY;
+        };
+        let page_h = dl.page_height.unwrap_or(792.0 * 65536.0);
+        // in every column: the page number can stand between two
+        let page_foot = page_number_top(dl, page_h).unwrap_or(page_h - 36.0 * 65536.0);
+        // lines without a unit stay in place
+        dl.lines
+            .iter()
+            .filter(|l| l.unit.is_none() && l.y > after_y && l.x <= x1 && l.x + l.w >= x0)
+            .map(|l| l.y - l.h - 5.0 * 65536.0)
+            .fold(page_foot, f64::min)
+    }
+
+    /// The column `f` (a fragment of `par_id` where the layout has it) is in: a paragraph can
+    /// start in the column before.
+    fn column_of(&self, par_id: u64, f: &Fragment) -> (f64, f64) {
+        let xs = || f.xs.iter().copied().chain([f.x]);
+        let (at0, at1) = (
+            xs().fold(f64::INFINITY, f64::min),
+            xs().fold(f64::NEG_INFINITY, f64::max),
+        );
+        let (mut x0, mut x1) = (at0, at1);
+        for &(p, idx) in self.placed_lines.get(&par_id).into_iter().flatten() {
+            if p == f.page
+                && let Some(l) = self.pages.get(&p).and_then(|dl| dl.lines.get(idx))
+                && l.x <= at1 + MATCH_TOLERANCE
+                && l.x + l.w >= at0 - MATCH_TOLERANCE
+            {
+                x0 = x0.min(l.x);
+                x1 = x1.max(l.x + l.w);
+            }
+        }
+        (x0, x1)
     }
 
     fn page_shifts(&self, page: u32) -> Vec<ReflowShift> {
-        let Some(dl) = self
-            .pages
-            .get(&page)
-            .filter(|_| !self.inexact.contains(&page))
-        else {
+        if !self.pages.contains_key(&page) || self.inexact.contains(&page) {
             return Vec::new();
-        };
-        let page_h = dl.page_height.unwrap_or(792.0 * 65536.0);
-        // in every column: it can stand between two
-        let page_foot = page_number_top(dl, page_h).unwrap_or(page_h - 36.0 * 65536.0);
-
+        }
         let mut shifts = Vec::new();
         for (&par_id, ov) in &self.overlays {
             let old_frag = self.placements.get(&par_id).and_then(|fs| {
@@ -292,45 +384,16 @@ impl Preview {
             if dy.abs() <= MATCH_TOLERANCE {
                 continue;
             }
-            // the column of the last fragment: a paragraph can start in the column before
-            let xs = || old_f.xs.iter().copied().chain([old_f.x]);
-            let (at0, at1) = (
-                xs().fold(f64::INFINITY, f64::min),
-                xs().fold(f64::NEG_INFINITY, f64::max),
-            );
-            let (mut col_x0, mut col_x1) = (at0, at1);
-            for &(p, idx) in self.placed_lines.get(&par_id).into_iter().flatten() {
-                if p == page
-                    && let Some(l) = dl.lines.get(idx)
-                    && l.x <= at1 + MATCH_TOLERANCE
-                    && l.x + l.w >= at0 - MATCH_TOLERANCE
-                {
-                    col_x0 = col_x0.min(l.x);
-                    col_x1 = col_x1.max(l.x + l.w);
-                }
-            }
+            let (col_x0, col_x1) = self.column_of(par_id, old_f);
             // shortened out of that column: the last fragments are in two different ones
             if new_f.x < col_x0 - MATCH_TOLERANCE || new_f.x > col_x1 + MATCH_TOLERANCE {
                 continue;
             }
             let after_y = old_bottom + MATCH_TOLERANCE;
-            // lines without a unit stay in place: footnotes and footers, their rule up to 4pt above
-            let foot_y = dl
-                .lines
-                .iter()
-                .filter(|l| {
-                    l.unit.is_none() && l.y > after_y && l.x <= col_x1 && l.x + l.w >= col_x0
-                })
-                .map(|l| l.y - l.h - 5.0 * 65536.0)
-                .fold(page_foot, f64::min);
-            let last_line = ov
-                .dl
-                .lines
-                .get(new_f.first_line + new_f.baselines.len() - 2);
             shifts.push(ReflowShift {
                 after_y,
-                foot_y,
-                live_y: new_bottom + last_line.map_or(0.0, |l| l.d),
+                foot_y: self.foot(page, after_y, (col_x0, col_x1)),
+                live_y: new_bottom + ov.last_depth(new_f),
                 col_x0,
                 col_x1,
                 dy,
@@ -340,8 +403,110 @@ impl Preview {
         shifts
     }
 
+    /// The live paragraphs that the layout does not have, each under the one before it in the
+    /// source, or over the one after it; what follows makes room for them.
+    fn place_new(&mut self) {
+        self.new.clear();
+        if self
+            .overlays
+            .keys()
+            .all(|id| self.placements.contains_key(id))
+        {
+            return;
+        }
+        const LINE: f64 = 12.0 * 65536.0;
+        let mut before: Option<Tail> = None;
+        for (i, &id) in self.order.iter().enumerate() {
+            let ov = self.overlays.get(&id);
+            let old = self.placements.get(&id).and_then(|fs| fs.last());
+            let live = match ov {
+                Some(ov) => ov.fragments.last(),
+                None => old,
+            };
+            let Some(f) = live.filter(|f| !f.baselines.is_empty()) else {
+                continue;
+            };
+            let (first, last) = (f.baselines[0], *f.baselines.last().unwrap());
+            let rows = f.baselines.len();
+            let step = (rows > 1).then(|| last - f.baselines[rows - 2]);
+            let step = step.filter(|s| *s > 0.0);
+            if let Some(old) = old.filter(|f| !f.baselines.is_empty()) {
+                let column = self.column_of(id, old);
+                let moved = reflow_dy(self.reflow_for_page(f.page), column.0, column.1, first);
+                before = Some(Tail {
+                    page: old.page,
+                    old_y: *old.baselines.last().unwrap(),
+                    live_y: last,
+                    y: last + moved,
+                    pushed: moved > 0.0,
+                    step,
+                    column,
+                });
+                continue;
+            }
+            let Some(ov) = ov.filter(|_| !self.inexact.contains(&f.page)) else {
+                continue;
+            };
+            let high = last - first;
+            let (tail, step) = match before.filter(|t| t.page == f.page) {
+                Some(t) => {
+                    let apart = Some(first - t.live_y).filter(|d| *d > 0.0);
+                    let step = step.or(t.step).or(apart).unwrap_or(LINE);
+                    (t, step)
+                }
+                // over the first unit the layout has: in its place
+                None => {
+                    let placed = |id: &u64| Some((*id, self.placements.get(id)?.first()?));
+                    let next = self.order[i + 1..].iter().find_map(placed);
+                    let Some((next, n)) = next.filter(|(_, n)| n.page == f.page) else {
+                        continue;
+                    };
+                    let step = step.unwrap_or(LINE);
+                    let over = n.baselines.first().map_or(n.x, |y| y - step);
+                    let tail = Tail {
+                        page: n.page,
+                        old_y: over,
+                        live_y: over,
+                        y: over,
+                        pushed: false,
+                        step: None,
+                        column: self.column_of(next, n),
+                    };
+                    (tail, step)
+                }
+            };
+            let dy = tail.y + step - first;
+            let after_y = tail.old_y + MATCH_TOLERANCE;
+            let foot_y = self.foot(f.page, after_y, tail.column);
+            let new = NewUnit {
+                dy,
+                room: high + step,
+                foot_y: tail.pushed.then_some(foot_y),
+            };
+            let shift = ReflowShift {
+                after_y,
+                foot_y,
+                live_y: last + dy + ov.last_depth(f),
+                col_x0: tail.column.0,
+                col_x1: tail.column.1,
+                dy: high + step,
+            };
+            before = Some(Tail {
+                live_y: last,
+                y: last + dy,
+                step: Some(step),
+                ..tail
+            });
+            self.new.insert(id, new);
+            let shifts = self.reflow.entry(f.page).or_default();
+            shifts.push(shift);
+            shifts.sort_by(|a, b| a.after_y.total_cmp(&b.after_y));
+        }
+    }
+
     /// The live rows of `ov`, each with its page and whether it waits undrawn.
-    fn overlay_rows(&self, ov: &Overlay, page: Option<u32>) -> Vec<(u32, Row, bool)> {
+    fn overlay_rows(&self, (id, ov): (&u64, &Overlay), page: Option<u32>) -> Vec<(u32, Row, bool)> {
+        let new = self.new.get(id);
         let mut out = vec![];
         for f in ov
             .fragments
@@ -359,7 +524,10 @@ impl Preview {
                 .map(|l| f.x + l.w)
                 .fold(col_x0, f64::max);
             // Shift this overlay if another overlay strictly above it on the same page grew/shrank.
-            let extra_dy = reflow_dy(shifts, col_x0, col_x1, first_base);
+            let extra_dy = match new {
+                Some(new) => new.dy,
+                None => reflow_dy(shifts, col_x0, col_x1, first_base),
+            };
             for (k, &base) in f.baselines.iter().enumerate() {
                 let idx = f.first_line + k - 1;
                 let Some(line) = ov.dl.lines.get(idx) else {
@@ -374,13 +542,16 @@ impl Preview {
                         dx: x - line.x,
                         dy: base - line.y + extra_dy,
                     },
-                    waits(
-                        shifts,
-                        [col_x0, col_x1],
-                        first_base,
-                        base - line.h,
-                        base + line.d,
-                    ),
+                    match new {
+                        Some(new) => new.foot_y.is_some_and(|y| base + new.dy + line.d > y),
+                        None => waits(
+                            shifts,
+                            [col_x0, col_x1],
+                            first_base,
+                            base - line.h,
+                            base + line.d,
+                        ),
+                    },
                 ));
             }
         }
@@ -417,7 +588,7 @@ impl Preview {
             .collect();
         let live = self
             .overlays
-            .values()
+            .iter()
             .flat_map(|ov| self.overlay_rows(ov, Some(page)))
             .filter(|(.., waits)| !waits)
             .map(|(_, r, _)| r)
@@ -479,7 +650,7 @@ impl Preview {
 
     /// The rows of unit `par_id` where they are drawn now, in order.
     pub fn unit_rows(&self, par_id: u64) -> Vec<PlacedRow> {
-        if let Some(ov) = self.overlays.get(&par_id) {
+        if let Some(ov) = self.overlays.get_key_value(&par_id) {
             return self
                 .overlay_rows(ov, None)
                 .into_iter()
@@ -1005,6 +1176,84 @@ mod tests {
         assert_eq!(top(&[g(687.0)]), None, "a centred line below the text");
         assert_eq!(top(&[g(100.0)]), None, "a running head");
         assert_eq!(top(&[]), None);
+    }
+
+    /// Paragraphs 1 to 3 of the source, of two lines, one and two, 12pt apart and a footnote under
+    /// them; paragraph 9 is new, the way rtex gives it.
+    fn with_new(order: &[u64], paragraphs: &[(u64, usize, &[f64])]) -> Preview {
+        let page = page_of(
+            &[
+                (Some(1), 72.0, 600.0, 200.0),
+                (Some(1), 72.0, 612.0, 200.0),
+                (Some(2), 72.0, 624.0, 200.0),
+                (Some(3), 72.0, 636.0, 200.0),
+                (Some(3), 72.0, 648.0, 200.0),
+                (None, 72.0, 700.0, 200.0),
+                (Some(4), 320.0, 640.0, 200.0),
+            ],
+            serde_json::json!([]),
+        );
+        let placement = |par_id, x, baselines: &[f64]| Placement {
+            par_id,
+            fragments: vec![fragment(1, x, baselines)],
+        };
+        let mut p = Preview::default();
+        p.apply_layout(
+            vec![page],
+            1,
+            vec![
+                placement(1, 72.0, &[600.0, 612.0]),
+                placement(2, 72.0, &[624.0]),
+                placement(3, 72.0, &[636.0, 648.0]),
+                placement(4, 320.0, &[640.0]),
+            ],
+            None,
+        );
+        for (id, n, at) in paragraphs {
+            let of = vec![fragment(1, 72.0, at)];
+            p.apply_paragraph(*id, live_lines(*n), of, 2);
+        }
+        p.set_order(order.to_vec());
+        p
+    }
+
+    #[test]
+    fn a_new_paragraph_makes_room_for_itself() {
+        let all = |p: &Preview| (drawn(&p.page_parts(1).0), drawn(&p.page_parts(1).1));
+        // rtex puts it on the line of paragraph 3
+        let p = with_new(&[1, 2, 9, 3, 4], &[(9, 1, &[636.0])]);
+        let rest = |third: &[f64]| {
+            let mut own = [&[600.0, 612.0, 624.0], third, &[700.0, 640.0]].concat();
+            own.sort_by(f64::total_cmp);
+            own
+        };
+        assert_eq!(all(&p), (rest(&[648.0, 660.0]), vec![636.0]));
+        assert_eq!(p.unit_rows(9)[0].bbox[3], 638.0 * 65536.0);
+        // its line wraps
+        let p = with_new(&[1, 2, 9, 3, 4], &[(9, 2, &[636.0, 648.0])]);
+        assert_eq!(all(&p), (rest(&[660.0, 672.0]), vec![636.0, 648.0]));
+        // a second one after it, which rtex puts under it, and the first grown since then
+        let two: [(u64, usize, &[f64]); 2] = [(9, 2, &[636.0, 648.0]), (10, 1, &[648.0])];
+        let p = with_new(&[1, 2, 9, 10, 3, 4], &two);
+        assert_eq!(all(&p), (rest(&[672.0, 684.0]), vec![636.0, 648.0, 660.0]));
+        // under a paragraph grown by a line, which rtex has counted in
+        let two: [(u64, usize, &[f64]); 2] = [(2, 2, &[624.0, 636.0]), (9, 1, &[648.0])];
+        let p = with_new(&[1, 2, 9, 3, 4], &two);
+        let own = vec![600.0, 612.0, 640.0, 660.0, 672.0, 700.0];
+        assert_eq!(all(&p), (own, vec![624.0, 636.0, 648.0]));
+        // under one that such a paragraph has moved
+        let two: [(u64, usize, &[f64]); 2] = [(1, 3, &[600.0, 612.0, 624.0]), (9, 1, &[636.0])];
+        let p = with_new(&[1, 2, 9, 3, 4], &two);
+        let own = vec![636.0, 640.0, 660.0, 672.0, 700.0];
+        assert_eq!(all(&p), (own, vec![600.0, 612.0, 624.0, 648.0]));
+        // over the first one, in its place
+        let p = with_new(&[9, 1, 2, 3, 4], &[(9, 1, &[588.0])]);
+        let own = vec![612.0, 624.0, 636.0, 640.0, 648.0, 660.0, 700.0];
+        assert_eq!(all(&p), (own, vec![600.0]));
+        // the last lines wait where they would be on the footnote
+        let long: Vec<f64> = (0..5).map(|i| 636.0 + 12.0 * i as f64).collect();
+        let p = with_new(&[1, 2, 9, 3, 4], &[(9, 5, &long)]);
+        assert_eq!(all(&p), (rest(&[]), long));
     }
 
     #[test]

@@ -113,6 +113,11 @@ impl Doc {
         self.page_origin(over.page) + point(px(x + 12.0), px(y + 12.0))
     }
 
+    /// Where the caret was drawn, in the window.
+    pub(crate) fn caret_drawn(&self) -> Option<Bounds<Pixels>> {
+        self.caret_bounds.get()
+    }
+
     fn page_origin(&self, page: u32) -> Point<Pixels> {
         let bounds = self.page_bounds.take();
         self.page_bounds.set(bounds.clone());

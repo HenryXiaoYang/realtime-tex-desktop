@@ -464,6 +464,43 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
     p.page_has("Fourier");
 }
 
+/// What is typed on right after a number that is still awaited goes on after it, over the end of the
+/// line too: `cargo test typing_goes_on_after -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn typing_goes_on_after_an_awaited_number(cx: &mut TestAppContext) {
+    crate::engine::configure("", "/Library/TeX/texbin");
+    let text = "\\documentclass[twocolumn]{article}\n\\begin{document}\nSee it here.\n\nThe next one.\n\n\\begin{figure}[h]\n  A drawing.\n  \\caption{Rod}\n\\end{figure}\n\\end{document}\n";
+    let mut p = Paper::new("awaited", &[("main.tex", text)], "See", cx);
+    p.page_has("See it here");
+    p.caret(" here");
+    p.type_text(" ");
+    p.open(Workspace::open_reference_picker);
+    p.keys("rod|enter");
+    let words = " and what it shows, which is a good deal more than fits on a line";
+    let mut awaited = 0;
+    for letter in words.chars() {
+        p.type_text(&letter.to_string());
+        p.settle();
+        let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+        let caret = p.cx.read(|cx| doc.read(cx).caret_drawn());
+        if let Some((number, caret)) = p.cx.debug_bounds("awaited").zip(caret) {
+            awaited += 1;
+            // (after a space the caret is at the tie until a letter follows)
+            if letter == ' ' {
+                continue;
+            }
+            let before = caret.origin.y < number.bottom() && caret.origin.x < number.origin.x;
+            assert!(!before, "{caret:?} is before the number {number:?}");
+        }
+    }
+    assert!(awaited > 0, "the number was awaited");
+    let source = p.source();
+    let want = format!("See it Figure~\\ref{{fig:rod}}{words} here.");
+    assert!(source.contains(&want), "{source}");
+    p.page_has("See it Figure 1 and what it shows");
+}
+
 /// The same typed letter by letter, in the LaTeX box and in Source mode, and no run for a key half
 /// typed: `cargo test numbers_typed -- --ignored`.
 #[gpui_kit::test]
