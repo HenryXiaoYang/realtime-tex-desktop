@@ -901,7 +901,8 @@ struct About {
     width: f32,
 }
 
-#[cfg(test)]
+// it finds rows by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
 mod tests {
     use super::super::Workspace;
     use super::super::rows::{ROW, Side};
