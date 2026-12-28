@@ -278,7 +278,7 @@ pub(super) fn pages(cx: &App) -> Vec<Page> {
             |s, v| s.live_preview = v,
         ),
         switch(
-            "Enter makes a gap with \\\\ (no first-line indent), not a paragraph",
+            "Enter makes a gap with \\\\\\\\ (no first-line indent), not a paragraph",
             |s| s.enter_no_indent,
             |s, v| s.enter_no_indent = v,
         ),
