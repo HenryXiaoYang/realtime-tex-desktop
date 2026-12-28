@@ -251,6 +251,8 @@ impl Doc {
             .blocks
             .iter()
             .find(|b| b.range.contains(&offset) || b.range.start >= offset)
+            // (the end of the last one)
+            .or(self.blocks.last())
         else {
             return;
         };

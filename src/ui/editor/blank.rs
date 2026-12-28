@@ -195,6 +195,15 @@ impl Doc {
         Some((Place::at(&self.source, at, above), above))
     }
 
+    pub(super) fn middle_of_view(&self) -> Option<Spot> {
+        let middle = self.scroll.bounds().center();
+        let pages = self.page_bounds.take();
+        self.page_bounds.set(pages.clone());
+        let (page, _) = pages.into_iter().find(|p| p.1.contains(&middle))?;
+        let (_, y, _) = self.hit(page, middle)?;
+        Some(Spot::Gap(page, y))
+    }
+
     /// The end of the document, when `y` on `page` is under all of its text.
     pub(super) fn spot_under(&self, page: u32, y: f64) -> Option<Spot> {
         if self.blocks.is_empty() {
@@ -427,6 +436,18 @@ impl Doc {
             })
         });
         let size = size(&font).unwrap_or(10.0 * 65536.0) * item.scale();
+        // the first heading of a paper in LaTeX's own font: that font's bold
+        let own = |f: &engine::FontDesc| {
+            let name = f.name.as_deref().unwrap_or_default();
+            name.contains("lmr") || name.contains("cmr")
+        };
+        let font = font.map(|f| match item.scale() > 1.0 && own(&f) {
+            true => engine::FontDesc {
+                name: Some("lmbx12".into()),
+                ..Default::default()
+            },
+            false => f,
+        });
         (font, size)
     }
 

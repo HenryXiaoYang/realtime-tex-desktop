@@ -558,7 +558,8 @@ impl Doc {
         });
     }
 
-    /// The menu for a new block after the caret's, or the selected ones.
+    /// The menu for a new block after the caret's, or the selected ones; with neither, in the
+    /// middle of what is on screen.
     pub(super) fn add_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_blank() {
             return self.open_menu_here(false, window, cx);
@@ -566,9 +567,11 @@ impl Doc {
         let at = match (self.selection(), &self.caret) {
             (Some((_, last)), _) => Some(last),
             (None, Some(c)) => self.block_of(c.off),
-            (None, None) => self.blocks.len().checked_sub(1),
+            (None, None) => None,
         };
-        let spot = at.map_or(Spot::Gap(1, 0.0), Spot::Below);
+        let spot = at.map(Spot::Below).or_else(|| self.middle_of_view());
+        let end = self.blocks.len().saturating_sub(1);
+        let spot = spot.unwrap_or(Spot::Below(end));
         self.add_at(spot, window, cx);
     }
 
