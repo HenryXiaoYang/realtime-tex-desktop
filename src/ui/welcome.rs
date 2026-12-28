@@ -2,11 +2,14 @@
 // ↑ ↓ and Return to open one) and the way to start a new one or open a folder. ↓ takes the keys
 // from the search to the list, where VoiceOver hears the project at hand; typing goes back.
 use crate::ui::controls::{Button, focus, text_input};
+use crate::ui::dialog::{self, WindowExt as _};
+use crate::ui::palette::{backdrop, readable_on};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
 use crate::ui::workspace::{CloseTab, open_settings};
+use beui::alert::{Alert, AlertVariant};
 use beui::field::{Field as TextField, FieldEvent};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, TitleBar};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, Theme, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -43,7 +46,7 @@ pub fn setup_ok() -> bool {
 pub fn open_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Welcome>)>> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(780.0), px(520.0)), cx)),
-        window_min_size: Some(size(px(660.0), px(420.0))),
+        window_min_size: Some(size(px(660.0), px(470.0))),
         ..TitleBar::window_options()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
@@ -62,7 +65,7 @@ pub fn report(message: String, cx: &mut App) {
     if let Some(w) = cx.active_window().or_else(|| cx.windows().first().copied()) {
         let _ = w.update(cx, |_, window, cx| {
             // the answer is only OK
-            drop(window.prompt(PromptLevel::Warning, &message, None, &["OK"], cx));
+            drop(dialog::prompt(&message, None, &["OK"], window, cx));
         });
     }
 }
@@ -123,34 +126,25 @@ impl Welcome {
         if !self.no_rtex && !self.no_tex {
             return None;
         }
-        let theme = cx.theme();
-        let line = |text: String, button: Button| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    Icon::default()
-                        .path("icons/triangle-alert.svg")
-                        .small()
-                        .text_color(theme.warning),
-                )
-                .child(div().flex_1().min_w_0().text_sm().child(text))
-                .child(button.small().outline().flex_shrink_0())
+        // under way, it is no longer a warning
+        let line = |id: &'static str, under_way: bool, text: String, button: Button| {
+            Alert::new(id)
+                .variant(if under_way {
+                    AlertVariant::Info
+                } else {
+                    AlertVariant::Warning
+                })
+                .show_icon(true)
+                .title(text)
+                .action(button.small().outline())
         };
         Some(
             div()
-                .id("setup")
-                .mx_5()
-                .mt_3()
-                .p_3()
+                .px_3()
+                .pb_3()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.warning)
-                .role(Role::Alert)
                 .when(self.no_rtex, |d| {
                     let get = |label: &'static str| {
                         Button::new("setup-rtex")
@@ -159,28 +153,44 @@ impl Welcome {
                     };
                     d.child(match cx.try_global::<RtexDownload>() {
                         Some(RtexDownload::Running) => line(
+                            "no-rtex",
+                            true,
                             "Downloading rtex, the engine that typesets the pages…".into(),
-                            Button::new("setup-rtex").label("Downloading…").disabled(true),
+                            Button::new("setup-rtex")
+                                .label("Downloading…")
+                                .loading(true),
                         ),
                         Some(RtexDownload::Failed(why)) => line(
+                            "no-rtex",
+                            false,
                             format!("Couldn’t download rtex ({why}). Check the connection and try again, or choose an rtex binary in Settings."),
                             get("Try Again"),
                         ),
                         _ => line(
+                            "no-rtex",
+                            false,
                             "rtex, the engine that typesets the pages, isn’t here yet.".into(),
                             get("Download rtex"),
                         ),
                     })
                 })
                 .when(self.no_tex, |d| {
-                    let text = match cx.try_global::<TexInstall>() {
-                        Some(TexInstall::Running(p)) => format!(
-                            "Installing TeX Live for LuaLaTeX: {:.0}% done.",
-                            p.fraction() * 100.0
+                    let (under_way, text) = match cx.try_global::<TexInstall>() {
+                        Some(TexInstall::Running(p)) => (
+                            true,
+                            format!(
+                                "Installing TeX Live for LuaLaTeX: {:.0}% done.",
+                                p.fraction() * 100.0
+                            ),
                         ),
-                        _ => "LuaLaTeX isn’t installed, so no page can be typeset.".into(),
+                        _ => (
+                            false,
+                            "LuaLaTeX isn’t installed, so no page can be typeset.".into(),
+                        ),
                     };
                     d.child(line(
+                        "no-tex",
+                        under_way,
                         text,
                         Button::new("setup-tex")
                             .label("Set Up LaTeX…")
@@ -237,15 +247,15 @@ impl Welcome {
             "{} may be on a disk that is not connected, or it was moved or deleted.",
             tilde(&root)
         );
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = dialog::prompt(
             &format!("“{name}” is not there any more"),
             Some(&detail),
             &["Remove from List", "Cancel"],
+            window,
             cx,
         );
         cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
+            if answer.await == Some(0) {
                 let _ = this.update(cx, |_, cx| {
                     projects::forget(&root, cx);
                     cx.notify();
@@ -259,6 +269,9 @@ impl Welcome {
     /// the top gives them back), Return opens, ⌘⌫ takes the one at hand off the list, Escape
     /// clears the search or goes back to it; typing in the list goes to the search.
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
         let shown = self.shown(cx);
         let n = shown.len();
         let in_list = self.list.is_focused(window);
@@ -315,11 +328,12 @@ impl Welcome {
 
     /// The search, over the list of projects.
     fn header(&self) -> impl IntoElement {
-        div()
-            .px_5()
-            .pt_4()
-            .pb_3()
-            .child(text_input(&self.search).left_icon(Icon::new(IconName::Search).small()))
+        div().p_3().child(
+            text_input(&self.search)
+                .left_icon(Icon::new(IconName::Search).small())
+                // clear of the icon
+                .text_style(|t| t.pl(px(36.0))),
+        )
     }
 
     fn row(&self, ix: usize, r: &Recent, in_list: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -330,6 +344,9 @@ impl Welcome {
             .map_or(r.root.to_string_lossy(), |n| n.to_string_lossy())
             .to_string();
         let there = !self.missing.contains(&r.root);
+        // on the lit row's fill as well
+        let lit = theme.background.blend(theme.list_active);
+        let readable = |color| readable_on(color, lit, 4.5);
         let selected = ix == self.selected;
         let root = r.root.clone();
         let forget = r.root.clone();
@@ -354,7 +371,7 @@ impl Welcome {
             .aria_description("Return opens it; Command-Delete removes it from the list")
             .aria_selected(selected)
             .when(selected, |d| d.aria_active_descendant())
-            .child(avatar(&name, there))
+            .child(avatar(&name, there, theme))
             .child(
                 div()
                     .flex_1()
@@ -367,7 +384,7 @@ impl Welcome {
                             .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .truncate()
-                            .when(!there, |d| d.text_color(theme.muted_foreground))
+                            .when(!there, |d| d.text_color(readable(theme.muted_foreground)))
                             .child(name),
                     )
                     .child(
@@ -375,9 +392,9 @@ impl Welcome {
                             .text_xs()
                             .truncate()
                             .text_color(if there {
-                                theme.muted_foreground
+                                readable(theme.muted_foreground)
                             } else {
-                                theme.danger
+                                readable(theme.danger)
                             })
                             .child(if there {
                                 place
@@ -396,7 +413,7 @@ impl Welcome {
             .h(px(52.0))
             .pl_2()
             .pr_3()
-            .rounded_md()
+            .rounded(px(12.0))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selected = ix;
@@ -458,9 +475,6 @@ impl Welcome {
             .gap_4()
             .px_6()
             .pb_6()
-            .bg(crate::ui::palette::backdrop(theme))
-            .border_r_1()
-            .border_color(theme.border)
             .children(self.icon.clone().map(|icon| {
                 img(icon)
                     .size(px(128.0))
@@ -568,25 +582,25 @@ fn tour_button(id: &'static str) -> Button {
         .on_click(|_, _, cx| projects::start_tour(cx))
 }
 
-/// A project's tile: its initials on a colour of its own (gray when its folder is gone).
-fn avatar(name: &str, there: bool) -> impl IntoElement {
-    let hue = name
-        .bytes()
-        .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32))
-        % 360;
-    // dark enough across all hues (including yellow/cyan) that white initials clear 4.5:1
-    let bg = hsla(hue as f32 / 360.0, if there { 0.5 } else { 0.0 }, 0.32, 1.0);
+/// A project's tile: its initials (paler when its folder is gone).
+fn avatar(name: &str, there: bool, theme: &Theme) -> impl IntoElement {
     div()
         .size(px(32.0))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
-        .bg(bg)
-        .text_color(white())
+        .rounded_full()
+        .bg(theme.background)
+        .border_1()
+        .border_color(theme.border)
+        .text_color(if there {
+            theme.foreground
+        } else {
+            theme.muted_foreground
+        })
         .text_xs()
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::MEDIUM)
         .child(initials(name))
 }
 
@@ -633,15 +647,8 @@ impl Render for Welcome {
         self.selected = self.selected.min(shown.len().saturating_sub(1));
         let none_yet = cx.global::<Projects>().list.is_empty();
         let theme = cx.theme().clone();
-        let body: AnyElement = if none_yet {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(self.header())
-                .child(self.no_projects(cx))
-                .into_any_element()
+        let list: AnyElement = if none_yet {
+            self.no_projects(cx).into_any_element()
         } else {
             let in_list = self.list.is_focused(window);
             let rows: Vec<AnyElement> = shown
@@ -650,47 +657,51 @@ impl Render for Welcome {
                 .map(|(i, r)| self.row(i, r, in_list, cx))
                 .collect();
             let q = self.search.read(cx).text().trim().to_string();
-            // as wide as the window leaves it, whatever the paths' length: they shorten
             div()
+                .id("projects")
                 .flex_1()
-                .min_w_0()
                 .min_h_0()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(self.header())
-                .child(
-                    div()
-                        .id("projects")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .track_focus(&self.list)
-                        .px_3()
-                        .pb_3()
-                        .role(Role::ListBox)
-                        .aria_label("Recent projects")
-                        .children(rows)
-                        .when(shown.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .pt_8()
-                                    .text_center()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child(format!("No project matches “{q}”")),
-                            )
-                        }),
-                )
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .track_focus(&self.list)
+                .px_3()
+                .pb_3()
+                .role(Role::ListBox)
+                .aria_label("Recent projects")
+                .children(rows)
+                .when(shown.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .pt_8()
+                            .text_center()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("No project matches “{q}”")),
+                    )
+                })
                 .into_any_element()
         };
-        div()
-            .size_full()
+        // the projects on a card over the backdrop, as wide as the window leaves it, whatever the
+        // paths' length: they shorten
+        let card = div()
+            .flex_1()
+            .min_w_0()
+            .mr_2()
+            .mb_2()
             .flex()
             .flex_col()
+            .rounded(px(16.0))
+            .border_1()
+            .border_color(theme.border)
             .bg(theme.background)
-            .text_color(theme.foreground)
+            .shadow_xs()
+            .child(self.header())
+            .children(self.setup(cx))
+            .child(list);
+        dialog::window_root(cx)
+            .flex()
+            .flex_col()
+            .bg(backdrop(&theme))
             .capture_key_down(cx.listener(Self::on_key))
             // ⌘W closes this window as it closes any
             .on_action(cx.listener(|_, _: &CloseTab, window, cx| {
@@ -729,18 +740,18 @@ impl Render for Welcome {
                                 .on_click(|_, _, cx| open_settings(cx)),
                         ),
                     )
-                    .bg(theme.title_bar)
-                    .border_color(theme.title_bar_border),
+                    .border_b_0()
+                    .bg(transparent_black()),
             )
-            .children(self.setup(cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .child(self.brand(cx))
-                    .child(body),
+                    .child(card),
             )
+            .children(dialog::layers(window, cx))
     }
 }
 
