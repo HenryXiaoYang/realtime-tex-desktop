@@ -280,6 +280,47 @@ pub fn visible_chars(src: &str) -> Vec<(char, Range<usize>)> {
         .collect()
 }
 
+/// Known text-mode logo and ellipsis macros expanded for plain-text summaries and outlines.
+fn expand_logos(src: &str) -> String {
+    const LOGOS: &[(&str, &str)] = &[
+        ("\\LaTeXe", "LaTeX2e"),
+        ("\\LuaLaTeX", "LuaLaTeX"),
+        ("\\XeLaTeX", "XeLaTeX"),
+        ("\\pdfLaTeX", "pdfLaTeX"),
+        ("\\BibTeX", "BibTeX"),
+        ("\\LaTeX", "LaTeX"),
+        ("\\TeX", "TeX"),
+        ("\\textellipsis", "…"),
+        ("\\ldots", "…"),
+        ("\\dots", "…"),
+    ];
+    if !src.contains('\\') {
+        return src.to_string();
+    }
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    'outer: while let Some(pos) = rest.find('\\') {
+        out.push_str(&rest[..pos]);
+        rest = &rest[pos..];
+        for &(cmd, rep) in LOGOS {
+            if let Some(after) = rest.strip_prefix(cmd)
+                && !after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '@')
+            {
+                out.push_str(rep);
+                rest = after.strip_prefix("{}").unwrap_or(after);
+                continue 'outer;
+            }
+        }
+        let step = rest.char_indices().nth(1).map_or(rest.len(), |(i, _)| {
+            i + rest[i..].chars().next().map_or(0, char::len_utf8)
+        });
+        out.push_str(&rest[..step]);
+        rest = &rest[step..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The text `src` prints, as plain text: a line per paragraph.
 pub fn plain_text(src: &str) -> String {
     let mut out: Vec<String> = vec![];
@@ -295,7 +336,7 @@ pub fn plain_text(src: &str) -> String {
     out.push(para);
     out.iter()
         .map(|p| {
-            visible_source(p)
+            visible_source(&expand_logos(p))
                 .text
                 .iter()
                 .collect::<String>()
@@ -320,7 +361,8 @@ struct Visible {
     end: Vec<usize>,
 }
 
-// commands whose first argument is not printed (a label, a key, a file, an environment name)
+// commands whose arguments are not running text (a label, a key, a file, an environment name, or
+// dummy-text / setup options)
 const HIDDEN_ARG: &[&str] = &[
     "label",
     "ref",
@@ -338,10 +380,15 @@ const HIDDEN_ARG: &[&str] = &[
     "autocite",
     "footcite",
     "nocite",
+    "bibitem",
     "begin",
     "end",
     "includegraphics",
     "adjincludegraphics",
+    "includepdf",
+    "lstinputlisting",
+    "inputminted",
+    "VerbatimInput",
     "input",
     "include",
     "hspace",
@@ -356,7 +403,29 @@ const HIDDEN_ARG: &[&str] = &[
     "multirow",
     "setlength",
     "addtolength",
+    "setcounter",
+    "addtocounter",
+    "lipsum",
+    "blindtext",
+    "Blindtext",
+    "kant",
+    "bibliographystyle",
+    "bibliography",
+    "addbibresource",
+    "pagestyle",
+    "thispagestyle",
+    "pagenumbering",
+    "mcmsetup",
+    "lstset",
+    "captionsetup",
+    "hypersetup",
 ];
+
+fn is_hidden_cmd(name: &str) -> bool {
+    HIDDEN_ARG.contains(&name)
+        || (name.len() > 3
+            && (name.ends_with("cite") || name.ends_with("cites") || name.ends_with("ref")))
+}
 
 /// Environments whose arguments print nothing.
 const SILENT_ARGS: &[&str] = &[
@@ -378,9 +447,89 @@ const SILENT_ARGS: &[&str] = &[
     "enumerate",
     "description",
     "tikzpicture",
+    "thebibliography",
+    "ReportAiUse",
+    "lstlisting",
+    "minted",
+    "verbatim",
+    "verbatim*",
+    "Verbatim",
+    "BVerbatim",
+    "LVerbatim",
+    "SaveVerbatim",
+    "tcblisting",
 ];
 
+/// Inner body byte range of a `scan::verbatim_regions` slice `vr` (delimiters and options stripped).
+fn verbatim_body(src: &str, vr: &Range<usize>) -> Range<usize> {
+    let slice = &src[vr.clone()];
+    if let Some(rest) = slice.strip_prefix("\\begin{")
+        && let Some((env, _)) = rest.split_once('}')
+    {
+        let mut head = vr.start + "\\begin{".len() + env.len() + 1;
+        let ws = src[head..vr.end]
+            .bytes()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        if src[head + ws..vr.end].starts_with('[')
+            && let Some(close) = super::scan::opts_close(src, head + ws)
+            && close < vr.end
+        {
+            head = close + 1;
+        }
+        if src[head..vr.end].starts_with('\n') {
+            head += 1;
+        }
+        let end_tag = format!("\\end{{{env}}}");
+        let tail = if slice.ends_with(&end_tag) {
+            vr.end - end_tag.len()
+        } else {
+            vr.end
+        };
+        return head.min(tail)..tail;
+    }
+    // inline \verb|...| or \lstinline[...]|...| / {…}
+    let mut head = vr.start + 1;
+    while head < vr.end && src.as_bytes()[head].is_ascii_alphabetic() {
+        head += 1;
+    }
+    if head < vr.end && src.as_bytes()[head] == b'*' {
+        head += 1;
+    }
+    while head < vr.end && matches!(src.as_bytes()[head], b' ' | b'\t') {
+        head += 1;
+    }
+    if src[head..vr.end].starts_with('[')
+        && let Some(close) = super::scan::opts_close(src, head)
+        && close < vr.end
+    {
+        head = close + 1;
+        while head < vr.end && matches!(src.as_bytes()[head], b' ' | b'\t') {
+            head += 1;
+        }
+    }
+    if slice.starts_with("\\mintinline")
+        && src[head..vr.end].starts_with('{')
+        && let Some(close) = super::scan::group_close(src, head)
+        && close < vr.end
+    {
+        head = close + 1;
+        while head < vr.end && matches!(src.as_bytes()[head], b' ' | b'\t') {
+            head += 1;
+        }
+    }
+    let open_len = src[head..vr.end].chars().next().map_or(0, char::len_utf8);
+    let close_len = src[head + open_len..vr.end]
+        .chars()
+        .next_back()
+        .map_or(0, char::len_utf8);
+    let start = (head + open_len).min(vr.end);
+    let end = vr.end.saturating_sub(close_len).max(start);
+    start..end
+}
+
 fn visible_source(src: &str) -> Visible {
+    let verbatim = super::scan::verbatim_regions(src);
     let s: Vec<(usize, char)> = src.char_indices().collect();
     let at = |k: usize| s.get(k).map_or('\0', |c| c.1);
     let pos = |k: usize| s.get(k).map_or(src.len(), |c| c.0);
@@ -419,9 +568,31 @@ fn visible_source(src: &str) -> Visible {
         s.len()
     };
     let mut i = 0;
+    let mut vi = 0;
     while i < s.len() {
-        let c = at(i);
         let space = |v: &Visible| v.text.last().is_some_and(|&l| l != ' ');
+        while vi < verbatim.len() && verbatim[vi].end <= pos(i) {
+            vi += 1;
+        }
+        if let Some(vr) = verbatim.get(vi).filter(|vr| vr.start == pos(i)) {
+            let body = verbatim_body(src, vr);
+            while i < s.len() && pos(i) < vr.end {
+                let p = pos(i);
+                if p >= body.start && p < body.end {
+                    let ch = at(i);
+                    if ch.is_whitespace() {
+                        if space(&v) {
+                            emit(&mut v, ' ', i, i + 1);
+                        }
+                    } else {
+                        emit(&mut v, ch, i, i + 1);
+                    }
+                }
+                i += 1;
+            }
+            continue;
+        }
+        let c = at(i);
         match c {
             '%' => {
                 while i < s.len() && at(i) != '\n' {
@@ -445,7 +616,7 @@ fn visible_source(src: &str) -> Visible {
                     if at(k) == '\n' {
                         k += 1;
                     }
-                    if HIDDEN_ARG.contains(&name.as_str()) {
+                    if is_hidden_cmd(&name) {
                         loop {
                             let j = group(k, '[', ']');
                             if j == k {
@@ -456,13 +627,16 @@ fn visible_source(src: &str) -> Visible {
                         let name_at = k;
                         k = group(k, '{', '}');
                         // the arguments of an environment that prints none of them (a
-                        // minipage's width, a table's columns)
+                        // minipage's width, a table's columns, a bibliography's widest label)
                         let env: String = s[name_at.min(k)..k]
                             .iter()
                             .map(|c| c.1)
                             .filter(|c| *c != '{' && *c != '}')
                             .collect();
-                        if name == "begin" && SILENT_ARGS.contains(&env.as_str()) {
+                        if name == "begin"
+                            && (SILENT_ARGS.contains(&env.as_str())
+                                || src[pos(k)..].contains("\\bibitem"))
+                        {
                             loop {
                                 let j = group(group(k, '[', ']'), '{', '}');
                                 if j == k {
@@ -473,6 +647,10 @@ fn visible_source(src: &str) -> Visible {
                         }
                         // a table cell's span and column spec: \multicolumn{2}{c}{text}
                         if name == "multicolumn" || name == "multirow" {
+                            k = group(k, '{', '}');
+                        }
+                        // \setcounter{name}{value}
+                        if name == "setcounter" || name == "addtocounter" {
                             k = group(k, '{', '}');
                         }
                     }
@@ -533,28 +711,42 @@ fn fold(c: char) -> char {
 /// Cells of the alignment table beyond which a narrower window is aligned instead.
 const MAX_CELLS: usize = 8_000_000;
 
-/// For each char of `a[a0..a1]`, the index of the char of `b[b0..b1]` it matches (LCS), or -1.
+/// For each char of `a[a0..a1]`, the index of the char of `b[b0..b1]` it matches (LCS, breaking
+/// ties in favour of contiguous runs so macro-generated paragraphs like `\lipsum` do not scatter
+/// characters of nearby prose across unrelated words), or -1.
 fn align(a: &[char], b: &[char], (a0, a1): (usize, usize), (b0, b1): (usize, usize)) -> Vec<i64> {
     let mut out = vec![-1; a.len()];
     let (n, m) = (a1 - a0, b1 - b0);
     if n == 0 || m == 0 {
         return out;
     }
+    const BASE: u32 = 1 << 16;
+    let step = |i: usize, j: usize| -> u32 {
+        let same_word = i > 1
+            && j > 1
+            && a[a0 + i - 1] != ' '
+            && a[a0 + i - 2] != ' '
+            && fold(a[a0 + i - 2]) == b[b0 + j - 2];
+        BASE + u32::from(same_word)
+    };
     let w = m + 1;
-    let mut dp = vec![0u16; (n + 1) * w];
+    let mut dp = vec![0u32; (n + 1) * w];
     for i in 1..=n {
         let ca = fold(a[a0 + i - 1]);
         for j in 1..=m {
+            let skip = dp[(i - 1) * w + j].max(dp[i * w + j - 1]);
             dp[i * w + j] = if ca == b[b0 + j - 1] {
-                dp[(i - 1) * w + j - 1] + 1
+                skip.max(dp[(i - 1) * w + j - 1] + step(i, j))
             } else {
-                dp[(i - 1) * w + j].max(dp[i * w + j - 1])
+                skip
             };
         }
     }
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
-        if fold(a[a0 + i - 1]) == b[b0 + j - 1] && dp[i * w + j] == dp[(i - 1) * w + j - 1] + 1 {
+        if fold(a[a0 + i - 1]) == b[b0 + j - 1]
+            && dp[i * w + j] == dp[(i - 1) * w + j - 1] + step(i, j)
+        {
             out[a0 + i - 1] = (b0 + j - 1) as i64;
             i -= 1;
             j -= 1;
@@ -562,6 +754,37 @@ fn align(a: &[char], b: &[char], (a0, a1): (usize, usize), (b0, b1): (usize, usi
             i -= 1;
         } else {
             j -= 1;
+        }
+    }
+    // Prune a lone character torn off an adjacent source token across a wide unmapped macro span.
+    let raw = out.clone();
+    for idx in a0..a1 {
+        if raw[idx] < 0 {
+            continue;
+        }
+        let near_lo = idx.saturating_sub(16).max(a0);
+        let near_hi = (idx + 17).min(a1);
+        let isolated = (near_lo..near_hi).all(|k| k == idx || raw[k] < 0 || a[k] == ' ');
+        if !isolated {
+            continue;
+        }
+        let prev = (a0..idx).rev().find(|&k| raw[k] >= 0 && a[k] != ' ');
+        let next = (idx + 1..a1).find(|&k| raw[k] >= 0 && a[k] != ' ');
+        let torn = prev.is_some_and(|p| idx - p > 24 && (raw[idx] - raw[p]).abs() <= 2)
+            || next.is_some_and(|nx| nx - idx > 24 && (raw[nx] - raw[idx]).abs() <= 2);
+        if torn {
+            out[idx] = -1;
+        }
+    }
+    // A space floating inside unmatched macro text (touching no matched glyph on either side)
+    // carries no position of its own.
+    for idx in a0..a1 {
+        if out[idx] >= 0
+            && a[idx] == ' '
+            && (idx == a0 || out[idx - 1] < 0)
+            && (idx + 1 >= a1 || out[idx + 1] < 0)
+        {
+            out[idx] = -1;
         }
     }
     out
@@ -582,8 +805,9 @@ fn char_map(gt: &GlyphText, vis: &Visible, around: usize) -> (Vec<i64>, usize, u
         b1 = b0 + width;
     }
     let matched = align(&gt.text, &vis.text, (a0, a1), (b0, b1));
-    // ties can put a letter on the same letter in nearby markup (an option, a key): each word as
-    // a whole settles them, at its occurrence in the source nearest where the alignment points
+    // ties can put a letter on the same letter in nearby markup (an option, a key): each word
+    // that the alignment actually matched settles as a whole, at its whole-word occurrence in the
+    // source nearest where the alignment points, keeping monotonic order.
     let mut at = matched.clone();
     let mut ws = a0;
     while ws < a1 {
@@ -592,11 +816,29 @@ fn char_map(gt: &GlyphText, vis: &Visible, around: usize) -> (Vec<i64>, usize, u
             we += 1;
         }
         let word: Vec<char> = gt.text[ws..we].iter().map(|&c| fold(c)).collect();
-        if !word.is_empty() && word.len() <= m {
+        let matched_chars = matched[ws..we].iter().filter(|&&v| v >= 0).count();
+        if !word.is_empty() && word.len() <= m && matched_chars * 2 >= word.len() {
             let near = nearest_match(&matched, ws, a0, a1);
+            let lo_bound = (a0..ws).rev().find_map(|i| (at[i] >= 0).then_some(at[i]));
+            let hi_bound = (we..a1).find_map(|i| (matched[i] >= 0).then_some(matched[i]));
+            let whole_word = |k: usize| {
+                let l_ok =
+                    k == 0 || !vis.text[k - 1].is_alphanumeric() || !word[0].is_alphanumeric();
+                let end = k + word.len();
+                let r_ok = end == m
+                    || !vis.text[end].is_alphanumeric()
+                    || !word.last().unwrap().is_alphanumeric();
+                l_ok && r_ok
+            };
+            let in_order = |k: usize| {
+                lo_bound.is_none_or(|lo| k as i64 > lo)
+                    && hi_bound.is_none_or(|hi| (k + word.len()) as i64 <= hi)
+            };
             let mut occ: Option<usize> = None;
             for k in (0..=m - word.len())
-                .filter(|&k| vis.text[k..k + word.len()] == word[..])
+                .filter(|&k| {
+                    vis.text[k..k + word.len()] == word[..] && whole_word(k) && in_order(k)
+                })
                 .take(256)
             {
                 if occ.is_none()
@@ -876,6 +1118,69 @@ mod tests {
         assert_eq!(
             source_offset(&gt, text(&gt).find("for").unwrap(), false, src),
             src.find("for")
+        );
+    }
+
+    #[test]
+    fn lipsum_and_verbatim_do_not_scatter_prose_matches() {
+        let src = "\\lipsum[4]\n\\emph{center of percussion} [Brody 1986], \\lipsum[5]";
+        let r1 = row(
+            "Quisque ullamcorper placerat ipsum in at on a et nonummy.",
+            100.0,
+        );
+        let r2 = row(
+            "center of percussion [Brody 1986], Fusce mauris in at on.",
+            112.0,
+        );
+        let gt = glyph_text_of(&[&r1, &r2]);
+        let srcs = char_sources(&gt, src);
+        let full = text(&gt);
+        let prose_start = full.find("center of percussion").unwrap();
+        let prose_end = prose_start + "center of percussion [Brody 1986],".len();
+        assert!(
+            srcs[..prose_start].iter().all(Option::is_none),
+            "leading \\lipsum must remain unmapped: {:?}",
+            &srcs[..prose_start]
+        );
+        assert!(
+            srcs[prose_end..].iter().all(|s| s.is_none()),
+            "trailing \\lipsum must remain unmapped: {:?}",
+            &srcs[prose_end..]
+        );
+        assert_eq!(
+            srcs[prose_start].as_ref().map(|r| r.start),
+            src.find("center")
+        );
+
+        let report = "\\begin{ReportAiUse}{9}\n\\bibitem{AI1}\nBing AI\n\\begin{lstlisting}[language=python]\ndef selection_sort(arr):\n    min_idx = i\n\\end{lstlisting}\nAfter listing.\n\\end{ReportAiUse}";
+        let lr1 = row("Bing AI", 100.0);
+        let lr2 = row("def selection_sort(arr):", 112.0);
+        let lr3 = row("min_idx = i", 124.0);
+        let lr4 = row("After listing.", 136.0);
+        let lgt = glyph_text_of(&[&lr1, &lr2, &lr3, &lr4]);
+        let m = crate::document::caret::char_map(&lgt, report, 0);
+        // prose before and after lstlisting has caret stops; lstlisting code itself is an atom
+        let code_range = (report.find("\\begin{lstlisting}").unwrap() + 1)
+            ..report.find("\\end{lstlisting}").unwrap();
+        assert!(
+            m.stops
+                .iter()
+                .any(|s| s.off == report.find("Bing").unwrap())
+        );
+        assert!(
+            m.stops
+                .iter()
+                .any(|s| s.off == report.find("After").unwrap())
+        );
+        assert!(
+            m.stops.iter().all(|s| !code_range.contains(&s.off)),
+            "no prose caret stop inside lstlisting: {:?}",
+            m.stops
+        );
+
+        assert_eq!(
+            plain_text("What's \\LaTeX? The \\TeX{}book\\ldots"),
+            "What's LaTeX? The TeXbook…"
         );
     }
 }

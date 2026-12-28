@@ -306,33 +306,89 @@ impl Doc {
             );
         // the selected block's outline, while no box is open
         let pad = 3.0 * self.zoom;
-        let accent = palette::marks(self.dark_pages(cx), cx).accent;
-        let outline = self
-            .selection()
-            .filter(|_| self.active.is_none())
-            .and_then(|(lo, hi)| {
-                union(
-                    self.blocks[lo..=hi]
-                        .iter()
-                        .flat_map(|b| &b.rows)
-                        .filter(|r| r.page == n)
-                        .map(|r| r.bbox),
-                )
-            })
-            .map(|r| {
-                let (x, y) = (
-                    page_px(r[0], self.zoom) - pad,
-                    page_px(r[1], self.zoom) - pad,
-                );
+        let marks = palette::marks(self.dark_pages(cx), cx);
+        let accent = marks.accent;
+        let on_accent = marks.on_accent;
+        let sel = self.selection().filter(|_| self.active.is_none());
+        let outline_rect = sel.and_then(|(lo, hi)| {
+            union(
+                self.blocks[lo..=hi]
+                    .iter()
+                    .flat_map(|b| &b.rows)
+                    .filter(|r| r.page == n)
+                    .map(|r| r.bbox),
+            )
+        });
+        let outline = outline_rect.map(|r| {
+            let (x, y) = (
+                page_px(r[0], self.zoom) - pad,
+                page_px(r[1], self.zoom) - pad,
+            );
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(page_px(r[2], self.zoom) + pad - x))
+                .h(px(page_px(r[3], self.zoom) + pad - y))
+                .border_2()
+                .border_color(accent)
+        });
+        let edit_badge = sel.zip(outline_rect).and_then(|((lo, hi), r)| {
+            let first_page = self.blocks[lo..=hi]
+                .iter()
+                .flat_map(|b| &b.rows)
+                .map(|row| row.page)
+                .min()?;
+            let has_table = lo == hi
+                && document::table::find(&self.source, self.blocks[lo].range.clone()).is_some();
+            if first_page != n || has_table || self.image_box().is_some() {
+                return None;
+            }
+            let is_math = lo == hi
+                && self
+                    .source
+                    .get(self.blocks[lo].range.clone())
+                    .is_some_and(document::is_display_math);
+            let label = if is_math { "Edit formula" } else { "Edit TeX" };
+            let right = page_px(r[2], self.zoom) + pad;
+            let top = (page_px(r[1], self.zoom) - pad - 20.0).max(2.0);
+            Some(
                 div()
+                    .id("edit-selected-block")
+                    .role(Role::Button)
+                    .aria_label(label)
                     .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(page_px(r[2], self.zoom) + pad - x))
-                    .h(px(page_px(r[3], self.zoom) + pad - y))
-                    .border_2()
-                    .border_color(accent)
-            });
+                    .left(px((right - 68.0).max(4.0)))
+                    .top(px(top))
+                    .h(px(18.0))
+                    .px(px(6.0))
+                    .rounded_sm()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(accent)
+                    .text_color(on_accent)
+                    .text_xs()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(accent.opacity(0.88)))
+                    .child(label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            let off = this.blocks[lo].range.start;
+                            if is_math && this.open_formula(off, off, false, window, cx) {
+                                return;
+                            }
+                            if lo == hi && this.open_source_panel(lo, window, cx) {
+                                return;
+                            }
+                            this.activate_range(lo, hi, window, cx);
+                        }),
+                    )
+                    .into_any_element(),
+            )
+        });
         let insert = self
             .hover_gap
             .filter(|g| g.0 == n && self.active.is_none())
@@ -363,6 +419,7 @@ impl Doc {
                 .child(slice(0.0, h))
                 .children(blank)
                 .children(outline)
+                .children(edit_badge)
                 .children(self.render_image_handle(n, cx))
                 .children(self.render_image_move(n, cx))
                 .children(self.render_block_grip(n, cx))

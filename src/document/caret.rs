@@ -49,7 +49,8 @@ pub fn char_map(gt: &GlyphText, src: &str, base: usize) -> CharMap {
     let boxes = glyphmap::char_boxes(gt);
     let fonts = glyphmap::char_fonts(gt);
     let srcs = glyphmap::char_sources(gt, src);
-    let math = atom_regions(src);
+    let mut math = atom_regions(src);
+    math.extend(super::scan::verbatim_regions(src));
     // a numbered heading starts with LaTeX's number, which could match a digit of its title
     let numbered = HEADINGS.iter().any(|h| {
         src.strip_prefix('\\')
