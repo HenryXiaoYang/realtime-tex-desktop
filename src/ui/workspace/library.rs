@@ -64,7 +64,7 @@ impl Workspace {
                         .child(
                             div()
                                 .font_family(crate::ui::editor::MONO)
-                                .child(text_area(&tex, 6)),
+                                .child(text_area(&tex, 6, "LaTeX")),
                         )
                         .child(text_input(&packages).label("Packages").mt_2())
                         .when(!message.is_empty(), |d| {

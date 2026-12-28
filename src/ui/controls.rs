@@ -598,11 +598,16 @@ pub fn small_input(field: &Entity<Field>) -> Input {
 }
 
 /// A text field of several lines, `rows` high, which scrolls past that; for a `Field` made with
-/// `multiline(true)`.
-pub fn text_area(field: &Entity<Field>, rows: usize) -> impl IntoElement {
+/// `multiline(true)`. `name` is what VoiceOver calls it.
+pub fn text_area(
+    field: &Entity<Field>,
+    rows: usize,
+    name: impl Into<SharedString>,
+) -> impl IntoElement {
     TextArea {
         field: field.clone(),
         rows,
+        name: name.into(),
     }
 }
 
@@ -610,6 +615,7 @@ pub fn text_area(field: &Entity<Field>, rows: usize) -> impl IntoElement {
 struct TextArea {
     field: Entity<Field>,
     rows: usize,
+    name: SharedString,
 }
 
 impl RenderOnce for TextArea {
@@ -649,6 +655,7 @@ impl RenderOnce for TextArea {
             })
             .child(
                 beui::field::field(&self.field)
+                    .aria_label(self.name)
                     .keep_caret_in_view(&scroll)
                     .min_h(height),
             );

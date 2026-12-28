@@ -530,7 +530,7 @@ mod tests {
                     .children(ROWS.map(|id| row(id).label(id)))
                     .child(text_input(&shown.0))
                     .child(row("under").label("Under"))
-                    .child(text_area(&shown.1, 2))
+                    .child(text_area(&shown.1, 2, "Note"))
                     .action(row("done").label("Done"))
             })
         });

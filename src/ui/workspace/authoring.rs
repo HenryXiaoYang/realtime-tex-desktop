@@ -204,7 +204,7 @@ impl Workspace {
                         .child(
                             div()
                                 .font_family(beui::font::MONO)
-                                .child(text_area(input, 7)),
+                                .child(text_area(input, 7, *name)),
                         ),
                 );
             }

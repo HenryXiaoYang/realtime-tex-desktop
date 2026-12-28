@@ -496,7 +496,7 @@ impl Workspace {
                                     .text_color(muted)
                                     .child(format!("Writing as {author}")),
                             )
-                            .child(text_area(&input, 4)),
+                            .child(text_area(&input, 4, if new { "Comment" } else { "Reply" })),
                     )
                 })
                 .children((!failed.is_empty()).then(|| {
