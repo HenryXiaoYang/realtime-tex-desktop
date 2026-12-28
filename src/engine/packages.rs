@@ -97,6 +97,38 @@ pub fn inspect(root: &Path, packages: &[String]) -> (Vec<String>, Vec<String>) {
     (list, local)
 }
 
+/// The packages the last run of `main` loaded, those its class loads too, by the log it left.
+pub fn loaded(root: &Path, main: &str) -> Vec<String> {
+    let build = super::build_dir(root, main);
+    let dirs = ["bg", "serve"].map(|d| fs::read_dir(build.join(d)));
+    let logs = dirs
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flatten()
+        .flat_map(|e| {
+            let log = Path::new(main).with_extension("log");
+            [e.path(), e.path().join(log.file_name().unwrap_or_default())]
+        });
+    let logs = logs
+        .filter(|p| p.extension().is_some_and(|e| e == "log"))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)));
+    let mut logs: Vec<_> = logs.collect();
+    logs.sort();
+    // (a run that has just begun has not loaded any yet)
+    logs.into_iter()
+        .rev()
+        .map(|(_, log)| {
+            let log = fs::read(log).unwrap_or_default();
+            let log = String::from_utf8_lossy(&log);
+            let lines = log.lines().filter_map(|l| l.strip_prefix("Package: "));
+            let names = lines.filter_map(|l| l.split(' ').next());
+            names.map(String::from).collect::<Vec<_>>()
+        })
+        .find(|names| names.iter().any(|n| n != "rtex-capture"))
+        .unwrap_or_default()
+}
+
 // Measure package startup, not document execution. Never interpolate source,
 // package options or file paths into the probe. Use a disposable directory.
 pub fn profile(packages: &[String]) -> Result<Vec<String>, String> {

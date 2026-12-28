@@ -74,6 +74,11 @@ take until the next full compile to appear.
 
 ## Work with references and project text
 
+- **Citation** finds a source by any of its authors, its year or words of its title; accents
+  need not be typed. Enter puts in the one found. To cite several, press ↓ and tick them with
+  Space (or click them), search again for the next, and Enter puts them all in one `\cite`.
+  When natbib or biblatex is loaded, by the document or by its class, choose between
+  “(Author, year)” and “Author (year)”. **New Entry** and **Import DOI** are in the same window.
 - **References → Bibliography** searches project BibTeX records and edits the complete
   entry. **New Entry** can create a project-relative file. Link a new file from your
   main document. **Print Bibliography** uses biblatex.

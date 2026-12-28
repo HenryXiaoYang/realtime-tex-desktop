@@ -1,18 +1,21 @@
 // The ribbon's Insert tab: pages (a page break, space, the contents), a table, a picture,
 // formulas, a footnote, a link (⌘K, in a dialog), and a cross-reference or citation chosen
 // from a searchable list of the document's labels or its .bib entries.
+mod cite;
 mod commands;
 use super::*;
-use crate::document::insert::bib_line;
+use crate::document::insert::fold;
 use crate::ui::controls::{self, menu};
 use crate::ui::dialog::WindowExt;
 
-/// One row of a picker: its group, what it shows, and the TeX it puts in.
+/// One row of a picker: its group, what it shows, what else a search finds it by, and the TeX it
+/// puts in.
 #[derive(Clone)]
 pub(super) struct PickItem {
     pub(super) group: SharedString,
     pub(super) title: SharedString,
     pub(super) detail: SharedString,
+    pub(super) also: String,
     pub(super) value: String,
 }
 
@@ -48,6 +51,10 @@ struct Picker {
     scroll: ScrollHandle,
     /// The row last scrolled to, and among how many.
     seen: Option<(usize, usize)>,
+    /// ↑ or ↓ was pressed since the last letter: Space then takes the row.
+    moved: bool,
+    /// Several can be taken: the sources of a citation.
+    cite: Option<cite::Cite>,
     _read: Task<()>,
     _sub: Subscription,
 }
@@ -61,6 +68,55 @@ pub(super) enum MatchMode {
 }
 
 impl Picker {
+    fn new<T: 'static>(
+        (placeholder, empty): (&'static str, &'static str),
+        mode: MatchMode,
+        items: impl FnOnce() -> Vec<PickItem> + Send + 'static,
+        on_pick: OnPick,
+        window: &mut Window,
+        cx: &mut Context<T>,
+    ) -> Entity<Self> {
+        let input = cx.new(|cx| TextField::new(window, cx).placeholder(placeholder));
+        let read = cx.background_executor().spawn(async move { items() });
+        cx.new(|cx| {
+            let read = cx.spawn(async move |p, cx| {
+                let items = read.await;
+                let _ = p.update(cx, |p: &mut Picker, cx| {
+                    p.items = Some(items);
+                    cx.notify();
+                });
+            });
+            let sub = cx.subscribe_in(
+                &input,
+                window,
+                |p: &mut Picker, _, ev: &FieldEvent, window, cx| match ev {
+                    FieldEvent::Submit => p.take(window, cx),
+                    FieldEvent::Change => {
+                        p.selected = 0;
+                        p.moved = false;
+                        p.typed(cx);
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            );
+            Picker {
+                mode,
+                input,
+                items: None,
+                empty,
+                on_pick,
+                selected: 0,
+                scroll: ScrollHandle::new(),
+                seen: None,
+                moved: false,
+                cite: None,
+                _read: read,
+                _sub: sub,
+            }
+        })
+    }
+
     fn matches(&self, cx: &App) -> Vec<&PickItem> {
         let q = self.input.read(cx).text().to_lowercase();
         if q.trim().is_empty() {
@@ -96,14 +152,20 @@ impl Picker {
             rows.sort_by_key(|r| r.0);
             return rows.into_iter().map(|r| r.1).collect();
         }
-        self.items
+        let q = fold(&q);
+        let has = |hay: String| {
+            let hay = fold(&hay);
+            q.split_whitespace().all(|w| hay.contains(w))
+        };
+        let mut rows: Vec<_> = self
+            .items
             .iter()
             .flatten()
-            .filter(|it| {
-                let hay = format!("{} {} {}", it.title, it.detail, it.value).to_lowercase();
-                q.split_whitespace().all(|w| hay.contains(w))
-            })
-            .collect()
+            .filter(|it| has(format!("{} {} {}", it.title, it.detail, it.also)))
+            .collect();
+        // what it is called comes before what else it says
+        rows.sort_by_key(|it| !has(it.title.to_string()));
+        rows
     }
 
     /// The selected row, the list's `child`, in view as it changes, not at each redraw: the wheel
@@ -117,6 +179,9 @@ impl Picker {
 
     /// The selected row taken.
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cite.is_some() {
+            return self.take_sources(window, cx);
+        }
         let m = self.matches(cx);
         if let Some(v) = m
             .get(self.selected.min(m.len().saturating_sub(1)))
@@ -134,13 +199,25 @@ impl Render for Picker {
             .flex()
             .flex_col()
             .gap_2()
-            .capture_key_down(cx.listener(|p, ev: &KeyDownEvent, _, cx| {
+            .capture_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
+                // (the buttons below have keys of their own)
+                if !p.input.read(cx).is_focused(window) {
+                    return;
+                }
                 let n = p.matches(cx).len().min(PICKER_ROWS);
                 match ev.keystroke.key.as_str() {
                     "down" if n > 0 => p.selected = (p.selected + 1).min(n - 1),
                     "up" => p.selected = p.selected.saturating_sub(1),
+                    "space" if p.moved && matches!(p.mode, MatchMode::Words) => {
+                        match p.cite.is_some() {
+                            true => p.tick_selected(cx),
+                            false => p.take(window, cx),
+                        }
+                        return cx.stop_propagation();
+                    }
                     _ => return,
                 }
+                p.moved = true;
                 cx.stop_propagation();
                 cx.notify();
             }));
@@ -179,7 +256,8 @@ impl Render for Picker {
         let mut child = 0;
         let mut selected_child = 0;
         for (i, it) in all.into_iter().take(PICKER_ROWS).enumerate() {
-            if group.as_ref() != Some(&it.group) {
+            // (sources are all one group)
+            if self.cite.is_none() && group.as_ref() != Some(&it.group) {
                 group = Some(it.group.clone());
                 list = list.child(
                     div()
@@ -197,43 +275,10 @@ impl Render for Picker {
             if i == self.selected {
                 selected_child = child;
             }
-            let on_pick = self.on_pick.clone();
-            let value = it.value.clone();
-            let name = if it.detail.is_empty() {
-                it.title.to_string()
-            } else {
-                format!("{}, {}", it.title, it.detail)
-            };
-            list = list.child(
-                result(("pick", i), name, i == self.selected, cx)
-                    .when(i == self.selected, |b| {
-                        b.debug_selector(|| "picker-selected".into())
-                    })
-                    .py_1p5()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .min_w_0()
-                            .child(div().text_sm().truncate().child(it.title.clone()))
-                            .when(!it.detail.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .whitespace_nowrap()
-                                        .child(it.detail.clone()),
-                                )
-                            }),
-                    )
-                    .on_click(move |_, window, cx| {
-                        on_pick(&value, window, cx);
-                        window.close_dialog(cx);
-                    }),
-            );
+            list = list.child(match self.cite.is_some() {
+                true => self.source_row(i, &it, cx),
+                false => self.word_row(i, &it, cx),
+            });
             child += 1;
         }
         if total > PICKER_ROWS {
@@ -251,7 +296,52 @@ impl Render for Picker {
         let search = text_input(&self.input)
             .aria_label("Search")
             .left_icon(Icon::default().path("icons/search.svg").size(px(14.0)));
-        shell.child(search).child(list)
+        shell
+            .child(search)
+            .children(self.picked_sources(cx))
+            .child(list)
+            .children(self.cite_foot(cx))
+    }
+}
+
+impl Picker {
+    /// A row of a list of things to put in: its name over what it says of itself.
+    fn word_row(&self, i: usize, it: &PickItem, cx: &mut Context<Self>) -> Stateful<Div> {
+        let on_pick = self.on_pick.clone();
+        let value = it.value.clone();
+        let name = if it.detail.is_empty() {
+            it.title.to_string()
+        } else {
+            format!("{}, {}", it.title, it.detail)
+        };
+        result(("pick", i), name, i == self.selected, cx)
+            .when(i == self.selected, |b| {
+                b.debug_selector(|| "picker-selected".into())
+            })
+            .py_1p5()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .min_w_0()
+                    .child(div().text_sm().truncate().child(it.title.clone()))
+                    .when(!it.detail.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(it.detail.clone()),
+                        )
+                    }),
+            )
+            .on_click(move |_, window, cx| {
+                on_pick(&value, window, cx);
+                window.close_dialog(cx);
+            })
     }
 }
 
@@ -991,6 +1081,7 @@ impl Workspace {
                     } else {
                         l.key.clone().into()
                     },
+                    also: l.kind.into(),
                     value: l.reference(),
                 })
                 .collect()
@@ -1001,35 +1092,6 @@ impl Workspace {
             "No labels yet: give a figure, table, heading or equation a label in the sidebar.",
             items,
             Rc::new(move |tex, _, cx| d.update(cx, |d, cx| d.insert_inline(tex, &[], cx))),
-            window,
-            cx,
-        );
-    }
-
-    /// Insert → Citation: the entries of the document's .bib files.
-    pub(super) fn open_citation_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
-            return;
-        };
-        let files = doc.read(cx).files();
-        let items = move || {
-            files
-                .bib_entries()
-                .iter()
-                .map(|e| PickItem {
-                    group: "Sources".into(),
-                    title: e.key.clone().into(),
-                    detail: bib_line(e).into(),
-                    value: e.key.clone(),
-                })
-                .collect()
-        };
-        let d = doc;
-        self.open_picker(
-            "Insert Citation",
-            "No sources yet: put a .bib file beside the document, or name one with \\bibliography{…}.",
-            items,
-            Rc::new(move |key, _, cx| d.update(cx, |d, cx| d.insert_citation(key, cx))),
             window,
             cx,
         );
@@ -1065,41 +1127,7 @@ impl Workspace {
             MatchMode::Fuzzy => title,
             MatchMode::Words => "Search",
         };
-        let input = cx.new(|cx| TextField::new(window, cx).placeholder(placeholder));
-        let read = cx.background_executor().spawn(async move { items() });
-        let picker = cx.new(|cx| {
-            let read = cx.spawn(async move |p, cx| {
-                let items = read.await;
-                let _ = p.update(cx, |p: &mut Picker, cx| {
-                    p.items = Some(items);
-                    cx.notify();
-                });
-            });
-            let sub = cx.subscribe_in(
-                &input,
-                window,
-                |p: &mut Picker, _, ev: &FieldEvent, window, cx| match ev {
-                    FieldEvent::Submit => p.take(window, cx),
-                    FieldEvent::Change => {
-                        p.selected = 0;
-                        cx.notify();
-                    }
-                    _ => {}
-                },
-            );
-            Picker {
-                mode,
-                input: input.clone(),
-                items: None,
-                empty,
-                on_pick,
-                selected: 0,
-                scroll: ScrollHandle::new(),
-                seen: None,
-                _read: read,
-                _sub: sub,
-            }
-        });
+        let picker = Picker::new((placeholder, empty), mode, items, on_pick, window, cx);
         window.open_dialog(cx, move |dialog, window, _| {
             let dialog = dialog.title(title);
             if !matches!(mode, MatchMode::Words) {

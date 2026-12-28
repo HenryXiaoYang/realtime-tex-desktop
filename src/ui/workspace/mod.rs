@@ -16,6 +16,9 @@ mod insets;
 mod layout;
 mod notices;
 mod page_setup;
+// (it finds elements by `debug_selector`, which gpui records in debug builds only)
+#[cfg(all(test, debug_assertions))]
+mod paper;
 pub use layout::{MIN_WINDOW, bare_split, round_corners};
 mod designer;
 mod discussions;

@@ -44,6 +44,16 @@ fn keycap(key: impl Into<SharedString>, theme: &Theme) -> Div {
         .child(key.into())
 }
 
+/// What `keys` do.
+pub(super) fn hint(keys: &[&'static str], what: &'static str, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .children(keys.iter().map(|key| keycap(*key, theme)))
+        .child(what)
+}
+
 impl Picker {
     pub(super) fn command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = cx.theme().clone();
@@ -174,14 +184,7 @@ impl Picker {
                     .bg(t.foreground.opacity(0.06)),
             )
         };
-        let hint = |keys: &[&'static str], what: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .children(keys.iter().map(|key| keycap(*key, &t)))
-                .child(what)
-        };
+        let hint = |keys: &[&'static str], what| hint(keys, what, &t);
         let name = match self.mode {
             MatchMode::Commands { .. } => "Search commands",
             MatchMode::Page => "Page number",

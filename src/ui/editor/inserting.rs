@@ -312,16 +312,25 @@ impl Doc {
         self.files().labels()
     }
 
-    /// A citation of `key` at the caret, after a citation just before it.
-    pub fn insert_citation(&mut self, key: &str, cx: &mut Context<Self>) {
-        // right after `\cite{a}`: one citation of both
+    /// A citation of `keys` (`a,b`) by `\command` at the caret, or in the citation of that kind
+    /// just before it.
+    pub fn insert_citation(&mut self, keys: &str, command: &str, cx: &mut Context<Self>) {
+        // (author, year) and author (year)
+        const KINDS: [&[&str]; 2] = [
+            &["cite", "citep", "parencite", "autocite"],
+            &["citet", "textcite"],
+        ];
+        // right after `\cite{a}`: one citation of them all
         if let Some(off) = self.caret.as_ref().map(|c| c.off)
             && self.selection_range().is_none()
-            && self.source[..off].ends_with('}')
-            && let Some(open) = self.source[..off].rfind("\\cite{")
-            && !self.source[open..off - 1].contains('}')
+            && let Some(before) = self.source[..off].strip_suffix('}')
+            && let Some(open) = before.rfind('{')
+            && let Some(name) = before[..open].rfind('\\').map(|i| &before[i + 1..open])
+            && KINDS
+                .iter()
+                .any(|k| k.contains(&name) && k.contains(&command))
         {
-            let text = format!(",{key}");
+            let text = format!(",{keys}");
             let caret = off + text.len();
             self.apply(
                 Edit {
@@ -333,7 +342,7 @@ impl Doc {
             );
             return;
         }
-        self.insert_inline(&format!("\\cite{{{key}}}"), &[], cx);
+        self.insert_inline(&format!("\\{command}{{{keys}}}"), &[], cx);
     }
 
     /// Pictures as figures at the caret (or where they were dropped), copied into figures/.

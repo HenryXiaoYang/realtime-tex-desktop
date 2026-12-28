@@ -204,7 +204,9 @@ fn insert_everywhere(cx: &mut TestAppContext) {
         ("ref", 1, |d, _, cx| {
             d.insert_inline("Figure~\\ref{fig:a}", &[], cx)
         }),
-        ("cite-merge", 1, |d, _, cx| d.insert_citation("k", cx)),
+        ("cite-merge", 1, |d, _, cx| {
+            d.insert_citation("k", "cite", cx)
+        }),
         ("link", 1, |d, _, cx| {
             d.insert_link("https://example.com/a b", "site", cx)
         }),

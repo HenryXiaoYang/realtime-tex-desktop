@@ -39,6 +39,7 @@ pub(super) fn row(group: &str, title: String, detail: String, value: String) -> 
         group: group.to_owned().into(),
         title: title.into(),
         detail: detail.into(),
+        also: String::new(),
         value,
     }
 }
