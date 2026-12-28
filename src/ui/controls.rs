@@ -178,7 +178,7 @@ impl Button {
         self
     }
 
-    /// The name tests find it by.
+    /// The name tests find it by, its id if there is none.
     pub fn debug_selector(mut self, name: impl FnOnce() -> String) -> Self {
         self.selector = Some(name());
         self
@@ -313,10 +313,10 @@ impl RenderOnce for Button {
             });
         let mut place = div().flex().flex_none().relative();
         place.style().refine(&outer);
-        if let Some(selector) = self.selector {
-            place = place.debug_selector(move || selector);
-        }
-        let place = place.child(button);
+        let (selector, id) = (self.selector, self.id.clone());
+        let place = place
+            .debug_selector(move || selector.unwrap_or_else(|| id.to_string()))
+            .child(button);
         let place = keep_focus(place).when(self.own_press, |d| {
             d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         });

@@ -4,6 +4,7 @@ use super::controls::Button;
 use beui::ActiveTheme as _;
 use beui::animated_toast_stack::{ToastPosition, Toaster};
 use beui::center_morph_modal::CenterMorphModal;
+use futures::channel::oneshot;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -67,6 +68,8 @@ struct Open {
     build: Build,
     /// Closed, it stays for its way out.
     open: bool,
+    /// Where the answer of a [`prompt`] goes; dropped, there is none.
+    reply: Option<oneshot::Sender<usize>>,
 }
 
 /// Each window's dialogs, the last in front.
@@ -100,6 +103,7 @@ fn dialogs<'a>(window: &Window, cx: &'a mut App) -> &'a mut Vec<Open> {
 fn close(gone: impl Fn(&Open) -> bool, window: &mut Window, cx: &mut App) {
     for dialog in dialogs(window, cx).iter_mut().filter(|d| gone(d)) {
         dialog.open = false;
+        dialog.reply = None;
     }
     window.refresh();
     window
@@ -119,10 +123,18 @@ impl WindowExt for Window {
         let store = cx.default_global::<Dialogs>();
         store.next += 1;
         let id = store.next;
+        if id == 1 {
+            // a window's dialogs go with it, and with them the questions they ask
+            cx.on_window_closed(|cx, window| {
+                cx.default_global::<Dialogs>().of.remove(&window);
+            })
+            .detach();
+        }
         dialogs(self, cx).push(Open {
             id,
             build: Rc::new(build),
             open: true,
+            reply: None,
         });
         self.refresh();
     }
@@ -136,6 +148,55 @@ impl WindowExt for Window {
     fn has_active_dialog(&mut self, cx: &mut App) -> bool {
         dialogs(self, cx).iter().any(|d| d.open)
     }
+}
+
+/// Asks over `window` which of `buttons` to press, the first by Return: its index, or none when
+/// Escape, the close button, a press outside or the window's end closes the question.
+pub fn prompt(
+    title: &str,
+    detail: Option<&str>,
+    buttons: &'static [&'static str],
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = Option<usize>> + 'static + use<> {
+    let (reply, answer) = oneshot::channel();
+    let title = SharedString::from(title.to_string());
+    let detail = detail.map(|text| SharedString::from(text.to_string()));
+    window.open_dialog(cx, move |dialog, _, _| {
+        let dialog = dialog
+            .title(title.clone())
+            .when_some(detail.clone(), Dialog::description);
+        buttons
+            .iter()
+            .enumerate()
+            .fold(dialog, |dialog, (ix, label)| {
+                let button = Button::new(("answer", ix)).label(*label);
+                dialog.action(
+                    if ix == 0 {
+                        button.primary()
+                    } else {
+                        button.outline()
+                    }
+                    .on_click(move |_, window, cx| {
+                        // the question in front: nothing under it takes a press
+                        let asked = dialogs(window, cx).iter_mut().rfind(|d| d.open);
+                        if let Some(reply) = asked.and_then(|d| d.reply.take()) {
+                            let _ = reply.send(ix);
+                        }
+                        window.close_dialog(cx);
+                    }),
+                )
+            })
+    });
+    if let Some(question) = dialogs(window, cx).last_mut() {
+        question.reply = Some(reply);
+    }
+    async move { answer.await.ok() }
+}
+
+/// Whether a [`prompt`] waits for its answer over `window`.
+pub fn asking(window: &Window, cx: &mut App) -> bool {
+    dialogs(window, cx).iter().any(|d| d.reply.is_some())
 }
 
 /// A window's dialogs, for the end of its view.
@@ -169,6 +230,8 @@ fn modal(id: usize, dialog: Dialog, open: bool) -> CenterMorphModal {
             div()
                 .flex()
                 .flex_col()
+                // a press on nothing leaves the keys on the control that has them
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .when(!bare, |d| d.gap_4().p_6())
