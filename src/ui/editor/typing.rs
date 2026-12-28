@@ -2250,7 +2250,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A selected block has a button that opens it, in the menus' words; not a table.
+    /// A selected block has a button that opens it.
+    // (a plain release build has no names to find elements by)
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn the_selected_block_opens_by_its_button(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-edit-button-{}", std::process::id()));

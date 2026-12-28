@@ -323,7 +323,8 @@ Images and linked files still need to be available in the destination project.
 - Macros' text, references and citations are edited as source: double-click one to edit its
   block's source, with the caret at the clicked character; Up on the first line or Down on the
   last moves to the neighboring block; Escape leaves it. Escape on the caret selects its block
-  instead. Right-click → More → Edit LaTeX opens any block this way.
+  instead. The button over a selected block, or right-click → More → Edit LaTeX, opens any
+  block this way.
 - The source box shows the source in the font the document sets that text in (Latin Modern,
   Times, whatever fontspec loaded), at its size and the zoom; Settings → Source box font can name
   another family. TFM-based Latin Modern and Computer Modern fonts (`ec-lmr12`, `cmbx10`) show

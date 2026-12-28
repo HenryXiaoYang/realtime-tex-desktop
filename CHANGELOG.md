@@ -80,6 +80,10 @@
 
 ### Editing and navigation
 
+- Go on typing over the end of a line, in a new paragraph too: what follows makes room at once, in its
+  own column, while footnotes and page numbers stay where they are.
+- Edit papers in a template with a class of its own on the page, and open a selected block with the
+  button over it.
 - Jump to a page, bookmark a location, retrace navigation and preview references. Use the
   command palette, quick file picker or the Home, Insert, Layout, References, Review and View tabs.
 - Browse page thumbnails, reuse saved TeX blocks, paste spreadsheet ranges and snap TikZ points.
