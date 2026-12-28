@@ -110,14 +110,15 @@ to editing.
 
 ## Design graphs and diagrams
 
-**Insert → Graph** opens a PGFPlots preview. Choose Line, Scatter or Bars. Drag
-points or click to append them. Enter pairs such as `0,1; 1,3; 2,2` and choose
-**Apply**. Points connect in entry order. X and Y label the axes. Use up to 250 points.
+**Insert → Graph** opens a PGFPlots preview. **Points** has a table of x and y beside it: type in
+a cell, press Enter for the one below, or paste two columns copied from a spreadsheet. Drag a
+point on the graph, or click to add one. Choose Line, Scatter or Bars. Points connect in the
+order of the table, 250 at most.
 
-Choose **Function** and try `y=sin(x); -6; 6` or `y=x^2-1; -2; 2`. Apply turns
-the formula into 81 editable points. Use explicit multiplication, parentheses,
-pi, sin and cos in radians, exp, sqrt, ln or abs. Choose a continuous domain with
-finite coordinates within ±10000. Lines join adjacent samples across discontinuities.
+**Function** draws a formula as you type it: `sin(x)`, `x^2 - 1`, `3x exp(-x/2)`, and the ends of
+x beside it (`-2pi` will do). It knows sin, cos, tan, their inverses and hyperbolics (in radians),
+exp, ln, log10, log2, sqrt, abs, pi and e. What is wrong is said under the field that has it. The
+TeX has the formula itself, for pgfplots to draw.
 
 **Insert → TikZ Canvas** offers rectangles, rounded boxes and circles. Type a label,
 choose a shape and click to place it. Drag to move it or select it and use **Apply**

@@ -93,6 +93,15 @@ impl<'a> Paper<'a> {
         }
     }
 
+    pub(super) fn click(&mut self, id: &'static str) {
+        let at = self
+            .cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("no {id}"));
+        self.cx.simulate_click(at.center(), Default::default());
+        self.settle();
+    }
+
     pub(super) fn dialog(&mut self) -> bool {
         self.cx.update(|window, cx| window.has_active_dialog(cx))
     }
@@ -231,4 +240,57 @@ fn a_reference_into_another_file(cx: &mut TestAppContext) {
         p.cx.read(|cx| p.ws.read(cx).tabs[1].read(cx).source.clone());
     assert_eq!(chapter, one.replace("{Rod}", "{Rod}\n  \\label{fig:rod}"));
     p.undoes_to(main);
+}
+
+#[gpui_kit::test]
+fn a_graph_by_the_keyboard(cx: &mut TestAppContext) {
+    let src = article("");
+    let mut p = Paper::new("graph", &[("main.tex", &src)], "Heat", cx);
+    let graph: Open = |s, w, c| s.designer(true, w, c);
+
+    // a table: Enter goes to the cell below, two copied columns go in where the caret is
+    p.open(graph);
+    p.click("point-0-1");
+    p.keys("secondary-a|7.5|enter|secondary-a|-|enter");
+    p.click("drawing-save");
+    assert!(p.dialog(), "a cell that holds no number");
+    p.click("point-1-1");
+    p.keys("secondary-a|-1.5|tab|secondary-a|2.5");
+    p.click("point-5-0");
+    p.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+        "x\ty\n5\t6\n6\t1,25\n".into(),
+    ));
+    p.keys("secondary-v");
+    p.click("drawing-save");
+    assert!(!p.dialog());
+    let points = "{\n  (0,7.5)\n  (1,-1.5)\n  (2.5,2)\n  (3,5)\n  (4,4)\n  (5,6)\n  (6,1.25)\n};";
+    let made = p.source();
+    assert!(made.contains(points), "{made}");
+
+    // open again it is the same drawing, now of a function
+    p.caret("\\addplot");
+    p.open(graph);
+    p.keys("right");
+    p.keys("exp(-x)sin(x|enter");
+    assert!(p.dialog(), "a formula that is not whole");
+    p.keys(")|enter");
+    assert!(!p.dialog());
+    let source = p.source();
+    assert!(
+        source.contains(
+            "xmin=-6,xmax=6,ymin=-30,ymax=200,trig format plots=rad]\n\\addplot[blue,thick,domain=-6:6,samples=101] {exp(-x)*sin(x)};\n"
+        ),
+        "{source}"
+    );
+    assert_eq!(source.matches("RTD drawing").count(), 1);
+    p.undoes_to(&made);
+
+    // and a function opens as one
+    let mut p = {
+        drop(p);
+        Paper::new("graph", &[("main.tex", &source)], "\\addplot", cx)
+    };
+    p.open(graph);
+    p.click("drawing-save");
+    assert_eq!(p.source(), source);
 }
