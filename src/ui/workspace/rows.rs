@@ -3,6 +3,7 @@
 // glides to the row under the pointer or the keys; the arrow keys and typing to find a row; and
 // the field that filters the list.
 use super::*;
+use crate::ui::tab::in_sight;
 use beui::interaction::focus_visible;
 use beui::motion::{self, Ease, Transition, animated, animated_from, presence, reduced_motion};
 use std::collections::HashMap;
@@ -406,7 +407,11 @@ impl Workspace {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .when(at.is_none(), |d| d.track_focus(&focus))
+            .when(at.is_none(), |d| {
+                let keys = focus.clone();
+                d.track_focus(&focus)
+                    .child(in_sight(move |window, _| keys.is_focused(window)))
+            })
             .on_mouse_down(MouseButton::Left, {
                 let focus = focus.clone();
                 move |_, window, cx| window.focus(&focus, cx)
@@ -475,7 +480,10 @@ impl Workspace {
             .role(Role::TreeItem)
             .aria_level(row.depth + 1)
             .when_some(row.open, |d, open| d.aria_expanded(open))
-            .when(on, |d| d.track_focus(&focus))
+            .when(on, |d| {
+                d.track_focus(&focus)
+                    .child(in_sight(move |window, _| focus.is_focused(window)))
+            })
             .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
                 let state = this.rows(side);
                 if *inside && state.hovered.as_ref() != Some(&id) {

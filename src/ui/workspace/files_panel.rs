@@ -985,7 +985,7 @@ fn file_icon(rel: &str) -> &'static str {
 }
 
 /// What the file manager is called here.
-const REVEAL: &str = if cfg!(target_os = "macos") {
+pub(in crate::ui) const REVEAL: &str = if cfg!(target_os = "macos") {
     "Reveal in Finder"
 } else if cfg!(windows) {
     "Show in Explorer"

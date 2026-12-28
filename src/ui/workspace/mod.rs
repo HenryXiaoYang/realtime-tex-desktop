@@ -7,6 +7,7 @@ mod chrome;
 mod file_ops;
 mod files;
 mod files_panel;
+mod headings;
 mod insert_tab;
 mod inspector;
 mod layout_edit;
@@ -14,7 +15,6 @@ mod reader;
 mod rows;
 mod runtime;
 // it finds elements by `debug_selector`, which gpui records in debug builds only
-mod headings;
 #[cfg(all(test, debug_assertions))]
 mod insets;
 mod layout;
@@ -40,6 +40,7 @@ pub mod tour;
 mod widgets;
 
 use files::*;
+pub(in crate::ui) use files_panel::REVEAL;
 pub use files_panel::{DuplicateFiles, FILES, TrashFiles};
 pub use outline_panel::{
     DemoteHeading, HEADINGS as OUTLINE_ROWS, MoveSectionDown, MoveSectionUp, PromoteHeading,

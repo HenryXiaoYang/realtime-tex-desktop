@@ -2,6 +2,7 @@
 // that folds it.
 use super::rows::Side;
 use super::*;
+use crate::ui::tab::TabExt as _;
 
 impl Workspace {
     pub(super) fn render_sidebar(
@@ -195,7 +196,12 @@ impl Workspace {
                 true => this.close_filter(side, true, w, cx),
                 false => this.open_filter(side, w, cx),
             }));
-        let tools = div().flex().flex_none().gap_0p5().child(find);
+        let tools = div().flex().flex_none().gap_0p5();
+        let tools = match side {
+            Side::Files => tools.tools("file tools", 1),
+            Side::Outline => tools.tools("outline tools", 1),
+        };
+        let tools = tools.child(find);
         // (0: not measured yet)
         if !(1.0..185.0).contains(&self.fit.left_w.get()) {
             let floats = self.headings.floats;
@@ -820,11 +826,11 @@ mod tests {
         };
         press(&platform_key("cmd-f"), cx);
         let mut stops = vec![stop(cx)];
-        for key in ["tab"; 5].into_iter().chain(["shift-tab"; 5]) {
+        for key in ["tab"; 3].into_iter().chain(["shift-tab"; 3]) {
             press(key, cx);
             stops.push(stop(cx));
         }
-        let there = ["filter", "files", "tool", "tool", "tool", "outline"];
+        let there = ["filter", "files", "tool", "outline"];
         let back = there.iter().rev().skip(1);
         assert_eq!(stops, there.iter().chain(back).copied().collect::<Vec<_>>());
         std::fs::remove_dir_all(dir).unwrap();

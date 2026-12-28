@@ -1,7 +1,7 @@
 // The right-click menu on the pages: what the click was on, found once, and the rows for it. What
 // is special to it comes first, then Cut, Copy and Paste, and the rare commands under More.
 use super::*;
-use crate::ui::workspace::{EditCells, InsertLink, ShowSettings};
+use crate::ui::workspace::{EditCells, InsertLink, REVEAL, ShowSettings};
 use beui::context_menu::{MenuEntry, MenuItem, MenuSeparator, MenuSub, MenuTone};
 use document::element::{Kind, element_at};
 use document::insert::IMAGE_TYPES;
@@ -190,15 +190,6 @@ fn name(kind: Kind) -> &'static str {
         kind => kind.title(),
     }
 }
-
-/// What the system's file manager is called.
-const REVEAL: &str = if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else if cfg!(windows) {
-    "Show in Explorer"
-} else {
-    "Show in File Manager"
-};
 
 impl Clicked {
     fn rows(&self) -> Vec<Row> {

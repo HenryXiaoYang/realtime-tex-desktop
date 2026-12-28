@@ -6,6 +6,7 @@ use super::ribbon::RibbonTab;
 use super::search::tests::{project, untouched};
 use crate::ui::dialog::WindowExt;
 use crate::ui::keymap::platform_key;
+use crate::ui::settings::AppSettings;
 use crate::ui::tab::walk::{at, press, settle, walk};
 use crate::ui::tab::{region_of, step_region};
 use beui::animated_toast_stack::Toast;
@@ -138,6 +139,17 @@ const DIALOGS: &[(&str, Open, &[&str])] = &[
     ("Quick open", Workspace::quick_open, &["Search"]),
     ("Go to page", Workspace::go_page, &["Page number"]),
     ("Bookmarks", Workspace::bookmarks, &["Search"]),
+    (
+        "Names in the TeX",
+        |ws, w, c| ws.rename_to("part.tex".into(), "piece.tex", w, c),
+        &["Update", "Don’t Update", "Cancel"],
+    ),
+    (
+        "Name taken",
+        |ws, w, c| ws.move_into(vec!["notes.tex".into()], "sub".into(), w, c),
+        &["Keep Both", "Cancel"],
+    ),
+    ("Trash", trash_unsaved, &["Move to Trash", "Cancel"]),
 ];
 
 /// The side panel with the document's settings, as F6 comes to it.
@@ -188,12 +200,26 @@ fn open_cells(ws: &mut Workspace, w: &mut Window, c: &mut Context<Workspace>) {
     Workspace::open_cells(ws.doc().unwrap().clone(), from..to, w, c)
 }
 
+/// A file with edits that are not saved.
+fn trash_unsaved(ws: &mut Workspace, w: &mut Window, c: &mut Context<Workspace>) {
+    AppSettings::set(c, |s| s.autosave = false);
+    let doc = ws.doc().unwrap().clone();
+    doc.update(c, |d, c| d.type_at_start("%", c));
+    ws.trash(vec!["main.tex".into()], w, c)
+}
+
 #[gpui_kit::test]
 fn tab_walks_through_every_dialog(cx: &mut TestAppContext) {
     let bib = "@book{a,author={Fourier}}\n@book{b,author={Euler}}\n";
     let dir = project(
         "walk",
-        &[("main.tex", SRC.as_bytes()), ("refs.bib", bib.as_bytes())],
+        &[
+            ("main.tex", SRC.as_bytes()),
+            ("refs.bib", bib.as_bytes()),
+            ("part.tex", b"Part"),
+            ("notes.tex", b"\\input{part}"),
+            ("sub/notes.tex", b""),
+        ],
     );
     // no rtex: it would start for each
     crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
@@ -404,7 +430,15 @@ fn f6_goes_from_part_to_part(cx: &mut TestAppContext) {
                     "Export PDF",
                 ],
             ),
-            ("project panel", &["New File", "New Folder", "Collapse All"]),
+            (
+                "project panel",
+                &[
+                    "Find a File",
+                    "main.tex, Main file",
+                    "Find a Heading",
+                    "Outline",
+                ],
+            ),
             ("ribbon", RIBBON[0].1),
         ];
         let parts = parts.iter().filter(|(name, _)| {
