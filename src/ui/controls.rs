@@ -667,9 +667,9 @@ impl RenderOnce for TextArea {
     }
 }
 
-/// A choice from a list, as high as a small button.
+/// A choice from a list, as high as a small button, its text in line with a field's.
 pub fn small_select(id: impl Into<ElementId>) -> Select {
-    Select::new(id).trigger_style(|t| t.h(px(28.0)).px_3().text_xs())
+    Select::new(id).trigger_style(|t| t.h(px(28.0)).pl_3p5().pr_3().text_xs())
 }
 
 /// A bar filled as far as `part` (0 to 1) of the work `name` says is done.

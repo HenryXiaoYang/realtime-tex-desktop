@@ -416,7 +416,8 @@ pub(super) fn font(
                 AppSettings::set(cx, |s| set(s, name));
             })
             .h(px(28.0))
-            .px_3()
+            .pl_3p5()
+            .pr_3()
             .text_size(px(12.0))
             .when_some(shown, |c, f| c.font_family(f));
         div().w(FIELD).child(list)
