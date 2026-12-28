@@ -12,6 +12,7 @@ use std::time::Duration;
 
 type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
 
+/// (a name that ends in `?` is of a stop that shows only sometimes)
 const DIALOGS: &[(&str, Open, &[&str])] = &[
     (
         "Link",
@@ -158,6 +159,15 @@ const DOCUMENT_PANEL: &[&str] = &[
 
 const SRC: &str = "\\documentclass{article}\n\\usepackage{amsmath}\n\\newcommand{\\R}{\\mathbb{R}}\n\\begin{document}\nHello\n\n\\section{One}\\label{sec:one}\nWords\n\n\\begin{equation}\\label{eq:a}\na=b\n\\end{equation}\n\n\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\end{tabular}\n\\end{document}\n";
 
+fn fits(found: &[String], stops: &[&str]) -> bool {
+    let mut found = found.iter().peekable();
+    let all = stops.iter().all(|stop| {
+        let name = stop.strip_suffix('?');
+        found.next_if(|f| *f == name.unwrap_or(stop)).is_some() || name.is_some()
+    });
+    all && found.next().is_none()
+}
+
 /// The caret at `text`.
 fn visit(text: &str, ws: &mut Workspace, w: &mut Window, c: &mut Context<Workspace>) {
     let doc = ws.doc().unwrap().clone();
@@ -214,12 +224,7 @@ fn tab_walks_through_every_dialog(cx: &mut TestAppContext) {
             }
             assert!(cx.update(|w, cx| w.has_active_dialog(cx)), "{name}");
             let found = walk(cx);
-            if found
-                .as_deref()
-                .ok()
-                .map(|f| f.iter().map(|s| s.as_str()).collect())
-                != Some(stops.to_vec())
-            {
+            if !found.as_deref().is_ok_and(|found| fits(found, stops)) {
                 wrong.push(format!("{name} at {w} × {h}: {found:?}"));
             }
             cx.update(|window, _| window.remove_window());

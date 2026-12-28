@@ -1,10 +1,11 @@
 // What lies over a window: the dialogs, on beui's modal, and its notifications. A dialog is built
 // again at each redraw from the closure it was opened with, as the views under it are.
-use super::controls::Button;
+use super::controls::{Button, focus};
 use super::tab::{self, TabExt as _};
 use beui::ActiveTheme as _;
 use beui::animated_toast_stack::{ToastPosition, Toaster};
 use beui::center_morph_modal::CenterMorphModal;
+use beui::field::Field;
 use futures::channel::oneshot;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -27,6 +28,7 @@ pub struct Dialog {
     bare: bool,
     question: bool,
     keys: Option<AnyElement>,
+    first: Option<Entity<Field>>,
     children: Vec<AnyElement>,
     actions: Vec<AnyElement>,
     /// One of `actions` is the main one.
@@ -66,6 +68,14 @@ impl Dialog {
     /// What takes the keys as it opens, in place of its first control: it takes no room.
     pub fn keys(mut self, element: impl IntoElement) -> Self {
         self.keys = Some(div().tab_start().child(element).into_any_element());
+        self
+    }
+
+    /// Opens with the keys in `field`, where its first control is not what it is for.
+    // (for the graph dialog, which comes with beui/paper)
+    #[allow(dead_code)]
+    pub fn opens_on(mut self, field: &Entity<Field>) -> Self {
+        self.first = Some(field.clone());
         self
     }
 
@@ -281,7 +291,13 @@ impl RenderOnce for Layer {
             .close_button(false)
             .when_some(dialog.title.clone(), |m, title| m.aria_label(title))
             .when_some(dialog.width, |m, width| m.max_w(width))
-            .content(move |_, _, cx| {
+            .content(move |_, window, cx| {
+                let opened = window.use_keyed_state("opened", cx, |_, _| false);
+                let opened = opened.update(cx, |opened, _| std::mem::replace(opened, true));
+                if let Some(first) = dialog.first.filter(|_| !opened) {
+                    // after beui, which asked for the same frame, has given them to the first
+                    window.on_next_frame(move |window, cx| focus(&first, window, cx));
+                }
                 let theme = *cx.theme();
                 let content = tab::region(format!("dialog {id}"))
                     .on_key_down(tab::on_key)

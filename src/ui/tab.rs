@@ -201,14 +201,14 @@ impl RenderOnce for Seen {
                     // (Escape, which closes the list, does not come by: the button has the keys then)
                     let open = window.focused(cx).is_some_and(|f| !f.tab_stop)
                         || super::dialog::in_field(window);
-                    if chose
-                        && open
-                        && let Some(back) = tab(&ev.keystroke)
-                    {
+                    if chose && open && tab(&ev.keystroke).is_some() {
                         window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
                         cx.stop_propagation();
-                        // after the list has given the keys back
-                        window.defer(cx, move |window, cx| step(back, window, cx));
+                        // the same Tab again, after the list has given the keys back
+                        let again = ev.keystroke.clone();
+                        window.defer(cx, move |window, cx| {
+                            window.dispatch_keystroke(again, cx);
+                        });
                     }
                 })
             })
@@ -711,6 +711,45 @@ mod tests {
                 press(key, cx);
             }
             assert_eq!((picked(cx), at(cx).as_str()), (want, to), "{keys:?}");
+        }
+    }
+
+    /// Tab selects what a field holds, a bare one of beui's and one after a list too. A dialog opens
+    /// on the field its caller names.
+    #[gpui_kit::test]
+    fn tab_selects_what_a_field_holds(cx: &mut TestAppContext) {
+        let (_, cx) = form(cx);
+        let fields = cx.update(|window, cx| {
+            // (a field hears of the keys only in the window in front)
+            window.activate_window();
+            [(); 2].map(|()| cx.new(|cx| Field::new(window, cx).with_text("old")))
+        });
+        let shown = fields.clone();
+        cx.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                let items = ["one", "two"].map(|v| SelectItem::new(v).label(v));
+                let select = small_select("select").aria_label("List").items(items);
+                dialog
+                    .title("Plain")
+                    .child(list("list", select))
+                    .child(beui::field::field(&shown[0]).aria_label("Plain"))
+                    .child(text_input(&shown[1]).label("Named"))
+                    .opens_on(&shown[1])
+            })
+        });
+        settle(cx);
+        assert_eq!(at(cx), "Named");
+        for (keys, name, field) in [
+            (&["shift-tab"][..], "Plain", 0),
+            (&["tab"], "Named", 1),
+            (&["tab", "down", "down", "tab"], "Plain", 0),
+        ] {
+            keys.iter().for_each(|key| press(key, cx));
+            assert_eq!(at(cx), name);
+            cx.simulate_input("new");
+            settle(cx);
+            let text = cx.read(|cx| fields[field].read(cx).text().to_string());
+            assert_eq!(text, "new", "{keys:?}");
         }
     }
 
