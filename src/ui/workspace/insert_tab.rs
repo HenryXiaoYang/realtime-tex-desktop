@@ -1046,7 +1046,7 @@ impl Workspace {
             "Insert Citation",
             "No sources yet: put a .bib file beside the document, or name one with \\bibliography{…}.",
             items,
-            Rc::new(move |key, _, cx| d.update(cx, |d, cx| d.insert_citation(key, cx))),
+            Self::chosen(cx, move |s, key, w, c| s.cite(&d, key, w, c)),
             window,
             cx,
         );
@@ -1224,7 +1224,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    const SRC: &str = "\\documentclass{article}\n\\begin{document}\nHello\n\n\\section{One}\\label{sec:one}\nWords\n\n\\section{Two}\\label{sec:two}\nMore\n\\end{document}\n";
+    const SRC: &str = "\\documentclass{article}\n\\begin{document}\nHello\n\n\\section{One}\\label{sec:one}\nWords\n\n\\section{Two}\\label{sec:two}\nMore\n\\bibliography{refs}\n\\end{document}\n";
 
     /// What a dialog writes, byte for byte: how it is opened, what is typed or pressed (or, after
     /// an @, clicked), what that adds to the preamble and what it puts at the caret.

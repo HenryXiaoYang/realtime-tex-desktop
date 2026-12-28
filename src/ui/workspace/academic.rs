@@ -307,9 +307,11 @@ impl Workspace {
         let root = self.root.canonicalize();
         let root = root.as_ref().unwrap_or(&self.root);
         let files = doc.read(cx).files().tree().into_iter().map(|(path, text)| {
-            let path = path.canonicalize().unwrap_or(path);
-            let path = crate::ui::slashed(path.strip_prefix(root).unwrap_or(&path));
-            let text = open.remove(&path).unwrap_or(text);
+            let file = path.canonicalize().unwrap_or(path);
+            let path = crate::ui::slashed(file.strip_prefix(root).unwrap_or(&file));
+            // (as a tab reads it: its line ends too)
+            let read = || Some(read_text(&file, true).ok()?.0);
+            let text = open.remove(&path).or_else(read).unwrap_or(text);
             (path, text)
         });
         files.collect()
@@ -638,7 +640,171 @@ fn fetch_doi(input: &str) -> Result<String, String> {
     Ok(text.to_owned())
 }
 
+/// `file` as a document in `dir` names it.
+fn named_from(dir: &Path, file: &Path) -> String {
+    let real = |p: &Path| p.canonicalize().unwrap_or(p.to_path_buf());
+    let (dir, file) = (real(dir), real(file));
+    let up = dir.ancestors().position(|d| file.starts_with(d));
+    let up = up.unwrap_or(0);
+    let shared = dir.ancestors().nth(up).unwrap_or(&dir);
+    let rest = file.strip_prefix(shared).unwrap_or(&file);
+    "../".repeat(up) + &crate::ui::slashed(rest)
+}
+
+/// The text of the class of the document `main` in `dir`, and of the packages beside it.
+fn house_text(dir: &Path, main: &str) -> String {
+    let packages = preamble::packages(main).into_iter();
+    let mut names: Vec<_> = packages.map(|p| dir.join(format!("{p}.sty"))).collect();
+    if let Some(class) = preamble::class(main) {
+        let class = format!("{class}.cls");
+        let own = dir.join(&class);
+        names.extend(if own.is_file() {
+            Some(own)
+        } else {
+            crate::engine::kpsewhich(&class)
+        });
+    }
+    let text = |p: &PathBuf| Some(String::from_utf8_lossy(&fs::read(p).ok()?).into_owned());
+    names.iter().filter_map(text).collect()
+}
+
 impl Workspace {
+    /// Cites `key` at the caret of `doc`, whose document then prints it.
+    pub(super) fn cite(
+        &mut self,
+        doc: &Entity<Doc>,
+        key: &str,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        let bib = doc.read(c).files().bib_files().into_iter().find(|p| {
+            let text = fs::read_to_string(p).unwrap_or_default();
+            insert::bib_entries(&text).iter().any(|e| e.key == key)
+        });
+        let before = doc.read(c).source.len();
+        doc.update(c, |d, c| d.insert_citation(key, c));
+        if doc.read(c).source.len() != before {
+            self.link_bibliography(doc, bib.into_iter().collect(), true, "", w, c);
+        }
+    }
+
+    pub(super) fn print_bibliography(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        let files = self.document_files(&doc, c);
+        let has = |token: &str| {
+            let live = |t: &String| {
+                scan::find_live_token(t, 0..t.len(), token, &scan::verbatim_regions(t)).is_some()
+            };
+            files.iter().any(|(_, t)| live(t))
+        };
+        if insert::has_bibliography(&files.iter().map(|f| f.1.as_str()).collect::<Vec<_>>()) {
+            if has("\\addbibresource") && !has("\\printbibliography") {
+                self.insert_block("\\printbibliography", c);
+            } else {
+                self.status = "The document has its bibliography already".into();
+            }
+            return c.notify();
+        }
+        // of several, those with something cited
+        let mut bibs = doc.read(c).files().bib_files();
+        let cited = |p: &PathBuf| {
+            let text = fs::read_to_string(p).unwrap_or_default();
+            let entries = insert::bib_entries(&text);
+            entries
+                .iter()
+                .any(|e| files.iter().any(|(_, t)| t.contains(&e.key)))
+        };
+        if bibs.iter().any(cited) {
+            bibs.retain(cited);
+        }
+        if bibs.is_empty() {
+            self.status = "No .bib file beside the document yet. New Entry makes one".into();
+            return c.notify();
+        }
+        self.link_bibliography(&doc, bibs, false, "", w, c);
+    }
+
+    /// Has the main file of `doc`'s document print what is cited from `bibs`, when it has no
+    /// bibliography yet, and says so after `said`. In the undo step of the edit just made to
+    /// `doc` with `joined`, when that is the main file.
+    fn link_bibliography(
+        &mut self,
+        doc: &Entity<Doc>,
+        bibs: Vec<PathBuf>,
+        joined: bool,
+        said: &str,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        self.status = said.to_string();
+        c.notify();
+        let dir = doc.read(c).dir();
+        let main = crate::document::main_for(&self.root, &doc.read(c).path);
+        let files = self.document_files(doc, c);
+        let texts: Vec<_> = files.iter().map(|f| f.1.as_str()).collect();
+        let Some((_, text)) = files.iter().find(|f| f.0 == main) else {
+            return;
+        };
+        if bibs.is_empty()
+            || insert::has_bibliography(&texts)
+            || preamble::begin_document(text).is_none()
+        {
+            return;
+        }
+        let bibs: Vec<_> = bibs.iter().map(|p| named_from(&dir, p)).collect();
+        if let Some(bib) = bibs.iter().find(|b| b.contains([' ', ',', '%', '#', '~'])) {
+            self.status = format!("{said}Rename {bib}, with no spaces or signs, to cite from it");
+            return;
+        }
+        let (doc, said, text) = (doc.clone(), said.to_string(), text.clone());
+        let source = doc.read(c).source.clone();
+        let house = c
+            .background_executor()
+            .spawn(async move { house_text(&dir, &text) });
+        c.spawn_in(w, async move |this, c| {
+            let house = house.await;
+            let _ = this.update_in(c, |s, w, c| {
+                let files = s.document_files(&doc, c);
+                let (own, others): (Vec<_>, Vec<_>) = files.iter().partition(|f| f.0 == main);
+                let others: Vec<_> = others.iter().map(|f| f.1.as_str()).collect();
+                let linked = own
+                    .first()
+                    .and_then(|(_, text)| insert::link_bibliography(text, &others, &bibs, &house));
+                let Some((parts, added)) = linked else {
+                    return;
+                };
+                let shown = s.active;
+                if doc.read(c).path != main {
+                    s.open_tab(main.clone(), true, w, c);
+                }
+                let target = s.tabs.iter().find(|d| d.read(c).path == main).cloned();
+                s.activate(shown, c);
+                let done = target.is_some_and(|d| {
+                    d.update(c, |d, c| {
+                        d.leave(w, c);
+                        d.check_disk(w, c);
+                        if d.conflict.is_some() || d.source != own[0].1 {
+                            return false;
+                        }
+                        let joined = joined && d.source == source;
+                        d.insert_parts(&parts, joined, w, c);
+                        true
+                    })
+                });
+                let what = added.join(" and ");
+                s.status = if done {
+                    format!("{said}Added {what} to {main}. Undo there takes it out")
+                } else {
+                    format!("{said}{main} changed: put {what} in it")
+                };
+                c.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn import_doi(&mut self, w: &mut Window, c: &mut Context<Self>) {
         self.form(
             "Import DOI",
@@ -664,21 +830,28 @@ impl Workspace {
     fn new_bib_entry(&mut self, text: String, w: &mut Window, c: &mut Context<Self>) {
         let root = self.root.clone();
         let settings = settings::AppSettings::get(c).clone();
-        let active = self
-            .doc()
-            .map(|d| d.read(c).path.clone())
+        let own = self.doc().map(|d| d.read(c));
+        let active = own
+            .map(|d| d.path.clone())
             .filter(|p| p.to_lowercase().ends_with(".bib"));
+        let (files, dir) = own.map(|d| (d.files(), d.dir())).unzip();
         self.academic_job(
             w,
             c,
             move || {
+                // where the document has its references, or else its main file
+                let its = files.and_then(|f| f.bib_files().into_iter().next());
+                let new = dir.unwrap_or(root.clone()).join("references.bib");
+                let inside = |p: PathBuf| Some(crate::ui::slashed(p.strip_prefix(&root).ok()?));
                 Ok(active
+                    .or_else(|| inside(its?))
                     .or_else(|| {
                         search::project_files(&root, &settings, |p| p.ends_with(".bib"))
                             .0
                             .into_iter()
                             .next()
                     })
+                    .or_else(|| inside(new))
                     .unwrap_or_else(|| "references.bib".into()))
             },
             move |s, path, w, c| {
@@ -709,6 +882,8 @@ impl Workspace {
         c: &mut Context<Self>,
     ) -> Answer {
         use std::io::Write;
+        let cited_in = self.doc().cloned();
+        let mut said = String::new();
         let file = self.root.join(path);
         if !path.to_lowercase().ends_with(".bib")
             || !Path::new(path)
@@ -727,7 +902,7 @@ impl Workspace {
                 .and_then(|mut f| writeln!(f, "{}", text.trim()))
                 .map_err(|e| (0, format!("Cannot write {path}. {e}")))?;
             self.open(path.into(), w, c);
-            self.status = format!("Created {path}. Link this bibliography in your TeX document.");
+            said = format!("Created {path}. ");
         } else {
             project_path(&self.root, path).map_err(|e| (0, e))?;
             self.open(path.into(), w, c);
@@ -742,7 +917,24 @@ impl Workspace {
                 .and_then(|new| write(&doc, &old, &new, w, c))
                 .map_err(|e| (1, e))?;
         }
-        Ok(Box::new(|s, w, c| s.take_keys(w, c)))
+        Ok(Box::new(move |s, w, c| {
+            s.take_keys(w, c);
+            let Some(doc) = cited_in.or_else(|| s.doc().cloned()) else {
+                return;
+            };
+            let files = s.document_files(&doc, c);
+            let texts: Vec<_> = files.iter().map(|f| f.1.as_str()).collect();
+            let named = insert::bib_files(&texts.join("\n"), &doc.read(c).dir());
+            let real = |p: &Path| p.canonicalize().ok();
+            if insert::has_bibliography(&texts)
+                && !named.is_empty()
+                && named.iter().all(|p| real(p) != real(&file))
+            {
+                let named = named_from(&s.root, &named[0]);
+                said += &format!("The document cites from {named}: name this file there too");
+            }
+            s.link_bibliography(&doc, vec![file], false, &said, w, c);
+        }))
     }
     pub(super) fn bibliography(&mut self, w: &mut Window, c: &mut Context<Self>) {
         self.definitions(true, w, c)
@@ -924,6 +1116,207 @@ mod tests {
         assert!(read(false).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
+    /// Citing from a .bib file the document does not name links it, in the undo step of the
+    /// citation and in the main file, in the way that is set up; a second time adds nothing.
+    #[gpui_kit::test]
+    fn citing_links_the_bib_file(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let bib = b"@book{a,author={Fourier},title={Heat}}\n";
+        let doc = |pre: &str, body: &str, end: &str| {
+            format!(
+                "\\documentclass{{report}}\n{pre}\\begin{{document}}\n{body}\n{end}\\end{{document}}\n"
+            )
+        };
+        let plain = "\n\\bibliographystyle{plain}\n\\bibliography{refs}\n";
+        let nat = ("\\usepackage{natbib}\n", plain.replace("plain", "plainnat"));
+        let tex = (
+            "\\usepackage{biblatex}\n",
+            "\n\\printbibliography\n".to_string(),
+        );
+        // what is before and after in the main file
+        for (pre, after_pre, end) in [
+            ("", "", plain),
+            (nat.0, nat.0, &nat.1),
+            (
+                tex.0,
+                "\\usepackage{biblatex}\n\\addbibresource{refs.bib}\n",
+                &tex.1,
+            ),
+        ] {
+            for chapter in [false, true] {
+                let body = if chapter {
+                    "\\include{one}"
+                } else {
+                    "Words here."
+                };
+                let main = doc(pre, body, "");
+                let dir = project(
+                    "cite",
+                    &[
+                        // (as Windows writes it)
+                        ("main.tex", main.replace('\n', "\r\n").as_bytes()),
+                        ("one.tex", b"\\chapter{One}\n\nWords here.\n"),
+                        ("refs.bib", bib),
+                    ],
+                );
+                let shown = if chapter { "one.tex" } else { "main.tex" };
+                let (ws, cx) = untouched(&dir, Some(shown), cx);
+                let own = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+                let source = |cx: &mut gpui_kit::VisualTestContext, path: &str| {
+                    cx.run_until_parked();
+                    cx.read(|cx| {
+                        let ws = ws.read(cx);
+                        let tab = ws.tabs.iter().find(|d| d.read(cx).path == path);
+                        tab.unwrap().read(cx).source.clone()
+                    })
+                };
+                let cite = |cx: &mut gpui_kit::VisualTestContext| {
+                    ws.update_in(cx, |s, w, c| {
+                        own.update(c, |d, c| {
+                            d.visit_offset(d.source.find("here").unwrap(), w, c)
+                        });
+                        s.cite(&own, "a", w, c)
+                    });
+                    cx.run_until_parked();
+                };
+                cite(cx);
+                let cited = |text: &str| text.replace("here", "\\cite{a}here");
+                let linked = cited(&doc(after_pre, body, end));
+                assert_eq!(source(cx, "main.tex"), linked);
+                assert!(cx.read(|cx| ws.read(cx).doc() == Some(&own)));
+                assert!(cx.read(|cx| ws.read(cx).status.contains("Added \\")));
+                if chapter {
+                    assert_eq!(
+                        source(cx, "one.tex"),
+                        "\\chapter{One}\n\nWords \\cite{a}here.\n"
+                    );
+                }
+                // one step back
+                let changed = cx.read(|cx| {
+                    let ws = ws.read(cx);
+                    ws.tabs
+                        .iter()
+                        .find(|d| d.read(cx).path == "main.tex")
+                        .unwrap()
+                        .clone()
+                });
+                changed.update_in(cx, |d, w, c| d.undo(w, c));
+                assert_eq!(source(cx, "main.tex"), main);
+                changed.update_in(cx, |d, w, c| d.redo(w, c));
+                cite(cx);
+                assert_eq!(source(cx, "main.tex").replace("{a,a}", "{a}"), linked);
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+
+    /// What is linked prints, with LaTeX and BibTeX (biber) themselves, in each class.
+    /// `cargo test linked_references_print -- --ignored`.
+    #[test]
+    #[ignore]
+    fn linked_references_print() {
+        use super::super::search::tests::project;
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let bib = "@article{a,author={Fourier, Joseph},title={Heat},journal={J},volume={1},pages={1--2},year={1822}}\n";
+        for (class, pre) in [
+            ("{article}", ""),
+            ("{article}", "\\usepackage{natbib}\n"),
+            // (without biber, which some machines cannot run)
+            (
+                "{report}",
+                "\\usepackage[style=authoryear,backend=bibtex]{biblatex}\n",
+            ),
+            ("[conference]{IEEEtran}", ""),
+            ("{IEEEtran}", "\\usepackage{natbib}\n"),
+            ("[prl]{revtex4-2}", ""),
+            ("{elsarticle}", ""),
+            ("[authoryear]{elsarticle}", ""),
+            ("{amsart}", ""),
+            ("{llncs}", ""),
+            ("{mnras}", ""),
+            ("[usenatbib]{mnras}", ""),
+            ("{achemso}", ""),
+            ("{aastex701}", ""),
+            ("{beamer}", ""),
+        ] {
+            let main = format!(
+                "\\documentclass{class}\n{pre}{}\\begin{{document}}\n{}\\end{{document}}\n",
+                if class == "{achemso}" {
+                    "\\title{T}\n\\author{A}\n\\email{a@b.c}\n\\affiliation{X}\n"
+                } else {
+                    ""
+                },
+                if class == "{beamer}" {
+                    "\\begin{frame}\nWords \\cite{a}.\n\\end{frame}\n"
+                } else {
+                    "Words \\cite{a}.\n"
+                },
+            );
+            let dir = project("print", &[("refs.bib", bib.as_bytes())]);
+            let house = super::house_text(&dir, &main);
+            let linked = super::insert::link_bibliography(&main, &[], &["refs.bib".into()], &house);
+            let mut out = main.clone();
+            for (at, text) in linked.unwrap().0.iter().rev() {
+                out.insert_str(*at, text);
+            }
+            std::fs::write(dir.join("main.tex"), &out).unwrap();
+            crate::engine::command("latexmk")
+                .args(["-pdf", "-interaction=nonstopmode", "main.tex"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            let read = |name| {
+                String::from_utf8_lossy(&std::fs::read(dir.join(name)).unwrap()).into_owned()
+            };
+            let log = read("main.log");
+            println!("{class} {pre:?}");
+            let bad = |l: &&str| l.starts_with('!') || l.contains("undefined");
+            assert_eq!(log.lines().find(bad), None, "{out}");
+            assert!(read("main.bbl").contains("Fourier"), "{out}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// The first entry of a paper makes its .bib file and links it; one more only goes in.
+    #[gpui_kit::test]
+    fn a_new_bib_file_is_linked(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let main = "\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n";
+        let dir = project("newbib", &[("main.tex", main.as_bytes())]);
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        let linked = main.replace(
+            "Text.\n",
+            "Text.\n\n\\bibliographystyle{plain}\n\\bibliography{references}\n",
+        );
+        for (path, key, said) in [
+            (
+                "references.bib",
+                "a",
+                "Created references.bib. Added \\bibliographystyle{plain} and \\bibliography{references} to main.tex. Undo there takes it out",
+            ),
+            ("references.bib", "b", ""),
+            (
+                "more.bib",
+                "c",
+                "Created more.bib. The document cites from references.bib: name this file there too",
+            ),
+        ] {
+            ws.update_in(cx, |s, w, c| {
+                let entry = format!("@book{{{key},title={{T}}}}");
+                let next = s.append_entry(path, &entry, w, c).unwrap();
+                next(s, w, c);
+            });
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let ws = ws.read(cx);
+                assert_eq!(ws.status, said);
+                assert_eq!(ws.doc().unwrap().read(cx).path, path);
+                assert_eq!(ws.tabs[0].read(cx).source, linked);
+            });
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     #[ignore]
     fn live_doi_import() {

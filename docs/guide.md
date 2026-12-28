@@ -75,8 +75,10 @@ take until the next full compile to appear.
 ## Work with references and project text
 
 - **References → Bibliography** searches project BibTeX records and edits the complete
-  entry. **New Entry** can create a project-relative file. Link a new file from your
-  main document. **Print Bibliography** uses biblatex.
+  entry. **New Entry** can create a project-relative file. A document with no bibliography
+  gets one with its first entry or citation, or from **Print Bibliography**: at the end of the
+  main file, `\bibliography` and the style its class is used with (none where the class or the
+  document sets one), or with biblatex `\addbibresource` and `\printbibliography`.
 - **Import DOI** runs curl when you choose **Look Up**. It sends the DOI to doi.org
   and follows HTTPS redirects to retrieve BibTeX. Review the returned TeX and the
   destination file before adding the entry. Imported metadata can contain TeX commands.
@@ -85,7 +87,9 @@ take until the next full compile to appear.
   the position within the source file when a printed number is unavailable.
 - **Symbols** shows glyphs and their TeX. **Commands** edits common command definitions
   such as \newcommand and \renewcommand. Create new commands from the main file.
-- **Rename Label** updates a unique label and standard references across the project.
+- **Rename Label** updates a unique label and standard references across the project. So does
+  changing a **Label** in the side panel, on Enter or as you leave the field: at once in the same
+  file, with a preview when other files refer to it.
   Custom reference commands and dynamically built keys may need manual edits.
   **View → Replace Project** finds case-sensitive printed text. Both show a preview
   with up to 18 changed lines per file. Review the file list before applying. Changed

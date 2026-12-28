@@ -72,6 +72,15 @@ impl Files {
 
     /// The entries of the .bib files the document cites from.
     pub fn bib_entries(&self) -> Vec<BibEntry> {
+        self.bib_files()
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .flat_map(|t| insert::bib_entries(&t))
+            .collect()
+    }
+
+    /// The .bib files the document names, else those beside its main file.
+    pub fn bib_files(&self) -> Vec<PathBuf> {
         // a chapter has its bibliography named in the document it is part of
         let main = crate::document::main_for(&self.root, &self.path);
         let named = if main == self.path {
@@ -81,10 +90,6 @@ impl Files {
             format!("{text}\n{}", self.source)
         };
         insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
-            .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .flat_map(|t| insert::bib_entries(&t))
-            .collect()
     }
 }
 
@@ -400,6 +405,29 @@ impl Doc {
             return;
         }
         self.insert_inline(&format!("\\cite{{{key}}}"), &[], cx);
+    }
+
+    /// Text put in at each place of `parts` (in their order), as one undo step, or in the last
+    /// one (`joined`).
+    pub fn insert_parts(
+        &mut self,
+        parts: &[(usize, String)],
+        joined: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !joined {
+            self.checkpoint();
+        }
+        self.typing = None;
+        self.overlay = None;
+        for (at, text) in parts.iter().rev() {
+            self.replace(*at..*at, text, cx);
+        }
+        if !self.tex || self.source_mode {
+            let text = self.source.clone();
+            self.code.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
     }
 
     /// Pictures as figures at the caret (or where they were dropped), copied into figures/.
