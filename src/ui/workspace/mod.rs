@@ -74,6 +74,8 @@ actions!(
         Recompile,
         OpenSettings,
         ToggleInspector,
+        ShowSettings,
+        EditCells,
         ToggleTerminal,
         InsertLink,
         InsertPicture,
@@ -692,6 +694,8 @@ impl Render for Workspace {
             .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ToggleInspector, w, cx| this.toggle_right(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowSettings, w, cx| this.show_settings(w, cx)))
+            .on_action(cx.listener(|this, _: &EditCells, w, cx| this.cells(w, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleTerminal, window, cx| {
                     this.toggle_terminal(window, cx)

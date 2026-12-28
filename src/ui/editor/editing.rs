@@ -589,15 +589,18 @@ impl Doc {
         // a new edit ends the redo history (undo and redo put theirs back)
         self.redo.clear();
         // the selection is offsets: keep it on its blocks across edits before them
+        let shift = |o: usize| {
+            if o >= region.end {
+                Some(o + new.len() - old.len())
+            } else {
+                (o <= region.start).then_some(o)
+            }
+        };
         if let Some((a, h)) = self.selected {
-            let shift = |o: usize| {
-                if o >= region.end {
-                    Some(o + new.len() - old.len())
-                } else {
-                    (o <= region.start).then_some(o)
-                }
-            };
             self.selected = shift(a).zip(shift(h));
+        }
+        if let Some(m) = self.menu.as_mut() {
+            m.at = m.at.and_then(shift);
         }
         let p = old
             .char_indices()
@@ -747,7 +750,7 @@ impl Doc {
         if on {
             self.checkpoint();
             // the pages beside the editor are a preview: no block menu from Visual mode
-            self.menu_target.set(None);
+            self.menu = None;
             // the editor sees the file as edited on the pages, with the caret where editing was
             let at = self.source_focus(cx);
             self.leave(window, cx);

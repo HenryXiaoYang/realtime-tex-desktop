@@ -56,6 +56,31 @@ impl Workspace {
         !settings::AppSettings::get(cx).inspector_closed && self.visual(cx)
     }
 
+    /// The sidebar shown, in the terminal's place too, with the keys in the first text field of
+    /// the element at hand.
+    pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_mode = false;
+        if self.terminal_open {
+            self.close_terminal(window, cx);
+        }
+        // (narrow or not: a wide window takes it back)
+        self.fit.right_anyway = true;
+        if settings::AppSettings::get(cx).inspector_closed {
+            settings::AppSettings::set(cx, |s| s.inspector_closed = false);
+        }
+        self.inspector.shown = None;
+        let fields = self.doc().map(|d| d.read(cx).element_fields().1);
+        let first = fields
+            .into_iter()
+            .flatten()
+            .find(|f| !f.advanced && matches!(f.input, FieldInput::Text | FieldInput::Number));
+        if let Some(f) = first {
+            let input = self.inspector_input(f.key, window, cx);
+            crate::ui::controls::focus(&input, window, cx);
+        }
+        cx.notify();
+    }
+
     /// The sidebar for the open document.
     pub(super) fn render_inspector(
         &mut self,
@@ -381,5 +406,50 @@ impl Workspace {
                 d.child(div().text_xs().text_color(theme.danger).child(*h))
             })
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Workspace, settings};
+    use gpui_kit::{TestAppContext, px, size};
+
+    /// A menu's Settings row shows the sidebar wherever it was, the terminal in its place or the
+    /// window too narrow for it, with the keys in the first field.
+    #[gpui_kit::test]
+    fn settings_show_the_sidebar_in_the_terminals_place(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-settings-row-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tex = "\\documentclass{article}\n\\begin{document}\nOne\n\\end{document}\n";
+        std::fs::write(dir.join("main.tex"), tex).unwrap();
+        // no rtex: the sidebar alone
+        crate::engine::configure("/nonexistent/rtex", "");
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(settings::AppSettings {
+                inspector_closed: true,
+                ..Default::default()
+            });
+        });
+        let (ws, cx) = cx.add_window_view(|window, cx| {
+            Workspace::new(dir.clone(), Some("main.tex".into()), window, cx)
+        });
+        for width in [1460.0, 800.0] {
+            cx.simulate_resize(size(px(width), px(900.0)));
+            ws.update(cx, |ws, cx| {
+                ws.terminal_open = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(cx.read(|cx| !ws.read(cx).fit.right));
+            ws.update_in(cx, |ws, window, cx| ws.show_settings(window, cx));
+            cx.run_until_parked();
+            ws.update_in(cx, |ws, window, cx| {
+                assert!(ws.fit.right && !ws.terminal_open, "{width}");
+                let mut inputs = ws.inspector.inputs.values();
+                assert!(inputs.any(|i| i.read(cx).is_focused(window)), "{width}");
+            });
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

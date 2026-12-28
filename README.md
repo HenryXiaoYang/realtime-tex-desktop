@@ -20,7 +20,7 @@ them as in a word processor. Click in a paragraph for a caret and type. rtex re-
 paragraph in milliseconds, so the lines reflow as you write. Bold, fonts, lists and styles come
 from a Word-like ribbon, and each one is an edit to the `.tex` file. Double-click a formula to edit
 its TeX in a panel under it. To work in TeX anywhere else, right-click a paragraph and choose
-**Edit Source**. Its source opens in place, and the rest of the page stays typeset. The app is
+**More → Edit LaTeX**. Its source opens in place, and the rest of the page stays typeset. The app is
 written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 
 ![Typing on a typeset page. The sentence "Copper spreads heat nine times faster than steel." goes in after "axis." and the paragraph reflows with each keystroke. Then "nine" is double-clicked and made bold with ⌘B.](docs/images/typing.gif)

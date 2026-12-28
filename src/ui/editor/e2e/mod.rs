@@ -11,6 +11,7 @@ mod formula;
 mod image;
 mod image_move;
 mod insert;
+mod menu;
 mod outline;
 mod page_setup;
 mod perf;
@@ -443,7 +444,7 @@ fn a_right_click_beside_a_page_finds_no_block(cx: &mut TestAppContext) {
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
         cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
-        let block = cx.read(|cx| doc.read(cx).menu_target.get().and_then(|t| t.3));
+        let block = cx.read(|cx| doc.read(cx).menu.as_ref().and_then(|m| m.at));
         // an open menu has the keys
         let menu = cx.update(|window, cx| !doc.read(cx).focus.is_focused(window));
         cx.simulate_keystrokes("escape");

@@ -275,39 +275,14 @@ impl Doc {
             // runs before the context menu (on the page column) builds its items
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    let hit = this.hit(n, ev.position);
-                    let off = hit
-                        .and_then(|(_, _, bi)| bi)
-                        .map(|i| this.blocks[i].range.start);
-                    let word = hit.and_then(|(x, y, _)| this.misspelled_under(n, x, y));
-                    this.menu_target
-                        .set(hit.map(|(x, y, _)| (n, x, y, off, word)));
-                    this.menu_facts = this.menu_facts(word, cx);
-                    if this.active.is_none() {
-                        this.caret = None;
-                        let ix = off.and_then(|o| this.block_at(o));
-                        let inside = ix.is_some_and(|i| this.selection_with(i) != (i, i));
-                        match (ix, this.selected) {
-                            (Some(i), Some((a, _))) if ev.modifiers.shift => {
-                                if let Some(a) = this.block_at(a) {
-                                    this.set_selection(a, i, cx)
-                                }
-                            }
-                            // a menu on one of several selected blocks keeps them all
-                            (Some(_), _) if inside => {}
-                            _ => this.selected = off.map(|o| (o, o)),
-                        }
-                        this.focus.focus(window, cx);
-                        cx.notify();
-                    }
-                }),
+                cx.listener(move |this, ev, window, cx| this.right_click(n, ev, window, cx)),
             );
         // the selected block's outline, while no box is open
         let pad = 3.0 * self.zoom;
         let accent = palette::marks(self.dark_pages(cx), cx).accent;
         let outline = self
             .selection()
+            .or_else(|| self.outlined_by_menu())
             .filter(|_| self.active.is_none())
             .and_then(|(lo, hi)| {
                 union(

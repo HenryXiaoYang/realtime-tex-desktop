@@ -8,6 +8,8 @@ use inserting::is_picture;
 
 /// What a copy puts beside the plain text: the TeX, for a paste back into a document.
 const TEX_TAG: &str = "realtime-tex:";
+/// The same for whole blocks, which go in as blocks.
+pub(super) const BLOCKS_TAG: &str = "realtime-tex-blocks:";
 
 impl Doc {
     /// The selected source, when the caret has one.
@@ -342,6 +344,11 @@ impl Doc {
     /// another app (its HTML) as TeX for its bold, italic, links, headings, lists…; anything
     /// else (or everything, with `plain`: ⌘⇧V) as plain text, escaped.
     pub(super) fn paste_at_caret(&mut self, plain: bool, cx: &mut Context<Self>) {
+        self.paste(plain, false, cx);
+    }
+
+    /// The same, or (`apart`) as a block of its own at the caret, or after the selected blocks.
+    pub(super) fn paste(&mut self, plain: bool, apart: bool, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
@@ -378,11 +385,16 @@ impl Doc {
         }
         let Some(text) = item.text() else { return };
         let mut packages = vec![];
+        let blocks = item
+            .metadata()
+            .and_then(|m| m.strip_prefix(BLOCKS_TAG))
+            .filter(|_| !plain);
         let tex = if plain {
             None
         } else {
             item.metadata()
                 .and_then(|m| m.strip_prefix(TEX_TAG))
+                .or(blocks)
                 .filter(|t| scan::balanced(t))
                 .map(str::to_string)
                 .or_else(|| {
@@ -393,13 +405,28 @@ impl Doc {
                 })
         };
         let ins = tex.unwrap_or_else(|| scan::escape(&text));
-        self.insert_inline(&ins, &packages, cx);
+        if !apart && blocks.is_none() {
+            return self.insert_inline(&ins, &packages, cx);
+        }
+        let Some(replaced) = self.delete_selection_checked(cx) else {
+            return;
+        };
+        let steps = self.undo.len();
+        self.insert_block(&ins, &packages, cx);
+        // one undo step with the selection it replaces
+        if replaced {
+            self.undo.truncate(steps);
+        }
     }
 }
 
 /// The HTML on the clipboard (a web page's, Word's), which GPUI does not read: macOS gives it
 /// to AppleScript as hex. None when there is none.
 fn clipboard_html() -> Option<String> {
+    // the tests' clipboard is not the system's
+    if cfg!(test) {
+        return None;
+    }
     let out = std::process::Command::new("osascript")
         .args(["-e", "the clipboard as «class HTML»"])
         .output()
