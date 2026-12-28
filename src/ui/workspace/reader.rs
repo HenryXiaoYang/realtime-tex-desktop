@@ -23,9 +23,6 @@ impl Workspace {
             .flex_none()
             .h_full()
             .overflow_y_scroll()
-            .border_r_1()
-            .border_color(theme.border)
-            .bg(crate::ui::palette::backdrop(theme))
             .p_2();
         if d.outline.is_empty() {
             list = list.child(
@@ -82,9 +79,10 @@ impl Workspace {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .p_1()
-                            .rounded_md()
-                            .hover(|v| v.bg(theme.secondary))
+                            .px_2()
+                            .py_1()
+                            .rounded_lg()
+                            .hover(|v| v.bg(theme.sidebar_accent))
                             .cursor_pointer()
                             .child(h.title.clone())
                             .on_click(c.listener(move |s, _, _, c| {
@@ -115,11 +113,13 @@ impl Workspace {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        // the pages on a rounded card, as in the workspace: the bar and the outline lie beside it
+        let backdrop = crate::ui::palette::backdrop(theme);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .bg(backdrop)
             .text_color(theme.foreground)
             .text_sm()
             .on_key_down(c.listener(|s, e: &KeyDownEvent, w, c| {
@@ -136,9 +136,6 @@ impl Workspace {
                     .gap_2()
                     .pr_4()
                     .pl(px(super::chrome::TRAFFIC_LIGHTS + 6.))
-                    .bg(theme.title_bar)
-                    .border_b_1()
-                    .border_color(theme.border)
                     .on_mouse_down(MouseButton::Left, |ev, window, _| {
                         if ev.click_count >= 2 {
                             window.titlebar_double_click();
@@ -162,7 +159,8 @@ impl Workspace {
                         Button::new("reader-minus")
                             .own_press()
                             .small()
-                            .label("−")
+                            .ghost()
+                            .icon(Icon::default().path("icons/minus.svg"))
                             .tip("Zoom Out (⌘-)")
                             .on_click(c.listener(|s, _, w, c| {
                                 s.with_doc(c, |d, c| d.zoom_step(-1, w, c))
@@ -178,7 +176,8 @@ impl Workspace {
                         Button::new("reader-plus")
                             .own_press()
                             .small()
-                            .label("+")
+                            .ghost()
+                            .icon(Icon::default().path("icons/plus.svg"))
                             .tip("Zoom In (⌘=)")
                             .on_click(
                                 c.listener(|s, _, w, c| s.with_doc(c, |d, c| d.zoom_step(1, w, c))),
@@ -227,7 +226,19 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .when(self.reader_outline, |v| v.child(list))
-                    .child(div().flex_1().min_w_0().h_full().child(doc.clone())),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .mr(px(CARD_GAP))
+                            .mb(px(CARD_GAP))
+                            .when(!self.reader_outline, |d| d.ml(px(CARD_GAP)))
+                            .rounded(px(CARD_RADIUS))
+                            .shadow_xs()
+                            .child(doc.clone())
+                            .child(layout::round_corners(backdrop, theme.border)),
+                    ),
             )
     }
     pub(super) fn exit_reader(&mut self, w: &mut Window, c: &mut Context<Self>) {

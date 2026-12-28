@@ -5,6 +5,7 @@
 use super::*;
 use crate::document::element::{self, Field, Input as FieldInput, Kind};
 use crate::ui::controls::small_select;
+use beui::collapsible::{Collapsible, CollapsibleContent, CollapsibleTrigger};
 use beui::select::SelectItem;
 use beui::switch::Switch;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
@@ -92,36 +93,31 @@ impl Workspace {
                 .children(self.preamble_source(window, cx));
         }
         if !more.is_empty() {
+            let fields = more.into_iter().map(|f| self.inspector_field(f, cx));
+            // a press beside the controls, or on the name, leaves the keys where they are
+            let keep = |area: Div| {
+                area.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            };
+            let fields = keep(div().flex().flex_col().gap_3().pt_2()).children(fields);
+            let trigger = CollapsibleTrigger::new()
+                .label("Advanced")
+                .indicator(true)
+                .child(keep(div().absolute().inset_0()))
+                .min_h(px(28.0))
+                .py_1();
+            // its padding pulled out, so its name stays flush with the fields' labels
             body = body.child(
-                Button::new("inspector-advanced")
-                    .ghost()
-                    .small()
-                    // its padding pulled out to the left, so its icon stays flush with the
-                    // fields' labels
-                    .self_start()
-                    .px_1p5()
-                    .ml(px(-6.0))
-                    .icon(Icon::default().path(if advanced {
-                        "icons/chevron-down.svg"
-                    } else {
-                        "icons/chevron-right.svg"
-                    }))
-                    .label("Advanced")
-                    .accessibility_label(if advanced {
-                        "Advanced, shown"
-                    } else {
-                        "Advanced, hidden"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.inspector.advanced = !this.inspector.advanced;
-                        cx.notify();
-                    })),
+                div().mx(px(-12.0)).child(
+                    Collapsible::new("inspector-advanced")
+                        .open(advanced)
+                        .on_open_change(cx.processor(|this, open: bool, _, cx| {
+                            this.inspector.advanced = open;
+                            cx.notify();
+                        }))
+                        .trigger(trigger)
+                        .content(CollapsibleContent::new().px_3().child(fields)),
+                ),
             );
-            if advanced {
-                for f in more {
-                    body = body.child(self.inspector_field(f, cx));
-                }
-            }
         }
         div()
             .size_full()
@@ -304,8 +300,8 @@ impl Workspace {
                         Button::new(("insp-place", i))
                             .label(c.to_string())
                             .small()
-                            .when(on, |b| b.primary())
-                            .when(!on, |b| b.outline())
+                            .map(|b| if on { b.primary() } else { b.outline() })
+                            .selected(on)
                             .tip(format!("{tip} ({c})"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.with_doc(cx, |d, cx| d.set_element_field(key, &next, cx));
