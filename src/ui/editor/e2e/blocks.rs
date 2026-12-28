@@ -250,6 +250,82 @@ fn the_menu_covers_neither_the_new_line_nor_its_paragraph(cx: &mut TestAppContex
     }
 }
 
+/// What is drawn on a page: each line's box (bp), whether it is a paragraph's, and its text.
+type Lines = Vec<([f64; 4], bool, String)>;
+
+fn lines(d: &Doc, page: u32) -> Lines {
+    let (own, live, _) = d.preview.page_parts(page);
+    let line = |(r, live): (&crate::render::Row, bool)| {
+        let l = &r.dl.lines[r.line];
+        let (x, y) = (l.x + r.dx, l.y + r.dy);
+        (
+            [x, y - l.h, x + l.w, y + l.d].map(|v| v / SP_PER_BP),
+            live || l.unit.is_some(),
+            crate::document::glyphmap::plain_text_of(&[r]),
+        )
+    };
+    let own = own.iter().map(|r| (r, false));
+    let all = own.chain(live.iter().map(|r| (r, true)));
+    let mut lines: Lines = all.map(line).collect();
+    lines.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+    lines
+}
+
+/// No line is drawn over another.
+fn covers_nothing(lines: &Lines, what: &str) {
+    for (i, (a, _, text)) in lines.iter().enumerate() {
+        for (b, _, under) in &lines[i + 1..] {
+            let beside = a[2] <= b[0] || b[2] <= a[0];
+            assert!(
+                beside || (b[3] - a[3]).abs() > 7.0,
+                "{what}: {under:?} over {text:?}"
+            );
+        }
+    }
+}
+
+/// A page with a TikZ picture is drawn from the PDF, so nothing on it moves: a new paragraph keeps
+/// its room there, a line more for each it wraps to, until LaTeX has placed it.
+#[gpui_kit::test]
+#[ignore]
+fn a_new_paragraph_by_a_drawing_keeps_its_room(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nFirst words.\n\n\
+        Last words.\n\n\\begin{tikzpicture}\n  \\draw (0,0) -- (2,1);\n\\end{tikzpicture}\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("by-a-drawing", tex), "main.tex", 1);
+    cx.update(|window, _| window.activate_window());
+    assert!(cx.read(|cx| doc.read(cx).preview.inexact.contains(&1)));
+    doc.update_in(cx, |d, window, cx| {
+        d.focus.focus(window, cx);
+        d.at_spot(Spot::Below(0), window, cx, |_, _, _| {});
+    });
+    let words =
+        "New words typed at once until the line is full and wraps to a second line of the page";
+    let (mut open, mut more) = (0, 0.0);
+    for (at, letter) in words.char_indices() {
+        cx.simulate_input(letter.encode_utf8(&mut [0; 4]));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            match d.room.is_some() {
+                true => (open, more) = (open + 1, d.wrapped),
+                false => covers_nothing(&lines(d, 1), &words[..=at]),
+            }
+        });
+    }
+    assert!(open > 60, "the room was open for {open} letters");
+    assert!(more > 10.0 * SP_PER_BP, "with a second line");
+    // (its picture is drawn off the test's thread, and the room closes as the page is)
+    let until = Instant::now() + Duration::from_secs(60);
+    while cx.read(|cx| doc.read(cx).room.is_some()) {
+        assert!(Instant::now() < until, "the room stays open");
+        std::thread::sleep(Duration::from_millis(20));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    cx.read(|cx| covers_nothing(&lines(doc.read(cx), 1), "at the end"));
+}
+
 /// How a new paragraph is written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Written {
@@ -294,26 +370,6 @@ fn a_new_paragraph_wraps_and_covers_nothing(cx: &mut TestAppContext) {
         });
         calm(cx, &doc);
         let base = src(cx, &doc);
-        // what is drawn on page `n`: each line's box (bp), whether it is a paragraph's, and its text
-        type Lines = Vec<([f64; 4], bool, String)>;
-        let lines = |d: &Doc, n: u32| -> Lines {
-            let (own, live, _) = d.preview.page_parts(n);
-            let line = |(r, live): (&crate::render::Row, bool)| {
-                let l = &r.dl.lines[r.line];
-                let (x, y) = (l.x + r.dx, l.y + r.dy);
-                let text = crate::document::glyphmap::plain_text_of(&[r]);
-                (
-                    [x, y - l.h, x + l.w, y + l.d].map(|v| v / SP_PER_BP),
-                    live || l.unit.is_some(),
-                    text,
-                )
-            };
-            let own = own.iter().map(|r| (r, false));
-            let all = own.chain(live.iter().map(|r| (r, true)));
-            let mut lines: Lines = all.map(line).collect();
-            lines.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
-            lines
-        };
         let shown =
             |cx: &mut VisualTestContext| cx.read(|cx| [1, 2, 3].map(|n| lines(doc.read(cx), n)));
         let before = shown(cx);
@@ -351,15 +407,7 @@ fn a_new_paragraph_wraps_and_covers_nothing(cx: &mut TestAppContext) {
                 return;
             }
             let now = shown(cx);
-            for (i, (a, _, text)) in now[0].iter().enumerate() {
-                for (b, _, under) in &now[0][i + 1..] {
-                    let beside = a[2] <= b[0] || b[2] <= a[0];
-                    assert!(
-                        beside || (b[3] - a[3]).abs() > 7.0,
-                        "{what} at {at:?}: {under:?} over {text:?}"
-                    );
-                }
-            }
+            covers_nothing(&now[0], &format!("{what} at {at:?}"));
             same(&foot(&now[0]), &foot(&before[0]), at);
             // the other column and the next pages, but for a full run
             let run = cx.read(|cx| doc.read(cx).layout_version);

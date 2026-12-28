@@ -55,7 +55,8 @@ pub(super) struct Room {
     pub(super) need: u64,
     pub(super) seen: bool,
     /// The page as it was, for a list, a quote or a heading: rtex's quick answer has them in the
-    /// wrong place until LaTeX has run, so the page waits for that.
+    /// wrong place until LaTeX has run, so the page waits for that. So does one drawn from the
+    /// PDF, where nothing can be moved.
     pub(super) was: Option<Arc<RenderImage>>,
 }
 
@@ -531,7 +532,7 @@ impl Doc {
             mark: blank.item.hint().0,
             need: 0,
             seen: false,
-            was: (!blank.item.around().0.is_empty())
+            was: (!blank.item.around().0.is_empty() || self.preview.inexact.contains(&page))
                 .then(|| self.images.get(&page).map(|im| im.img.clone()))
                 .flatten(),
         })
