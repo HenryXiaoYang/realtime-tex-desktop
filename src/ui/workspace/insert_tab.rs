@@ -784,8 +784,11 @@ impl Workspace {
             crate::document::styles::LOOKS
                 .len()
         ]));
+        // what it lacks, told once they ask for it
+        let lacks: Rc<std::cell::Cell<Option<&'static str>>> = Default::default();
         let ok: Rc<OnOk> = {
             let (doc, name, looks) = (doc.clone(), name.clone(), looks.clone());
+            let lacks = lacks.clone();
             Rc::new(move |window, cx| {
                 let n = name.read(cx).text().trim().to_string();
                 let chosen: Vec<&str> = crate::document::styles::LOOKS
@@ -794,23 +797,30 @@ impl Workspace {
                     .filter(|(_, on)| **on)
                     .map(|(l, _)| l.0)
                     .collect();
-                if chosen.is_empty() || doc.read(cx).style_name_problem(&n).is_some() {
-                    return;
-                }
-                if doc.update(cx, |d, cx| d.define_style(&n, &chosen, cx)) {
+                window.refresh();
+                if doc.read(cx).style_name_problem(&n).is_some() {
+                    lacks.set(n.is_empty().then_some("Give it a name"));
+                    controls::focus(&name, window, cx);
+                } else if chosen.is_empty() {
+                    lacks.set(Some("Choose a look"));
+                } else if doc.update(cx, |d, cx| d.define_style(&n, &chosen, cx)) {
                     window.close_dialog(cx);
+                } else {
+                    lacks.set(Some("This file has no preamble: make it in the main file"));
                 }
             })
         };
         self._dialog_subs = {
-            let ok = ok.clone();
-            vec![
-                cx.subscribe_in(&name, window, move |_, _, ev: &FieldEvent, window, cx| {
-                    if matches!(ev, FieldEvent::Submit) {
-                        ok(window, cx);
-                    }
-                }),
-            ]
+            let (ok, lacks) = (ok.clone(), lacks.clone());
+            vec![cx.subscribe_in(
+                &name,
+                window,
+                move |_, _, ev: &FieldEvent, window, cx| match ev {
+                    FieldEvent::Submit => ok(window, cx),
+                    FieldEvent::Change => lacks.set(None),
+                    _ => {}
+                },
+            )]
         };
         window.open_dialog(cx, move |dialog, _, cx| {
             let ok = ok.clone();
@@ -822,7 +832,7 @@ impl Workspace {
             };
             let mut row = div().flex().flex_wrap().gap_1p5();
             for (i, (label, _, _)) in crate::document::styles::LOOKS.iter().enumerate() {
-                let looks = looks.clone();
+                let (looks, lacks) = (looks.clone(), lacks.clone());
                 let on = looks.borrow()[i];
                 row = row.child(
                     Button::new(("style-look", i))
@@ -833,6 +843,7 @@ impl Workspace {
                         .on_click(move |_, window, _| {
                             let v = !looks.borrow()[i];
                             looks.borrow_mut()[i] = v;
+                            lacks.set(None);
                             window.refresh();
                         }),
                 );
@@ -852,6 +863,14 @@ impl Workspace {
                         })
                         .child(field_label("Looks").mt_2())
                         .child(row)
+                        .children(lacks.get().map(|what| {
+                            div()
+                                .debug_selector(|| "style-lacks".into())
+                                .px_1()
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(what)
+                        }))
                         .child(
                             div()
                                 .px_1()
@@ -1178,6 +1197,45 @@ mod tests {
         frames(cx);
         let row = cx.debug_bounds("picker-selected").unwrap();
         assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// New Style says what it lacks, and keeps what is there.
+    #[gpui_kit::test]
+    fn a_new_style_says_what_it_lacks(cx: &mut TestAppContext) {
+        let dir = project(
+            "style",
+            &[("main.tex", SRC.as_bytes()), ("one.tex", b"Words\n")],
+        );
+        // in a chapter it has no preamble to go into
+        for (file, lacks) in [("main.tex", 2), ("one.tex", 3)] {
+            let (ws, cx) = untouched(&dir, Some(file), cx);
+            ws.update_in(cx, Workspace::open_style_dialog);
+            let told = |cx: &mut gpui_kit::VisualTestContext, keys: &[&str]| {
+                for key in keys {
+                    match *key {
+                        "keyterm" => cx.simulate_input(key),
+                        _ => cx.update(|w, cx| w.press(key, cx)),
+                    }
+                    for _ in 0..2 {
+                        cx.run_until_parked();
+                        cx.update(|w, cx| w.simulate_next_frame(cx));
+                        cx.update(|w, cx| w.draw(cx).clear(cx));
+                    }
+                }
+                cx.debug_bounds("style-lacks").is_some()
+            };
+            assert!(!told(cx, &["shift"]));
+            let steps: [&[&str]; 3] = [
+                &["enter"],
+                &["keyterm", "enter"],
+                &["tab", "space", "shift-tab", "enter"],
+            ];
+            for (i, keys) in steps.iter().enumerate() {
+                assert_eq!(told(cx, keys), i < lacks, "{file} {i}");
+                assert_eq!(cx.update(|w, cx| w.has_active_dialog(cx)), i < lacks);
+            }
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

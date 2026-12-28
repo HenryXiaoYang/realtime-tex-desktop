@@ -50,15 +50,16 @@ impl Workspace {
             return;
         };
         doc.update(cx, |d, cx| d.leave(w, cx));
-        let name = cx.new(|cx| TextField::new(w, cx).placeholder("Checkpoint name"));
+        // (its name when none is typed; a `:` cannot be in a file's)
+        let now = chrono::Local::now().format("%-d %b %H.%M").to_string();
+        let name = cx.new(|cx| TextField::new(w, cx).placeholder(now.clone()));
         w.open_dialog(cx, move |dialog, _, _| {
-            let (field, doc) = (name.clone(), doc.clone());
+            let (field, doc, now) = (name.clone(), doc.clone(), now.clone());
             let save = Rc::new(move |w: &mut Window, cx: &mut App| {
-                let value = field.read(cx).text().trim().to_owned();
-                if !value.is_empty() {
-                    doc.update(cx, |d, cx| d.named_version(&value, cx));
-                    w.close_dialog(cx);
-                }
+                let typed = field.read(cx).text().trim().to_owned();
+                let name = if typed.is_empty() { &now } else { &typed };
+                doc.update(cx, |d, cx| d.named_version(name, cx));
+                w.close_dialog(cx);
             });
             let enter = save.clone();
             dialog
@@ -326,6 +327,35 @@ fn check(texts: &Texts, dir: &Path, root: &Path, open: &Texts) -> Vec<(String, u
 #[cfg(test)]
 mod tests {
     use super::{Texts, check, comparison};
+
+    /// A checkpoint with no name typed is saved under the time.
+    #[gpui_kit::test]
+    fn a_checkpoint_needs_no_name(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use crate::ui::dialog::WindowExt as _;
+        use gpui_kit::test::TestWindowExt;
+        let dir = project("checkpoint", &[("notes.txt", b"words")]);
+        let (ws, cx) = untouched(&dir, Some("notes.txt"), cx);
+        for (typed, named) in [
+            ("", chrono::Local::now().format("%-d %b ").to_string()),
+            ("Draft", "Draft”".into()),
+        ] {
+            ws.update_in(cx, |s, w, c| s.save_checkpoint(w, c));
+            cx.run_until_parked();
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.simulate_input(typed);
+            cx.update(|w, cx| w.press("enter", cx));
+            cx.run_until_parked();
+            assert!(!cx.update(|w, cx| w.has_active_dialog(cx)));
+            let status = cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).status.clone());
+            assert!(
+                status.starts_with(&format!("Saved checkpoint “{named}")),
+                "{status}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn checks_forward_references_comments_and_bibliography() {
         let dir = std::env::temp_dir().join("nonexistent-rtd-test-dir");
