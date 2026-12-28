@@ -139,7 +139,8 @@ impl Render for Picker {
         let theme = cx.theme().clone();
         let mut list = div()
             .id("picker-list")
-            .h(px(320.0))
+            // the whole dialog fits the smallest window
+            .h((window.viewport_size().height - px(260.)).clamp(px(96.), px(320.)))
             .flex()
             .flex_col()
             .overflow_y_scroll()
@@ -232,8 +233,21 @@ impl Render for Picker {
             );
         }
         self.scroll.scroll_to_item(selected_child);
-        shell.child(text_input(&self.input)).child(list)
+        let search = text_input(&self.input)
+            .aria_label("Search")
+            .left_icon(Icon::default().path("icons/search.svg").size(px(14.0)))
+            .text_style(|t| t.pl_9());
+        shell.child(search).child(list)
     }
+}
+
+/// What names the control under it in a dialog, as beui's Input names itself.
+pub(super) fn field_label(text: &'static str) -> Div {
+    div()
+        .px_1()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .child(text)
 }
 
 /// A row of results under a search field. ↑ and ↓ in the field move through them (Tab goes past),
@@ -772,7 +786,7 @@ impl Workspace {
             } else {
                 doc.read(cx).style_name_problem(&n)
             };
-            let mut row = div().flex().flex_wrap().gap_1();
+            let mut row = div().flex().flex_wrap().gap_1p5();
             for (i, (label, _, _)) in crate::document::styles::LOOKS.iter().enumerate() {
                 let looks = looks.clone();
                 let on = looks.borrow()[i];
@@ -797,22 +811,19 @@ impl Workspace {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_xs().child("Name"))
-                        .child(text_input(&name))
-                        .when_some(problem, |d, p| {
-                            d.child(div().text_xs().text_color(cx.theme().danger).child(p))
-                        })
-                        .child(div().text_xs().child("Looks"))
+                        .child(text_input(&name).label("Name").error(problem))
+                        .child(field_label("Looks").mt_2())
                         .child(row)
-                        .child(div().text_xs().child(
-                            "It is saved in the preamble as a macro: change it there to change every use.",
-                        )),
-                ).action(
-                            Button::new("style-cancel")
-                                .label("Cancel")
-                                .outline()
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        ).action(
+                        .child(
+                            div()
+                                .px_1()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("It is saved in the preamble as a macro: change it there to change every use."),
+                        ),
+                )
+                .action(dialog::cancel("style-cancel"))
+                .action(
                             Button::new("style-ok")
                                 .label("Create")
                                 .primary()
@@ -915,18 +926,11 @@ impl Workspace {
                     div()
                         .flex()
                         .flex_col()
-                        .gap_2()
-                        .child(div().text_xs().child("Address"))
-                        .child(text_input(&url))
-                        .child(div().text_xs().child("Text"))
-                        .child(text_input(&text)),
+                        .gap_4()
+                        .child(text_input(&url).label("Address"))
+                        .child(text_input(&text).label("Text")),
                 )
-                .action(
-                    Button::new("link-cancel")
-                        .label("Cancel")
-                        .outline()
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                )
+                .action(dialog::cancel("link-cancel"))
                 .action(
                     Button::new("link-ok")
                         .label("Insert")
@@ -1086,5 +1090,147 @@ impl Workspace {
                 dialog.title(title).w(px(460.0)).child(picker.clone())
             }
         });
+    }
+}
+
+// it finds elements by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::super::search::tests::{project, untouched};
+    use super::{WindowExt, Workspace};
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{Context, TestAppContext, Window};
+
+    const SRC: &str = "\\documentclass{article}\n\\begin{document}\nHello\n\n\\section{One}\\label{sec:one}\nWords\n\n\\section{Two}\\label{sec:two}\nMore\n\\end{document}\n";
+
+    /// What a dialog writes, byte for byte: how it is opened, what is typed or pressed (or, after
+    /// an @, clicked), what that adds to the preamble and what it puts at the caret.
+    #[gpui_kit::test]
+    fn dialogs_write_the_same_latex(cx: &mut TestAppContext) {
+        type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        type Case = (Open, &'static [&'static str], &'static str, &'static str);
+        let cases: &[Case] = &[
+            (
+                Workspace::open_link_dialog,
+                &["https://a.b/c_d?e=1%2", "tab", "50% off_", "enter"],
+                "\\usepackage{hyperref}\n",
+                "\\href{https://a.b/c_d?e=1\\%2}{50\\% off\\_}",
+            ),
+            (
+                Workspace::open_reference_picker,
+                &["down", "enter"],
+                "",
+                "Section~\\ref{sec:two}",
+            ),
+            (
+                Workspace::open_reference_picker,
+                &["one", "enter"],
+                "",
+                "Section~\\ref{sec:one}",
+            ),
+            (
+                Workspace::open_citation_picker,
+                &["fourier", "down", "up", "down", "enter"],
+                "",
+                "\\cite{b}",
+            ),
+            (Workspace::open_citation_picker, &["escape"], "", ""),
+            (
+                Workspace::symbols,
+                &["therefore", "enter"],
+                "\\usepackage{amssymb}\n",
+                "$\\therefore$",
+            ),
+            (
+                Workspace::open_style_dialog,
+                &[
+                    "keyterm", "tab", "space", "tab", "tab", "tab", "tab", "tab", "tab", "tab",
+                    "enter",
+                ],
+                "\\newcommand{\\keyterm}[1]{\\textbf{#1}}\n",
+                "",
+            ),
+            (
+                Workspace::header_editor,
+                &["Head \\& tail", "tab", "Foot", "enter"],
+                "\\usepackage{fancyhdr}\n\\pagestyle{fancy}\n\\fancyhf{}\n\\fancyhead[C]{Head \\& tail}\n\\renewcommand{\\headrulewidth}{0pt}\n\\fancyfoot[C]{\\thepage}\n\\fancyfoot[L]{Foot}\n",
+                "",
+            ),
+            (
+                |s, w, c| s.designer(true, w, c),
+                &["@drawing-save"],
+                "\\usepackage{pgfplots}\n",
+                r#"\begin{tikzpicture}
+\begin{axis}[width=10cm,height=6cm,xlabel={x},ylabel={y},grid=major,xmin=-0.4,xmax=4.4,ymin=-0.5,ymax=5.5]
+\addplot[blue,thick,mark=*] coordinates {
+  (0,1)
+  (1,3)
+  (2,2)
+  (3,5)
+  (4,4)
+};
+\end{axis}
+\end{tikzpicture}
+% RTD drawing {"plot":true,"tool":"Line","nodes":[{"pos":[0.0,1.0],"kind":"Line","label":""},{"pos":[1.0,3.0],"kind":"Line","label":""},{"pos":[2.0,2.0],"kind":"Line","label":""},{"pos":[3.0,5.0],"kind":"Line","label":""},{"pos":[4.0,4.0],"kind":"Line","label":""}],"edges":[],"x":"x","y":"y","grid":true}
+
+"#,
+            ),
+            (
+                |s, w, c| s.designer(false, w, c),
+                &["@drawing-sheet", "@drawing-save"],
+                "\\usepackage{tikz}\n",
+                r#"\begin{tikzpicture}
+\node[draw=blue!70!black,fill=blue!6,minimum height=0.8cm,rectangle,minimum width=1.5cm] (v0) at (5,2.5) {A};
+\end{tikzpicture}
+% RTD drawing {"plot":false,"tool":"Box","nodes":[{"pos":[5.0,2.5],"kind":"Box","label":"A"}],"edges":[],"x":"x","y":"y","grid":true}
+
+"#,
+            ),
+            // it shows the workspace's own figures, which it could not read while that is drawn
+            (Workspace::performance_dialog, &["enter"], "", ""),
+        ];
+        let dir = project("dialogs", &[]);
+        for (i, (open, keys, preamble, inserted)) in cases.iter().enumerate() {
+            std::fs::write(dir.join("main.tex"), SRC).unwrap();
+            let bib =
+                "@book{a,author={Fourier}}\n@book{b,author={Fourier}}\n@book{c,author={Euler}}\n";
+            std::fs::write(dir.join("refs.bib"), bib).unwrap();
+            let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+            ws.update_in(cx, |s, w, c| {
+                let doc = s.doc().unwrap().clone();
+                doc.update(c, |d, c| d.visit_offset(SRC.find("Hello").unwrap(), w, c));
+                open(s, w, c)
+            });
+            cx.run_until_parked();
+            // the frame that hands it the keys
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            for key in *keys {
+                match key.strip_prefix('@') {
+                    Some(id) => {
+                        let at = cx.debug_bounds(id).unwrap().center();
+                        cx.simulate_click(at, Default::default());
+                    }
+                    None if ["tab", "enter", "escape", "down", "up", "space"].contains(key) => {
+                        cx.update(|window, cx| window.press(key, cx))
+                    }
+                    None => cx.simulate_input(key),
+                }
+                cx.run_until_parked();
+            }
+            assert!(
+                !cx.update(|window, cx| window.has_active_dialog(cx)),
+                "dialog {i} is open"
+            );
+            assert_eq!(
+                cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).source.clone()),
+                SRC.replace(
+                    "\\begin{document}",
+                    &format!("{preamble}\\begin{{document}}")
+                )
+                .replace("Hello", &format!("{inserted}Hello")),
+                "dialog {i}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

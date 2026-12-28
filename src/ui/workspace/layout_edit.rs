@@ -1,6 +1,8 @@
 use super::*;
 use crate::document::{self, format, pagelayout, preamble, scan};
+use crate::ui::controls::keep_focus;
 use crate::ui::dialog::WindowExt;
+use insert_tab::field_label;
 use std::cell::{Cell, RefCell};
 
 fn package(src: &mut String, name: &str) {
@@ -176,27 +178,23 @@ impl Workspace {
             );
         }
         w.open_dialog(c, move |dialog, _, c| {
-            let mut choices = div().flex().gap_1();
-            for (id, label) in [
-                ("center", "Bottom centre"),
-                ("right", "Bottom right"),
-                ("headright", "Top right"),
-                ("none", "None"),
-            ] {
-                let selected = number.clone();
-                choices = choices.child(
-                    Button::new(id)
-                        .small()
-                        .selected(number.get() == id)
-                        .label(label)
-                        .on_click(move |_, w, _| {
-                            selected.set(id);
-                            w.refresh()
-                        }),
-                );
-            }
+            let selected = number.clone();
+            let choices = widgets::segmented(
+                "page-number",
+                &[
+                    ("center", None, "Bottom centre"),
+                    ("right", None, "Bottom right"),
+                    ("headright", None, "Top right"),
+                    ("none", None, "None"),
+                ],
+                number.get(),
+                Rc::new(move |id, w, _| {
+                    selected.set(id);
+                    w.refresh()
+                }),
+            );
             let page = div()
-                .rounded_md()
+                .rounded(px(14.))
                 .border_1()
                 .border_color(c.theme().border)
                 .bg(c.theme().background)
@@ -260,27 +258,32 @@ impl Workspace {
                 .title("Header and Footer")
                 .w(px(540.))
                 .child(page)
-                .child("Page number")
-                .child(choices)
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(c.theme().muted_foreground)
-                        .child("Enter LaTeX text. Escape special characters such as % with a backslash."),
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(field_label("Page number"))
+                        .child(keep_focus(div().flex().child(choices)))
+                        .child(
+                            div()
+                                .px_1()
+                                .text_xs()
+                                .text_color(c.theme().muted_foreground)
+                                .child("Enter LaTeX text. Escape special characters such as % with a backslash."),
+                        )
+                        .when(!error_text.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .px_1()
+                                    .text_xs()
+                                    .text_color(c.theme().danger)
+                                    .child(error_text),
+                            )
+                        }),
                 )
-                .when(!error_text.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(c.theme().danger)
-                            .child(error_text),
-                    )
-                }).action(
-                            Button::new("cancel-headers")
-                                .outline()
-                                .label("Cancel")
-                                .on_click(|_, w, c| w.close_dialog(c)),
-                        ).action(
+                .action(dialog::cancel("cancel-headers"))
+                .action(
                             Button::new("apply-headers")
                                 .primary()
                                 .label("Apply")

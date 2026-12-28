@@ -99,6 +99,49 @@ fn read_project(
     Ok(result)
 }
 
+/// The changed lines of a file, those put in and those taken out.
+fn excerpt(path: &str, count: &str, lines: &[(bool, String)], cx: &App) -> Div {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_1p5()
+        .child(
+            div()
+                .px_1()
+                .flex()
+                .gap_2()
+                .text_sm()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(path.to_owned()),
+                )
+                .child(div().flex_none().text_color(muted).child(count.to_owned())),
+        )
+        .children(lines.iter().map(|(added, line)| {
+            let (sign, color) = match added {
+                true => ("+", theme.success),
+                false => ("−", theme.danger),
+            };
+            div()
+                .flex()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .rounded(px(8.))
+                .bg(color.opacity(0.1))
+                .font_family(crate::ui::editor::MONO)
+                .text_xs()
+                .child(div().flex_none().child(sign))
+                .child(div().flex_1().min_w_0().child(line.clone()))
+        }))
+}
+
 impl Workspace {
     pub(super) fn academic_job<T: Send + 'static>(
         &mut self,
@@ -153,34 +196,41 @@ impl Workspace {
         self.academic_job(w,cx,move||{
             let files=read_project(&root,&settings,open,false,false)?;
             let plan=op.plan(files)?;
-            let mut preview=String::new();
+            let mut preview=vec![];
             for r in &plan{
-                preview.push_str(&format!("{}   ·   {} matches\n",r.path,r.count));
                 let diff=similar::TextDiff::from_lines(&r.before,&r.after);
-                for change in diff
+                let lines: Vec<(bool, String)> = diff
                     .iter_all_changes()
                     .filter(|ch| ch.tag() != similar::ChangeTag::Equal)
                     .take(18)
-                {
-                    let sign = if change.tag() == similar::ChangeTag::Delete {
-                        "−"
-                    } else {
-                        "+"
-                    };
-                    let line: String = change.value().trim().chars().take(220).collect();
-                    preview.push_str(&format!("{sign} {line}\n"));
-                }
-                preview.push('\n');
+                    .map(|ch| {
+                        (
+                            ch.tag() == similar::ChangeTag::Insert,
+                            ch.value().trim().chars().take(220).collect(),
+                        )
+                    })
+                    .collect();
+                preview.push((r.path.clone(), format!("{} matches", r.count), lines));
             }
             Ok((plan,preview))
         },|s,(plan,preview),w,cx|{
             let weak=cx.entity().downgrade();let plan=Rc::new(plan);
-            widgets::open_dialog(w,cx,move |dialog,_,_|{
+            widgets::open_dialog(w,cx,move |dialog,w,cx|{
                 let (weak,plan)=(weak.clone(),plan.clone());
                 dialog.title(format!("Review Changes · {} files",plan.len())).w(px(660.))
-                .child("Excerpts show up to 18 changed lines per file. Each tab has its own undo. Auto-save settings apply.")
-                .child(div().id("project-diff").max_h(px(340.)).overflow_y_scroll().text_sm().child(preview.clone()))
-                .child(Button::new("apply-project").primary().label("Apply to All Listed Files").on_click(move|_,w,cx|{
+                .description("Excerpts show up to 18 changed lines per file. Each tab has its own undo. Auto-save settings apply.")
+                .child(
+                    div()
+                        .id("project-diff")
+                        .max_h((w.viewport_size().height - px(290.)).clamp(px(96.), px(340.)))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .children(preview.iter().map(|(path, count, lines)| excerpt(path, count, lines, cx))),
+                )
+                .action(dialog::cancel("cancel-project"))
+                .action(Button::new("apply-project").primary().label("Apply to All Listed Files").on_click(move|_,w,cx|{
                     w.close_dialog(cx);
                     let _=weak.update(cx,|s,cx|s.apply_plan(&plan,w,cx));
                 }))

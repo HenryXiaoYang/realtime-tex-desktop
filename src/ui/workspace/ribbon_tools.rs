@@ -414,20 +414,24 @@ impl Workspace {
         widgets::open_dialog(w, cx, move |dialog, _, cx| {
             let dashboard = weak.update(cx, |s, c| s.dashboard(c)).ok();
             let d = doc.read(cx);
-            let buttons = [32, 64, 96, 192].map(|mb| {
-                let doc = doc.clone();
-                Button::new(("budget", mb))
-                    .small()
-                    .label(format!("{mb} MiB"))
-                    .selected(mb == d.performance.limit())
-                    .on_click(move |_, w, cx| {
-                        doc.update(cx, |d, cx| {
-                            d.performance.budget_mb = mb;
-                            cx.notify();
-                        });
-                        w.refresh();
-                    })
-            });
+            let picked = doc.clone();
+            let budget = widgets::segmented(
+                "budget",
+                &[
+                    ("32", None, "32 MiB"),
+                    ("64", None, "64 MiB"),
+                    ("96", None, "96 MiB"),
+                    ("192", None, "192 MiB"),
+                ],
+                &d.performance.limit().to_string(),
+                Rc::new(move |mb, w, cx| {
+                    picked.update(cx, |d, cx| {
+                        d.performance.budget_mb = mb.parse().unwrap_or(d.performance.budget_mb);
+                        cx.notify();
+                    });
+                    w.refresh();
+                }),
+            );
             dialog.title("Document Performance").w(px(630.)).child(
                 div()
                     .flex()
@@ -436,11 +440,12 @@ impl Workspace {
                     .text_sm()
                     .children(dashboard)
                     .children(d.metrics().into_iter().map(|s| div().child(s)))
-                    .child(div().mt_3().child("Page image budget for this tab"))
-                    .child(row().children(buttons))
+                    .child(insert_tab::field_label("Page image budget for this tab").mt_3())
+                    .child(crate::ui::controls::keep_focus(div().flex().child(budget)))
                     .child(
                         div()
-                            .text_sm()
+                            .px_1()
+                            .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(
                                 "Visible pages take priority. The budget controls nearby page images.",
