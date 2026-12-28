@@ -280,23 +280,17 @@ fn save_alert(
         alert
             .title(title.clone())
             .description(description.clone())
-            // the one that saves first, so that it has the keys, and at the right
-            .child(
-                div()
-                    .flex()
-                    .flex_row_reverse()
-                    .gap_2()
-                    .child(
-                        Button::new("save-alert-ok")
-                            .label(label)
-                            .primary()
-                            .on_click(move |_, window, cx| {
-                                let _ = doc.update(cx, run);
-                                window.close_dialog(cx);
-                            }),
-                    )
-                    .child(dialog::cancel("save-alert-cancel").label("Not Now")),
+            .question()
+            .action(
+                Button::new("save-alert-ok")
+                    .label(label)
+                    .primary()
+                    .on_click(move |_, window, cx| {
+                        let _ = doc.update(cx, run);
+                        window.close_dialog(cx);
+                    }),
             )
+            .action(dialog::cancel("save-alert-cancel").label("Not Now"))
     });
 }
 

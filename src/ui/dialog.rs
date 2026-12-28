@@ -22,6 +22,7 @@ pub struct Dialog {
     description: Option<SharedString>,
     width: Option<Pixels>,
     bare: bool,
+    question: bool,
     children: Vec<AnyElement>,
     actions: Vec<AnyElement>,
 }
@@ -46,6 +47,13 @@ impl Dialog {
     /// names it for VoiceOver.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// Its first button, the one Return presses, stands at the right end, where the button that
+    /// goes on is in every dialog.
+    pub fn question(mut self) -> Self {
+        self.question = true;
         self
     }
 
@@ -171,7 +179,8 @@ pub fn prompt(
     window.open_dialog(cx, move |dialog, _, _| {
         let dialog = dialog
             .title(title.clone())
-            .when_some(detail.clone(), Dialog::description);
+            .when_some(detail.clone(), Dialog::description)
+            .question();
         buttons
             .iter()
             .enumerate()
@@ -284,22 +293,27 @@ impl RenderOnce for Layer {
                 });
                 // what it holds scrolls between its title and its buttons, which stay in sight
                 const RING: f32 = 6.0;
-                let body = div()
-                    .id("dialog-body")
-                    .flex_shrink(1.0)
-                    .min_h_0()
-                    // (room for the controls' focus rings, which it would cut)
-                    .m(px(-RING))
-                    .p(px(RING))
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .child(div().flex().flex_col().gap_4().children(dialog.children));
+                let body = (!dialog.children.is_empty()).then(|| {
+                    div()
+                        .id("dialog-body")
+                        .flex_shrink(1.0)
+                        .min_h_0()
+                        // (room for the controls' focus rings, which it would cut)
+                        .m(px(-RING))
+                        .p(px(RING))
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .child(div().flex().flex_col().gap_4().children(dialog.children))
+                });
                 let actions = (!dialog.actions.is_empty()).then(|| {
                     div()
                         .flex()
                         .flex_none()
                         .flex_wrap()
-                        .justify_end()
+                        .map(|row| match dialog.question {
+                            true => row.flex_row_reverse(),
+                            false => row.justify_end(),
+                        })
                         .gap_2()
                         .children(dialog.actions)
                 });
@@ -308,7 +322,7 @@ impl RenderOnce for Layer {
                     .gap_4()
                     .p_6()
                     .children(heading)
-                    .child(body)
+                    .children(body)
                     .children(actions)
             })
     }
