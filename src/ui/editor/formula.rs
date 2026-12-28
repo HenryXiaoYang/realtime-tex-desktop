@@ -237,12 +237,11 @@ impl Doc {
             cx.notify();
             return;
         }
-        if !self.fill_blank(cx) {
-            self.checkpoint();
+        // where no block is yet: the first of a new one
+        if self.in_blank() || self.block_of(off).is_none() {
+            return self.insert_formula(("$", "$"), window, cx);
         }
-        let Some(off) = self.caret.as_ref().map(|c| c.off) else {
-            return;
-        };
+        self.checkpoint();
         self.typing = None;
         self.overlay = None;
         // beside another formula a space keeps the two apart: `$a$$ $` would read as `$$`
@@ -250,15 +249,14 @@ impl Doc {
             self.source[..off].ends_with('$'),
             self.source[off..].starts_with('$'),
         );
-        let tex = format!(
-            "{}{}{}",
-            if before { " " } else { "" },
-            math::EMPTY_INLINE,
-            if after { " " } else { "" }
-        );
+        let pads = [before, after].map(|beside| if beside { " " } else { "" });
+        let tex = [pads[0], math::EMPTY_INLINE, pads[1]].concat();
         if self.replace(off..off, &tex, cx) {
-            let inside = off + usize::from(before) + 1;
+            let inside = off + pads[0].len() + 1;
             self.open_formula(inside, inside, true, window, cx);
+            if let Some(a) = self.active.as_mut() {
+                a.pads = pads.map(str::len);
+            }
         }
     }
 
@@ -296,6 +294,8 @@ impl Doc {
             // blank: it goes, and only it (never a formula with something in it)
             return Some(match math::blank_formula(&self.source, a.range.clone()) {
                 Some(gone) => {
+                    // with what a new one was set apart by
+                    let gone = gone.start - a.pads[0]..gone.end + a.pads[1];
                     self.replace(gone.clone(), "", cx);
                     gone.start
                 }
@@ -366,6 +366,13 @@ impl Doc {
     fn formula_line(&self, start: usize, panel: Option<Panel>) -> Option<(u32, f64)> {
         let b = self.active_block()?;
         let bi = self.blocks.iter().position(|x| std::ptr::eq(x, b))?;
+        // nothing of it is on a page yet (a new formula after a heading): under what is before it
+        if b.rows.is_empty() {
+            let drawn = |i: &usize| !self.blocks[*i].rows.is_empty();
+            let mut near = (0..bi).rev().chain(bi + 1..self.blocks.len());
+            let last = self.blocks[near.find(drawn)?].rows.last()?;
+            return Some((last.page, last.bbox[3]));
+        }
         let bottom = |page: u32, from: f64| {
             b.rows
                 .iter()

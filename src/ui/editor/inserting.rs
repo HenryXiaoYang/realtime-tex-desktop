@@ -74,6 +74,15 @@ impl Files {
 
     /// The entries of the .bib files the document cites from.
     pub fn bib_entries(&self) -> Vec<BibEntry> {
+        self.bib_files()
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .flat_map(|t| insert::bib_entries(&t))
+            .collect()
+    }
+
+    /// The .bib files the document names, else those beside its main file.
+    pub fn bib_files(&self) -> Vec<PathBuf> {
         // a chapter has its bibliography named in the document it is part of
         let main = crate::document::main_for(&self.root, &self.path);
         let named = if main == self.path {
@@ -83,10 +92,6 @@ impl Files {
             format!("{text}\n{}", self.source)
         };
         insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
-            .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .flat_map(|t| insert::bib_entries(&t))
-            .collect()
     }
 }
 
@@ -138,9 +143,59 @@ impl Doc {
         self.add_packages(packages, cx);
     }
 
+    /// A caret for what goes into the text: the one there is, else one at the end of the block
+    /// being edited or selected (of the text nearest to a picture or a formula), else of the
+    /// first text in view. False, and it says so, with no text to put it in.
+    pub fn ready_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let edited = self.active_block().map(|b| b.range.start);
+        if let Some(after) = self.close_box(window, cx) {
+            self.set_caret(after, cx);
+        }
+        if self.caret.is_none() {
+            let text = |bi: &usize| self.is_text_block(*bi);
+            let prose = |bi: &usize| caret::is_prose(&self.source[self.blocks[*bi].range.clone()]);
+            let near = edited
+                .and_then(|at| self.block_of(at))
+                .or_else(|| self.selection().map(|(_, last)| last));
+            let at = match near {
+                Some(near) => (0..=near)
+                    .rev()
+                    .chain(near + 1..self.blocks.len())
+                    .find(text),
+                None => {
+                    let seen = |bi: &usize| self.block_in_view(*bi) && text(bi);
+                    let mut seen = (0..self.blocks.len()).filter(seen).peekable();
+                    let first = seen.peek().copied();
+                    seen.find(prose).or(first)
+                }
+            };
+            let end = at.and_then(|bi| self.edge_stop(bi, self.pages_of(bi).last()?, true));
+            let Some(end) = end else {
+                self.status = "Click in the text first".into();
+                cx.notify();
+                return false;
+            };
+            self.set_caret(end, cx);
+        }
+        self.take_focus(window, cx);
+        true
+    }
+
+    /// Whether some of block `bi` is in view.
+    fn block_in_view(&self, bi: usize) -> bool {
+        let top = -f32::from(self.scroll.offset().y);
+        let bottom = top + f32::from(self.scroll.bounds().size.height);
+        self.blocks[bi].rows.iter().any(|r| {
+            let y = |sp| self.page_y(r.page) + page_px(sp, self.zoom);
+            y(r.bbox[3]) > top && y(r.bbox[1]) < bottom
+        })
+    }
+
     /// `tex` at the caret, over the selection, the caret after it.
     pub fn insert_inline(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
         if self.caret.is_none() {
+            self.status = "Click in the text first".into();
+            cx.notify();
             return;
         }
         // one undo step with the selection it replaces, or the empty block it fills
@@ -194,6 +249,9 @@ impl Doc {
 
     /// A footnote at the caret, written in the source box.
     pub fn insert_footnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready_caret(window, cx) {
+            return;
+        }
         let p = if self.caret_for_box(true) {
             "\\protect"
         } else {
@@ -205,7 +263,7 @@ impl Doc {
     /// A comment at the caret (a note to yourself or a co-author, shown in a box in the text by
     /// `todonotes`), written in the source box.
     pub fn insert_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.caret.is_none() {
+        if !self.ready_caret(window, cx) {
             return;
         }
         // one undo step, the package with it
@@ -237,11 +295,13 @@ impl Doc {
 
     /// A numbered display formula at the caret, or in the empty block there.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.insert_formula(insert_menu::EQUATION, window, cx);
+        if self.ready_caret(window, cx) {
+            self.insert_formula(insert_menu::EQUATION, window, cx);
+        }
     }
 
-    /// A display formula, `around` it its source, written in the formula editor; nothing goes into
-    /// the source before its first character.
+    /// A new formula, `open` and `close` its source around it, written in the formula editor;
+    /// nothing goes into the source before its first character.
     pub(super) fn insert_formula(
         &mut self,
         (open, close): (&str, &str),
@@ -249,19 +309,32 @@ impl Doc {
         cx: &mut Context<Self>,
     ) {
         let spot = self.blank_room().map(|r| (r.page, r.cut + 0.5 * r.size));
+        let inline = open == "$";
         let place = match self.take_blank() {
+            Some(b) if inline => b.filled(),
             Some(b) => b.place,
             None => {
-                self.caret_for_box(false);
+                if !inline {
+                    self.caret_for_box(false);
+                }
                 let Some(off) = self.caret.as_ref().map(|c| c.off) else {
                     return;
                 };
+                // a display on lines of its own, in its paragraph still: no blank line around it
+                let before = self.source[..off].trim_end_matches([' ', '\t']);
+                let after = self.source[off..].trim_start_matches([' ', '\t']);
+                let line = |there: bool| if inline || there { "" } else { "\n" };
                 Place {
                     range: off..off,
-                    before: "\n".into(),
-                    after: "\n".into(),
+                    before: line(before.ends_with('\n')).into(),
+                    after: line(after.starts_with('\n')).into(),
                 }
             }
+        };
+        // what it is set apart by goes with it, where it took no blank lines away
+        let pads = match place.range.is_empty() {
+            true => [place.before.len(), place.after.len()],
+            false => [0; 2],
         };
         let at = spot.or_else(|| {
             let (page, _, y, size) = self.caret_at()?;
@@ -282,6 +355,7 @@ impl Doc {
         let gap = Gap::new(page, y, &self.source, place);
         let mut active = Active::new(u64::MAX, range, false, Some(gap));
         active.panel = Some(Panel::Formula);
+        active.pads = pads;
         self.active = Some(active);
         self.edit_in_box(String::new(), 0, window, cx);
     }
@@ -386,6 +460,29 @@ impl Doc {
             return;
         }
         self.insert_inline(&format!("\\cite{{{key}}}"), &[], cx);
+    }
+
+    /// Text put in at each place of `parts` (in their order), as one undo step, or in the last
+    /// one (`joined`).
+    pub fn insert_parts(
+        &mut self,
+        parts: &[(usize, String)],
+        joined: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !joined {
+            self.checkpoint();
+        }
+        self.typing = None;
+        self.overlay = None;
+        for (at, text) in parts.iter().rev() {
+            self.replace(*at..*at, text, cx);
+        }
+        if !self.tex || self.source_mode {
+            let text = self.source.clone();
+            self.code.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
     }
 
     /// Pictures as figures at the caret (or where they were dropped), copied into figures/.

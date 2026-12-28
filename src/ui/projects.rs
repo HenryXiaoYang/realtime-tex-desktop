@@ -1,6 +1,7 @@
 // The projects (folders) opened before, newest first, kept in projects.json beside the
 // settings; each is marked open while its window is, and stays so when the app quits. At launch
 // the app opens again those still open; with none, the welcome window lists them all.
+use crate::ui::dialog::WindowExt as _;
 use crate::ui::settings::{AppSettings, OnLaunch, support_dir};
 use crate::ui::unsaved;
 use crate::ui::welcome;
@@ -612,6 +613,12 @@ pub(crate) fn should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    // a label still being typed goes in; with references in other files its preview comes first
+    let asked = window.has_active_dialog(cx);
+    let _ = ws.update(cx, |ws, cx| ws.apply_label(window, cx));
+    if !asked && window.has_active_dialog(cx) {
+        return false;
+    }
     let files = ws
         .read_with(cx, |ws, cx| ws.unsaved(cx))
         .unwrap_or_default();

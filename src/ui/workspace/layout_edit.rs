@@ -1,6 +1,7 @@
 use super::*;
+use crate::document::element::{Kind, hint, tex_text};
 use crate::document::{self, format, pagelayout, preamble, scan};
-use crate::ui::controls::keep_focus;
+use crate::ui::controls::{self, keep_focus};
 use crate::ui::dialog::WindowExt;
 use insert_tab::field_label;
 use std::cell::{Cell, RefCell};
@@ -10,20 +11,24 @@ fn package(src: &mut String, name: &str) {
         src.insert_str(at, &text)
     }
 }
-fn headers(src: &str, header: &str, footer: &str, number: &str) -> Option<String> {
-    preamble::begin_document(src)?;
+/// `header` and `footer` as typed, or which of the two TeX could not take.
+fn headers(src: &str, header: &str, footer: &str, number: &str) -> Result<String, usize> {
     let mut out = src.to_owned();
-    for (key, value) in [
+    for (i, (key, value)) in [
         ("header", header),
         ("footer", footer),
         ("pagenumber", number),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let value = &tex_text(value.trim()).ok_or(i)?;
         if value.contains('\n')
             || !scan::balanced(value)
             || scan::comment_start(value).is_some()
             || scan::group_close(&format!("{{{value}}}"), 0) != Some(value.len() + 1)
         {
-            return None;
+            return Err(i);
         }
         if let Some(change) = pagelayout::set_head_foot(&out, key, value) {
             out.replace_range(change.range, &change.text);
@@ -32,7 +37,7 @@ fn headers(src: &str, header: &str, footer: &str, number: &str) -> Option<String
             }
         }
     }
-    Some(out)
+    Ok(out)
 }
 const BEGIN: &str = "\\begin{landscape}\n";
 const END: &str = "\\end{landscape}\n";
@@ -134,7 +139,8 @@ impl Workspace {
                 .with_text(values.footer)
         });
         let number = Rc::new(Cell::new(values.number));
-        let err = Rc::new(RefCell::new(String::new()));
+        // which of the two is wrong, and why
+        let err: Rc<RefCell<Option<(usize, String)>>> = Default::default();
         type DialogFire = Rc<dyn Fn(&mut Window, &mut App)>;
         let apply_fn: DialogFire = {
             let (header, footer, number, doc, old, err) = (
@@ -146,19 +152,22 @@ impl Workspace {
                 err.clone(),
             );
             Rc::new(move |w: &mut Window, c: &mut App| {
-                if let Some(new) = headers(
-                    &old,
-                    header.read(c).text(),
-                    footer.read(c).text(),
-                    number.get(),
-                ) {
-                    err.borrow_mut().clear();
-                    doc.update(c, |d, c| d.review_edit(&old, &new, w, c));
-                    w.close_dialog(c);
-                } else {
-                    *err.borrow_mut() =
-                        "Check braces, trailing backslashes, and unescaped % signs.".into();
-                    w.refresh();
+                let [head, foot] = [&header, &footer].map(|f| f.read(c).text().to_owned());
+                let done = headers(&old, &head, &foot, number.get())
+                    .map_err(|field| {
+                        let why = hint(Kind::Document, "header", "{").unwrap_or_default();
+                        (field.min(1), why.to_string())
+                    })
+                    .and_then(|new| {
+                        academic::write(&doc, &old, &new, w, c).map_err(|why| (0, why))
+                    });
+                match done {
+                    Ok(()) => w.close_dialog(c),
+                    Err((field, why)) => {
+                        controls::focus([&header, &footer][field], w, c);
+                        *err.borrow_mut() = Some((field, why));
+                        w.refresh();
+                    }
                 }
             })
         };
@@ -169,8 +178,7 @@ impl Workspace {
             self._dialog_subs.push(
                 c.subscribe_in(field, w, move |_, _, ev: &FieldEvent, w, c| match ev {
                     FieldEvent::Submit => fire(w, c),
-                    FieldEvent::Change if !err_c.borrow().is_empty() => {
-                        err_c.borrow_mut().clear();
+                    FieldEvent::Change if err_c.take().is_some() => {
                         w.refresh();
                     }
                     _ => {}
@@ -193,6 +201,8 @@ impl Workspace {
                     w.refresh()
                 }),
             );
+            let (wrong, error_text) = err.borrow().clone().unzip();
+            let field = |i, field| text_input(field).invalid(wrong == Some(i));
             let page = div()
                 .rounded(px(14.))
                 .border_1()
@@ -208,7 +218,11 @@ impl Workspace {
                         .items_center()
                         .gap_2()
                         .child(div().flex_1())
-                        .child(div().w(px(280.)).child(text_input(&header)))
+                        .child(
+                            div()
+                                .w(px(280.))
+                                .child(field(0, &header).aria_label("Header")),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -231,7 +245,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().child(text_input(&footer)))
+                        .child(div().flex_1().child(field(1, &footer).aria_label("Footer")))
                         .child(
                             div()
                                 .flex_none()
@@ -252,7 +266,6 @@ impl Workspace {
                                 .when(number.get() == "right", |d| d.child("1")),
                         ),
                 );
-            let error_text = err.borrow().clone();
             let fire = apply_fn.clone();
             dialog
                 .title("Header and Footer")
@@ -265,30 +278,21 @@ impl Workspace {
                         .gap_2()
                         .child(field_label("Page number"))
                         .child(keep_focus(div().flex().child(choices)))
-                        .child(
+                        .children(error_text.map(|text| {
                             div()
                                 .px_1()
                                 .text_xs()
-                                .text_color(c.theme().muted_foreground)
-                                .child("Enter LaTeX text. Escape special characters such as % with a backslash."),
-                        )
-                        .when(!error_text.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .px_1()
-                                    .text_xs()
-                                    .text_color(c.theme().danger)
-                                    .child(error_text),
-                            )
-                        }),
+                                .text_color(c.theme().danger)
+                                .child(text)
+                        })),
                 )
                 .action(dialog::cancel("cancel-headers"))
                 .action(
-                            Button::new("apply-headers")
-                                .primary()
-                                .label("Apply")
-                                .on_click(move |_, w, c| fire(w, c)),
-                        )
+                    Button::new("apply-headers")
+                        .primary()
+                        .label("Apply")
+                        .on_click(move |_, w, c| fire(w, c)),
+                )
         });
     }
     pub(super) fn section_layout(&mut self, w: &mut Window, c: &mut Context<Self>) {
@@ -384,9 +388,27 @@ mod tests {
         let new = headers(SRC, "Title", "Notes", "right").unwrap();
         assert_eq!(new.matches("\\usepackage{fancyhdr}").count(), 1);
         assert_eq!(pagelayout::head_foot(&new).footer, "Notes");
-        assert!(headers(SRC, "Bad{", "", "center").is_none());
-        assert!(headers(SRC, "Trailing\\", "", "center").is_none());
-        assert!(headers(SRC, "Line\nbreak", "", "center").is_none());
+        assert_eq!(headers(SRC, "Bad{", "", "center"), Err(0));
+        assert_eq!(headers(SRC, "", "Trailing\\", "center"), Err(1));
+        assert_eq!(headers(SRC, "Line\nbreak", "", "center"), Err(0));
+    }
+    /// What TeX would take for its own is escaped; commands, formulas and what is escaped stay.
+    #[::core::prelude::v1::test]
+    fn header_text_is_escaped() {
+        for (typed, tex) in [
+            ("50%", "50\\%"),
+            ("R&D #1_a", "R\\&D \\#1\\_a"),
+            ("Head \\& tail", "Head \\& tail"),
+            ("\\leftmark", "\\leftmark"),
+            ("\\textit{Draft} $x_1$", "\\textit{Draft} $x_1$"),
+        ] {
+            let new = headers(SRC, typed, typed, "center").unwrap();
+            assert!(new.contains(&format!("\\fancyhead[C]{{{tex}}}\n")), "{new}");
+            assert!(new.contains(&format!("\\fancyfoot[L]{{{tex}}}\n")), "{new}");
+            assert_eq!(pagelayout::head_foot(&new).header, tex);
+            // opened and applied again, it is the same
+            assert_eq!(headers(&new, tex, tex, "center").unwrap(), new);
+        }
     }
     #[::core::prelude::v1::test]
     fn commented_stop_tokens_do_not_split_sections() {

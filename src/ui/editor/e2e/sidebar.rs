@@ -155,12 +155,14 @@ fn problems_list_the_errors(cx: &mut TestAppContext) {
     let (p, off, line) = cx.read(|cx| {
         let d = doc.read(cx);
         let p = d.problems[0].clone();
-        let off = d.problem_offset(&p);
+        let (path, at) = d.problem_place(&p).unwrap();
+        assert_eq!(path, "main.tex");
+        let off = d.line_start(at);
         let line = d.source.find("Oops").unwrap();
         (p, off, line)
     });
     assert_eq!(p.severity, "error", "{p:?}");
-    assert_eq!(off, Some(line), "the start of its line: {p:?}");
+    assert_eq!(off, line, "the start of its line: {p:?}");
     // fixed: the next full run has none
     doc.update_in(cx, |d, window, cx| {
         let at = d.source.find("\\nosuchmacro").unwrap();

@@ -3,7 +3,7 @@
 // what the text at the caret is set in; the Insert tab is in insert_tab.rs. A double-click on a
 // tab folds the ribbon to its tab row.
 use super::*;
-use crate::document::format::{Align, Font, SIZES, Size, Style};
+use crate::document::format::{Align, Font, POINTS, SIZES, Size, Style};
 use crate::ui::controls::{keep_focus, menu, tooltip};
 use crate::ui::editor::{FormatOp, RibbonState};
 use crate::ui::font_names;
@@ -43,11 +43,6 @@ fn size_px(s: &str) -> f32 {
         _ => 26.0,
     }
 }
-
-/// Point sizes offered beside the named ones.
-const POINTS: &[f32] = &[
-    8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0,
-];
 
 /// How a named size reads in the menu.
 fn size_label(s: &str) -> &'static str {
@@ -470,31 +465,44 @@ impl Workspace {
         let size_menu = {
             let pick = pick.clone();
             let now = st.size;
+            let shown = match now {
+                Size::Named(s) => size_label(s).to_string(),
+                Size::Pt(p) => format!("{p} pt"),
+            };
             menu(
                 Button::new("rb-size")
-                    .label(size_label(now))
+                    .label(shown.clone())
                     .outline()
                     .small()
                     .disabled(!en)
                     .caret()
                     .tooltip("Size")
-                    .accessibility_label(format!("Size: {}", size_label(now))),
+                    .accessibility_label(format!("Size: {shown}")),
                 move |_, _| {
                     let named = SIZES.iter().map(|s| {
                         let pick = pick(FormatOp::Size(Size::Named(s)));
                         let name = size_label(s);
-                        MenuCheckboxItem::new(name, *s == now)
+                        MenuCheckboxItem::new(name, now == Size::Named(s))
                             .text_value(name)
                             .close_on_select(true)
                             .child(div().text_size(px(size_px(s))).child(name))
                             .on_change(move |_, window, cx| pick(window, cx))
                             .into()
                     });
-                    let points = POINTS.iter().map(|p| {
+                    // with the text's own, when it is none of them
+                    let mut points = POINTS.to_vec();
+                    if let Size::Pt(p) = now
+                        && let Err(at) = points.binary_search_by(|q| q.total_cmp(&p))
+                    {
+                        points.insert(at, p);
+                    }
+                    let points = points.into_iter().map(|p| {
+                        let pick = pick(FormatOp::Size(Size::Pt(p)));
                         let name = format!("{p} pt");
-                        MenuItem::new(name.clone())
+                        MenuCheckboxItem::new(name.clone(), now == Size::Pt(p))
                             .label(name)
-                            .on_select(pick(FormatOp::Size(Size::Pt(*p))))
+                            .close_on_select(true)
+                            .on_change(move |_, window, cx| pick(window, cx))
                             .into()
                     });
                     named
@@ -747,5 +755,32 @@ impl Workspace {
             row = row.child(column);
         }
         Self::last_group("Styles", vec![row.into_any_element()], cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::search::tests::{project, untouched};
+    use super::{FormatOp, Size};
+
+    /// Text sized in points shows those points, and grows and shrinks from them.
+    #[gpui_kit::test]
+    fn points_grow_from_points(cx: &mut gpui_kit::TestAppContext) {
+        let src = "\\documentclass{letter}\n\\begin{document}\nA {\\fontsize{36}{43.2}\\selectfont title} here.\n\\end{document}\n";
+        let dir = project("points", &[("main.tex", src.as_bytes())]);
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        for (step, now) in [(1, "40}{48"), (-1, "28}{33.6")] {
+            doc.update_in(cx, |d, w, cx| {
+                d.lay_paragraphs();
+                d.visit_offset(src.find("title").unwrap() + 2, w, cx);
+                assert_eq!(d.ribbon_state().size, Size::Pt(36.0));
+                d.format(FormatOp::Grow(step), w, cx);
+                assert_eq!(d.source, src.replace("36}{43.2", now));
+                d.undo(w, cx);
+                assert_eq!(d.source, src);
+            });
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

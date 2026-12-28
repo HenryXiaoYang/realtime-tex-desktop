@@ -895,86 +895,106 @@ impl Workspace {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_bottom(Bottom::Problems, cx)))
     }
 
-    /// The open file's errors and warnings from its last full run; a click on one in this file
-    /// brings its line into view.
+    /// Brings the line of a problem into view, in the file it is in.
+    pub(super) fn show_problem(
+        &mut self,
+        p: &crate::engine::Diagnostic,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        let Some((path, line)) = doc.read(cx).problem_place(p) else {
+            let file = p.file.clone().unwrap_or_default();
+            self.status = format!("{file} is not a file of this project");
+            return cx.notify();
+        };
+        self.remember(cx);
+        if doc.read(cx).path == path {
+            return doc.update(cx, |d, cx| d.jump_to(d.line_start(line), cx));
+        }
+        self.open(path.clone(), window, cx);
+        // (a file that does not open says why)
+        if let Some(doc) = self.doc().filter(|d| d.read(cx).path == path).cloned() {
+            doc.update(cx, |d, cx| d.visit_offset(d.line_start(line), window, cx));
+        }
+    }
+
+    /// The open file's errors and warnings from its last full run; a click on one goes to it.
     pub(super) fn render_problems(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let (problems, offsets) = match self.doc() {
-            Some(d) => {
-                let d = d.read(cx);
-                let offs: Vec<_> = d.problems.iter().map(|p| d.problem_offset(p)).collect();
-                (d.problems.clone(), offs)
-            }
-            None => (vec![], vec![]),
-        };
-        let rows = problems
-            .into_iter()
-            .zip(offsets)
-            .enumerate()
-            .map(|(i, (p, off))| {
-                let (icon, color) = if p.severity == "error" {
-                    ("icons/circle-x.svg", theme.danger)
-                } else {
-                    ("icons/triangle-alert.svg", theme.warning)
-                };
-                let place = match (&p.file, p.line) {
-                    (Some(f), Some(l)) => format!("{}:{l}", f.trim_start_matches("./")),
-                    (None, Some(l)) => format!("line {l}"),
-                    (Some(f), None) => f.trim_start_matches("./").to_string(),
-                    (None, None) => String::new(),
-                };
-                let name = format!("{}, {place}", p.message);
-                let row = div()
-                    .id(("problem", i))
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_lg()
-                    .when(off.is_some(), |d| {
-                        d.cursor_pointer()
-                            .hover(|s| s.bg(theme.list_hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(off) = off {
-                                    this.remember(cx);
-                                    this.with_doc(cx, |d, cx| d.jump_to(off, cx));
-                                }
-                            }))
-                    })
-                    .child(
-                        Icon::default()
-                            .path(icon)
-                            .text_color(color)
-                            .xsmall()
-                            .mt(px(2.0)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(div().text_color(theme.foreground).child(p.message))
-                                    .child(div().text_color(theme.muted_foreground).child(place)),
-                            )
-                            .children(p.context.filter(|c| !c.is_empty()).map(|c| {
-                                div()
-                                    .font_family(crate::ui::editor::MONO)
-                                    .text_color(theme.muted_foreground)
-                                    .truncate()
-                                    .child(c)
-                            })),
-                    );
-                match off {
-                    Some(_) => tab::pressable(("problem", i), name, row.role(Role::Button))
-                        .into_any_element(),
-                    None => row.into_any_element(),
-                }
+        let problems = self.doc().map_or(vec![], |d| d.read(cx).problems.clone());
+        let rows = problems.into_iter().enumerate().map(|(i, p)| {
+            // (not in a class or a package of TeX's own)
+            let ours = p.file.as_ref().is_none_or(|f| {
+                let f = Path::new(f);
+                f.is_relative() || f.starts_with(&self.root)
             });
+            let shown = p.clone();
+            let (icon, color) = if p.severity == "error" {
+                ("icons/circle-x.svg", theme.danger)
+            } else {
+                ("icons/triangle-alert.svg", theme.warning)
+            };
+            let place = match (&p.file, p.line) {
+                (Some(f), Some(l)) => format!("{}:{l}", f.trim_start_matches("./")),
+                (None, Some(l)) => format!("line {l}"),
+                (Some(f), None) => f.trim_start_matches("./").to_string(),
+                (None, None) => String::new(),
+            };
+            let name = format!("{}, {place}", p.message);
+            let goes = ours && p.line.is_some();
+            let row = div()
+                .id(("problem", i))
+                .debug_selector(move || format!("problem-{i}"))
+                .flex()
+                .items_start()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_lg()
+                .when(goes, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme.list_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.show_problem(&shown, window, cx)
+                        }))
+                })
+                .child(
+                    Icon::default()
+                        .path(icon)
+                        .text_color(color)
+                        .xsmall()
+                        .mt(px(2.0)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(div().text_color(theme.foreground).child(p.message))
+                                .child(div().text_color(theme.muted_foreground).child(place)),
+                        )
+                        .children(p.context.filter(|c| !c.is_empty()).map(|c| {
+                            div()
+                                .font_family(crate::ui::editor::MONO)
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(c)
+                        })),
+                );
+            match goes {
+                true => {
+                    tab::pressable(("problem", i), name, row.role(Role::Button)).into_any_element()
+                }
+                false => row.into_any_element(),
+            }
+        });
         let rows: Vec<_> = rows.collect();
         let count = rows.len();
         div()
@@ -1001,6 +1021,7 @@ impl Workspace {
                     .child(div().flex_1())
                     .child(
                         Button::new("close-problems")
+                            .debug_selector(|| "close-problems".into())
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))

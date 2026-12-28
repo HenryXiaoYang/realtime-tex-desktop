@@ -302,7 +302,7 @@ impl Doc {
 
     /// The first error of the last LaTeX run, as "line 12: Undefined control sequence." (the
     /// line left out when LaTeX gave none, or it is in another file).
-    pub(super) fn first_error(&self) -> Option<String> {
+    pub fn first_error(&self) -> Option<String> {
         let p = self.problems.iter().find(|p| p.severity == "error")?;
         // a run that died is reported with the log's tail: the "! …" line says why
         let message = p
@@ -313,12 +313,9 @@ impl Doc {
             .unwrap_or("")
             .trim()
             .trim_end_matches('.');
-        let here = p
-            .file
-            .as_deref()
-            .is_none_or(|f| f.trim_start_matches("./") == self.path);
-        Some(match p.line.filter(|_| here) {
-            Some(line) => format!("Line {line}: {message}."),
+        Some(match self.problem_place(p) {
+            Some((path, line)) if path == self.path => format!("Line {}: {message}.", line + 1),
+            Some((path, line)) => format!("{path}, line {}: {message}.", line + 1),
             None => format!("{message}."),
         })
     }

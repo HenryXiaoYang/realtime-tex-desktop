@@ -53,7 +53,7 @@ use crate::render;
 use crate::render::viewer;
 use crate::ui::controls::{Button, small_input, text_input};
 use crate::ui::dialog::{self, WindowExt};
-use crate::ui::editor::{Doc, ZOOMS};
+use crate::ui::editor::{Doc, InsertMath, ZOOMS};
 use crate::ui::tab::{self, TabExt as _};
 use crate::ui::{count, settings};
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
@@ -597,7 +597,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &DocumentHealth, w, cx| this.health(w, cx)))
             .on_action(cx.listener(|this, _: &VersionHistory, w, cx| this.versions(w, cx)))
             .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
-            .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                this.apply_label(window, cx);
+                this.with_doc(cx, |d, cx| d.save(cx))
+            }))
             // (a text field has its own)
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 if dialog::in_field(window) {
@@ -647,6 +650,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &InsertPicture, _, cx| this.choose_picture(cx)))
             .on_action(cx.listener(|this, _: &InsertTable, _, cx| {
                 this.with_doc(cx, |d, cx| d.insert_table(3, 3, cx))
+            }))
+            .on_action(cx.listener(|this, _: &InsertMath, window, cx| {
+                this.with_doc(cx, |d, cx| d.insert_math(window, cx))
             }))
             .on_action(cx.listener(|this, _: &InsertEquation, window, cx| {
                 this.with_doc(cx, |d, cx| d.insert_display_math(window, cx))
@@ -755,14 +761,46 @@ impl Render for Workspace {
     }
 }
 
-/// The Settings window.
+/// The Settings window, while it is open.
+pub(crate) struct SettingsWindow(
+    AnyWindowHandle,
+    pub(crate) WeakEntity<settings::SettingsView>,
+);
+
+impl Global for SettingsWindow {}
+
+/// The Settings window in front, opened if it is not.
 pub fn open_settings(cx: &mut App) {
+    open_settings_at(None, cx)
+}
+
+/// The same, on the page called `page`.
+pub fn open_settings_at(page: Option<&'static str>, cx: &mut App) {
+    if let Some(SettingsWindow(window, view)) = cx.try_global() {
+        let (window, view) = (*window, view.clone());
+        let shown = window.update(cx, |_, window, cx| {
+            window.activate_window();
+            view.update(cx, |view, cx| view.show(page, cx))
+        });
+        if matches!(shown, Ok(Ok(()))) {
+            return;
+        }
+    }
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(860.0), px(620.0)), cx)),
         ..TitleBar::window_options()
     };
-    gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| settings::SettingsView::new(window, cx))
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        cx.new(|cx| {
+            let mut view = settings::SettingsView::new(window, cx);
+            view.show(page, cx);
+            view
+        })
+    });
+    cx.spawn(async move |cx| {
+        if let Ok((window, view)) = opened.await {
+            cx.update(|cx| cx.set_global(SettingsWindow(window, view.downgrade())));
+        }
     })
     .detach();
 }

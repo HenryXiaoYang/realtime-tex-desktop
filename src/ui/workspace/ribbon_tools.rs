@@ -733,16 +733,7 @@ impl Workspace {
                 "refs-bib",
                 "icons/book-marked.svg",
                 "Print Bibliography",
-                |s, _, c| {
-                    if s.declared(c).iter().any(|p| p == "biblatex") {
-                        s.insert_block("\\printbibliography", c);
-                    } else {
-                        s.status =
-                            "Print Bibliography requires biblatex and a bibliography resource"
-                                .into();
-                        c.notify();
-                    }
-                },
+                Self::print_bibliography,
             ),
         ));
         vec![

@@ -138,6 +138,8 @@ pub trait WindowExt {
     /// Closes the dialog in front.
     fn close_dialog(&mut self, cx: &mut App);
     fn has_active_dialog(&mut self, cx: &mut App) -> bool;
+    /// Which dialog is in front, for what comes back to it later.
+    fn front_dialog(&mut self, cx: &mut App) -> Option<usize>;
 }
 
 fn dialogs<'a>(window: &Window, cx: &'a mut App) -> &'a mut Vec<Open> {
@@ -187,13 +189,17 @@ impl WindowExt for Window {
     }
 
     fn close_dialog(&mut self, cx: &mut App) {
-        if let Some(id) = dialogs(self, cx).iter().rfind(|d| d.open).map(|d| d.id) {
+        if let Some(id) = self.front_dialog(cx) {
             close(|d| d.id == id, self, cx);
         }
     }
 
     fn has_active_dialog(&mut self, cx: &mut App) -> bool {
-        dialogs(self, cx).iter().any(|d| d.open)
+        self.front_dialog(cx).is_some()
+    }
+
+    fn front_dialog(&mut self, cx: &mut App) -> Option<usize> {
+        dialogs(self, cx).iter().rfind(|d| d.open).map(|d| d.id)
     }
 }
 

@@ -570,6 +570,131 @@ fn plain(tex: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Whether a document of these files says where its references come from.
+pub fn has_bibliography(texts: &[&str]) -> bool {
+    let commands = [
+        "\\bibliography",
+        "\\addbibresource",
+        "\\nobibliography",
+        "\\putbib",
+        "\\begin{thebibliography}",
+        ".bbl}",
+    ];
+    texts.iter().any(|t| commands.iter().any(|c| is_live(t, c)))
+}
+
+fn is_live(src: &str, token: &str) -> bool {
+    super::scan::find_live_token(
+        src,
+        0..src.len(),
+        token,
+        &super::scan::verbatim_regions(src),
+    )
+    .is_some()
+}
+
+/// The style a class' own instructions name, and the one that goes with natbib.
+const BIB_STYLES: &[(&str, &str, &str)] = &[
+    ("IEEEtran", "IEEEtran", "IEEEtranN"),
+    ("acmart", "ACM-Reference-Format", "ACM-Reference-Format"),
+    ("amsart", "amsplain", "plainnat"),
+    ("amsbook", "amsplain", "plainnat"),
+    ("amsproc", "amsplain", "plainnat"),
+    ("elsarticle", "elsarticle-num", "elsarticle-num"),
+    ("llncs", "splncs04", "plainnat"),
+    ("mnras", "plain", "mnras"),
+    ("aastex631", "aasjournal", "aasjournal"),
+    ("aastex701", "aasjournalv7", "aasjournalv7"),
+];
+
+/// What makes a document whose main file is `main` (`others`: its other files) print what it
+/// cites from `bibs` (their paths from its folder), in the way it is set up for: the text put in
+/// at each place of `main`, and its commands. `house` is the text of its class and of its own
+/// packages. None when it has a bibliography, or is no document.
+#[allow(clippy::type_complexity)]
+pub fn link_bibliography(
+    main: &str,
+    others: &[&str],
+    bibs: &[String],
+    house: &str,
+) -> Option<(Vec<(usize, String)>, Vec<String>)> {
+    let texts: Vec<&str> = [main].into_iter().chain(others.iter().copied()).collect();
+    if bibs.is_empty() || has_bibliography(&texts) {
+        return None;
+    }
+    let begin = super::preamble::begin_document(main)?;
+    let verbatim = super::scan::verbatim_regions(main);
+    let end = "\\end{document}";
+    let end = super::scan::find_live_token(main, begin..main.len(), end, &verbatim)?;
+    let class = super::element::find_cmd(main, 0..begin, "documentclass")?;
+    let options = class.opts.map_or("", |o| &main[o]);
+    let class = main[class.arg?].trim();
+    let uses = super::preamble::uses(main);
+    let package = |name: &str| {
+        uses.iter()
+            .find(|(_, names)| names.iter().any(|n| n == name))
+    };
+    let house: String = house
+        .lines()
+        .map(|l| &l[..super::scan::comment_start(l).unwrap_or(l.len())])
+        .collect::<Vec<_>>()
+        .join("\n");
+    // (revtex sets its own, by its society's options)
+    let set = house.contains("\\bibliographystyle{") || class.starts_with("revtex4");
+    let biblatex = package("biblatex").is_some()
+        || options.split(',').any(|o| o.trim() == "biblatex")
+        || (house.contains("{biblatex}") && !set);
+    let (mut edits, mut added) = (vec![], vec![]);
+    if biblatex {
+        for bib in bibs {
+            added.push(format!("\\addbibresource{{{bib}}}"));
+        }
+        let after = package("biblatex").map_or(begin, |(c, _)| {
+            let line = main[c.end..begin].find('\n');
+            line.map_or(begin, |i| c.end + i + 1)
+        });
+        let own_line = main[..after].is_empty() || main[..after].ends_with('\n');
+        let line = if own_line { "" } else { "\n" };
+        edits.push((after, format!("{line}{}\n", added.join("\n"))));
+        if texts.iter().any(|t| is_live(t, "\\printbibliography")) {
+            return Some((edits, added));
+        }
+        added.push("\\printbibliography".into());
+    } else {
+        if !set && !texts.iter().any(|t| is_live(t, "\\bibliographystyle")) {
+            let natbib = super::preamble::loads(main, "natbib")
+                // (mnras loads it only when asked)
+                || house.contains("{natbib}") && (class != "mnras" || options.contains("natbib"));
+            let own = BIB_STYLES.iter().find(|(name, ..)| *name == class);
+            let style = match own {
+                Some(("elsarticle", ..)) if options.contains("authoryear") => "elsarticle-harv",
+                Some((_, _, style)) if natbib => style,
+                Some((_, style, _)) => style,
+                // (plain stops natbib, whose citations are by author and year)
+                None if natbib => "plainnat",
+                None => "plain",
+            };
+            added.push(format!("\\bibliographystyle{{{style}}}"));
+        }
+        let names = bibs.iter().map(|b| b.strip_suffix(".bib").unwrap_or(b));
+        let names = names.collect::<Vec<_>>().join(",");
+        added.push(format!("\\bibliography{{{names}}}"));
+    }
+    let from = if biblatex { bibs.len() } else { 0 };
+    let mut print = added[from..].join("\n");
+    if class == "beamer" {
+        print =
+            format!("\\begin{{frame}}[allowframebreaks]{{References}}\n{print}\n\\end{{frame}}");
+    }
+    let gap = match &main[..end] {
+        text if text.ends_with("\n\n") => "",
+        text if text.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    edits.push((end, format!("{gap}{print}\n")));
+    Some((edits, added))
+}
+
 /// The .bib files `src` (in `dir`) cites from: those `\bibliography` and `\addbibresource`
 /// name, else every .bib in `dir`.
 pub fn bib_files(src: &str, dir: &Path) -> Vec<std::path::PathBuf> {
@@ -870,6 +995,121 @@ mod tests {
         ] {
             assert_eq!(put(src), None, "{src:?}");
         }
+    }
+
+    /// How each kind of document is made to print its references, exactly.
+    #[test]
+    fn a_bibliography_is_linked_as_the_document_is_set_up() {
+        let link = |main: &str, others: &[&str], house: &str| {
+            let (edits, added) = link_bibliography(main, others, &["refs.bib".into()], house)?;
+            let mut out = main.to_string();
+            for (at, text) in edits.iter().rev() {
+                out.insert_str(*at, text);
+            }
+            // once is enough
+            assert_eq!(
+                link_bibliography(&out, others, &["b.bib".into()], house),
+                None
+            );
+            assert!(added.iter().all(|a| out.contains(a.as_str())));
+            Some(out)
+        };
+        let doc = |class: &str, pre: &str, body: &str| {
+            format!("\\documentclass{class}\n{pre}\\begin{{document}}\n{body}\\end{{document}}\n")
+        };
+        let bibtex =
+            |style: &str| format!("\\bibliographystyle{{{style}}}\n\\bibliography{{refs}}\n");
+        for (class, pre, house, style) in [
+            ("{article}", "", "", "plain"),
+            (
+                "[12pt]{report}",
+                "\\usepackage[round]{natbib}\n",
+                "",
+                "plainnat",
+            ),
+            ("{book}", "% \\usepackage{biblatex}\n", "", "plain"),
+            (
+                "[conference]{IEEEtran}",
+                "\\usepackage{cite}\n",
+                "",
+                "IEEEtran",
+            ),
+            (
+                "{elsarticle}",
+                "",
+                "\\RequirePackage[\\@biboptions]{natbib}",
+                "elsarticle-num",
+            ),
+            ("[authoryear]{elsarticle}", "", "", "elsarticle-harv"),
+            // a conference's own package
+            (
+                "{article}",
+                "\\usepackage{neurips}\n",
+                "\\RequirePackage{natbib}",
+                "plainnat",
+            ),
+        ] {
+            assert_eq!(
+                link(&doc(class, pre, "Text.\n"), &[], house).unwrap(),
+                doc(class, pre, &format!("Text.\n\n{}", bibtex(style))),
+                "{class}"
+            );
+        }
+        // the class sets the style, or the document does, in any of its files
+        let alone = "Text.\n\n\\bibliography{refs}\n";
+        let revtex = doc("[prl]{revtex4-2}", "", "Text.\n");
+        assert_eq!(
+            link(&revtex, &[], "").unwrap(),
+            doc("[prl]{revtex4-2}", "", alone)
+        );
+        let house = "  \\bibliographystyle{sn-basic}% as asked";
+        assert_eq!(
+            link(&doc("{sn-jnl}", "", "Text.\n"), &[], house).unwrap(),
+            doc("{sn-jnl}", "", alone)
+        );
+        let styled = "\\bibliographystyle{unsrt}\n";
+        assert_eq!(
+            link(&doc("{article}", styled, "Text.\n"), &[], "").unwrap(),
+            doc("{article}", styled, alone)
+        );
+        assert_eq!(
+            link(&doc("{article}", "", "Text.\n"), &[styled], "").unwrap(),
+            doc("{article}", "", alone)
+        );
+        // biblatex
+        let pre = "\\usepackage[style=apa]{biblatex}\n\\usepackage{amsmath}\n";
+        let with = "\\usepackage[style=apa]{biblatex}\n\\addbibresource{refs.bib}\n\\usepackage{amsmath}\n";
+        assert_eq!(
+            link(&doc("{article}", pre, "Text.\n\n"), &[], "").unwrap(),
+            doc("{article}", with, "Text.\n\n\\printbibliography\n")
+        );
+        let print = "Text.\n\\printbibliography[heading=none]\n\\appendix\n";
+        assert_eq!(
+            link(&doc("{article}", pre, print), &[], "").unwrap(),
+            doc("{article}", with, print)
+        );
+        // slides take it in a frame
+        assert_eq!(
+            link(&doc("{beamer}", "", "Text.\n\n"), &[], "").unwrap(),
+            doc(
+                "{beamer}",
+                "",
+                &format!(
+                    "Text.\n\n\\begin{{frame}}[allowframebreaks]{{References}}\n{}\\end{{frame}}\n",
+                    bibtex("plain")
+                )
+            )
+        );
+        // never a second one, whatever its form and file
+        for own in [
+            "\\bibliography{mine}\n",
+            "\\begin{thebibliography}{9}\n\\end{thebibliography}\n",
+            "\\input{main.bbl}\n",
+        ] {
+            assert_eq!(link(&doc("{article}", "", own), &[], ""), None, "{own}");
+            assert_eq!(link(&doc("{article}", "", ""), &[own], ""), None, "{own}");
+        }
+        assert_eq!(link("\\section{A chapter}", &[], ""), None);
     }
 
     #[test]

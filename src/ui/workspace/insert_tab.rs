@@ -344,8 +344,26 @@ impl Workspace {
         })
     }
 
+    /// The document, with a caret for what is about to be chosen; None once it is said why not.
+    pub(super) fn ready_doc(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Doc>> {
+        if !self.visual_ready(cx) {
+            return None;
+        }
+        let doc = self.doc()?.clone();
+        doc.update(cx, |d, cx| d.ready_caret(window, cx))
+            .then_some(doc)
+    }
+
     /// The Insert tab's groups.
     pub(super) fn insert_body(&self, enabled: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // (what goes into the text makes itself a caret)
+        let inline = self.doc().is_some_and(|d| d.read(cx).can_insert());
+        // (its button opens the signs at once)
+        let symbols = self.doc().is_some_and(|d| d.read(cx).has_text_block());
         let pages = div()
             .flex()
             .gap_1()
@@ -400,16 +418,16 @@ impl Workspace {
                 "ins-math",
                 "icons/radical.svg",
                 "Formula",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_math(window, cx)),
             ))
-            .child(self.symbol_menu(enabled, cx))
+            .child(self.symbol_menu(inline && symbols, cx))
             .child(self.big_tool(
                 "ins-display",
                 "icons/sigma.svg",
                 "Equation",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_display_math(window, cx)),
             ))
@@ -421,7 +439,7 @@ impl Workspace {
                 "ins-link",
                 "icons/link.svg",
                 "Link",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.open_link_dialog(window, cx),
             ))
@@ -429,7 +447,7 @@ impl Workspace {
                 "ins-ref",
                 "icons/bookmark.svg",
                 "Cross-reference",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.open_reference_picker(window, cx),
             ))
@@ -441,7 +459,7 @@ impl Workspace {
                 "ins-footnote",
                 "icons/superscript.svg",
                 "Footnote",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_footnote(window, cx)),
             ))
@@ -449,7 +467,7 @@ impl Workspace {
                 "ins-comment",
                 "icons/message-square.svg",
                 "Comment",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.with_doc(cx, |d, cx| d.insert_comment(window, cx)),
             ))
@@ -457,7 +475,7 @@ impl Workspace {
                 "ins-cite",
                 "icons/quote.svg",
                 "Citation",
-                enabled,
+                inline,
                 cx,
                 |this, window, cx| this.open_citation_picker(window, cx),
             ))
@@ -616,7 +634,9 @@ impl Workspace {
                         .accessibility_label(*tex)
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |this, cx| {
-                                this.with_doc(cx, |d, cx| d.insert_inline(tex, &[], cx))
+                                if let Some(doc) = this.ready_doc(window, cx) {
+                                    doc.update(cx, |d, cx| d.insert_inline(tex, &[], cx))
+                                }
                             });
                             popover.close(window, cx);
                         }),
@@ -764,8 +784,11 @@ impl Workspace {
             crate::document::styles::LOOKS
                 .len()
         ]));
+        // what it lacks, told once they ask for it
+        let lacks: Rc<std::cell::Cell<Option<&'static str>>> = Default::default();
         let ok: Rc<OnOk> = {
             let (doc, name, looks) = (doc.clone(), name.clone(), looks.clone());
+            let lacks = lacks.clone();
             Rc::new(move |window, cx| {
                 let n = name.read(cx).text().trim().to_string();
                 let chosen: Vec<&str> = crate::document::styles::LOOKS
@@ -774,23 +797,30 @@ impl Workspace {
                     .filter(|(_, on)| **on)
                     .map(|(l, _)| l.0)
                     .collect();
-                if chosen.is_empty() || doc.read(cx).style_name_problem(&n).is_some() {
-                    return;
-                }
-                if doc.update(cx, |d, cx| d.define_style(&n, &chosen, cx)) {
+                window.refresh();
+                if doc.read(cx).style_name_problem(&n).is_some() {
+                    lacks.set(n.is_empty().then_some("Give it a name"));
+                    controls::focus(&name, window, cx);
+                } else if chosen.is_empty() {
+                    lacks.set(Some("Choose a look"));
+                } else if doc.update(cx, |d, cx| d.define_style(&n, &chosen, cx)) {
                     window.close_dialog(cx);
+                } else {
+                    lacks.set(Some("This file has no preamble: make it in the main file"));
                 }
             })
         };
         self._dialog_subs = {
-            let ok = ok.clone();
-            vec![
-                cx.subscribe_in(&name, window, move |_, _, ev: &FieldEvent, window, cx| {
-                    if matches!(ev, FieldEvent::Submit) {
-                        ok(window, cx);
-                    }
-                }),
-            ]
+            let (ok, lacks) = (ok.clone(), lacks.clone());
+            vec![cx.subscribe_in(
+                &name,
+                window,
+                move |_, _, ev: &FieldEvent, window, cx| match ev {
+                    FieldEvent::Submit => ok(window, cx),
+                    FieldEvent::Change => lacks.set(None),
+                    _ => {}
+                },
+            )]
         };
         window.open_dialog(cx, move |dialog, _, cx| {
             let ok = ok.clone();
@@ -802,7 +832,7 @@ impl Workspace {
             };
             let mut row = div().flex().flex_wrap().gap_1p5().tools("looks", 1);
             for (i, (label, _, _)) in crate::document::styles::LOOKS.iter().enumerate() {
-                let looks = looks.clone();
+                let (looks, lacks) = (looks.clone(), lacks.clone());
                 let on = looks.borrow()[i];
                 row = row.child(
                     Button::new(("style-look", i))
@@ -813,6 +843,7 @@ impl Workspace {
                         .on_click(move |_, window, _| {
                             let v = !looks.borrow()[i];
                             looks.borrow_mut()[i] = v;
+                            lacks.set(None);
                             window.refresh();
                         }),
                 );
@@ -832,6 +863,14 @@ impl Workspace {
                         })
                         .child(field_label("Looks").mt_2())
                         .child(row)
+                        .children(lacks.get().map(|what| {
+                            div()
+                                .debug_selector(|| "style-lacks".into())
+                                .px_1()
+                                .text_xs()
+                                .text_color(cx.theme().danger)
+                                .child(what)
+                        }))
                         .child(
                             div()
                                 .px_1()
@@ -895,12 +934,9 @@ impl Workspace {
 
     /// ⌘K: a link at the caret, its text the selection's.
     pub(super) fn open_link_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
+        let Some(doc) = self.ready_doc(window, cx) else {
             return;
         };
-        if !self.visual(cx) {
-            return;
-        }
         let selected = doc.read(cx).selected_text();
         let text = cx.new(|cx| {
             TextField::new(window, cx)
@@ -960,7 +996,7 @@ impl Workspace {
 
     /// Insert → Cross-reference: the document's labels, by kind.
     pub(super) fn open_reference_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
+        let Some(doc) = self.ready_doc(window, cx) else {
             return;
         };
         let files = doc.read(cx).files();
@@ -1008,7 +1044,7 @@ impl Workspace {
 
     /// Insert → Citation: the entries of the document's .bib files.
     pub(super) fn open_citation_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc().cloned() else {
+        let Some(doc) = self.ready_doc(window, cx) else {
             return;
         };
         let files = doc.read(cx).files();
@@ -1029,7 +1065,7 @@ impl Workspace {
             "Insert Citation",
             "No sources yet: put a .bib file beside the document, or name one with \\bibliography{…}.",
             items,
-            Rc::new(move |key, _, cx| d.update(cx, |d, cx| d.insert_citation(key, cx))),
+            Self::chosen(cx, move |s, key, w, c| s.cite(&d, key, w, c)),
             window,
             cx,
         );
@@ -1135,7 +1171,11 @@ mod tests {
             &[("main.tex", SRC.as_bytes()), ("refs.bib", bib.as_bytes())],
         );
         let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
-        ws.update_in(cx, |s, w, c| s.open_citation_picker(w, c));
+        ws.update_in(cx, |s, w, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, c| d.visit_offset(SRC.find("Hello").unwrap(), w, c));
+            s.open_citation_picker(w, c)
+        });
         let frames = |cx: &mut gpui_kit::VisualTestContext| {
             for _ in 0..3 {
                 cx.run_until_parked();
@@ -1160,7 +1200,89 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    const SRC: &str = "\\documentclass{article}\n\\begin{document}\nHello\n\n\\section{One}\\label{sec:one}\nWords\n\n\\section{Two}\\label{sec:two}\nMore\n\\end{document}\n";
+    /// New Style says what it lacks, and keeps what is there.
+    #[gpui_kit::test]
+    fn a_new_style_says_what_it_lacks(cx: &mut TestAppContext) {
+        let dir = project(
+            "style",
+            &[("main.tex", SRC.as_bytes()), ("one.tex", b"Words\n")],
+        );
+        // in a chapter it has no preamble to go into
+        for (file, lacks) in [("main.tex", 2), ("one.tex", 3)] {
+            let (ws, cx) = untouched(&dir, Some(file), cx);
+            ws.update_in(cx, Workspace::open_style_dialog);
+            let told = |cx: &mut gpui_kit::VisualTestContext, keys: &[&str]| {
+                for key in keys {
+                    match *key {
+                        "keyterm" => cx.simulate_input(key),
+                        _ => cx.update(|w, cx| w.press(key, cx)),
+                    }
+                    for _ in 0..2 {
+                        cx.run_until_parked();
+                        cx.update(|w, cx| w.simulate_next_frame(cx));
+                        cx.update(|w, cx| w.draw(cx).clear(cx));
+                    }
+                }
+                cx.debug_bounds("style-lacks").is_some()
+            };
+            assert!(!told(cx, &["shift"]));
+            let steps: [&[&str]; 3] = [
+                &["enter"],
+                &["keyterm", "enter"],
+                &["tab", "space", "shift-tab", "enter"],
+            ];
+            for (i, keys) in steps.iter().enumerate() {
+                assert_eq!(told(cx, keys), i < lacks, "{file} {i}");
+                assert_eq!(cx.update(|w, cx| w.has_active_dialog(cx)), i < lacks);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// With nowhere in the text for it, nothing is asked for, and it says what to do.
+    #[gpui_kit::test]
+    fn nothing_opens_without_a_place_for_it(cx: &mut TestAppContext) {
+        let dir = project("nowhere", &[("main.tex", SRC.as_bytes()), ("a.txt", b"")]);
+        type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        let opens: [Open; 7] = [
+            Workspace::open_link_dialog,
+            Workspace::open_reference_picker,
+            Workspace::open_citation_picker,
+            Workspace::symbols,
+            |s, w, c| s.with_doc(c, |d, c| d.insert_math(w, c)),
+            |s, w, c| s.with_doc(c, |d, c| d.insert_display_math(w, c)),
+            |s, w, c| s.with_doc(c, |d, c| d.insert_footnote(w, c)),
+        ];
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        for (i, open) in opens.iter().enumerate() {
+            ws.update_in(cx, |s, w, c| {
+                s.with_doc(c, |d, _| d.forget_layout());
+                open(s, w, c)
+            });
+            cx.run_until_parked();
+            assert!(!cx.update(|w, cx| w.has_active_dialog(cx)), "{i}");
+            cx.read(|cx| {
+                let d = ws.read(cx).doc().unwrap().read(cx);
+                assert_eq!(
+                    (d.status.as_str(), &*d.source),
+                    ("Click in the text first", SRC)
+                );
+            });
+            ws.update(cx, |s, c| s.with_doc(c, |d, _| d.status.clear()));
+        }
+        // nor in a file that is no document
+        ws.update_in(cx, |s, w, c| s.open("a.txt".into(), w, c));
+        for open in &opens[..4] {
+            ws.update_in(cx, open);
+            assert!(!cx.update(|w, cx| w.has_active_dialog(cx)));
+            ws.update(cx, |s, _| {
+                assert!(!std::mem::take(&mut s.status).is_empty())
+            });
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const SRC: &str = "\\documentclass{article}\n\\begin{document}\nHello\n\n\\section{One}\\label{sec:one}\nWords\n\n\\section{Two}\\label{sec:two}\nMore\n\\bibliography{refs}\n\\end{document}\n";
 
     /// What a dialog writes, byte for byte: how it is opened, what is typed or pressed (or, after
     /// an @, clicked), what that adds to the preamble and what it puts at the caret.

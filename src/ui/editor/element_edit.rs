@@ -43,16 +43,30 @@ impl Doc {
         value: &str,
         cx: &mut Context<Self>,
     ) {
+        if let Some(el) = self.element_from(kind, start) {
+            self.set_field_of(&el, key, value, cx);
+        }
+    }
+
+    /// The element of `kind` starting at `start`, while there is one.
+    pub fn element_from(&self, kind: element::Kind, start: usize) -> Option<Element> {
         let el = if kind == element::Kind::Document {
             element::element_at(&self.source, None, 0)
         } else {
-            let Some(b) = self.block_of(start).map(|i| self.blocks[i].range.clone()) else {
-                return;
-            };
+            let b = self.blocks[self.block_of(start)?].range.clone();
             element::element_at(&self.source, Some(b), (start + 1).min(self.source.len()))
         };
-        if el.kind == kind && el.range.start == start {
-            self.set_field_of(&el, key, value, cx);
+        (el.kind == kind && el.range.start == start).then_some(el)
+    }
+
+    /// `text` in place of each of `ranges`, in their order, as one undo step.
+    pub fn replace_ranges(&mut self, ranges: &[Range<usize>], text: &str, cx: &mut Context<Self>) {
+        self.checkpoint();
+        self.typing = None;
+        self.overlay = None;
+        // from the last, so that those before it stay where they are
+        for r in ranges.iter().rev() {
+            self.replace(r.clone(), text, cx);
         }
     }
 
@@ -271,5 +285,35 @@ impl Doc {
             .or_else(|| self.reading_offset())
             .unwrap_or(0);
         at..at
+    }
+}
+
+#[cfg(test)]
+impl Doc {
+    /// Nothing on the pages, as before rtex's first layout.
+    pub fn forget_layout(&mut self) {
+        (self.spans, self.blocks) = (vec![], vec![]);
+        self.caret = None;
+    }
+
+    /// The blocks rtex would give the body: one for each paragraph, nowhere on a page.
+    pub fn lay_paragraphs(&mut self) {
+        let mut at = preamble::begin_document(&self.source)
+            .map_or(0, |b| b + self.source[b..].find('\n').unwrap() + 1);
+        let end = self.source.rfind("\\end{document}");
+        let body = self.source[at..end.unwrap_or(self.source.len())].to_owned();
+        self.spans = vec![];
+        for (i, part) in body.split("\n\n").enumerate() {
+            self.spans.push(crate::engine::Span {
+                id: i as u64 + 1,
+                range: crate::engine::ByteRange {
+                    start: at,
+                    end: at + part.len(),
+                },
+                kind: "Body".into(),
+            });
+            at += part.len() + 2;
+        }
+        self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
     }
 }

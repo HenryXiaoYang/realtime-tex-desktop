@@ -1412,7 +1412,7 @@ fn is_length(s: &str) -> bool {
 /// Text typed for TeX (a caption, a short title): its braces must balance; `%`, `#` and `&`
 /// (which would end or break the argument) are escaped, and so are `$` when they do not pair
 /// up and `_`/`^` outside a formula.
-pub(super) fn tex_text(v: &str) -> Option<String> {
+pub fn tex_text(v: &str) -> Option<String> {
     // a backslash at the end would escape the brace that closes the argument
     let trailing = v.chars().rev().take_while(|&c| c == '\\').count();
     if !super::scan::balanced(v) || trailing % 2 == 1 {
@@ -1463,8 +1463,9 @@ fn checked(key: &str, v: &str) -> Option<String> {
             let parts: Vec<&str> = v.split_whitespace().collect();
             parts.len() == 4 && parts.iter().all(|p| number(p) || is_length(p))
         }
-        "placement" => v.chars().all(|c| "htbpH!".contains(c)),
-        "label" => !v.contains(['\\', '{', '}', '#', '%', '~', '$', '&', '^', ',']),
+        // (H is no hint to LaTeX like the others: it stands alone)
+        "placement" => v == "H" || v.chars().all(|c| "htbp!".contains(c)),
+        "label" => super::academic::valid_key(v),
         "file" => !v.contains(['{', '}', '%', '#', '\\']),
         "caption" | "short" | "label-format" | "header" | "footer" | "title" | "author"
         | "date" => {
@@ -1494,7 +1495,7 @@ pub fn hint(kind: Kind, key: &str, value: &str) -> Option<&'static str> {
             "A length like 2cm, 1in or 0.5\\textheight"
         }
         "trim" => "Four lengths: left bottom right top",
-        "placement" => "Letters from h t b p ! H",
+        "placement" => "Letters from h t b p !, or H alone",
         "label" => "No \\ { } # % ~ $ & ^ or commas",
         "file" => "No { } % # or \\",
         _ => "Braces { } must pair up, and no \\ at the end",
@@ -1570,6 +1571,14 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 }
                 (None, true) => None,
             }
+            .map(|c| Change {
+                // floatrow has an H of its own, and does not go with float
+                packages: match v == "H" && !super::preamble::loads(src, "floatrow") {
+                    true => vec!["float"],
+                    false => vec![],
+                },
+                ..c
+            })
         }
         (Kind::Heading, "level") => {
             let old = heading_level(src, el)?;
@@ -1623,16 +1632,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             let (_, starred) = equation_env(src, el);
             set_equation_env(src, el, v, starred)
         }
-        (Kind::List, "env") => {
-            let (env, _, _) = env_head(src, el)?;
-            let t = &src[el.range.clone()];
-            let body_start = "\\begin{".len() + env.len() + 1;
-            let close = format!("\\end{{{env}}}");
-            let body_end = t.rfind(&close)?;
-            let text = format!("\\begin{{{v}}}{}\\end{{{v}}}", &t[body_start..body_end]);
-            let end = el.range.start + body_end + close.len();
-            change(el.range.start..end, text)
-        }
+        (Kind::List, "env") => change(el.range.clone(), list_as(src, el, v)?),
         (Kind::List, "label" | "start" | "nosep") => {
             let (_, opts, end) = env_head(src, el)?;
             edit_opts(src, opts, end, vec!["enumitem"], |list| {
@@ -1681,6 +1681,40 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         }
         _ => None,
     }
+}
+
+/// The list `el` as one of kind `v`.
+pub(super) fn list_as(src: &str, el: &Element, v: &str) -> Option<String> {
+    let (env, opts, _) = env_head(src, el)?;
+    let t = &src[el.range.clone()];
+    let body_start = "\\begin{".len() + env.len() + 1;
+    let close = format!("\\end{{{env}}}");
+    let body_end = t.rfind(&close)?;
+    // what numbers or marks the items does not go with another kind of list: \alph* in
+    // bullets is an error, and a bullet in place of the numbers hides them
+    let (from, options) = match opts {
+        Some(o) if env != v && (env == "enumerate" || v == "enumerate") => {
+            let all = parse_opts(&src[o.clone()]);
+            let kept = |(k, value): &&(String, Option<String>)| {
+                let short = value.is_none()
+                    && (k.len() == 1 || !k.chars().all(|c| c.is_ascii_alphabetic()));
+                let its = ["label", "label*", "start", "ref", "resume", "widest"];
+                !short && !its.contains(&k.as_str())
+            };
+            let kept: Vec<_> = all.iter().filter(kept).cloned().collect();
+            let text = match kept.len() {
+                0 => String::new(),
+                n if n == all.len() => src[o.start - 1..=o.end].to_string(),
+                _ => format!("[{}]", render_opts(&kept)),
+            };
+            (o.end + 1 - el.range.start, text)
+        }
+        _ => (body_start, String::new()),
+    };
+    let body = &t[from..body_end];
+    let text = format!("\\begin{{{v}}}{options}{body}\\end{{{v}}}");
+    let rest = &t[body_end + close.len()..];
+    Some(format!("{text}{rest}"))
 }
 
 /// `\name{…}` in `el` made to hold `v`: inserted after the figure's graphics (or the
@@ -2020,8 +2054,10 @@ fn set_geometry(src: &str, key: &str, v: &str) -> Option<Change> {
         {
             return edit_opts(src, c.opts, c.after_name, vec![], |opts| {
                 opts.retain(|(k, _)| k != key);
+                // the margin of all sides before those of one, which it would set too
+                let at = if key == "margin" { 0 } else { opts.len() };
                 if !v.is_empty() {
-                    opts.push((key.into(), Some(v.to_string())));
+                    opts.insert(at, (key.into(), Some(v.to_string())));
                 }
             });
         }
@@ -2053,6 +2089,81 @@ mod tests {
     }
 
     const FIG: &str = "\\begin{figure}[h]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{cat.png}\n  \\caption{A cat}\n\\end{figure}";
+
+    #[test]
+    fn a_list_of_another_kind_leaves_its_numbering() {
+        let list =
+            |head: &str, env: &str| format!("\\begin{{{env}}}{head}\n  \\item one\n\\end{{{env}}}");
+        for (from, head, to, kept) in [
+            (
+                "enumerate",
+                "[label=(\\alph*), start=3, nosep]",
+                "itemize",
+                "[nosep]",
+            ),
+            ("enumerate", "[label=\\roman*]", "description", ""),
+            ("enumerate", "[(a)]", "itemize", ""),
+            (
+                "enumerate",
+                "[nosep,leftmargin=1em]",
+                "itemize",
+                "[nosep,leftmargin=1em]",
+            ),
+            ("itemize", "[label=--, nosep]", "enumerate", "[nosep]"),
+            ("itemize", "[label=--]", "description", "[label=--]"),
+            ("itemize", "", "enumerate", ""),
+        ] {
+            let s = list(head, from);
+            let el = element_at(&s, Some(0..s.len()), 5);
+            assert_eq!(apply(&s, set(&s, &el, "env", to).unwrap()), list(kept, to));
+        }
+    }
+
+    #[test]
+    fn exactly_here_brings_its_package() {
+        let el = element_at(FIG, Some(0..FIG.len()), 5);
+        let c = set(FIG, &el, "placement", "H").unwrap();
+        assert_eq!((&*c.text, c.packages), ("H", vec!["float"]));
+        assert!(
+            set(FIG, &el, "placement", "htb")
+                .unwrap()
+                .packages
+                .is_empty()
+        );
+        assert!(hint(Kind::Figure, "placement", "Hh").is_some());
+        let pre = "\\documentclass{book}\n\\usepackage{floatrow}\n\\begin{document}\n";
+        let s = format!("{pre}{FIG}\n\\end{{document}}");
+        let el = element_at(&s, Some(pre.len()..pre.len() + FIG.len()), pre.len() + 5);
+        assert!(set(&s, &el, "placement", "H").unwrap().packages.is_empty());
+    }
+
+    #[test]
+    fn the_margin_of_all_sides_leaves_those_of_one() {
+        let doc = |opts: &str| {
+            format!(
+                "\\documentclass{{report}}\n\\usepackage[{opts}]{{geometry}}\n\\begin{{document}}\nx\n\\end{{document}}"
+            )
+        };
+        for (was, key, v, now) in [
+            (
+                "a4paper, left=3cm",
+                "margin",
+                "1in",
+                "margin=1in, a4paper, left=3cm",
+            ),
+            (
+                "margin=2cm, left=3cm",
+                "margin",
+                "1in",
+                "margin=1in, left=3cm",
+            ),
+            ("margin=1in", "left", "3cm", "margin=1in, left=3cm"),
+        ] {
+            let s = doc(was);
+            let el = element_at(&s, None, 0);
+            assert_eq!(apply(&s, set(&s, &el, key, v).unwrap()), doc(now));
+        }
+    }
 
     #[test]
     fn a_figures_fields() {

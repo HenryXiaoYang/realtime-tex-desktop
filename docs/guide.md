@@ -75,8 +75,10 @@ take until the next full compile to appear.
 ## Work with references and project text
 
 - **References → Bibliography** searches project BibTeX records and edits the complete
-  entry. **New Entry** can create a project-relative file. Link a new file from your
-  main document. **Print Bibliography** uses biblatex.
+  entry. **New Entry** can create a project-relative file. A document with no bibliography
+  gets one with its first entry or citation, or from **Print Bibliography**: at the end of the
+  main file, `\bibliography` and the style its class is used with (none where the class or the
+  document sets one), or with biblatex `\addbibresource` and `\printbibliography`.
 - **Import DOI** runs curl when you choose **Look Up**. It sends the DOI to doi.org
   and follows HTTPS redirects to retrieve BibTeX. Review the returned TeX and the
   destination file before adding the entry. Imported metadata can contain TeX commands.
@@ -85,7 +87,9 @@ take until the next full compile to appear.
   the position within the source file when a printed number is unavailable.
 - **Symbols** shows glyphs and their TeX. **Commands** edits common command definitions
   such as \newcommand and \renewcommand. Create new commands from the main file.
-- **Rename Label** updates a unique label and standard references across the project.
+- **Rename Label** updates a unique label and standard references across the project. So does
+  changing a **Label** in the side panel, on Enter or as you leave the field: at once in the same
+  file, with a preview when other files refer to it.
   Custom reference commands and dynamically built keys may need manual edits.
   **View → Replace Project** finds case-sensitive printed text. Both show a preview
   with up to 18 changed lines per file. Review the file list before applying. Changed
@@ -137,7 +141,7 @@ fonts and ticks. Check the typeset pages for the final result.
   line break (`\\`); Tab and Shift-Tab nest and un-nest list items; Backspace and Delete remove a character,
   a whole `\ref`/`\cite` or formula, or join two paragraphs or items. Undo takes back a word at a
   time (in Chinese, Japanese, Thai…, one input-method commit). ⌘M opens a formula in the
-  paragraph's source box, and typing `\` opens that box with the command begun (with its
+  formula editor, and typing `\` opens the paragraph's source box with the command begun (with its
   completions), so `\title{…}` goes in as TeX. A command still being typed (`\ti`, an open
   `{`) waits in the box and reaches the source once it is whole or the box closes, so LaTeX never
   typesets half of it. An empty heading (just its number) takes the caret after the number, and
@@ -237,13 +241,15 @@ Images and linked files still need to be available in the destination project.
   line breaks inside quoted cells to spaces. Undo reverses the paste in one step.
 
 - Formulas have their own editor: double-click one (`$…$`, `\(…\)`, `$$…$$`, `\[…\]` or an
-  equation environment), or type `$` at the caret, and a panel opens under it with the formula's
+  equation environment), type `$` or press ⌘M at the caret, or choose Formula or Equation on the
+  Insert tab, and a panel opens under it with the formula's
   TeX and buttons for structures, Greek letters, operators, relations and arrows. The page keeps
   the formula typeset in place and redraws it with each keystroke; the paragraph around it is
   not turned into source. A second `$` or Escape closes the panel with the caret after the
   formula (a formula left blank goes). `\$` in the source box still prints a dollar sign.
 - In the main file, choose **Layout → Header & Footer** to edit the centred header,
-  left footer and page number position. Enter LaTeX text and escape special characters.
+  left footer and page number position. `%`, `&`, `#` and `_` are escaped; commands such as
+  `\leftmark` go in as they are.
   **Layout → Section Breaks** toggles a page break, an odd-page break or landscape
   pages for a heading. Landscape includes its subsections up to the next peer or
   higher heading. Use headings on their own lines. For a separate chapter file,
@@ -495,7 +501,7 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌥⇧← ⌥⇧→ ⌥⇧↑ ⌥⇧↓ | In the outline: promote, demote, move the section up, down |
 
 Every shortcut above except the plain editing keys can be changed in Settings → Keyboard
-shortcuts: click a key and press the new one (Escape cancels); a key another command has asks
+shortcuts: click a key and press the new one (⌫ removes it, Escape cancels); a key another command has asks
 whether to take it from that one; each row and the whole list reset to the defaults. Only the
 changes are saved, under `shortcuts` in the settings file.
 

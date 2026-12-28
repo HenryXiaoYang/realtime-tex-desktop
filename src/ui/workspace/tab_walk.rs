@@ -40,8 +40,8 @@ const DIALOGS: &[(&str, Open, &[&str])] = &[
         "Header and footer",
         Workspace::header_editor,
         &[
-            "Centred header",
-            "Left footer",
+            "Header",
+            "Footer",
             "Bottom centre",
             "Apply",
             "Cancel",

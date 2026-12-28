@@ -654,6 +654,37 @@ pub fn clash<'a>(id: &str, key: &str, all: &'a [Command], cx: &App) -> Option<&'
         .find(|o| o.id != id && !key.is_empty() && key_of(o, cx) == key && overlap(o))
 }
 
+/// The editing keys, which mean the same in every field and on the pages: no command takes them.
+const FIXED: &[(&str, &str)] = &[
+    ("cmd-c", "Copy"),
+    ("cmd-x", "Cut"),
+    ("cmd-v", "Paste"),
+    ("cmd-a", "Select All"),
+    ("cmd-z", "Undo"),
+    ("cmd-shift-z", "Redo"),
+    ("alt-left", "Back a Word"),
+    ("alt-right", "On a Word"),
+    ("cmd-left", "Line Start"),
+    ("cmd-right", "Line End"),
+    ("cmd-up", "Document Start"),
+    ("cmd-down", "Document End"),
+    ("alt-shift-left", "Select Back a Word"),
+    ("alt-shift-right", "Select on a Word"),
+    ("cmd-shift-left", "Select to Line Start"),
+    ("cmd-shift-right", "Select to Line End"),
+    ("cmd-shift-up", "Select to Document Start"),
+    ("cmd-shift-down", "Select to Document End"),
+];
+
+/// Why `key` cannot be command `id`'s, if it cannot. (Undo and Redo may have theirs back.)
+fn refusal(id: &str, key: &str) -> Option<String> {
+    let (_, name) = FIXED
+        .iter()
+        .find(|(k, _)| platform_key(k) == key)
+        .filter(|(_, name)| !name.eq_ignore_ascii_case(id))?;
+    Some(format!("{} is {name} and can’t be changed", display(key)))
+}
+
 /// `key` (as GPUI writes it) for this platform: off the Mac ⌘ is Ctrl, and a word or the
 /// document's ends are reached with Ctrl as Windows and Linux reach them.
 pub fn platform_key(key: &str) -> String {
@@ -735,13 +766,16 @@ pub fn display(key: &str) -> String {
 pub struct Recording {
     pub id: Option<&'static str>,
     pub clash: Option<(&'static str, String, &'static str)>,
+    /// Why the key pressed last will not do, while another is waited for.
+    pub refused: Option<String>,
     _keys: Option<Subscription>,
 }
 
 impl Global for Recording {}
 
 /// Start recording a key for `id`: the next key pressed (with a modifier, or a function key)
-/// becomes its shortcut, unless another command has it; Escape cancels.
+/// becomes its shortcut, unless another command has it; Backspace leaves it none, Escape
+/// cancels.
 pub fn record(id: &'static str, cx: &mut App) {
     let sub = cx.intercept_keystrokes(|ev, window, cx| {
         let Some(id) = cx.global::<Recording>().id else {
@@ -762,12 +796,31 @@ pub fn record(id: &'static str, cx: &mut App) {
             window.refresh();
             return;
         }
-        // a plain letter would type: a shortcut needs ⌘, ⌃ or ⌥ (or is a function key)
-        let m = &ks.modifiers;
-        if !(m.platform || m.control || m.alt || key.starts_with('f') && key.len() > 1) {
+        if ["backspace", "delete"].contains(&key) && !ks.modifiers.modified() {
+            cx.set_global(Recording::default());
+            set_key(id, "", cx);
+            window.refresh();
             return;
         }
         let text = ks.unparse(OperatingSystem::Mac);
+        // a plain letter would type: a shortcut needs ⌘, ⌃ or ⌥ (or is a function key)
+        let m = &ks.modifiers;
+        let types = !(m.platform || m.control || m.alt || key.starts_with('f') && key.len() > 1);
+        let refused = if types {
+            let mods = if cfg!(target_os = "macos") {
+                "⌘, ⌃ or ⌥"
+            } else {
+                "Ctrl or Alt"
+            };
+            Some(format!("Press it with {mods}"))
+        } else {
+            refusal(id, &text)
+        };
+        if refused.is_some() {
+            cx.global_mut::<Recording>().refused = refused;
+            window.refresh();
+            return;
+        }
         let all = commands();
         let other = clash(id, &text, &all, cx).map(|o| o.id);
         match other {
@@ -787,6 +840,7 @@ pub fn record(id: &'static str, cx: &mut App) {
     cx.set_global(Recording {
         id: Some(id),
         clash: None,
+        refused: None,
         _keys: Some(sub),
     });
 }
