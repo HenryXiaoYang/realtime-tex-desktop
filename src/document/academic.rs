@@ -16,10 +16,9 @@ pub enum Operation {
     Replace(String, String),
 }
 
+/// Whether `\label` takes `k` as it is, and a comma does not split it in `\cref`.
 pub fn valid_key(k: &str) -> bool {
-    !k.is_empty()
-        && k.chars()
-            .all(|c| c.is_alphanumeric() || "-_:.+/".contains(c))
+    !k.is_empty() && !k.contains(['\\', '{', '}', '#', '%', '~', '$', '&', '^', ','])
 }
 
 fn live(src: &str, at: usize, verbatim: &[Range<usize>]) -> bool {
@@ -60,6 +59,14 @@ pub fn label_keys(src: &str) -> Vec<(bool, Range<usize>)> {
                 | "cpageref"
                 | "Cpageref"
                 | "nameref"
+                | "namecref"
+                | "nameCref"
+                | "lcnamecref"
+                | "labelcref"
+                | "labelcpageref"
+                | "autopageref"
+                | "vpageref"
+                | "zcref"
                 | "vref"
                 | "Vref"
                 | "crefrange"
@@ -71,7 +78,7 @@ pub fn label_keys(src: &str) -> Vec<(bool, Range<usize>)> {
             continue;
         }
         let mut arg = skip(src, end + usize::from(src[end..].starts_with('*')));
-        if cmd == "label"
+        if cmd != "hyperref"
             && src[arg..].starts_with('[')
             && let Some(opt_end) = scan::opts_close(src, arg)
         {

@@ -109,9 +109,22 @@ pub fn begin_document(src: &str) -> Option<usize> {
         .find(|i| !commented(src, *i))
 }
 
+/// The document's class.
+pub fn class(src: &str) -> Option<&str> {
+    let class = find_cmd(src, 0..begin_document(src)?, "documentclass")?;
+    Some(src[class.arg?].trim())
+}
+
 /// The packages the preamble loads, in order.
 pub fn packages(src: &str) -> Vec<String> {
     uses(src).into_iter().flat_map(|(_, names)| names).collect()
+}
+
+/// Whether the preamble loads package `name`.
+pub fn loads(src: &str, name: &str) -> bool {
+    uses(src)
+        .iter()
+        .any(|(_, names)| names.iter().any(|n| n == name))
 }
 
 /// The edit that stops the preamble loading `name`: its `\usepackage` line, or just its name out
