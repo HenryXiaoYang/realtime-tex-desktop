@@ -1,6 +1,7 @@
 // The app's controls, drawn by beui: a button as dense as a ribbon needs, with its tooltip; the
 // menu, the popover and the right-click menu, which give the keys back to what had them; and the
 // one-line text field.
+use super::palette::readable_on;
 use beui::context_menu::ContextMenu;
 use beui::dropdown_menu::{DropdownMenu, MenuEntry};
 use beui::field::Field;
@@ -273,7 +274,10 @@ impl RenderOnce for Button {
                 .text_color(theme.foreground);
         }
         match self.look {
-            Look::Danger => button = button.bg(theme.destructive).text_color(white()),
+            Look::Danger => {
+                let red = readable_on(theme.destructive, white(), 4.5);
+                button = button.bg(red).text_color(white())
+            }
             Look::Link => button = button.px_1().text_color(theme.foreground).underline(),
             _ => {}
         }
