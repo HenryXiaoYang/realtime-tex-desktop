@@ -212,7 +212,11 @@ fonts and ticks. Check the typeset pages for the final result.
   symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (to any heading, figure, table or equation, in the document's other files too; it goes in as "Figure~\\ref{…}"),
   a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
   a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
-  beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
+  beside it, searchable). A block (a table, a picture, an equation, a page break…) never splits
+  your text: it goes after the caret's paragraph, before it when the caret is at its start, or in
+  the place of an empty one. To put one inside a paragraph, press Enter there first. In a list item
+  it is a paragraph of that item, but a picture or a table with a caption goes after the list; from
+  a heading, a caption or a table's cell it goes after them. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
   beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, BMP, WebP and, on a Mac, HEIC converted to PNG) and goes in as a figure with
   its caption and label, graphicx added. Right-click a picture or a table for its settings, which the sidebar shows

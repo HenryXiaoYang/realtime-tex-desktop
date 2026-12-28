@@ -1,9 +1,11 @@
 // Editing typeset text with a caret, apart from any UI: where the caret can stand among a block's
 // glyphs (and the source offset each spot is), and the source edits that typing, Enter, Tab and
 // Backspace make: escaped text, list items, paragraph breaks that close and reopen formatting.
+use super::blocks::trim;
 use super::glyphmap::{self, GlyphText};
+use super::insert::Place;
 use super::scan::{
-    Tok, atom_regions, comment_start, depth, envs_at, group_close, is_cmd, min_depth,
+    Tok, atom_regions, balanced, comment_start, depth, envs_at, group_close, is_cmd, min_depth,
     picture_regions, tokens,
 };
 use crate::engine::FontDesc;
@@ -1517,9 +1519,8 @@ fn block_fits(src: &str, off: usize, float: bool) -> bool {
         .all(|e| e == "document" || !float && BLOCKS_INSIDE.contains(&e.as_str()))
 }
 
-/// Where a footnote or a display formula typed at `off` in `block` can go: there in running
-/// text (formatting around it is fine), else after the block — out of a caption, a heading, a
-/// table's cell, a float.
+/// Where a footnote typed at `off` in `block` can go: there in running text (formatting around it
+/// is fine), else after the block — out of a caption, a heading, a table's cell, a float.
 pub fn box_spot(src: &str, block: Range<usize>, off: usize) -> usize {
     let prose = heading_title(&src[block.clone()], block.start).is_none()
         && block_fits(src, off, false)
@@ -1529,35 +1530,50 @@ pub fn box_spot(src: &str, block: Range<usize>, off: usize) -> usize {
     if prose { off } else { block.end }
 }
 
-/// `tex` (its caret at MARK, else after it) as a block of its own at `off` in `block`: before
-/// the block with the caret at its start, after it at its end, in a heading, in an environment
-/// it cannot go into or an argument that cannot be split; else splitting the paragraph (or
-/// item) there.
-pub fn insert_block(src: &str, block: Range<usize>, off: usize, tex: &str) -> Edit {
-    let after = || Edit::marked(block.end..block.end, &format!("\n\n{}", mark_end(tex)));
-    let float = tex.starts_with("\\begin{figure") || tex.starts_with("\\begin{table");
-    if !block_fits(src, off, float) {
-        return after();
+/// Where a new block goes with the caret at `off` in `block`: in the place of an empty paragraph,
+/// before the caret's paragraph from its start, else after it. In a list item that is a paragraph of
+/// the item; out of a heading, a caption, a table's cell or an environment it cannot go into, it is
+/// after them.
+pub fn block_place(src: &str, block: Range<usize>, off: usize) -> Place {
+    if let Some(place) = Place::empty(src, off) {
+        return place;
+    }
+    if !block_fits(src, off, false) {
+        // (a block still has the figure just put in before it, until rtex has told)
+        let out = Place::at(src, off, false);
+        return match out.range.start > off && out.top_level(src) {
+            true => out,
+            false => Place::at(src, block.end, false),
+        };
     }
     let text = item_at(src, off)
         .filter(|it| off >= it.text.start)
-        .map_or(block.clone(), |it| it.text);
-    let heading = heading_title(&src[block.clone()], block.start).is_some();
-    match split_at(src, text.clone(), off) {
-        Some(Split::Start) if text == block => {
-            Edit::marked(block.start..block.start, &format!("{}\n\n", mark_end(tex)))
+        .map_or(block, |it| it.text);
+    // (an item can have several, and so has a block until rtex has told of one just split)
+    let off = off.clamp(text.start, text.end);
+    let blank = |l: &str| l.ends_with('\n') && l.trim().is_empty();
+    let before = src[text.start..off].split_inclusive('\n').rev();
+    let from = off
+        - before
+            .take_while(|l| !blank(l) && !l.ends_with(GAP))
+            .map(str::len)
+            .sum::<usize>();
+    let mut to = off;
+    for (i, line) in src[off..text.end].split_inclusive('\n').enumerate() {
+        if i > 0 && blank(line) {
+            break;
         }
-        Some(Split::Mid(at, close, reopen)) if !heading => {
-            Edit::marked(at..at, &format!("{close}\n\n{}\n\n{reopen}", mark_end(tex)))
+        to += line.strip_suffix(GAP).unwrap_or(line).len();
+        if line.ends_with(GAP) {
+            break;
         }
-        Some(Split::Start) => {
-            Edit::marked(text.start..text.start, &format!("{}\n\n", mark_end(tex)))
-        }
-        Some(Split::End) if text != block => {
-            Edit::marked(text.end..text.end, &format!("\n\n{}", mark_end(tex)))
-        }
-        _ => after(),
     }
+    // (a blank line in a command's argument parts no paragraphs)
+    let para = trim(src, from..to);
+    let whole = balanced(&src[para.clone()]);
+    let para = if whole { para } else { text };
+    let above = !shows_text(src, para.start..off);
+    Place::at(src, if above { para.start } else { para.end }, above)
 }
 
 /// `tex` with a MARK at its end when it has none.
@@ -1574,6 +1590,9 @@ pub fn mark_end(tex: &str) -> String {
 pub fn line_break(src: &str, block: Range<usize>, off: usize) -> Option<Edit> {
     breaks(src, block, off, 1)
 }
+
+/// Two line breaks: what Enter writes between paragraphs with no indent, in one paragraph of TeX's.
+pub(super) const GAP: &str = "\\\\\\\\\n";
 
 /// `n` line breaks at `at`, the caret on the line after them.
 fn break_edit(at: usize, n: usize) -> Edit {
@@ -1664,7 +1683,7 @@ mod tests {
     fn a_block_goes_in_when_the_caret_is_past_the_space_ending_an_item() {
         let src = "\\begin{itemize}\n\\item CD \n\\item \n\\end{itemize}";
         let at = src.find("CD ").unwrap() + 3;
-        let e = insert_block(src, 0..src.len(), at, "\\begin{center}Q\\end{center}");
+        let e = block_place(src, 0..src.len(), at).edit("\\begin{center}Q\\end{center}");
         assert!(e.range.end <= src.len() && balanced(&apply(src, &e)));
         // the same for a break and a new paragraph there
         assert!(
@@ -1837,51 +1856,67 @@ mod tests {
     }
 
     #[test]
-    fn a_block_goes_in_at_the_caret() {
-        let ins = |src: &str| {
+    fn a_block_goes_beside_the_carets_paragraph() {
+        let ins = |src: &str, tex: &str| {
             let off = src.find('|').unwrap();
             let s = src.replace('|', "");
-            apply(&s, &insert_block(&s, 0..s.len(), off, "\\newpage"))
+            let place = block_place(&s, 0..s.len(), off).for_tex(&s, tex);
+            let out = apply(&s, &place.edit(tex));
+            out.replace('|', "")
         };
-        assert_eq!(ins("|Text."), "\\newpage|\n\nText.");
-        assert_eq!(ins("Text.|"), "Text.\n\n\\newpage|");
-        assert_eq!(
-            ins("Some \\textbf{bold |text} here"),
-            "Some \\textbf{bold }\n\n\\newpage|\n\n\\textbf{text} here"
-        );
-        // a heading is not split: after it
-        assert_eq!(
-            ins("\\section{A |title}"),
-            "\\section{A title}\n\n\\newpage|"
-        );
-        // in an item: a paragraph of the item
-        let s = "\\begin{itemize}\n\\item one two\n\\end{itemize}";
-        let off = s.find("two").unwrap();
-        let e = insert_block(s, 0..s.len(), off, "X");
-        let mut t = s.to_string();
-        t.replace_range(e.range, &e.text);
-        assert_eq!(
-            t,
-            "\\begin{itemize}\n\\item one \n\nX\n\ntwo\n\\end{itemize}"
-        );
-        // in a minipage, a table or an environment of the document's own: after the block
-        for s in [
-            "\\begin{minipage}{3cm}\none |two\n\\end{minipage}",
-            "\\begin{tabular}{ll}\na |b & c \\\\\n\\end{tabular}",
-            "\\begin{definition}{x}\none |two\n\\end{definition}",
+        let list = |items: &str| format!("\\begin{{itemize}}\n{items}\n\\end{{itemize}}");
+        let float = "\\begin{figure}x\\end{figure}";
+        for (src, want) in [
+            ("|One two.", "X\n\nOne two."),
+            ("One t|wo.", "One two.\n\nX"),
+            ("One two.|", "One two.\n\nX"),
+            ("Some \\textbf{bo|ld} text", "Some \\textbf{bold} text\n\nX"),
+            (
+                "Text\\footnote{A n|ote} here.",
+                "Text\\footnote{A note} here.\n\nX",
+            ),
+            (
+                "Text\\footnote{A n|ote.\n\nMore.} here.",
+                "Text\\footnote{A note.\n\nMore.} here.\n\nX",
+            ),
+            // a block with several paragraphs, as after Enter
+            ("One.\n\nTw|o.\n\nThree.", "One.\n\nTwo.\n\nX\n\nThree."),
+            ("Fas\n\n|ter.", "Fas\n\nX\n\nter."),
+            ("Fas|\n\nter.", "Fas\n\nX\n\nter."),
+            ("Fas\n\n|\n\nter.", "Fas\n\nX\n\nter."),
+            // parted by line breaks, with no indent
+            ("Fas\\\\\\\\\n|ter.", "Fas\n\nX\n\nter."),
+            ("Fas|\\\\\\\\\nter.", "Fas\n\nX\n\nter."),
+            // a heading, a caption and a table's cell are not split
+            ("\\section{A |title}", "\\section{A title}\n\nX"),
+            (
+                "\\begin{figure}\n\\caption{A p|ic}\n\\end{figure}",
+                "\\begin{figure}\n\\caption{A pic}\n\\end{figure}\n\nX",
+            ),
+            (
+                "\\begin{tabular}{ll}\n|a & b \\\\\n\\end{tabular}",
+                "\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\nX",
+            ),
+            (
+                "\\begin{minipage}{3cm}\none |two\n\\end{minipage}",
+                "\\begin{minipage}{3cm}\none two\n\\end{minipage}\n\nX",
+            ),
         ] {
-            let got = ins(s);
-            assert!(got.ends_with("\n\n\\newpage|"), "{got}");
+            assert_eq!(ins(src, "X"), want, "{src}");
         }
-        // a float leaves a list; a footnote leaves a caption, not formatting
-        let l = "\\begin{itemize}\n\\item one two\n\\end{itemize}";
-        let e = insert_block(
-            l,
-            0..l.len(),
-            l.find("two").unwrap(),
-            "\\begin{figure}x\\end{figure}",
-        );
-        assert_eq!(e.range, l.len()..l.len());
+        // in a list's item, a paragraph of the item; a float after the list
+        for (src, want) in [
+            ("\\item one t|wo\n\\item b", "\\item one two\n\nX\n\\item b"),
+            ("\\item a\n\\item b|", "\\item a\n\\item b\n\nX"),
+            ("\\item |a", "\\item X\n\na"),
+            ("\\item |\n\\item b", "\\item X\n\\item b"),
+            ("\\item o|ne\n\ntwo", "\\item one\n\nX\n\ntwo"),
+        ] {
+            assert_eq!(ins(&list(src), "X"), list(want), "{src}");
+            let whole = list(&src.replace('|', ""));
+            assert_eq!(ins(&list(src), float), format!("{whole}\n\n{float}"));
+        }
+        // a footnote leaves a caption, not formatting
         let f = "\\begin{figure}\n\\caption{A pic}\n\\end{figure}";
         assert_eq!(box_spot(f, 0..f.len(), f.find("pic").unwrap()), f.len());
         let p = "Some \\textbf{bold} text";

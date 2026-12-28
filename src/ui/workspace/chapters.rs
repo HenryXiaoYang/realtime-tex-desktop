@@ -199,7 +199,7 @@ fn a_writer_goes_through_a_paper(cx: &mut TestAppContext) {
     t.p.type_text("a=b");
     t.p.press("escape");
     let source = t.p.source();
-    assert!(source.contains("heat.\n\n\\begin{equation}\n"), "{source}");
+    assert!(source.contains("heat.\n\\begin{equation}\n"), "{source}");
     assert!(source.contains("a=b"), "{source}");
     t.prints("(1)", "an equation added");
     undone(&mut t, ONE, "the equation undone");
@@ -289,6 +289,48 @@ fn a_writer_goes_through_a_paper(cx: &mut TestAppContext) {
             .output();
         let text = String::from_utf8(out.unwrap().stdout).unwrap();
         assert!(text.contains("The other chapter hums."), "{text}");
+    }
+    t.end();
+}
+
+/// In a chapter, by the menu bar's commands: a block goes before or after the caret's paragraph,
+/// whole, with no LaTeX error, and one undo takes it back.
+#[gpui_kit::test]
+#[ignore]
+fn what_is_added_in_a_chapter_splits_nothing(cx: &mut TestAppContext) {
+    use super::{InsertPageBreak, InsertTable};
+    const ONE: &str = "Copper spreads heat.\n\nIt cools.\n";
+    let files = [FILES[0], ("ch/one.tex", ONE), FILES[2]];
+    let mut t = Thesis::new("adds", &files, cx);
+    t.p.cx.update(|w, _| w.activate_window());
+    t.show("ch/one.tex");
+    t.prints("Copper spreads", "chapter opened");
+    t.calm();
+    for before in ["", "Copper spre", "Copper spreads heat."] {
+        for table in [false, true] {
+            let doc = t.doc();
+            doc.update_in(t.p.cx, |d, w, cx| d.visit_offset(before.len(), w, cx));
+            match table {
+                true => t.p.cx.dispatch_action(InsertTable),
+                false => t.p.cx.dispatch_action(InsertPageBreak),
+            }
+            t.p.settle();
+            let source = t.p.source();
+            let tex = match table {
+                true => crate::document::insert::table(3, 3, "tab:1").replace('\u{E001}', ""),
+                false => "\\newpage".into(),
+            };
+            let want = match before {
+                "" => format!("{tex}\n\n{ONE}"),
+                _ => ONE.replace("heat.", &format!("heat.\n\n{tex}")),
+            };
+            assert_eq!(source, want, "at {before:?}");
+            t.calm();
+            let status = t.p.cx.read(|cx| doc.read(cx).status.clone());
+            assert!(!status.contains("LaTeX"), "at {before:?}: {status}");
+            t.p.undoes_to(ONE);
+            t.calm();
+        }
     }
     t.end();
 }

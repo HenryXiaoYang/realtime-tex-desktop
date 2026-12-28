@@ -21,6 +21,9 @@
 - Add a paragraph, equation, picture, table, section or list from a + beside the text, with ⌘↩,
   or with / in an empty paragraph, and type it on the page. Click under the text to go on writing.
   A document with no text opens as an empty page.
+- A picture, table, graph, equation or page break from the ribbon, the menu bar or a shortcut goes
+  beside the caret's paragraph, as from the +, and no longer splits a word or a sentence. An
+  equation has no blank line over it, which LaTeX would print as an empty line.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies

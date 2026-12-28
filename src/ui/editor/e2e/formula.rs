@@ -340,13 +340,13 @@ fn the_buttons_open_the_formula_editor(cx: &mut TestAppContext) {
         doc.update_in(cx, |d, window, cx| d.finish_formula(window, cx));
     };
     const EQUATION: &str = "\n\\begin{equation}\n  E % energy\n\\end{equation}";
-    for (at, after, line) in [
-        ("flow", "flow}", ""),
-        ("slowly", "slowly", "\n"),
-        ("words.", "words.", ""),
-        ("thing", "thing", ""),
-        ("A caption", "\\end{figure}", ""),
-        ("Last one.", "Last one.", ""),
+    for (at, after) in [
+        ("flow", "flow}"),
+        ("slowly", "here."),
+        ("words.", "words."),
+        ("thing", "thing"),
+        ("A caption", "\\end{figure}"),
+        ("Last one.", "Last one."),
     ] {
         for display in [false, true] {
             for typed in ["E % energy", "E", ""] {
@@ -373,7 +373,7 @@ fn the_buttons_open_the_formula_editor(cx: &mut TestAppContext) {
                 write(cx, typed);
                 let want = match (typed, display) {
                     ("", _) => TEX.to_string(),
-                    (_, true) => TEX.replacen(after, &format!("{after}{EQUATION}{line}"), 1),
+                    (_, true) => TEX.replacen(after, &format!("{after}{EQUATION}"), 1),
                     (_, false) => TEX.replacen(at, &format!("{at}$E$"), 1),
                 };
                 assert_eq!(src(cx), want, "{at}");

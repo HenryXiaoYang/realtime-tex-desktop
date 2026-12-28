@@ -17,12 +17,14 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     let off = base.find("Used together").expect("the paragraph") + "Used ".len();
     let at = |d: &mut Doc, cx: &mut gpui_kit::Context<Doc>| d.set_caret(off, cx);
 
-    // a page break splits the paragraph at the caret
+    // a page break goes after the caret's paragraph, whole
     doc.update(cx, |d, cx| {
         at(d, cx);
         d.insert_block("\\newpage", &[], cx);
     });
-    assert!(src(cx, &doc).contains("Used \n\n\\newpage\n\ntogether"));
+    let s = src(cx, &doc);
+    let at_break = s.find("\n\n\\newpage\n").expect("the page break");
+    assert!(s[off..at_break].starts_with("together") && !s[off..at_break].contains("\n\n"));
     typesets_and_undoes(cx, &doc, &base, "page break");
 
     // a picture: copied into figures/, a figure with graphicx, the sidebar on it
@@ -55,15 +57,11 @@ fn insert_on_pages(cx: &mut TestAppContext) {
         let l = l.expect("its label");
         assert_eq!(l.kind, "Figure");
         // (graphicx went into the preamble, above it)
-        let off = d
-            .source
-            .find("Used \n\n\\begin{figure}")
-            .expect("the split")
-            + 5;
+        let off = d.source.find("Used together").expect("the text") + 5;
         d.set_caret(off, cx);
         d.insert_inline(&l.reference(), &[], cx);
     });
-    assert!(src(cx, &doc).contains("Used Figure~\\ref{fig:rtd-test-pic}\n\n\\begin{figure}"));
+    assert!(src(cx, &doc).contains("Used Figure~\\ref{fig:rtd-test-pic}together"));
     calm(cx, &doc);
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     typesets_and_undoes(cx, &doc, &base, "picture");

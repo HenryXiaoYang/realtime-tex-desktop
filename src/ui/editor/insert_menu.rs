@@ -902,10 +902,15 @@ mod tests {
                 "\\begin{document}",
                 &format!("{packages}\\begin{{document}}"),
             );
+            // (a blank line over a display would print as one more line)
+            let under = match name.ends_with("Equation") {
+                true => "\n",
+                false => "\n\n",
+            };
             for (spot, body) in [
                 (Spot::Above(0), format!("{tex}\n\nOne.\n\nTwo.")),
-                (Spot::Below(0), format!("One.\n\n{tex}\n\nTwo.")),
-                (Spot::Below(1), format!("One.\n\nTwo.\n\n{tex}")),
+                (Spot::Below(0), format!("One.{under}{tex}\n\nTwo.")),
+                (Spot::Below(1), format!("One.\n\nTwo.{under}{tex}")),
             ] {
                 let what = item(name);
                 doc.update_in(cx, |d, window, cx| {
@@ -958,6 +963,121 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// A block put in at the caret (the ribbon, the menu bar, a shortcut, a dialog) never splits a
+    /// paragraph: it goes before it from its start, else after it, and in the place of an empty one.
+    /// The source to the byte, in one undo step.
+    #[gpui_kit::test]
+    fn a_block_goes_beside_the_carets_paragraph(cx: &mut TestAppContext) {
+        type Add = fn(&mut Doc, &mut Window, &mut Context<Doc>);
+        const GRAPH: &str = "\\begin{tikzpicture}\\end{tikzpicture}";
+        const FIGURE: &str = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
+        const TABLE: &str = "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{|l|}\n    \\hline\n    Column 1 \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{Table}\n  \\label{tab:1}\n\\end{table}";
+        let ways: &[(&str, Add, &str)] = &[
+            (
+                "break",
+                |d, _, cx| d.insert_block("\\newpage", &[], cx),
+                "\\newpage",
+            ),
+            (
+                "graph",
+                |d, _, cx| d.insert_block(GRAPH, &["tikz"], cx),
+                GRAPH,
+            ),
+            ("table", |d, _, cx| d.insert_table(1, 1, cx), TABLE),
+            (
+                "picture",
+                |d, _, cx| d.insert_pictures(&[d.root.join("my pic.png")], cx),
+                FIGURE,
+            ),
+            (
+                "equation",
+                |d, window, cx| {
+                    d.insert_display_math(window, cx);
+                    d.input
+                        .update(cx, |s, cx| s.replace_text_in_range(None, "x", window, cx));
+                },
+                "\\begin{equation}\n  x\n\\end{equation}",
+            ),
+        ];
+        let (doc, cx) = doc("beside", "Copper cools faster.\n\nThree.", cx);
+        let base = cx.read(|cx| doc.read(cx).source.clone());
+        let body = |d: &Doc| {
+            let at = d.source.find("\\begin{document}\n").unwrap() + "\\begin{document}\n".len();
+            d.source[at..d.source.find(TAIL).unwrap()].to_string()
+        };
+        for (way, add, tex) in ways {
+            // (a display is still its paragraph's: a blank line over it would print as one more)
+            let under = if *way == "equation" { "\n" } else { "\n\n" };
+            for (at, enter, want) in [
+                (
+                    "",
+                    false,
+                    format!("{tex}\n\nCopper cools faster.\n\nThree."),
+                ),
+                (
+                    "Copper cools fast",
+                    false,
+                    format!("Copper cools faster.{under}{tex}\n\nThree."),
+                ),
+                (
+                    "Copper cools faster.",
+                    false,
+                    format!("Copper cools faster.{under}{tex}\n\nThree."),
+                ),
+                (
+                    "Copper cools faster.\n\nThree.",
+                    false,
+                    format!("Copper cools faster.\n\nThree.{under}{tex}"),
+                ),
+                // Enter first: the empty paragraph gives its place, and two halves stay two
+                (
+                    "Copper cools faster.",
+                    true,
+                    format!("Copper cools faster.{under}{tex}\n\nThree."),
+                ),
+                (
+                    "Copper cools fast",
+                    true,
+                    format!("Copper cools fast\n\n{tex}\n\ner.\n\nThree."),
+                ),
+            ] {
+                let what = format!("{way} at {at:?}, Enter {enter}");
+                doc.update(cx, |d, cx| {
+                    d.set_caret(HEAD.len() + at.len(), cx);
+                    if enter {
+                        d.enter(false, cx);
+                    }
+                });
+                let (before, steps) = cx.read(|cx| {
+                    let d = doc.read(cx);
+                    (d.source.clone(), d.undo.len())
+                });
+                doc.update_in(cx, *add);
+                cx.run_until_parked();
+                doc.update_in(cx, |d, window, cx| {
+                    d.leave(window, cx);
+                    assert_eq!(body(d), want, "{what}");
+                    assert_eq!(d.undo.len(), steps + 1, "{what}: one step");
+                    d.undo(window, cx);
+                    assert_eq!(d.source, before, "{what}");
+                    while d.source != base {
+                        d.undo(window, cx);
+                    }
+                    d.undo.clear();
+                    spans(d);
+                });
+            }
+        }
+        // two pictures keep their order over the paragraph
+        doc.update(cx, |d, cx| {
+            std::fs::copy(d.root.join("my pic.png"), d.root.join("b.png")).unwrap();
+            d.set_caret(HEAD.len(), cx);
+            d.insert_pictures(&["my pic.png", "b.png"].map(|f| d.root.join(f)), cx);
+            let at = ["{my pic.png}", "{b.png}", "Copper"].map(|t| d.source.find(t).unwrap());
+            assert!(at.is_sorted(), "{}", d.source);
+        });
     }
 
     /// An empty block left alone leaves the source and the undo steps as they were, however it is

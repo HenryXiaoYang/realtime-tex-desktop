@@ -319,7 +319,7 @@ fn a_paste_beside_a_block_is_text_and_tex_from_here_stays_tex(cx: &mut TestAppCo
         &TEX.replace(last, "Last paragraph.\n\n50\\% \\& more"),
     );
 
-    // a block copied here goes in as TeX, on its own, in the middle of a paragraph too
+    // a block copied here goes in as TeX, on its own, after the paragraph from its middle too
     let equation = "\\begin{equation}\n  E = mc^2\n\\end{equation}";
     right_click(cx, &doc, formula);
     choose(cx, &doc, &["Copy"]);
@@ -338,12 +338,12 @@ fn a_paste_beside_a_block_is_text_and_tex_from_here_stays_tex(cx: &mut TestAppCo
     wrote(
         cx,
         &doc,
-        &TEX.replace("Second words", &format!("Second \n\n{equation}\n\nwords")),
+        &TEX.replace("stay here.", &format!("stay here.\n\n{equation}")),
     );
     // over selected text, one step too
     select(cx, &doc, "words stay");
     doc.update(cx, |d, cx| d.paste_at_caret(false, cx));
-    let want = format!("Second  \n\n{equation}\n\nhere.");
+    let want = format!("Second  here.\n\n{equation}");
     wrote(cx, &doc, &TEX.replace("Second words stay here.", &want));
 
     // a copied picture goes in as a figure

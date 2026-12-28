@@ -715,12 +715,8 @@ fn fmt_ops() -> Vec<(String, FmtFn)> {
     v.push((
         "insert block".into(),
         Box::new(move |s, b, sel| {
-            Some(fmt(super::caret::insert_block(
-                s,
-                b,
-                sel.start,
-                "\\begin{center}Q\\end{center}",
-            )))
+            let place = super::caret::block_place(s, b, sel.start);
+            Some(fmt(place.edit("\\begin{center}Q\\end{center}")))
         }),
     ));
     v.push((

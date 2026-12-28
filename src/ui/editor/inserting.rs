@@ -1,10 +1,10 @@
-// The Insert tab's edits at the caret: a block (a figure, a table, a page break, space, the
-// contents) splits the paragraph there; a reference, a citation or a link goes in as text; a
-// footnote or a display formula opens the source box to be written in. Pictures (chosen,
-// pasted or dropped) are copied into figures/ beside the document.
+// The Insert tab's edits at the caret: a block (a figure, a table, a display formula, a page break,
+// space, the contents) goes beside the paragraph there; a reference, a citation or a link goes in
+// as text; a footnote opens the source box to be written in. Pictures (chosen, pasted or dropped)
+// are copied into figures/ beside the document.
 use super::*;
 use document::caret::{self, Edit, MARK};
-use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
+use document::insert::{self, BibEntry, IMAGE_TYPES, Label, Place};
 use document::scan;
 
 /// A document's files: those open in a tab with the text they have there, unsaved edits too, and
@@ -107,36 +107,30 @@ impl Doc {
         crate::document::main_dir(&self.root, &self.path)
     }
 
-    /// `tex` (its caret at MARK, else after it) as a block of its own at the caret, or after
-    /// the selected blocks, its packages added.
-    pub fn insert_block(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
-        // an empty block gives its place
-        let place = self
-            .take_blank()
-            .map(|b| b.place.for_tex(&self.source, tex));
-        let caret = self.caret.as_ref().map(|c| c.off);
-        let e = match (caret, self.selection()) {
-            _ if let Some(place) = &place => place.edit(tex),
-            (Some(off), _) => match self.block_of(off) {
-                Some(bi) => {
-                    caret::insert_block(&self.source, self.blocks[bi].range.clone(), off, tex)
-                }
-                None => Edit::marked(off..off, &format!("\n\n{tex}\n\n")),
-            },
-            (None, Some((_, last))) => {
-                let end = self.blocks[last].range.end;
-                caret::insert_block(&self.source, self.blocks[last].range.clone(), end, tex)
-            }
-            // nowhere chosen (a picture dropped beside the text): at the document's end
-            (None, None) => {
-                let end = self
-                    .source
-                    .rfind("\\end{document}")
-                    .unwrap_or(self.source.len());
-                let pre = self.source[..end].trim_end().len();
-                Edit::marked(pre..end, &format!("\n\n{}\n\n", tex.replace(MARK, "")))
+    /// Where a new block goes: in the empty block at the caret, beside the caret's paragraph, after
+    /// the selected blocks, or (a picture dropped beside the text) at the document's end.
+    fn new_place(&mut self) -> Place {
+        if let Some(blank) = self.take_blank() {
+            return blank.place;
+        }
+        let src = &self.source;
+        if let Some(off) = self.caret.as_ref().map(|c| c.off) {
+            let block = self.block_of(off).map(|bi| self.blocks[bi].range.clone());
+            return caret::block_place(src, block.unwrap_or(off..off), off);
+        }
+        let end = match self.selection() {
+            Some((_, last)) => self.blocks[last].range.end,
+            None => {
+                let end = src.rfind("\\end{document}").unwrap_or(src.len());
+                src[..end].trim_end().len()
             }
         };
+        Place::at(src, end, false)
+    }
+
+    /// `tex` (its caret at MARK, else after it) as a block of its own, its packages added.
+    pub fn insert_block(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
+        let e = self.new_place().for_tex(&self.source, tex).edit(tex);
         self.selected = None;
         if self.caret.is_none() {
             self.caret = Some(Caret::at(e.caret));
@@ -269,10 +263,10 @@ impl Doc {
             .is_ok_and(|p| p == file)
     }
 
-    /// The caret moved to where a footnote or a display formula can go (out of a caption, a
-    /// heading, a table's cell: after the block). `heading_ok`: a footnote may stay in a
-    /// heading, protected from the contents' moving argument; whether it did.
-    fn caret_for_box(&mut self, heading_ok: bool) -> bool {
+    /// The caret moved to where a footnote can go (out of a caption, a table's cell: after the
+    /// block). It may stay in a heading, protected from the contents' moving argument; whether it
+    /// did.
+    fn caret_for_box(&mut self) -> bool {
         // (an empty block is a place of its own)
         if self.in_blank() {
             return false;
@@ -285,7 +279,7 @@ impl Doc {
         };
         let heading = caret::heading_title(&self.source[b.clone()], b.start)
             .is_some_and(|t| t.start <= off && off <= t.end);
-        if heading_ok && heading {
+        if heading {
             return true;
         }
         if let Some(c) = self.caret.as_mut() {
@@ -300,7 +294,7 @@ impl Doc {
         if !self.ready_caret(window, cx) {
             return;
         }
-        let p = if self.caret_for_box(true) {
+        let p = if self.caret_for_box() {
             "\\protect"
         } else {
             ""
@@ -321,7 +315,7 @@ impl Doc {
         }
         // the package first: the box opened below keeps offsets into the source as it is then
         self.add_packages(&["todonotes"], cx);
-        let p = if !filled && self.caret_for_box(true) {
+        let p = if !filled && self.caret_for_box() {
             "\\protect"
         } else {
             ""
@@ -358,26 +352,21 @@ impl Doc {
     ) {
         let spot = self.blank_room().map(|r| (r.page, r.cut + 0.5 * r.size));
         let inline = open == "$";
-        let place = match self.take_blank() {
-            Some(b) if inline => b.filled(),
-            Some(b) => b.place,
-            None => {
-                if !inline {
-                    self.caret_for_box(false);
-                }
-                let Some(off) = self.caret.as_ref().map(|c| c.off) else {
-                    return;
-                };
-                // a display on lines of its own, in its paragraph still: no blank line around it
-                let before = self.source[..off].trim_end_matches([' ', '\t']);
-                let after = self.source[off..].trim_start_matches([' ', '\t']);
-                let line = |there: bool| if inline || there { "" } else { "\n" };
-                Place {
-                    range: off..off,
-                    before: line(before.ends_with('\n')).into(),
-                    after: line(after.starts_with('\n')).into(),
-                }
+        let place = if inline {
+            match (self.take_blank(), &self.caret) {
+                (Some(b), _) => b.filled(),
+                (None, Some(c)) => Place {
+                    range: c.off..c.off,
+                    before: String::new(),
+                    after: String::new(),
+                },
+                (None, None) => return,
             }
+        } else {
+            let mut place = self.new_place();
+            // (a blank line over a display would print as one more line)
+            place.before.truncate(1);
+            place
         };
         // what it is set apart by goes with it, where it took no blank lines away
         let pads = match place.range.is_empty() {

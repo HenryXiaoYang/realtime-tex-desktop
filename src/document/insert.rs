@@ -1,7 +1,7 @@
 // What the Insert tab puts in: a figure for a picture, a table, a cross-reference, a
 // citation, a link; and what it offers to point at — the labels in the document and the
 // entries of its .bib files.
-use super::caret::{Edit, MARK};
+use super::caret::{Edit, GAP, MARK};
 use super::scan::{Tok, envs_at, group_close, tokens};
 use std::ops::Range;
 use std::path::Path;
@@ -40,8 +40,8 @@ pub struct Place {
     pub after: String,
 }
 
-/// The line breaks missing to a blank line, or at the text's own edge (`\begin{document}`, the
-/// file's end) to a line of its own.
+/// The line breaks missing to a blank line, or at an edge (`\begin{document}`, an environment's
+/// end, the next item) to a line of its own.
 fn missing(space: &str, edge: bool, file_edge: bool) -> String {
     let need = match (edge, file_edge) {
         (_, true) => 0,
@@ -55,7 +55,13 @@ impl Place {
     /// At `at`, a block's end (or with `above`, its start): out of what takes no block.
     pub fn at(src: &str, at: usize, above: bool) -> Self {
         let at = outside(src, at, above, closed);
-        Self::over(src, at..at)
+        // (line breaks there make way for its blank lines)
+        let start = src[..at].strip_suffix(GAP).filter(|_| above);
+        let end = src[at..].starts_with(GAP) && !above;
+        Self::over(
+            src,
+            start.map_or(at, str::len)..at + if end { GAP.len() } else { 0 },
+        )
     }
 
     /// In the place of `range`, which is blank.
@@ -66,11 +72,11 @@ impl Place {
             before: missing(
                 &head[left.len()..],
                 left.ends_with("\\begin{document}"),
-                left.is_empty(),
+                left.is_empty() || left.ends_with("\\item"),
             ),
             after: missing(
                 &tail[..tail.len() - right.len()],
-                right.starts_with("\\end{document}"),
+                right.starts_with("\\end{") || right.starts_with("\\item"),
                 right.is_empty(),
             ),
             range,
