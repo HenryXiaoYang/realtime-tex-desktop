@@ -365,6 +365,8 @@ pub fn toaster(offset: Edges<Pixels>, window: &Window) -> Toaster {
         .offset(offset)
         .mobile_offset(offset)
         .expand(true)
+        // more than its own 3: the oldest may be a file that could not be saved
+        .max_visible(10)
         .close_button(true)
 }
 

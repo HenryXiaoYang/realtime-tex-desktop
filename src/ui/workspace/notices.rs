@@ -214,9 +214,8 @@ impl Workspace {
     }
 }
 
-/// A failure with nothing to do about it: it stays until dismissed, with a button for that, so
-/// the keyboard and VoiceOver reach it (the corner's close button shows only under the pointer).
-fn failed(what: String, why: String, window: &Window) -> Toast {
+/// A failure with nothing to do about it: it stays until dismissed, with a button for that.
+fn failed(what: String, why: String, window: &Window) -> Note {
     with_action(
         note(ToastStatus::Error, clip(&why, MESSAGE_MAX))
             .id(notice_id(&what, window))
@@ -287,27 +286,154 @@ fn folder_name(path: &str) -> String {
 /// How long a notice of something done stays.
 const DONE: std::time::Duration = std::time::Duration::from_secs(8);
 
-fn note(status: ToastStatus, message: impl Into<SharedString>) -> Toast {
-    let message: SharedString = message.into();
+/// A notice: a toast that shows the whole of its message, which beui's own cuts to two lines, and
+/// its title, which it cuts to one.
+struct Note {
+    id: ToastId,
+    status: ToastStatus,
+    title: SharedString,
+    message: SharedString,
+    duration: std::time::Duration,
+    action: Option<Answer>,
+}
+
+type Answer = (&'static str, Rc<dyn Fn(&mut Window, &mut App)>);
+
+fn note(status: ToastStatus, message: impl Into<SharedString>) -> Note {
     let stays = status != ToastStatus::Success;
-    Toast::new("")
-        .status(status)
-        .description(message)
-        .duration(if stays {
+    Note {
+        id: "".into(),
+        status,
+        title: "".into(),
+        message: message.into(),
+        // zero: until it is dismissed
+        duration: if stays {
             std::time::Duration::ZERO
         } else {
             DONE
+        },
+        action: None,
+    }
+}
+
+impl Note {
+    fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = title.into();
+        self
+    }
+
+    fn id(mut self, id: ToastId) -> Self {
+        self.id = id;
+        self
+    }
+
+    fn duration(mut self, duration: std::time::Duration) -> Self {
+        self.duration = duration;
+        self
+    }
+
+    fn toast(self) -> Toast {
+        let (id, status, action) = (self.id.clone(), self.status, self.action);
+        let (title, message) = (self.title.clone(), self.message.clone());
+        // (its title and description are what VoiceOver announces)
+        Toast::custom(move |window, cx| {
+            // as wide as beui's own
+            let width = px(360.0).min(window.viewport_size().width - px(32.0));
+            face(&id, status, title.clone(), message.clone(), &action, cx).w(width)
         })
+        .id(self.id)
+        .status(status)
+        .title(self.title)
+        .description(self.message)
+        .duration(self.duration)
+    }
+}
+
+/// What a notice looks like: beui's toast, as tall as its words need, its button under them.
+fn face(
+    id: &ToastId,
+    status: ToastStatus,
+    title: SharedString,
+    message: SharedString,
+    action: &Option<Answer>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let (icon, color) = match status {
+        ToastStatus::Success => ("icons/circle-check.svg", theme.success),
+        ToastStatus::Warning => ("icons/triangle-alert.svg", theme.warning),
+        _ => ("icons/circle-x.svg", theme.danger),
+    };
+    let close = |id: &ToastId| {
+        let id = id.clone();
+        move |cx: &mut App| Toast::dismiss(&id, cx)
+    };
+    let button = action.clone().map(|(label, run)| {
+        let close = close(id);
+        Button::new("notice-action")
+            .debug_selector(|| "notice-action".into())
+            .small()
+            .label(label)
+            .on_click(move |_, window, cx| {
+                run(window, cx);
+                close(cx);
+            })
+    });
+    let close = close(id);
+    let selector = format!("notice: {title}");
+    div()
+        .debug_selector(move || selector)
+        .flex()
+        .gap_2()
+        .py(px(10.0))
+        .pl_3()
+        .pr_2()
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(theme.input)
+        .bg(theme.background)
+        .text_color(theme.foreground)
+        .text_size(px(13.0))
+        .line_height(px(18.0))
+        .child(
+            Icon::default()
+                .path(icon)
+                .size_4()
+                .mt(px(1.0))
+                .flex_none()
+                .text_color(color),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_color(theme.muted_foreground).child(message))
+                .children(button.map(|button| div().flex().pt_1p5().child(button))),
+        )
+        .child(
+            Button::new("notice-close")
+                .ghost()
+                .xsmall()
+                .icon(Icon::default().path("icons/x.svg"))
+                .accessibility_label("Dismiss notification")
+                .on_click(move |_, _, cx| close(cx)),
+        )
 }
 
 /// `note` with one button that runs `run` and closes it. It stays until answered or closed.
 fn with_action(
-    note: Toast,
+    note: Note,
     label: &'static str,
     run: impl Fn(&mut Window, &mut App) + 'static,
-) -> Toast {
-    note.duration(std::time::Duration::ZERO)
-        .action(label, move |_, window, cx| run(window, cx))
+) -> Note {
+    Note {
+        action: Some((label, Rc::new(run))),
+        ..note.duration(std::time::Duration::ZERO)
+    }
 }
 
 /// The name of a window's notice about `key`: a new one replaces the last.
@@ -315,8 +441,8 @@ fn notice_id(key: &str, window: &Window) -> ToastId {
     ToastId::from(format!("{}:{key}", dialog::toaster_of(window)))
 }
 
-fn push(note: Toast, window: &mut Window, cx: &mut App) {
-    note.toaster(dialog::toaster_of(window)).show(cx);
+fn push(note: Note, window: &mut Window, cx: &mut App) {
+    note.toast().toaster(dialog::toaster_of(window)).show(cx);
 }
 
 /// Where the notices go: the corner of the pages, above the status bar and the panel under them
@@ -443,6 +569,8 @@ mod e2e {
 mod tests {
     use super::super::search::tests::{project, untouched};
     use crate::ui::dialog::WindowExt;
+    #[cfg(debug_assertions)]
+    use crate::ui::editor::Notice;
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
 
@@ -485,6 +613,44 @@ mod tests {
         assert!(!asked(cx));
         let shown = cx.update(|_, cx| beui::animated_toast_stack::Toast::all(cx).len());
         assert_eq!(shown, 1, "the corner offers it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Several notices at once are all in view, the first too, and one that takes the place of
+    /// another leaves nothing of it: no "Show Problems" on an export that went well.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn notices_all_show_and_replace_each_other_whole(cx: &mut TestAppContext) {
+        let dir = project("notices", &[("notes.txt", b"words")]);
+        let (ws, cx) = untouched(&dir, Some("notes.txt"), cx);
+        cx.update(|_, cx| {
+            crate::ui::settings::AppSettings::set(cx, |s| s.open_after_export = true)
+        });
+        let tell = |cx: &mut gpui_kit::VisualTestContext, notices: Vec<Notice>| {
+            ws.update_in(cx, |ws, window, cx| {
+                let doc = ws.doc().unwrap().clone();
+                doc.update(cx, |d, _| d.notices.extend(notices));
+                ws.show_notices(&doc, window, cx);
+            });
+            cx.run_until_parked();
+        };
+        let exported = |path: Option<&str>| Notice::Exported {
+            path: path.map(String::from),
+            ok: path.is_some(),
+        };
+        tell(cx, vec![exported(None)]);
+        assert!(cx.debug_bounds("notice-action").is_some());
+        tell(cx, vec![exported(Some("/tmp/notes.pdf"))]);
+        assert!(cx.debug_bounds("notice: Exported notes.pdf").is_some());
+        assert!(cx.debug_bounds("notice-action").is_none());
+        let failed = |what: &str| Notice::Failed {
+            what: what.into(),
+            why: "The disk is full".into(),
+        };
+        tell(cx, ["a", "b", "c", "d"].map(failed).into());
+        for notice in ["notice: a", "notice: b", "notice: c", "notice: d"] {
+            assert!(cx.debug_bounds(notice).is_some(), "{notice} is not in view");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

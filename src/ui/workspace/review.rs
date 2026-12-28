@@ -1,11 +1,12 @@
-use super::{insert_tab::MatchMode, navigate::row, *};
+use super::{discussions::passage, insert_tab::MatchMode, navigate::row, *};
 use crate::document::{insert, scan};
 use crate::ui::dialog::WindowExt;
 use std::collections::{HashMap, HashSet};
 
-fn comparison(current: &str, old: &str) -> String {
+/// Where `old` starts to differ from `current`, and what each has there.
+fn comparison(current: &str, old: &str) -> (String, Option<[(String, String); 2]>) {
     if current == old {
-        return "Identical to the editor".into();
+        return ("Identical to the editor".into(), None);
     }
     let a: Vec<_> = current.split_inclusive('\n').collect();
     let b: Vec<_> = old.split_inclusive('\n').collect();
@@ -30,13 +31,16 @@ fn comparison(current: &str, old: &str) -> String {
         }
         text
     };
-    format!(
-        "First change at line {}\n\nCurrent · {} lines\n{}\n\nSelected · {} lines\n{}",
-        start + 1,
-        a.len() - start - end,
-        excerpt(&a[start..a.len() - end]),
-        b.len() - start - end,
-        excerpt(&b[start..b.len() - end])
+    let side = |name, lines: &[&str]| {
+        let count = lines.len();
+        (format!("{name} · {count} lines"), excerpt(lines))
+    };
+    (
+        format!("First change at line {}", start + 1),
+        Some([
+            side("Current", &a[start..a.len() - end]),
+            side("Selected", &b[start..b.len() - end]),
+        ]),
     )
 }
 
@@ -48,21 +52,28 @@ impl Workspace {
         doc.update(cx, |d, cx| d.leave(w, cx));
         let name = cx.new(|cx| TextField::new(w, cx).placeholder("Checkpoint name"));
         w.open_dialog(cx, move |dialog, _, _| {
-            let (name, doc) = (name.clone(), doc.clone());
+            let (field, doc) = (name.clone(), doc.clone());
+            let save = Rc::new(move |w: &mut Window, cx: &mut App| {
+                let value = field.read(cx).text().trim().to_owned();
+                if !value.is_empty() {
+                    doc.update(cx, |d, cx| d.named_version(&value, cx));
+                    w.close_dialog(cx);
+                }
+            });
+            let enter = save.clone();
             dialog
                 .title("Save Checkpoint")
-                .child(text_input(&name))
                 .child(
+                    text_input(&name)
+                        .aria_label("Checkpoint name")
+                        .on_submit(move |_, w, cx| enter(w, cx)),
+                )
+                .action(dialog::cancel("checkpoint-cancel"))
+                .action(
                     Button::new("save-version")
                         .primary()
                         .label("Save")
-                        .on_click(move |_, w, cx| {
-                            let value = name.read(cx).text().to_string();
-                            if !value.trim().is_empty() {
-                                doc.update(cx, |d, cx| d.named_version(value.trim(), cx));
-                                w.close_dialog(cx);
-                            }
-                        }),
+                        .on_click(move |_, w, cx| save(w, cx)),
                 )
         });
     }
@@ -96,31 +107,27 @@ impl Workspace {
             let current = std::rc::Rc::new(doc.read(cx).source.clone());
             let old = std::rc::Rc::new(old);
             let identical = current == old;
-            let preview = comparison(&current, &old);
+            let (summary, sides) = comparison(&current, &old);
             let doc = doc.clone();
-            widgets::open_dialog(w, cx, move |dialog, _, _| {
+            widgets::open_dialog(w, cx, move |dialog, _, cx| {
                 let (doc, current, old) = (doc.clone(), current.clone(), old.clone());
-                dialog
+                let mut dialog = dialog
                     .title("Compare Version")
-                    .w(px(560.))
-                    .child(
-                        div()
-                            .id("comparison")
-                            .overflow_y_scroll()
-                            .max_h(px(300.))
-                            .text_sm()
-                            .child(preview.clone()),
-                    )
-                    .child(
-                        Button::new("restore-version")
-                            .primary()
-                            .label("Restore Entire File")
-                            .disabled(identical)
-                            .on_click(move |_, w, cx| {
-                                doc.update(cx, |d, cx| d.restore_version(&current, &old, w, cx));
-                                w.close_dialog(cx);
-                            }),
-                    )
+                    .description(summary.clone())
+                    .w(px(560.));
+                for (what, text) in sides.iter().flatten() {
+                    dialog = dialog.child(passage(what, text, 150., cx));
+                }
+                dialog.action(dialog::cancel("version-cancel")).action(
+                    Button::new("restore-version")
+                        .primary()
+                        .label("Restore Entire File")
+                        .disabled(identical)
+                        .on_click(move |_, w, cx| {
+                            doc.update(cx, |d, cx| d.restore_version(&current, &old, w, cx));
+                            w.close_dialog(cx);
+                        }),
+                )
             });
         });
         Self::show_picker(
@@ -333,6 +340,11 @@ mod tests {
         let v = check(&texts, &dir, &dir, &Texts::new());
         assert_eq!(v.len(), 4, "{v:?}");
         assert!(v.iter().any(|(_, n, m)| *n == 1 && m.contains("bad")));
-        assert!(comparison("α\nb\nc", "α\nd\nc").contains("line 2"));
+        let (summary, sides) = comparison("α\nb\nc", "α\nd\nc");
+        assert!(summary.contains("line 2"));
+        assert_eq!(
+            sides.unwrap()[1],
+            ("Selected · 1 lines".into(), "d\n".into())
+        );
     }
 }

@@ -15,7 +15,12 @@ fn beui_theme(mode: ThemeMode) -> Beui {
     if mode.is_dark() {
         Beui::dark()
     } else {
-        Beui::light()
+        // its red is 3.9:1 as text, as under a field that is filled in wrong
+        let t = Beui::light();
+        Beui {
+            destructive: readable_on(t.destructive, t.card, 4.5),
+            ..t
+        }
     }
 }
 
@@ -139,6 +144,10 @@ mod tests {
                 floor(&format!("a warning on {on}"), t.warning, bg, 4.5);
                 floor(&format!("a success on {on}"), t.success, bg, 4.5);
             }
+            let beui = beui_theme(mode);
+            floor("a field's error", beui.destructive, t.background, 4.5);
+            let tint = t.background.blend(beui.destructive.opacity(0.05));
+            floor("an alert", t.danger, tint, 4.5);
             floor(
                 "a lit button's text",
                 t.foreground,
