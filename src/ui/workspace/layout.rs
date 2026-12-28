@@ -10,6 +10,8 @@ use std::cell::Cell;
 const LEFT_FROM: f32 = 1100.0;
 /// The window width from which the sidebar shows.
 const RIGHT_FROM: f32 = 940.0;
+/// The window width that holds both beside the pages.
+const BOTH_FROM: f32 = 820.0;
 /// The smallest window: half of a 1440 pt screen, a ribbon tab and a page at 75%.
 pub const MIN_WINDOW: (f32, f32) = (720.0, 480.0);
 
@@ -57,6 +59,7 @@ impl Workspace {
         let w = f32::from(window.viewport_size().width);
         let inspector = self.inspector_visible(cx);
         let fit = &mut self.fit;
+        let left_first = fit.left;
         if w >= LEFT_FROM {
             fit.left_anyway = false;
         }
@@ -68,6 +71,14 @@ impl Workspace {
             && !self.focus_mode
             && inspector
             && (w >= RIGHT_FROM || fit.right_anyway);
+        // no room for both: the one asked for last shows
+        if fit.left && fit.right && w < BOTH_FROM {
+            if left_first {
+                (fit.left, fit.left_anyway) = (false, false);
+            } else {
+                (fit.right, fit.right_anyway) = (false, false);
+            }
+        }
     }
 
     /// The project panel shown or hidden: one the window's width hid comes back first.
@@ -347,6 +358,15 @@ mod e2e {
         assert!(at(800.0, cx).0, "shown on request");
         assert!(at(1460.0, cx).0);
         assert!(!at(800.0, cx).0, "narrow again: aside again");
+        // of the two, a narrow window shows the one asked for last
+        ws.update(cx, |ws, cx| ws.toggle_left(cx));
+        assert!(at(MIN_WINDOW.0, cx).0);
+        ws.update_in(cx, |ws, w, cx| ws.toggle_right(w, cx));
+        let shown = at(MIN_WINDOW.0, cx);
+        assert_eq!((shown.0, shown.1), (false, true));
+        ws.update(cx, |ws, cx| ws.toggle_left(cx));
+        let shown = at(MIN_WINDOW.0, cx);
+        assert_eq!((shown.0, shown.1), (true, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
