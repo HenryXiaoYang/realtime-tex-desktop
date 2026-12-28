@@ -110,13 +110,7 @@ impl Picker {
                     .into_any_element(),
             );
         }
-        // the selected row in view as it changes, not at each redraw: the wheel scrolls away from it
-        let seen = window.use_keyed_state("palette-seen", cx, |_, _| None);
-        let now = Some((selected, total));
-        if seen.read(cx) != &now {
-            seen.update(cx, |seen, _| *seen = now);
-            self.scroll.scroll_to_item(selected_child);
-        }
+        self.show_selected(selected_child, total);
         let glide = if reduced_motion(cx) {
             Transition::NONE
         } else {

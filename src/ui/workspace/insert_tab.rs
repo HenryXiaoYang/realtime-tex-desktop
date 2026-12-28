@@ -46,6 +46,8 @@ struct Picker {
     /// The row ↑/↓ have moved to (among the matches).
     selected: usize,
     scroll: ScrollHandle,
+    /// The row last scrolled to, and among how many.
+    seen: Option<(usize, usize)>,
     _read: Task<()>,
     _sub: Subscription,
 }
@@ -104,6 +106,15 @@ impl Picker {
             .collect()
     }
 
+    /// The selected row, the list's `child`, in view as it changes, not at each redraw: the wheel
+    /// scrolls away from it.
+    fn show_selected(&mut self, child: usize, total: usize) {
+        let now = Some((self.selected, total));
+        if std::mem::replace(&mut self.seen, now) != now {
+            self.scroll.scroll_to_item(child);
+        }
+    }
+
     /// The selected row taken.
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.matches(cx);
@@ -139,6 +150,7 @@ impl Render for Picker {
         let theme = cx.theme().clone();
         let mut list = div()
             .id("picker-list")
+            .debug_selector(|| "picker-list".into())
             // the whole dialog fits the smallest window
             .h((window.viewport_size().height - px(260.)).clamp(px(96.), px(320.)))
             .flex()
@@ -194,6 +206,9 @@ impl Render for Picker {
             };
             list = list.child(
                 result(("pick", i), name, i == self.selected, cx)
+                    .when(i == self.selected, |b| {
+                        b.debug_selector(|| "picker-selected".into())
+                    })
                     .py_1p5()
                     .child(
                         div()
@@ -232,7 +247,7 @@ impl Render for Picker {
                     )),
             );
         }
-        self.scroll.scroll_to_item(selected_child);
+        self.show_selected(selected_child, total);
         let search = text_input(&self.input)
             .aria_label("Search")
             .left_icon(Icon::default().path("icons/search.svg").size(px(14.0)));
@@ -1080,6 +1095,7 @@ impl Workspace {
                 on_pick,
                 selected: 0,
                 scroll: ScrollHandle::new(),
+                seen: None,
                 _read: read,
                 _sub: sub,
             }
@@ -1105,6 +1121,44 @@ mod tests {
     use super::{WindowExt, Workspace};
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{Context, TestAppContext, Window};
+
+    /// The wheel goes past the selected row, which a redraw does not pull the list back to; the
+    /// next key does.
+    #[gpui_kit::test]
+    fn the_wheel_leaves_the_selected_row(cx: &mut TestAppContext) {
+        use gpui_kit::{ScrollDelta, ScrollEvent, point, px};
+        let bib: String = (0..40)
+            .map(|i| format!("@book{{key{i},title={{Book {i}}}}}\n"))
+            .collect();
+        let dir = project(
+            "wheel",
+            &[("main.tex", SRC.as_bytes()), ("refs.bib", bib.as_bytes())],
+        );
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        ws.update_in(cx, |s, w, c| s.open_citation_picker(w, c));
+        let frames = |cx: &mut gpui_kit::VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.simulate_next_frame(cx));
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+        };
+        frames(cx);
+        let list = cx.debug_bounds("picker-list").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-400.))),
+            ..Default::default()
+        });
+        frames(cx);
+        let row = cx.debug_bounds("picker-selected").unwrap();
+        assert!(row.bottom() < list.top(), "{row:?} in {list:?}");
+        cx.update(|window, cx| window.press("down", cx));
+        frames(cx);
+        let row = cx.debug_bounds("picker-selected").unwrap();
+        assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     const SRC: &str = "\\documentclass{article}\n\\begin{document}\nHello\n\n\\section{One}\\label{sec:one}\nWords\n\n\\section{Two}\\label{sec:two}\nMore\n\\end{document}\n";
 
