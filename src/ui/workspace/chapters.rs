@@ -295,6 +295,40 @@ fn chapter_only_keeps_up_with_the_other_files(cx: &mut TestAppContext) {
     t.end();
 }
 
+/// The main file in a folder of the project, whose chapters name it.
+#[gpui_kit::test]
+#[ignore]
+fn a_main_file_in_a_folder_keeps_up_too(cx: &mut TestAppContext) {
+    let one = format!("% !TEX root = ../main.tex\n{ONE}");
+    let files = [
+        ("paper/main.tex", MAIN),
+        ("paper/ch/one.tex", &one),
+        ("paper/ch/two.tex", TWO),
+    ];
+    let mut t = Thesis::new("ch-folder", &files, cx);
+    t.prints("study begins", "opened");
+    t.prints("chapter ends", "an \\include");
+    t.show("paper/ch/one.tex");
+    t.prints("study begins", "chapter opened");
+    t.edit("begins", "starts");
+    t.prints("study starts", "its own pages");
+    t.show("paper/main.tex");
+    t.prints("study starts", "unsaved");
+    t.show("paper/ch/two.tex");
+    t.edit("ends", "closes");
+    t.show("paper/main.tex");
+    t.prints("chapter closes", "the second chapter");
+    t.calm();
+    assert_eq!(t.exported(), 2);
+    let problems =
+        t.p.cx
+            .read(|cx| t.p.ws.read(cx).doc().unwrap().read(cx).problems.clone());
+    if !problems.is_empty() {
+        t.missing.push(format!("{problems:?}"));
+    }
+    t.end();
+}
+
 /// A chapter, then the whole folder, gone under the open tabs is no reason to stop.
 #[gpui_kit::test]
 fn files_gone_from_disk_are_looked_for_in_peace(cx: &mut TestAppContext) {
