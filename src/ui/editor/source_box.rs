@@ -562,31 +562,31 @@ mod tests {
             (900.0, 14.0, 17.5),
             (300.0, 9.3, 11.6),
         ] {
-            let (window, view) = cx
-                .update(|cx| {
-                    gpui_kit::open_window(
-                        WindowOptions {
-                            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                                origin: point(px(0.0), px(0.0)),
-                                size: size(px(1000.0), px(4000.0)),
-                            })),
-                            ..Default::default()
-                        },
-                        cx,
-                        |window, cx| {
-                            let state = cx.new(|cx| box_state(true, window, cx));
-                            state.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
-                            cx.new(|_| BoxView {
-                                state,
-                                fit: Default::default(),
-                                width,
-                                fs,
-                                lh,
-                            })
-                        },
-                    )
-                })
-                .unwrap();
+            let value = text.clone();
+            let opening = cx.update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds {
+                            origin: point(px(0.0), px(0.0)),
+                            size: size(px(1000.0), px(4000.0)),
+                        })),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |window, cx| {
+                        let state = cx.new(|cx| box_state(true, window, cx));
+                        state.update(cx, |s, cx| s.set_value(value, window, cx));
+                        cx.new(|_| BoxView {
+                            state,
+                            fit: Default::default(),
+                            width,
+                            fs,
+                            lh,
+                        })
+                    },
+                )
+            });
+            let (window, view) = cx.foreground_executor().block_test(opening).unwrap();
             let (state, fit) = cx.read(|cx| {
                 let v = view.read(cx);
                 (v.state.clone(), v.fit.clone())

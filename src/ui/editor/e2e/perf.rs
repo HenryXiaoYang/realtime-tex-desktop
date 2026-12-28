@@ -576,7 +576,7 @@ fn zoom_frame_costs() {
         &[],
         0,
         &mut |dispatcher, _| {
-            let text = std::sync::Arc::new(gpui_apple::AppleTextSystem::new());
+            let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
             let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text);
             zoom_frames(&mut cx);
             cx.update(|cx| cx.quit());
@@ -611,19 +611,18 @@ fn zoom_frames(cx: &mut TestAppContext) {
         });
     });
     crate::engine::configure("", "/Library/TeX/texbin");
-    let (window, ws) = cx
-        .update(|cx| {
-            let bounds = WindowBounds::centered(size(px(1600.0), px(1000.0)), cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(bounds),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| Workspace::new(dir, Some(main), window, cx)),
-            )
-        })
-        .unwrap();
+    let opening = cx.update(|cx| {
+        let bounds = WindowBounds::centered(None, size(px(1600.0), px(1000.0)), cx);
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(bounds),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Workspace::new(dir, Some(main), window, cx)),
+        )
+    });
+    let (window, ws) = cx.foreground_executor().block_test(opening).unwrap();
     let doc = cx.read(|cx| ws.read(cx).active_doc()).unwrap();
     let until = Instant::now() + std::time::Duration::from_secs(60);
     while cx.read(|cx| {

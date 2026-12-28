@@ -25,7 +25,7 @@
         "secondary.active.background": "#4C566A",
         "secondary.foreground": "#ECEFF4",
         "ring": "#88C0D0",
-        "selection.background": "#5E81AC",
+        "selection.background": "#5E81AC4D",
         "caret": "#88C0D0",
         "link": "#88C0D0",
         "link.hover": "#A6D1DC",
@@ -62,11 +62,11 @@
         "group_box.background": "#323846"
       },
       "highlight": {
-        "editor_background": "#2E3440",
-        "editor_foreground": "#D8DEE9",
-        "editor_active_line": "#3B4252",
-        "editor_line_number": "#616E88",
-        "editor_active_line_number": "#ECEFF4",
+        "editor.background": "#2E3440",
+        "editor.foreground": "#D8DEE9",
+        "editor.active_line.background": "#3B4252",
+        "editor.line_number": "#616E88",
+        "editor.active_line_number": "#ECEFF4",
         "syntax": {
           "comment": {
             "color": "#7B88A1",

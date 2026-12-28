@@ -77,12 +77,12 @@
         "accent": "#1F6FEB"
       },
       "highlight": {
-        "editor_background": "#0D1117",
-        "editor_foreground": "#E6EDF3",
-        "editor_active_line": "#171B22",
-        "editor_line_number": "#6E7681",
-        "editor_active_line_number": "#E6EDF3",
-        "editor_invisible": "#484F58",
+        "editor.background": "#0D1117",
+        "editor.foreground": "#E6EDF3",
+        "editor.active_line.background": "#171B22",
+        "editor.line_number": "#6E7681",
+        "editor.active_line_number": "#E6EDF3",
+        "editor.invisible": "#484F58",
         "syntax": {
           "comment": {
             "color": "#8B949E"
@@ -225,12 +225,12 @@
         "accent": "#0969DA"
       },
       "highlight": {
-        "editor_background": "#FFFFFF",
-        "editor_foreground": "#1F2328",
-        "editor_active_line": "#F4F6F8",
-        "editor_line_number": "#8C959F",
-        "editor_active_line_number": "#1F2328",
-        "editor_invisible": "#AFB8C1",
+        "editor.background": "#FFFFFF",
+        "editor.foreground": "#1F2328",
+        "editor.active_line.background": "#F4F6F8",
+        "editor.line_number": "#8C959F",
+        "editor.active_line_number": "#1F2328",
+        "editor.invisible": "#AFB8C1",
         "syntax": {
           "comment": {
             "color": "#6E7781"

@@ -405,14 +405,14 @@ UI = [
 
 # the source editor: (key under "highlight", VS Code keys, derived, floor)
 EDITOR = [
-    ("editor_background", ["editor.background"], None, None),
-    ("editor_foreground", ["editor.foreground"], of("foreground"), (TEXT, ["editor_background"])),
-    ("editor_active_line", ["editor.lineHighlightBackground"],
-     lambda t: mix(t.c["editor_background"], t.c["editor_foreground"], 0.05), None),
-    ("editor_line_number", ["editorLineNumber.foreground"], of("muted.foreground"), (MARK, ["editor_background"])),
-    ("editor_active_line_number", ["editorLineNumber.activeForeground"], of("editor_foreground"),
-     (TEXT, ["editor_active_line"])),
-    ("editor_invisible", ["editorWhitespace.foreground"], None, None),
+    ("editor.background", ["editor.background"], None, None),
+    ("editor.foreground", ["editor.foreground"], of("foreground"), (TEXT, ["editor.background"])),
+    ("editor.active_line.background", ["editor.lineHighlightBackground"],
+     lambda t: mix(t.c["editor.background"], t.c["editor.foreground"], 0.05), None),
+    ("editor.line_number", ["editorLineNumber.foreground"], of("muted.foreground"), (MARK, ["editor.background"])),
+    ("editor.active_line_number", ["editorLineNumber.activeForeground"], of("editor.foreground"),
+     (TEXT, ["editor.active_line.background"])),
+    ("editor.invisible", ["editorWhitespace.foreground"], None, None),
     ("editor.gutter.background", ["editorGutter.background"], None, None),
 ]
 
@@ -455,9 +455,11 @@ def make(t, rows):
         c = t.first(keys) or (derive(t) if derive else None)
         if c is None:
             continue
-        base = t.c.get("editor_background", t.c.get("background", c))
+        base = t.c.get("editor.background", t.c.get("background", c))
         if c[3] < 1 and key not in KEEP_ALPHA:
             c = over(c, base)
+        if key == "selection.background":
+            c = (*c[:3], min(c[3], 0.3))  # drawn as named, with the text over it
         if floor:
             ratio, against = floor
             on = [over(t.c[k], base) for k in against if k in t.c]
@@ -474,7 +476,7 @@ def make(t, rows):
 
 def syntax(t):
     rules = token_rules(t.source)
-    bg = t.c["editor_background"]
+    bg = t.c["editor.background"]
     out = {}
     for name, scopes, ratio, default in SYNTAX:
         for scope in scopes:

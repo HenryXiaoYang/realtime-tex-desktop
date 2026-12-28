@@ -858,17 +858,20 @@ mod e2e {
         });
         crate::engine::configure("", "/Library/TeX/texbin");
         let options = |cx: &App| WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(1460.0), px(900.0)), cx)),
+            window_bounds: Some(WindowBounds::centered(
+                None,
+                size(px(1460.0), px(900.0)),
+                cx,
+            )),
             ..Default::default()
         };
-        let (window, ws) = cx
-            .update(|cx| {
-                gpui_kit::open_window(options(cx), cx, |window, cx| {
-                    let d = dir.clone();
-                    cx.new(|cx| Workspace::new(d, Some("main.tex".into()), window, cx))
-                })
+        let d = dir.clone();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(options(cx), cx, move |window, cx| {
+                cx.new(|cx| Workspace::new(d, Some("main.tex".into()), window, cx))
             })
-            .unwrap();
+        });
+        let (window, ws) = cx.foreground_executor().block_test(opening).unwrap();
         let in_window = |cx: &mut TestAppContext, f: &mut dyn FnMut(&mut Window, &mut App)| {
             cx.update_window(window, |_, window, cx| f(window, cx))
                 .unwrap()

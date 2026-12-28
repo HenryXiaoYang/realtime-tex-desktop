@@ -9,7 +9,7 @@ authors = ["Henry Yang", "Kenny Lin"]
 anyhow = "1"
 chrono = "0.4"
 futures = "0.3"
-gpui-kit = { version = "0.9.0", features = ["syntect"] }
+gpui-kit = { version = "1.2.0", features = ["syntect"] }
 hayro = "0.9"
 lsp-types = { version = "0.97", features = ["proposed"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "webp"] }
@@ -34,8 +34,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 
 [dev-dependencies]
-gpui-kit = { version = "0.9.0", features = ["syntect", "test-support"] }
+gpui-kit = { version = "1.2.0", features = ["syntect", "test-support"] }
 
 # the Mac's text system for headless benchmarks that lay out real text
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui-pre-apple = "0.3.11"
+gpui_platform_apple = "=0.3.0"

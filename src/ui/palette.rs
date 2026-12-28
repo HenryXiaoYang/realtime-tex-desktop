@@ -54,7 +54,7 @@ pub fn backdrop(theme: &Theme) -> WindowBackgroundAppearance {
 
 fn desk_of(dark: bool, background: Hsla, muted: Hsla) -> Hsla {
     if dark {
-        background.mix(muted, 0.65)
+        background.mix(muted, 0.35)
     } else {
         muted
     }
@@ -178,7 +178,7 @@ pub fn marks(dark: bool, cx: &App) -> Marks {
     let theme = cx.theme();
     let own = |key| themes::page_color(key, cx);
     let paper = paper(dark, cx);
-    // the selection hue opaque: the kit keeps the theme's selection at most 30% opaque
+    // the selection hue opaque: the theme's selection is at most 30% opaque
     let accent =
         own("pages.accent").unwrap_or_else(|| readable_on(theme.selection.alpha(1.0), paper, 3.0));
     let selection = own("pages.selection");

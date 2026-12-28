@@ -736,10 +736,11 @@ impl Render for Workspace {
 /// The Settings window.
 pub fn open_settings(cx: &mut App) {
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(860.0), px(620.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(860.0), px(620.0)), cx)),
         ..TitleBar::window_options()
     };
-    let _ = gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| settings::SettingsView::new(window, cx))
-    });
+    })
+    .detach();
 }

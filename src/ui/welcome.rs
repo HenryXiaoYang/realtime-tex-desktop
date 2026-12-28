@@ -41,13 +41,13 @@ pub fn setup_ok() -> bool {
 }
 
 /// Open the welcome window.
-pub fn open_window(cx: &mut App) -> Option<AnyWindowHandle> {
+pub fn open_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Welcome>)>> {
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(780.0), px(520.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(780.0), px(520.0)), cx)),
         window_min_size: Some(size(px(660.0), px(420.0))),
         ..TitleBar::window_options()
     };
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, |window, cx| {
         // for the Window menu, Mission Control and VoiceOver (the drawn title bar shows its own)
         window.set_window_title("Welcome to Realtime Tex Desktop");
         window.on_window_should_close(cx, |_, cx| {
@@ -55,8 +55,7 @@ pub fn open_window(cx: &mut App) -> Option<AnyWindowHandle> {
             true
         });
         cx.new(|cx| Welcome::new(window, cx))
-    });
-    opened.ok().map(|(h, _)| h)
+    })
 }
 
 /// Tell what went wrong, over the window in front.

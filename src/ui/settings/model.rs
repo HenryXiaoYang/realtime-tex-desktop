@@ -3,6 +3,7 @@
 use crate::ui::palette;
 use crate::ui::themes;
 use gpui_kit::component::input::CursorBlink;
+use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -227,6 +228,10 @@ impl AppSettings {
             eprintln!("the themes folder: {e}");
         }
         crate::ui::workspace::place_notifications(cx);
+        // where the system does not hide scrollbars the kit shows them all the time: here on hover
+        if !cx.should_auto_hide_scrollbars() {
+            Theme::set_scrollbar_mode(ScrollbarMode::Hover, cx);
+        }
         Self::apply(cx);
         Self::watch_appearance(cx);
     }
@@ -264,7 +269,8 @@ impl AppSettings {
     }
 
     /// A settings file from before each theme had its own accent: its accent becomes the chosen
-    /// light and dark themes' own where they have none, so nothing on screen changes.
+    /// light and dark themes' own where they have none, so nothing on screen changes. Colours
+    /// under keys renamed since take their new ones.
     fn migrated(mut self) -> Self {
         let accent = std::mem::take(&mut self.accent);
         if palette::hex_color(&accent).is_some() {
@@ -272,6 +278,13 @@ impl AppSettings {
                 (self.colors.entry(theme).or_default())
                     .entry(themes::ACCENT.into())
                     .or_insert_with(|| accent.clone());
+            }
+        }
+        for colors in self.colors.values_mut() {
+            for (old, new) in themes::RENAMED {
+                if let Some(c) = colors.remove(old) {
+                    colors.entry(new.into()).or_insert(c);
+                }
             }
         }
         self
@@ -481,7 +494,7 @@ pub(super) mod tests {
             "accent": "#C93A85", "light_theme": "Solarized Light", "dark_theme": "Nord",
             "colors": {
                 "Nord": {"accent": "#1E7F47", "background": "#000000"},
-                "Gruvbox Dark": {"background": "#111111"}
+                "Gruvbox Dark": {"background": "#111111", "highlight.editor_background": "#222222"}
             }
         }"##;
         let s = serde_json::from_str::<AppSettings>(old).unwrap().migrated();
@@ -500,7 +513,10 @@ pub(super) mod tests {
                 ),
                 (
                     "Gruvbox Dark".to_string(),
-                    map(&[("background", "#111111")])
+                    map(&[
+                        ("background", "#111111"),
+                        ("highlight.editor.background", "#222222")
+                    ])
                 ),
             ])
         );
@@ -611,7 +627,7 @@ pub(super) mod tests {
             AppSettings::sync_appearance(WindowAppearance::Dark, cx);
             assert!(cx.theme().is_dark());
             assert_eq!(cx.theme().font_size, px(19.));
-            gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| EmptyView)).unwrap();
+            gpui_kit::open_window(Default::default(), cx, |_, cx| cx.new(|_| EmptyView)).detach();
         });
         cx.run_until_parked();
         cx.update(|cx| {
@@ -679,6 +695,9 @@ pub(super) mod tests {
             assert_eq!(hex(cx.theme().primary), "#C93A85");
             set("primary.background", "#00FF0080", cx);
             assert_eq!(hex(cx.theme().primary), "#00FF0080");
+            // a selection stays faint enough to read through
+            set("selection.background", "#FF0000", cx);
+            assert_eq!(hex(cx.theme().selection), "#FF00004D");
             Theme::change(ThemeMode::Light, None, cx);
             Theme::change(ThemeMode::Dark, None, cx);
             assert_eq!(hex(cx.theme().tab_active), "#123456");

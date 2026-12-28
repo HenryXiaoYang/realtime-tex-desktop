@@ -27,7 +27,7 @@ pub fn open_about(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(420.0), px(520.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(420.0), px(520.0)), cx)),
         is_resizable: false,
         ..TitleBar::window_options()
     };
@@ -39,9 +39,12 @@ pub fn open_about(cx: &mut App) {
         });
         cx.new(|_| About::new())
     });
-    if let Ok((h, _)) = opened {
-        cx.set_global(AboutWindow(Some(h)));
-    }
+    cx.spawn(async move |cx| {
+        if let Ok((h, _)) = opened.await {
+            cx.update(|cx| cx.set_global(AboutWindow(Some(h))));
+        }
+    })
+    .detach();
 }
 
 /// The pinned engine release without its leading v.

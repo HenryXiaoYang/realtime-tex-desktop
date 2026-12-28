@@ -259,7 +259,7 @@ fn save_alert(
                     let _ = doc.update(cx, run);
                     true
                 })
-        })
+        });
     });
 }
 
@@ -364,14 +364,13 @@ mod e2e {
             place_notifications(cx);
         });
         // as the app opens it: in a Root, which draws dialogs and notifications
-        let (window, ws) = cx
-            .update(|cx| {
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    let d = dir.clone();
-                    cx.new(|cx| Workspace::new(d, Some("notes.txt".into()), window, cx))
-                })
+        let d = dir.clone();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| Workspace::new(d, Some("notes.txt".into()), window, cx))
             })
-            .unwrap();
+        });
+        let (window, ws) = cx.foreground_executor().block_test(opening).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
         // in front, as the window being worked in is (it sets where notifications go)
         cx.update_window(window, |_, window, _| window.activate_window())
@@ -457,6 +456,7 @@ mod tests {
     use super::super::search::tests::{project, untouched};
     use gpui_kit::TestAppContext;
     use gpui_kit::component::WindowExt;
+    use gpui_kit::test::TestWindowExt;
 
     /// A file deleted while open: the dialog's button writes it again, and after Not Now the
     /// next save still offers it, in the corner.
@@ -480,7 +480,8 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         save(cx);
         assert!(asked(cx));
-        cx.simulate_keystrokes("enter");
+        // the dialog's button takes Enter as a button does, when the key is let go
+        cx.update(|window, cx| window.press("enter", cx));
         cx.run_until_parked();
         assert!(!asked(cx));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "more words");

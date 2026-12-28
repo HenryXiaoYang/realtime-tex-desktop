@@ -8,6 +8,7 @@ use crate::ui::settings::{AppSettings, support_dir};
 use gpui_kit::component::highlighter::{HighlightTheme, HighlightThemeStyle, SyntaxColors};
 use gpui_kit::component::{
     ActiveTheme, Theme, ThemeConfig, ThemeConfigColors, ThemeMode, ThemeRegistry, ThemeSet,
+    try_parse_color,
 };
 use gpui_kit::{App, Global, Hsla, SharedString};
 use serde_json::Value;
@@ -134,7 +135,13 @@ pub fn effective(
     } else {
         HighlightTheme::default_light()
     };
-    t.highlight.get_or_insert_with(|| kit.style.clone());
+    // (the editor's background, active line and line numbers follow the theme's own colours)
+    t.highlight.get_or_insert_with(|| {
+        let mut style = HighlightThemeStyle::default();
+        style.status = kit.style.status.clone();
+        style.syntax = kit.style.syntax.clone();
+        style
+    });
     if let Some(changed) = changed {
         change(&mut t, changed);
     }
@@ -144,6 +151,26 @@ pub fn effective(
 /// The key a theme's accent is kept under among its colours, in the settings file and in a theme
 /// file alike; no colour of the kit's theme has it.
 pub const ACCENT: &str = "accent";
+
+/// The source editor's colours whose keys gpui-kit 1 renamed, as settings files from before it
+/// name them.
+pub const RENAMED: [(&str, &str); 6] = [
+    ("highlight.editor_background", "highlight.editor.background"),
+    ("highlight.editor_foreground", "highlight.editor.foreground"),
+    (
+        "highlight.editor_active_line",
+        "highlight.editor.active_line.background",
+    ),
+    (
+        "highlight.editor_line_number",
+        "highlight.editor.line_number",
+    ),
+    (
+        "highlight.editor_active_line_number",
+        "highlight.editor.active_line_number",
+    ),
+    ("highlight.editor_invisible", "highlight.editor.invisible"),
+];
 
 /// The colours the editor draws on the pages, the app's own: each key and its name in Settings.
 /// Unchanged, the editor makes them from the theme's (palette::marks).
@@ -295,7 +322,16 @@ pub fn install(cx: &mut App) {
     let made = |mode| {
         chosen(s, mode, cx).map(|b| {
             let changed = s.colors.get(b.name.as_ref());
-            Rc::new(effective(&b, accent_in(changed), changed))
+            let mut t = effective(&b, accent_in(changed), changed);
+            // the kit fills a selection just as the theme names it: at most 30% opaque here, so
+            // the text over it reads
+            if let Some(c) = (t.colors.selection.as_deref())
+                .and_then(|c| try_parse_color(c).ok())
+                .filter(|c| c.a > 0.302)
+            {
+                t.colors.selection = Some(palette::hex(c.alpha(0.3)).into());
+            }
+            Rc::new(t)
         })
     };
     let (Some(light), Some(dark)) = (made(ThemeMode::Light), made(ThemeMode::Dark)) else {
@@ -478,21 +514,16 @@ fn label(key: &str) -> String {
         "accent.background" => "Hover background",
         "accent.foreground" => "Hover text",
         "selection.background" => "Selection",
+        "highlight.editor.active_line.background" => "Active line",
         _ => "",
     };
     if !named.is_empty() {
         return named.into();
     }
-    let rest = [
-        "syntax.",
-        "highlight.editor_",
-        "highlight.editor.",
-        "highlight.",
-        "base.",
-    ]
-    .iter()
-    .find_map(|p| key.strip_prefix(p))
-    .unwrap_or(key);
+    let rest = ["syntax.", "highlight.editor.", "highlight.", "base."]
+        .iter()
+        .find_map(|p| key.strip_prefix(p))
+        .unwrap_or(key);
     let mut words: Vec<&str> = rest
         .split(['.', '_'])
         .map(|w| match w {
@@ -639,7 +670,10 @@ mod tests {
         // a few names, as Settings shows them
         assert_eq!(label("tab.active.foreground"), "Tab active text");
         assert_eq!(label("base.blue.light"), "Light blue");
-        assert_eq!(label("highlight.editor_active_line"), "Active line");
+        assert_eq!(
+            label("highlight.editor.active_line.background"),
+            "Active line"
+        );
         assert_eq!(
             label("highlight.editor.gutter.background"),
             "Gutter background"

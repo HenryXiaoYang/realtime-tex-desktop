@@ -28,7 +28,7 @@ pub fn open_tex_setup(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(620.0), px(560.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(620.0), px(560.0)), cx)),
         window_min_size: Some(size(px(480.0), px(420.0))),
         ..TitleBar::window_options()
     };
@@ -40,9 +40,12 @@ pub fn open_tex_setup(cx: &mut App) {
         });
         cx.new(TexSetup::new)
     });
-    if let Ok((h, _)) = opened {
-        cx.set_global(SetupWindow(Some(h)));
-    }
+    cx.spawn(async move |cx| {
+        if let Ok((h, _)) = opened.await {
+            cx.update(|cx| cx.set_global(SetupWindow(Some(h))));
+        }
+    })
+    .detach();
 }
 
 /// Install TeX Live on a thread of its own; when it is done, the documents' rtex restarted on it

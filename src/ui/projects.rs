@@ -34,6 +34,8 @@ pub struct Projects {
     pub list: Vec<Recent>,
     /// Each project window: its folder, the window, its workspace.
     windows: Vec<(PathBuf, AnyWindowHandle, WeakEntity<Workspace>)>,
+    /// The projects whose window has been asked for and is not there yet.
+    opening: Vec<PathBuf>,
     welcome: Option<AnyWindowHandle>,
     /// Quit was asked once (a second one does not wait for the compile).
     quitting: bool,
@@ -523,6 +525,12 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
         });
         return;
     }
+    if cx.global::<Projects>().opening.contains(&root) {
+        // asked again once its window is there: never a second one on the same files
+        return cx
+            .spawn(async move |cx| cx.update(|cx| open_in(root, file, cx)))
+            .detach();
+    }
     if !root.is_dir() {
         return welcome::report(format!("{} is not there any more", root.display()), cx);
     }
@@ -541,7 +549,11 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
         ..TitleBar::title_bar_options()
     };
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(1460.0), px(900.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(
+            None,
+            size(px(1460.0), px(900.0)),
+            cx,
+        )),
         titlebar: Some(titlebar),
         window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
         ..TitleBar::window_options()
@@ -564,34 +576,42 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
         window.on_window_should_close(cx, move |window, cx| should_close(&at, &weak, window, cx));
         ws
     });
-    let Ok((handle, ws)) = opened else {
-        return welcome::report("Couldn’t open a window".into(), cx);
-    };
-    // the kit's root fills the window with the theme's background, which the project panel's
-    // glass would show in place of the desktop: the workspace's parts paint their own (where
-    // the window can't blur there is no glass, and the root keeps its fill)
-    if crate::ui::palette::BLURS {
-        let _ = handle.update(cx, |_, window, cx| {
-            base::Root::update(window, cx, |root, _, cx| {
-                root.style().background = Some(transparent_black().into());
-                cx.notify();
-            })
-        });
-    }
-    let p = cx.global_mut::<Projects>();
-    p.windows.push((root.clone(), handle, ws.downgrade()));
-    let shown = ws.read(cx).shown_file(cx);
-    let keep = AppSettings::get(cx).recent_kept;
-    let p = cx.global_mut::<Projects>();
-    // the tour's scratch copy is not one of the projects
-    if root != tour::dir() {
-        record(&mut p.list, &root, shown, true, keep);
-        p.save();
-    }
-    // a project open: the welcome window has done its work
-    if let Some(w) = p.welcome.take() {
-        let _ = w.update(cx, |_, window, _| window.remove_window());
-    }
+    cx.global_mut::<Projects>().opening.push(root.clone());
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            cx.global_mut::<Projects>().opening.retain(|r| *r != root);
+            let Ok((handle, ws)) = opened else {
+                return welcome::report("Couldn’t open a window".into(), cx);
+            };
+            // the kit's root fills the window with the theme's background, which the project panel's
+            // glass would show in place of the desktop: the workspace's parts paint their own (where
+            // the window can't blur there is no glass, and the root keeps its fill)
+            if crate::ui::palette::BLURS {
+                let _ = handle.update(cx, |_, window, cx| {
+                    base::Root::update(window, cx, |root, _, cx| {
+                        root.style().background = Some(transparent_black().into());
+                        cx.notify();
+                    })
+                });
+            }
+            let p = cx.global_mut::<Projects>();
+            p.windows.push((root.clone(), handle, ws.downgrade()));
+            let shown = ws.read(cx).shown_file(cx);
+            let keep = AppSettings::get(cx).recent_kept;
+            let p = cx.global_mut::<Projects>();
+            // the tour's scratch copy is not one of the projects
+            if root != tour::dir() {
+                record(&mut p.list, &root, shown, true, keep);
+                p.save();
+            }
+            // a project open: the welcome window has done its work
+            if let Some(w) = p.welcome.take() {
+                let _ = w.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+    })
+    .detach();
 }
 
 /// Whether a project's window may close now (it has been closed down, see `closing`). With
@@ -667,9 +687,20 @@ pub fn show_welcome(cx: &mut App) {
     {
         return;
     }
-    if let Some(w) = welcome::open_window(cx) {
-        cx.global_mut::<Projects>().welcome = Some(w);
-    }
+    // the last project closing opens this: off the Mac the app would quit with no window left
+    // before this one is there
+    cx.set_quit_mode(QuitMode::Explicit);
+    let opened = welcome::open_window(cx);
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            cx.set_quit_mode(QuitMode::Default);
+            if let Ok((w, _)) = opened {
+                cx.global_mut::<Projects>().welcome = Some(w);
+            }
+        });
+    })
+    .detach();
 }
 
 /// The window closing is the welcome window: forget it.
@@ -714,9 +745,35 @@ fn to_reopen(list: &[Recent], on_launch: OnLaunch) -> Vec<Recent> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Recent, create, record, to_reopen};
-    use crate::ui::settings::OnLaunch;
+    use super::{Projects, Recent, create, record, to_reopen};
+    use crate::ui::settings::{AppSettings, OnLaunch};
+    use gpui_kit::TestAppContext;
     use std::path::{Path, PathBuf};
+
+    /// A window opens a moment after it is asked for: a project asked for again before then (a
+    /// double click) still has one.
+    #[gpui_kit::test]
+    fn a_project_asked_for_twice_opens_once(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "words").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(AppSettings::default());
+            cx.set_global(Projects::default());
+            super::open(&dir, cx);
+            super::open(&dir.join("notes.txt"), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.windows().len(), 1);
+            let p = cx.global::<Projects>();
+            assert!(p.opening.is_empty() && p.windows.len() == 1);
+            let shown = p.windows[0].2.read_with(cx, |ws, cx| ws.shown_file(cx));
+            assert_eq!(shown.unwrap().as_deref(), Some("notes.txt"));
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn r(root: &str, open: bool) -> Recent {
         Recent {

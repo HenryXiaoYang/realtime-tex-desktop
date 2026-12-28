@@ -1043,14 +1043,13 @@ mod e2e {
             gpui_kit::init(cx);
             cx.set_global(AppSettings::default());
         });
-        let (window, ws) = cx
-            .update(|cx| {
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    let d = dir.clone();
-                    cx.new(|cx| Workspace::new(d, Some("a.txt".into()), window, cx))
-                })
+        let d = dir.clone();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| Workspace::new(d, Some("a.txt".into()), window, cx))
             })
-            .unwrap();
+        });
+        let (window, ws) = cx.foreground_executor().block_test(opening).unwrap();
         cx.update_window(window, |_, window, cx| {
             ws.update(cx, |this, cx| {
                 this.start_rename("a.txt".into(), window, cx);

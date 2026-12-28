@@ -25,7 +25,7 @@
         "secondary.active.background": "#DAD3BC",
         "secondary.foreground": "#586E75",
         "ring": "#268BD2",
-        "selection.background": "#268BD2",
+        "selection.background": "#268BD24D",
         "caret": "#268BD2",
         "link": "#268BD2",
         "link.hover": "#1B6CA6",
@@ -61,11 +61,11 @@
         "base.cyan": "#2AA198"
       },
       "highlight": {
-        "editor_background": "#FDF6E3",
-        "editor_foreground": "#657B83",
-        "editor_active_line": "#EEE8D5",
-        "editor_line_number": "#93A1A1",
-        "editor_active_line_number": "#586E75",
+        "editor.background": "#FDF6E3",
+        "editor.foreground": "#657B83",
+        "editor.active_line.background": "#EEE8D5",
+        "editor.line_number": "#93A1A1",
+        "editor.active_line_number": "#586E75",
         "syntax": {
           "comment": {
             "color": "#93A1A1",
@@ -166,7 +166,7 @@
         "secondary.active.background": "#0F4E5D",
         "secondary.foreground": "#93A1A1",
         "ring": "#4FA3DE",
-        "selection.background": "#268BD2",
+        "selection.background": "#268BD24D",
         "caret": "#4FA3DE",
         "link": "#4FA3DE",
         "link.hover": "#76B7E5",
@@ -203,11 +203,11 @@
         "group_box.background": "#03313D"
       },
       "highlight": {
-        "editor_background": "#002B36",
-        "editor_foreground": "#839496",
-        "editor_active_line": "#073642",
-        "editor_line_number": "#586E75",
-        "editor_active_line_number": "#93A1A1",
+        "editor.background": "#002B36",
+        "editor.foreground": "#839496",
+        "editor.active_line.background": "#073642",
+        "editor.line_number": "#586E75",
+        "editor.active_line_number": "#93A1A1",
         "syntax": {
           "comment": {
             "color": "#586E75",
