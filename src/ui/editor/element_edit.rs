@@ -340,4 +340,9 @@ impl Doc {
         }
         self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
     }
+
+    /// Block `i` selected, as by a click beside its text.
+    pub fn select_block(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.set_selection(i, i, cx);
+    }
 }

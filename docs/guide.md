@@ -175,7 +175,8 @@ fonts and ticks. Check the typeset pages for the final result.
   paste/cut/copy/undo/redo; the font (Serif, Sans, Mono or any installed font through fontspec, each shown in its own face,
   which also names LuaLaTeX for the file), the size (LaTeX's named sizes or points, ⌘⇧. / ⌘⇧,
   a step), bold ⌘B, italic ⌘I, underline ⌘U, strikethrough, sub- and superscript, small caps,
-  colour (a palette of xcolor's named colours, shades, or any hex code; the button shows the
+  colour (a palette of xcolor's named colours, those the document has or you picked before, and any
+  other by eye or by its hex code, put on with **Apply** or Enter; the button shows the
   colour at the caret); bullets, numbering, indent; alignment (⌘L, ⌘E, ⌘R, ⌘J); and styles (Normal, Title,
   Part/Chapter when the class has them, Section, Subsection, Subsubsection, Paragraph, ⌘⌥1–3, Quote). The
   buttons light up for the text at the caret and turn off what is on. They act on the

@@ -3,7 +3,7 @@
 // what the text at the caret is set in; the Insert tab is in insert_tab.rs. A double-click on a
 // tab folds the ribbon to its tab row.
 use super::*;
-use crate::document::format::{Align, Font, SIZES, Size, Style};
+use crate::document::format::{Align, Font, SIZES, Size, Style, colors};
 use crate::ui::controls::{keep_focus, menu, tooltip};
 use crate::ui::editor::{FormatOp, RibbonState};
 use crate::ui::font_names;
@@ -265,7 +265,34 @@ impl Workspace {
     /// Colour `spec` on the selection (or at the caret), and the colour button's from now on.
     pub(super) fn pick_color(&mut self, spec: String, window: &mut Window, cx: &mut Context<Self>) {
         self.last_color = spec.clone();
+        let known = self.used_colors(cx).into_iter().find(|c| c.0 == spec);
+        let hex = widgets::color_of(&spec).filter(|_| widgets::color_name(&spec).starts_with('#'));
+        if let Some(color) = known.or(hex.map(|_| (spec.clone(), spec.clone()))) {
+            self.recent_colors.retain(|c| *c != color);
+            self.recent_colors.insert(0, color);
+        }
         self.format(FormatOp::Color(spec), window, cx);
+    }
+
+    /// The colours to offer again: those picked last, then the paper's own.
+    fn used_colors(&mut self, cx: &App) -> Vec<(String, String)> {
+        self.find_setup(cx);
+        let setup = self.setup(cx).map_or("", |(_, src)| src);
+        let own = self.doc().map_or("", |d| &d.read(cx).source);
+        // (a name of another document's is none here)
+        let named = colors(setup);
+        let recent = self
+            .recent_colors
+            .iter()
+            .filter(|c| c.0 == c.1 || named.contains(c));
+        let mut out: Vec<(String, String)> = vec![];
+        for c in recent.chain(&named).chain(&colors(own)) {
+            if !out.contains(c) {
+                out.push(c.clone());
+            }
+        }
+        out.truncate(20);
+        out
     }
 
     /// A group of the ribbon: its tools, and its name under them; a rule after it.
@@ -498,11 +525,14 @@ impl Workspace {
             .max_h(px(420.0))
         };
         let color_menu = {
-            let (pick, put) = (weak.clone(), weak);
+            let (used, pick, put) = (weak.clone(), weak.clone(), weak);
             widgets::color_palette(
                 st.color.clone(),
                 &self.last_color,
-                self.color_hex.clone(),
+                move |cx| {
+                    used.update(cx, |this, cx| this.used_colors(cx))
+                        .unwrap_or_default()
+                },
                 Rc::new(move |spec, window, cx| {
                     let _ = pick.update(cx, |this, cx| this.pick_color(spec, window, cx));
                 }),

@@ -737,3 +737,53 @@ fn a_package_from_the_list_or_typed(cx: &mut TestAppContext) {
         p.undoes_to(main);
     }
 }
+
+/// A colour of the paper's by its name, one by its code, which is offered again, and one chosen by
+/// the keys and applied: each one undo step.
+#[gpui_kit::test]
+fn a_colour_by_the_keyboard(cx: &mut TestAppContext) {
+    let main = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{accent}{HTML}{1F77B4}\n\\begin{document}\nHeat spreads.\n\\end{document}\n";
+    let mut p = Paper::new("colour", &[("main.tex", main)], "Heat", cx);
+    p.cx.update(|w, _| w.activate_window());
+    let with = |color: &str| {
+        main.replace(
+            "Heat spreads.",
+            &format!("\\textcolor{color}{{Heat spreads.}}"),
+        )
+    };
+    let select = |p: &mut Paper| {
+        p.ws.update_in(p.cx, |s, _, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, c| {
+                d.lay_paragraphs();
+                d.select_block(0, c)
+            });
+        });
+        p.settle();
+        p.click("rb-color-more");
+    };
+    select(&mut p);
+    p.click("used-0");
+    assert_eq!(p.source(), with("{accent}"));
+    p.undoes_to(main);
+    for code in ["d62728", "#D62728"] {
+        select(&mut p);
+        p.click("color-hex");
+        p.keys("secondary-a");
+        p.keys(&format!("{code}|enter"));
+        assert_eq!(p.source(), with("[HTML]{D62728}"), "{code}");
+        p.undoes_to(main);
+    }
+    select(&mut p);
+    p.click("used-0");
+    assert_eq!(p.source(), with("[HTML]{D62728}"));
+    p.undoes_to(main);
+    // chosen, then Apply
+    select(&mut p);
+    p.click("color-hex");
+    p.keys("secondary-a");
+    p.keys("00ff00");
+    p.click("color-apply");
+    assert_eq!(p.source(), with("{green}"));
+    p.undoes_to(main);
+}

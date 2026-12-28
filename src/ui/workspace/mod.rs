@@ -147,7 +147,8 @@ pub struct Workspace {
     /// What the window's width allows: which panels show, how wide the ribbon is.
     fit: layout::Fit,
     /// The colour palette's hex field.
-    color_hex: Entity<TextField>,
+    /// The colours picked, the last first, by hex code or by the name the document has for them.
+    recent_colors: Vec<(String, String)>,
     /// The colour the text colour button puts on (the last one picked), as Word's does.
     last_color: String,
     /// The table grid's size fields, for sizing a table from the keyboard.
@@ -226,7 +227,7 @@ impl Workspace {
             main: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
-            color_hex: cx.new(|cx| TextField::new(window, cx).placeholder("e.g. 1A2B3C")),
+            recent_colors: vec![],
             last_color: "red".into(),
             table_rows: cx.new(|cx| TextField::new(window, cx).with_text("3")),
             table_cols: cx.new(|cx| TextField::new(window, cx).with_text("3")),
@@ -263,31 +264,6 @@ impl Workspace {
         for kept in crate::ui::editor::take_told() {
             this.show_kept(kept, window, cx);
         }
-        // a colour typed in the palette's hex field, on Enter
-        let hex = this.color_hex.clone();
-        this._subs.push(cx.subscribe_in(
-            &hex,
-            window,
-            |this, input, ev: &FieldEvent, window, cx| {
-                if !matches!(ev, FieldEvent::Submit) {
-                    return;
-                }
-                let v = input
-                    .read(cx)
-                    .text()
-                    .trim()
-                    .trim_start_matches('#')
-                    .to_string();
-                if v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()) {
-                    this.pick_color(v.to_ascii_uppercase(), window, cx);
-                    input.update(cx, |s, cx| s.set_text("", cx));
-                    this.take_keys(window, cx);
-                } else if !v.is_empty() {
-                    this.status = "Enter a 6-digit hex colour such as 1A2B3C".into();
-                    cx.notify();
-                }
-            },
-        ));
         for field in [this.table_rows.clone(), this.table_cols.clone()] {
             this._subs.push(cx.subscribe_in(
                 &field,
