@@ -172,3 +172,41 @@ impl Doc {
         self.edit_in_box(text.into(), text.len(), window, cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::inserting::Files;
+
+    #[test]
+    fn the_files_have_their_text_in_a_tab_and_one_not_read_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("rtd-files-now-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ch")).unwrap();
+        let root = dir.canonicalize().unwrap();
+        let write = |file: &str, text: &[u8]| std::fs::write(root.join(file), text).unwrap();
+        write(
+            "main.tex",
+            b"\\documentclass{article}\\input{ch/one}\\input{ch/two}",
+        );
+        write("ch/one.tex", b"one");
+        write("ch/two.tex", b"two");
+        let files = |open: &str| Files {
+            root: root.clone(),
+            path: "ch/one.tex".into(),
+            source: "typed here".into(),
+            file: root.join("ch/one.tex"),
+            open: [(root.join(open), "typed there \\input{ch/new}".into())].into(),
+        };
+        let texts = |f: Files| f.tree().into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+        write("ch/new.tex", b"new");
+        let two = "typed there \\input{ch/new}";
+        assert_eq!(texts(files("ch/two.tex"))[1..], ["typed here", two, "new"]);
+        // (a tab whose file is not in the document, a chapter gone)
+        std::fs::remove_file(root.join("ch/two.tex")).unwrap();
+        assert_eq!(texts(files("ch/other.tex"))[1..], ["typed here"]);
+        // not text: never taken for an empty main file
+        write("main.tex", b"\xff\xfe");
+        assert_eq!(texts(files("ch/two.tex")), ["typed here"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

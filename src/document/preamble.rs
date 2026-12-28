@@ -148,6 +148,18 @@ pub fn journal(src: &str) -> Option<&str> {
     class(src).filter(|c| !PLAIN.contains(c))
 }
 
+/// Whether the journal's class takes LaTeX's own font sizes and papers as options.
+pub fn takes_options(src: &str) -> bool {
+    const TAKE: [&str; 5] = [
+        "IEEEtran",
+        "ieeeconf",
+        "elsarticle",
+        "revtex4-1",
+        "revtex4-2",
+    ];
+    class(src).is_some_and(|c| TAKE.contains(&c))
+}
+
 /// The class whose margins the document has: a journal's, unless the document loads geometry.
 pub fn sets_margins(src: &str) -> Option<&str> {
     journal(src).filter(|_| !loads(src, "geometry"))

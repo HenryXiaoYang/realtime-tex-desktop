@@ -14,7 +14,7 @@ pub struct Files {
     pub(super) path: String,
     pub(super) source: String,
     /// The file it is of.
-    file: PathBuf,
+    pub(super) file: PathBuf,
     /// The other open files.
     pub(super) open: HashMap<PathBuf, String>,
 }
@@ -51,8 +51,10 @@ impl Files {
         let main_path = self.root.join(&main);
         let main_text = if main == self.path {
             self.source.clone()
+        } else if let Some(text) = self.text(&main_path) {
+            text
         } else {
-            self.text(&main_path).unwrap_or_default()
+            return vec![(self.file.clone(), self.source.clone())];
         };
         let dir = crate::document::main_dir(&self.root, &self.path);
         let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| self.text(p));

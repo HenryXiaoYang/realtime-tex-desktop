@@ -1467,9 +1467,15 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 ),
             ];
             let margins = super::preamble::sets_margins(src).is_none();
+            // (a template's own class has no use for LaTeX's options, unless one is there already)
+            let options = !journal || super::preamble::takes_options(src);
             out.retain(|f| match f.key {
                 "margin" | "top" | "bottom" | "left" | "right" => margins,
-                "landscape" | "twoside" | "twocolumn" => !journal,
+                "fontsize" => options || !size.is_empty(),
+                "paper" => options || !paper.is_empty(),
+                "landscape" => !journal || has("landscape"),
+                "twoside" => !journal || has("twoside") || has("oneside"),
+                "twocolumn" => !journal || has("twocolumn") || has("onecolumn"),
                 // (one field for several would change the last alone)
                 "author" => pagelayout::authors(src) < 2,
                 _ => true,
@@ -3774,6 +3780,32 @@ mod size_tests {
             pct("width=0.5\\linewidth,height=3cm,keepaspectratio").1,
             None,
             "fitted in a box"
+        );
+    }
+
+    #[test]
+    fn custom_documentclass_omits_unsupported_class_options() {
+        let custom =
+            "\\documentclass{mcmthesis}\n\\title{MCM}\n\\begin{document}\nx\n\\end{document}";
+        let fs = fields(custom, &element_at(custom, None, 0));
+        let keys: Vec<&str> = fs.iter().map(|f| f.key).collect();
+        assert_eq!(fs[0].value, "mcmthesis");
+        for unsupported in ["fontsize", "paper", "landscape", "twoside", "twocolumn"] {
+            assert!(
+                !keys.contains(&unsupported),
+                "unexpected {unsupported} in {keys:?}"
+            );
+        }
+        // (such a class loads geometry with options of its own: a second time is an error)
+        assert!(keys.contains(&"title") && !keys.contains(&"margin"));
+
+        let with_opt = "\\documentclass[12pt]{mcmthesis}\n\\begin{document}\nx\n\\end{document}";
+        let fs2 = fields(with_opt, &element_at(with_opt, None, 0));
+        assert_eq!(
+            fs2.iter()
+                .find(|f| f.key == "fontsize")
+                .map(|f| f.value.as_str()),
+            Some("12pt")
         );
     }
 }

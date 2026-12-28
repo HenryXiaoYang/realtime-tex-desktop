@@ -278,19 +278,15 @@ impl Doc {
         // the selected block's outline, while no box is open
         let pad = 3.0 * self.zoom;
         let accent = palette::marks(self.dark_pages(cx), cx).accent;
+        let bounds_of = |(lo, hi): (usize, usize)| {
+            let rows = self.blocks[lo..=hi].iter().flat_map(|b| &b.rows);
+            union(rows.filter(|r| r.page == n).map(|r| r.bbox))
+        };
         let outline = self
             .selection()
             .or_else(|| self.outlined_by_menu())
             .filter(|_| self.active.is_none())
-            .and_then(|(lo, hi)| {
-                union(
-                    self.blocks[lo..=hi]
-                        .iter()
-                        .flat_map(|b| &b.rows)
-                        .filter(|r| r.page == n)
-                        .map(|r| r.bbox),
-                )
-            })
+            .and_then(bounds_of)
             .map(|r| {
                 let (x, y) = (
                     page_px(r[0], self.zoom) - pad,
@@ -334,6 +330,7 @@ impl Doc {
                 .children(room)
                 .children(blank)
                 .children(outline)
+                .children(self.render_edit_button(n, cx))
                 .children(self.render_image_handle(n, cx))
                 .children(self.render_image_move(n, cx))
                 .children(self.render_block_grip(n, cx))
@@ -376,6 +373,57 @@ impl Doc {
             )
             .children(spinner)
             .into_any_element()
+    }
+
+    /// The button over the selected blocks' top right corner that opens them. A table and a
+    /// picture have handles there.
+    fn render_edit_button(&self, n: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (lo, hi) = self.selection().filter(|_| self.active.is_none())?;
+        let blocks = &self.blocks[lo..=hi];
+        let rows = || blocks.iter().flat_map(|b| &b.rows);
+        let one = blocks[0].range.clone();
+        if rows().map(|r| r.page).min()? != n
+            || (lo == hi && document::table::find(&self.source, one.clone()).is_some())
+            || self.image_box().is_some()
+        {
+            return None;
+        }
+        let r = union(rows().filter(|r| r.page == n).map(|r| r.bbox))?;
+        let is_math = lo == hi && self.source.get(one).is_some_and(document::is_display_math);
+        let pad = 3.0 * self.zoom;
+        let width = page_px(
+            self.preview.pages.get(&n)?.page_width.unwrap_or(40258437.0),
+            self.zoom,
+        );
+        let edit = Button::new("edit-selected-block")
+            .label(if is_math {
+                "Edit Formula"
+            } else {
+                "Edit LaTeX"
+            })
+            .xsmall()
+            .primary()
+            .own_press()
+            .aside()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let Some(b) = this.blocks.get(lo).filter(|_| hi < this.blocks.len()) else {
+                    return;
+                };
+                let off = b.range.start;
+                if !(is_math && this.open_formula(off, off, false, window, cx)
+                    || lo == hi && this.open_source_panel(lo, window, cx))
+                {
+                    this.activate_range(lo, hi, window, cx);
+                }
+            }));
+        Some(
+            div()
+                .absolute()
+                .right(px((width - page_px(r[2], self.zoom) - pad).max(0.0)))
+                .top(px((page_px(r[1], self.zoom) - pad - 27.0).max(2.0)))
+                .child(edit)
+                .into_any_element(),
+        )
     }
 
     /// The box of the edited text's rows on page `n` when the box itself is on an earlier page.

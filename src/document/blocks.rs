@@ -85,6 +85,19 @@ pub fn trim(src: &str, r: Range<usize>) -> Range<usize> {
     start..(start + t.trim().len()).max(start)
 }
 
+/// Whether `sp` can be split into balanced text and display-math pieces.
+fn can_split_display_math(kind: &str, src: &str, r: Range<usize>) -> bool {
+    if !matches!(kind, "Body" | "Env") {
+        return false;
+    }
+    let segs = split_display_math(src, r);
+    segs.len() > 1
+        && (kind == "Body"
+            || segs
+                .iter()
+                .all(|(piece, _)| super::scan::balanced(&src[piece.clone()])))
+}
+
 /// Until the next layout, editing one paragraph leaves the placed lines unchanged.
 /// Re-trim just that span and shift later offsets. Fall back to full placement for
 /// multi-span edits, stale spans, input-only spans and display-math splits.
@@ -117,15 +130,14 @@ pub fn shift_blocks(
     };
     if candidates.next().is_some()
         || block.range != trim(src, start..sp.range.end)
-        || only_inputs(old)
+        || prints_nothing(old)
     {
         return false;
     }
     let mut new = old.to_owned();
     new.replace_range(edit.start - start..edit.end - start, text);
     let range = trim(&new, 0..new.len());
-    if only_inputs(&new) || (sp.kind == "Body" && split_display_math(&new, range.clone()).len() > 1)
-    {
+    if prints_nothing(&new) || can_split_display_math(&sp.kind, &new, range.clone()) {
         return false;
     }
     for b in &mut *blocks {
@@ -147,11 +159,12 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         })
         .collect();
     let mut rows: Vec<Vec<PlacedRow>> = spans.iter().map(|sp| preview.unit_rows(sp.id)).collect();
-    give_unplaced_rows(&mut rows, preview.unplaced_rows());
-    // a span that only \input's prints nothing itself, so unplaced lines are the input files'
-    // (rtex places none of theirs when the main file is in a folder of the project)
+    give_unplaced_rows(&spans, src, &mut rows, preview.unplaced_rows());
+    give_unplaced_images(&spans, src, &mut rows, preview.unplaced_images());
+    // a span that only \input's or breaks a page prints nothing itself, so unplaced lines are
+    // not its own
     for (r, sp) in rows.iter_mut().zip(&spans) {
-        if only_inputs(&src[sp.range.start..sp.range.end]) {
+        if prints_nothing(&src[sp.range.start..sp.range.end]) {
             r.clear();
         }
     }
@@ -161,7 +174,7 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         if whole.is_empty() {
             continue;
         }
-        let segs = if sp.kind == "Body" {
+        let segs = if can_split_display_math(&sp.kind, src, whole.clone()) {
             split_display_math(src, whole.clone())
         } else {
             vec![]
@@ -221,9 +234,97 @@ fn only_inputs(text: &str) -> bool {
     }
 }
 
+/// Whether `text` typesets no lines of its own: `\input`s, comments, page breaks, matter switches
+/// and counter/page-style declarations.
+fn prints_nothing(text: &str) -> bool {
+    if only_inputs(text) {
+        return true;
+    }
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return true;
+        }
+        if rest.starts_with('%') {
+            rest = rest.find('\n').map_or("", |i| &rest[i + 1..]);
+            continue;
+        }
+        let Some(after_slash) = rest.strip_prefix('\\') else {
+            return false;
+        };
+        let len = after_slash
+            .bytes()
+            .take_while(u8::is_ascii_alphabetic)
+            .count();
+        if len == 0 {
+            return false;
+        }
+        let name = &after_slash[..len];
+        let mut tail = &after_slash[len..];
+        let starred = tail.starts_with('*');
+        if starred {
+            tail = &tail[1..];
+        }
+        tail = tail.trim_start_matches([' ', '\t']);
+        match name {
+            "newpage" | "clearpage" | "cleardoublepage" | "pagebreak" | "nopagebreak"
+            | "allowbreak" | "FloatBarrier" | "appendix" | "frontmatter" | "mainmatter"
+            | "backmatter" | "AImatter" | "bigskip" | "medskip" | "smallskip" | "noindent"
+            | "par" | "relax" => {
+                if matches!(name, "pagebreak" | "nopagebreak") && tail.starts_with('[') {
+                    let Some(close) = tail.find(']') else {
+                        return false;
+                    };
+                    tail = &tail[close + 1..];
+                }
+                rest = tail;
+            }
+            "label" | "pagestyle" | "thispagestyle" | "pagenumbering" | "vspace"
+            | "bibliographystyle" => {
+                let Some(close) =
+                    super::scan::group_close(tail, 0).filter(|_| tail.starts_with('{'))
+                else {
+                    return false;
+                };
+                rest = &tail[close + 1..];
+            }
+            "setcounter" | "addtocounter" | "setlength" | "addtolength" => {
+                let Some(c1) = super::scan::group_close(tail, 0).filter(|_| tail.starts_with('{'))
+                else {
+                    return false;
+                };
+                let tail2 = tail[c1 + 1..].trim_start_matches([' ', '\t']);
+                let Some(c2) =
+                    super::scan::group_close(tail2, 0).filter(|_| tail2.starts_with('{'))
+                else {
+                    return false;
+                };
+                rest = &tail2[c2 + 1..];
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Lowercase alphanumeric words (length >= 3) in `text`.
+fn word_set(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .map(|w| w.to_lowercase())
+        .collect()
+}
+
 /// Spans without rows (not placed by the layout) get the unplaced page lines between their placed
-/// neighbours: one capture unit each when the counts agree, else all to the first of them.
-fn give_unplaced_rows(rows: &mut [Vec<PlacedRow>], free: Vec<PlacedRow>) {
+/// neighbours: silent page-break/setup spans take none; deferred-body units (`environ`/`\sbox`
+/// abstract expanded by `\maketitle`) match the span whose words they print, and remaining units
+/// distribute across the unplaced macro/body spans in order.
+fn give_unplaced_rows(
+    spans: &[&Span],
+    src: &str,
+    rows: &mut [Vec<PlacedRow>],
+    free: Vec<PlacedRow>,
+) {
     let key = |r: &PlacedRow| (r.page, r.bbox[1]);
     let mut i = 0;
     while i < rows.len() {
@@ -251,14 +352,177 @@ fn give_unplaced_rows(rows: &mut [Vec<PlacedRow>], free: Vec<PlacedRow>) {
                 _ => units.push(vec![r.clone()]),
             }
         }
-        if units.len() == end - i {
-            for (k, u) in units.into_iter().enumerate() {
-                rows[i + k] = u;
+        let active: Vec<usize> = (i..end)
+            .filter(|&k| {
+                spans
+                    .get(k)
+                    .and_then(|sp| src.get(sp.range.start..sp.range.end))
+                    .is_none_or(|t| !prints_nothing(t))
+            })
+            .collect();
+        if active.is_empty() || units.is_empty() {
+            i = end;
+            continue;
+        }
+        if active.len() == 1 {
+            rows[active[0]] = units.concat();
+            i = end;
+            continue;
+        }
+        let span_words: Vec<std::collections::HashSet<String>> = active
+            .iter()
+            .map(|&k| {
+                spans
+                    .get(k)
+                    .and_then(|sp| src.get(sp.range.start..sp.range.end))
+                    .map(|t| {
+                        word_set(&super::glyphmap::plain_text(t))
+                            .into_iter()
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
+        let mut claimed = vec![false; units.len()];
+        let mut matched_any = false;
+        for (ui, u) in units.iter().enumerate() {
+            let u_rows: Vec<&crate::render::Row> = u.iter().map(|r| &r.row).collect();
+            let u_words = word_set(&super::glyphmap::plain_text_of(&u_rows));
+            if u_words.is_empty() {
+                continue;
             }
-        } else {
-            rows[i] = units.concat();
+            let mut best: Option<(usize, usize, usize)> = None; // (active_ix, hits, runner_up)
+            for (ai, sw) in span_words.iter().enumerate() {
+                if sw.is_empty() {
+                    continue;
+                }
+                let hits = u_words.iter().filter(|w| sw.contains(*w)).count();
+                match best {
+                    None => best = Some((ai, hits, 0)),
+                    Some((_, bh, _)) if hits > bh => best = Some((ai, hits, bh)),
+                    Some((bi, bh, ru)) if hits > ru => best = Some((bi, bh, hits)),
+                    _ => {}
+                }
+            }
+            if let Some((ai, hits, ru)) = best
+                && hits > ru
+                && (hits >= 2 || u_words.len() == 1)
+                && hits * 3 >= u_words.len() * 2
+            {
+                rows[active[ai]].extend(u.iter().cloned());
+                claimed[ui] = true;
+                matched_any = true;
+            }
+        }
+        let rest_units: Vec<Vec<PlacedRow>> = units
+            .into_iter()
+            .enumerate()
+            .filter_map(|(ui, u)| (!claimed[ui]).then_some(u))
+            .collect();
+        let rest_spans: Vec<usize> = active
+            .iter()
+            .copied()
+            .filter(|&k| rows[k].is_empty())
+            .collect();
+        if !rest_units.is_empty() {
+            if rest_units.len() == rest_spans.len() {
+                for (k, u) in rest_spans.into_iter().zip(rest_units) {
+                    rows[k] = u;
+                }
+            } else if rest_spans.len() > 1 {
+                let mut by_page: Vec<Vec<PlacedRow>> = vec![];
+                for u in &rest_units {
+                    match by_page.last_mut() {
+                        Some(g) if g[0].page == u[0].page => g.extend(u.iter().cloned()),
+                        _ => by_page.push(u.clone()),
+                    }
+                }
+                if by_page.len() == rest_spans.len() {
+                    for (k, g) in rest_spans.into_iter().zip(by_page) {
+                        rows[k] = g;
+                    }
+                } else if let Some(&first) = rest_spans.first().or(active.first()) {
+                    rows[first].extend(rest_units.concat());
+                }
+            } else if let Some(target) = rest_spans
+                .first()
+                .copied()
+                .or_else(|| (!matched_any).then_some(active[0]))
+            {
+                rows[target].extend(rest_units.concat());
+            }
         }
         i = end;
+    }
+}
+
+/// Unplaced spans containing `\includegraphics` (such as `\centerline{\includegraphics{…}}`, which
+/// ships in `dl.other` with no `dl.lines` entry) get the unowned image box between their placed
+/// neighbours.
+fn give_unplaced_images(
+    spans: &[&Span],
+    src: &str,
+    rows: &mut [Vec<PlacedRow>],
+    images: Vec<(u32, [f64; 4])>,
+) {
+    if images.is_empty() {
+        return;
+    }
+    let top_key = |r: &PlacedRow| (r.page, r.bbox[1]);
+    let bot_key = |r: &PlacedRow| (r.page, r.bbox[3]);
+    let mut used = vec![false; images.len()];
+    for i in 0..rows.len() {
+        if !rows[i].is_empty() {
+            continue;
+        }
+        let Some(text) = spans
+            .get(i)
+            .and_then(|sp| src.get(sp.range.start..sp.range.end))
+        else {
+            continue;
+        };
+        let has_gfx = text.lines().any(|l| {
+            let clean = super::scan::comment_start(l).map_or(l, |c| &l[..c]);
+            clean.contains("\\includegraphics") || clean.contains("\\adjincludegraphics")
+        });
+        if !has_gfx {
+            continue;
+        }
+        let after = rows[..i].iter().rev().find_map(|r| r.last()).map(bot_key);
+        let before = rows[i + 1..].iter().find_map(|r| r.first()).map(top_key);
+        let Some((idx, &(page, bbox))) = images.iter().enumerate().find(|(k, (p, b))| {
+            !used[*k]
+                && after.is_none_or(|a| (*p, b[1]) >= (a.0, a.1 - 65536.0))
+                && before.is_none_or(|bf| (*p, b[3]) <= (bf.0, bf.1 + 65536.0))
+        }) else {
+            continue;
+        };
+        used[idx] = true;
+        let line = crate::engine::Line {
+            unit: None,
+            x: bbox[0],
+            y: bbox[3],
+            w: bbox[2] - bbox[0],
+            h: bbox[3] - bbox[1],
+            d: 0.0,
+            gsign: 0,
+            items: vec![],
+        };
+        let dl = std::sync::Arc::new(crate::engine::DisplayList {
+            lines: vec![line],
+            ..Default::default()
+        });
+        rows[i].push(PlacedRow {
+            page,
+            bbox,
+            display: true,
+            row: crate::render::Row {
+                dl,
+                line: 0,
+                dx: 0.0,
+                dy: 0.0,
+            },
+        });
     }
 }
 
@@ -393,13 +657,187 @@ mod tests {
         };
         // spans: placed (line 0), unplaced, placed (line 3); lines 1 and 2 are free, two units for one span
         let mut rows = vec![vec![row(0)], vec![], vec![row(3)]];
-        give_unplaced_rows(&mut rows, vec![row(1), row(2)]);
+        give_unplaced_rows(&[], "", &mut rows, vec![row(1), row(2)]);
         assert_eq!(
             rows[1].iter().map(|r| r.row.line).collect::<Vec<_>>(),
             vec![1, 2]
         );
         let mut rows = vec![vec![row(0)], vec![], vec![], vec![row(3)]];
-        give_unplaced_rows(&mut rows, vec![row(1), row(2)]);
+        give_unplaced_rows(&[], "", &mut rows, vec![row(1), row(2)]);
         assert_eq!((rows[1][0].row.line, rows[2][0].row.line), (1, 2));
+    }
+
+    #[test]
+    fn deferred_abstract_maketitle_and_toc_get_their_own_unplaced_units() {
+        use crate::engine::{ByteRange, PageUpdate};
+        let src = "\\begin{abstract}\nUse this template to begin typing the summary sheet.\n\\begin{keywords}\nkeyword1; keyword2\n\\end{keywords}\n\\end{abstract}\n\\maketitle\n\\tableofcontents\n\\newpage\n% comment\n\\section{Introduction}";
+        let span_of = |id: u64, kind: &str, pat: &str, end_pat: Option<&str>| {
+            let start = src.find(pat).unwrap();
+            let end = end_pat.map_or(src.len(), |e| src.find(e).unwrap());
+            Span {
+                id,
+                kind: kind.into(),
+                range: ByteRange { start, end },
+            }
+        };
+        let spans = [
+            span_of(2, "Env", "\\begin{abstract}", Some("\\maketitle")),
+            span_of(3, "Body", "\\maketitle", Some("\\tableofcontents")),
+            span_of(4, "Heading", "\\tableofcontents", Some("\\newpage")),
+            span_of(5, "Body", "\\newpage", Some("\\section{Introduction}")),
+            span_of(6, "Heading", "\\section{Introduction}", None),
+        ];
+        let glyphs = |s: &str, y: f64| {
+            s.chars()
+                .enumerate()
+                .filter(|(_, c)| *c != ' ')
+                .map(|(i, c)| {
+                    serde_json::json!(["g", 1, c as u32, 1, i as f64 * 400000.0, y, 300000.0, 0])
+                })
+                .collect::<Vec<_>>()
+        };
+        let line = |unit: i64, y: f64, text: &str| {
+            serde_json::json!({
+                "unit": unit, "x": 0.0, "y": y, "w": 10000000.0, "h": 500000.0, "d": 0.0,
+                "items": glyphs(text, y)
+            })
+        };
+        let fonts = serde_json::json!({"1": {"id": 1, "size": 655360.0}});
+        let p1: PageUpdate = serde_json::from_value(serde_json::json!({
+            "page": 1,
+            "dl": {
+                "fonts": fonts,
+                "lines": [
+                    line(2, 1000000.0, "Problem Chosen C 2026 MCM Summary Sheet Team Control Number 2705724"),
+                    line(3, 2000000.0, "Use this template to begin typing the summary sheet."),
+                    line(4, 3000000.0, "Keywords: keyword1; keyword2")
+                ]
+            }
+        }))
+        .unwrap();
+        let p2: PageUpdate = serde_json::from_value(serde_json::json!({
+            "page": 2,
+            "dl": {
+                "fonts": fonts,
+                "lines": [
+                    line(9, 1000000.0, "1 Introduction 3"),
+                    line(10, 2000000.0, "2 Analysis 5")
+                ]
+            }
+        }))
+        .unwrap();
+        let p3: PageUpdate = serde_json::from_value(serde_json::json!({
+            "page": 3,
+            "dl": {
+                "fonts": fonts,
+                "lines": [line(27, 1000000.0, "1 Introduction")]
+            }
+        }))
+        .unwrap();
+        let placed = serde_json::from_value(serde_json::json!({
+            "par_id": 6,
+            "fragments": [{"page": 3, "first_line": 1, "x": 0.0, "xs": [0.0], "baselines": [1000000.0]}]
+        }))
+        .unwrap();
+        let mut preview = Preview::default();
+        preview.apply_layout(vec![p1, p2, p3], 3, vec![placed], None);
+        let bs = blocks(&spans, src, &preview);
+        assert_eq!(bs.len(), 5);
+        // span 2 (abstract) gets only units 3 & 4 on page 1
+        assert_eq!(
+            bs[0]
+                .rows
+                .iter()
+                .map(|r| (r.page, r.row.line))
+                .collect::<Vec<_>>(),
+            vec![(1, 1), (1, 2)]
+        );
+        // span 3 (\maketitle) gets unit 2 (Summary Sheet header) on page 1
+        assert_eq!(
+            bs[1]
+                .rows
+                .iter()
+                .map(|r| (r.page, r.row.line))
+                .collect::<Vec<_>>(),
+            vec![(1, 0)]
+        );
+        // span 4 (\tableofcontents) gets page 2 TOC lines
+        assert_eq!(
+            bs[2]
+                .rows
+                .iter()
+                .map(|r| (r.page, r.row.line))
+                .collect::<Vec<_>>(),
+            vec![(2, 0), (2, 1)]
+        );
+        // span 5 (\newpage + comment) prints nothing
+        assert!(bs[3].rows.is_empty());
+    }
+
+    #[test]
+    fn env_span_with_display_equation_splits_and_other_image_is_placed() {
+        use crate::engine::{ByteRange, PageUpdate};
+        let src = "Before\n\n\\centerline{\\includegraphics[width=5cm]{qr}}\n\n\\lipsum[8]\n\\begin{equation}\na^2\n\\end{equation}";
+        let i1 = src.find("\\centerline").unwrap();
+        let i2 = src.find("\\lipsum").unwrap();
+        let spans = [
+            Span {
+                id: 1,
+                kind: "Body".into(),
+                range: ByteRange { start: 0, end: 6 },
+            },
+            Span {
+                id: 2,
+                kind: "Body".into(),
+                range: ByteRange {
+                    start: i1,
+                    end: i2 - 2,
+                },
+            },
+            Span {
+                id: 3,
+                kind: "Env".into(),
+                range: ByteRange {
+                    start: i2,
+                    end: src.len(),
+                },
+            },
+        ];
+        let p1: PageUpdate = serde_json::from_value(serde_json::json!({
+            "page": 1,
+            "dl": {
+                "lines": [
+                    {"unit": 1, "x": 0.0, "y": 1000.0, "w": 500.0, "h": 100.0, "d": 0.0, "gsign": 1, "items": []},
+                    {"unit": 3, "x": 0.0, "y": 5000.0, "w": 500.0, "h": 100.0, "d": 0.0, "gsign": 1, "items": []},
+                    {"unit": 3, "x": 100.0, "y": 6000.0, "w": 300.0, "h": 100.0, "d": 0.0, "gsign": 0, "items": []}
+                ],
+                "other": [
+                    ["M", "save", 100.0, 3500.0, ""],
+                    ["M", "set", 100.0, 3500.0, "0.5 0 0 0.5"],
+                    ["i", 1, 100.0, 1500.0, 1000.0, 2000.0],
+                    ["M", "restore", 100.0, 3500.0, ""]
+                ]
+            }
+        }))
+        .unwrap();
+        let pl1 = serde_json::from_value(serde_json::json!({
+            "par_id": 1,
+            "fragments": [{"page": 1, "first_line": 1, "x": 0.0, "xs": [0.0], "baselines": [1000.0]}]
+        }))
+        .unwrap();
+        let pl3 = serde_json::from_value(serde_json::json!({
+            "par_id": 3,
+            "fragments": [{"page": 1, "first_line": 1, "x": 0.0, "xs": [0.0, 100.0], "baselines": [5000.0, 6000.0]}]
+        }))
+        .unwrap();
+        let mut preview = Preview::default();
+        preview.apply_layout(vec![p1], 1, vec![pl1, pl3], None);
+        let bs = blocks(&spans, src, &preview);
+        // Before, \centerline{\includegraphics...}, \lipsum[8], \begin{equation}...\end{equation}
+        assert_eq!(bs.len(), 4);
+        assert_eq!(bs[1].rows.len(), 1);
+        assert_eq!(bs[1].rows[0].bbox, [100.0, 2500.0, 600.0, 3500.0]);
+        assert_eq!(&src[bs[2].range.clone()], "\\lipsum[8]");
+        assert!(is_display_math(&src[bs[3].range.clone()]));
     }
 }

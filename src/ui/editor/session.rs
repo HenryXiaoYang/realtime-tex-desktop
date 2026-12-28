@@ -107,14 +107,10 @@ impl Doc {
                     self.typeset_notice = None;
                     self.notices.push(Notice::Typeset);
                 }
-                self.room_seen(
-                    stale_since.map_or(source_revision, |s| s.saturating_sub(1)),
-                    true,
-                );
-                // behind the source, it has not the typed text yet
-                if stale_since.is_none() {
-                    self.overlay_seen(source_revision);
-                }
+                // (one behind the source has it only up to the edit it does not have yet)
+                let has = stale_since.map_or(source_revision, |s| s.saturating_sub(1));
+                self.room_seen(has, true);
+                self.overlay_seen(has);
             }
             engine::Msg::Paragraph {
                 par_id,
@@ -663,7 +659,8 @@ impl Doc {
             .contains(&n)
             .then(|| self.layout_pdf())
             .flatten();
-        if pdf.is_some() {
+        let from_pdf = pdf.is_some();
+        if from_pdf {
             rows.clear();
         }
         rows.extend(live);
@@ -677,9 +674,10 @@ impl Doc {
                 dl.page_height.unwrap_or(52099153.0),
             ],
             scale,
-            clear: if pdf.is_some() { clear } else { vec![] },
+            clear: if from_pdf { clear } else { vec![] },
             pdf: pdf.zip(n.checked_sub(1).map(|i| i as usize)),
             dark,
+            other_reflow: self.preview.reflow_for_page(n).to_vec(),
         })
     }
 
@@ -710,6 +708,7 @@ impl Doc {
             pdf: None,
             clear: vec![],
             dark,
+            other_reflow: vec![],
         };
         let fonts = self.resources.clone();
         let task = cx.background_executor().spawn(async move {

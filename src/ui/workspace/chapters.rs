@@ -115,6 +115,20 @@ impl<'a> Thesis<'a> {
         crate::render::pdf_sizes(&pdf).unwrap().len()
     }
 
+    /// The PDF that Export PDF makes now has `text`.
+    fn exports(&mut self, text: &str, when: &str) {
+        self.exported();
+        self.in_pdf("out.pdf", text, when);
+    }
+
+    fn in_pdf(&mut self, pdf: &str, text: &str, when: &str) {
+        let has = pdf_text(&self.p.dir.join(pdf));
+        if !has.contains(text) {
+            self.missing
+                .push(format!("{when}: no {text:?} in the PDF {has:?}"));
+        }
+    }
+
     /// The middle of the printed `text`, in the window.
     fn point(&mut self, text: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
         let doc = self.doc();
@@ -150,6 +164,19 @@ impl<'a> Thesis<'a> {
     fn end(self) {
         assert!(self.missing.is_empty(), "\n{}", self.missing.join("\n"));
     }
+}
+
+/// The text of a PDF, as the Mac reads it.
+fn pdf_text(pdf: &std::path::Path) -> String {
+    let read = "ObjC.import('Quartz'); function run(a) { \
+        return $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0])).string.js }";
+    let out = std::process::Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", read])
+        .arg(pdf)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
 }
 
 /// An afternoon with a paper of two chapters, each step undone: a paragraph and an equation by the
@@ -281,15 +308,7 @@ fn a_writer_goes_through_a_paper(cx: &mut TestAppContext) {
     t.prints("chapter hums", "a word changed");
     assert_eq!(t.exported(), 1);
     #[cfg(target_os = "macos")]
-    {
-        let read = "ObjC.import('Quartz'); function run(a) { return $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(a[0])).string.js }";
-        let out = std::process::Command::new("osascript")
-            .args(["-l", "JavaScript", "-e", read])
-            .arg(t.p.dir.join("out.pdf"))
-            .output();
-        let text = String::from_utf8(out.unwrap().stdout).unwrap();
-        assert!(text.contains("The other chapter hums."), "{text}");
-    }
+    t.in_pdf("out.pdf", "The other chapter hums.", "exported");
     t.end();
 }
 
@@ -583,6 +602,67 @@ fn an_exported_pdf_has_the_latest_words(cx: &mut TestAppContext) {
     t.end();
 }
 
+#[gpui_kit::test]
+#[ignore]
+fn an_exported_pdf_has_the_latest_text(cx: &mut TestAppContext) {
+    let mut t = Thesis::new("ch-pdf", &FILES, cx);
+    t.prints("study begins", "opened");
+    t.exports("study begins", "as opened");
+    let one = t.show("ch/one.tex");
+    t.prints("study begins", "chapter opened");
+    t.edit("begins", "starts");
+    one.update(t.p.cx, |d, cx| d.save(cx));
+    t.show("main.tex");
+    t.exports("study starts", "saved in the chapter");
+    t.p.ws.update_in(t.p.cx, |s, w, cx| s.recompile(w, cx));
+    t.exports("study starts", "saved in the chapter, then Recompile");
+    t.show("ch/one.tex");
+    t.edit("starts", "goes on");
+    t.show("main.tex");
+    t.exports("study goes on", "unsaved in the chapter");
+    assert_eq!(t.on_disk("ch/one.tex"), ONE.replace("begins", "starts"));
+    // at once, with no time for a look at the disk in between
+    t.write("ch/two.tex", "The other chapter was pulled.\n");
+    t.exports("chapter was pulled", "changed on disk");
+    // the chapter's own tab exports the whole document too
+    t.edit("Opening", "First");
+    t.show("ch/one.tex");
+    t.exports("First words", "unsaved in the main file");
+    assert_eq!(t.on_disk("main.tex"), MAIN);
+    t.end();
+}
+
+/// Quitting with a PDF to export: the main file's tab paused, an edit not saved in the chapter's.
+#[gpui_kit::test]
+#[ignore]
+fn quitting_exports_the_latest_text(cx: &mut TestAppContext) {
+    let mut t = Thesis::new("ch-quit", &FILES, cx);
+    t.prints("study begins", "opened");
+    for (runs, was, word) in [(0, "begins", "starts"), (1, "starts", "resumes")] {
+        t.show("ch/one.tex");
+        t.prints("study", "chapter opened");
+        t.calm();
+        t.p.ws.update_in(t.p.cx, |s, w, cx| {
+            s.tabs[0].update(cx, |d, cx| d.park(false, w, cx));
+            assert!(!s.tabs[0].read(cx).engine_live());
+        });
+        t.edit(was, word);
+        t.write("ch/two.tex", &format!("The other chapter {word} too.\n"));
+        let going =
+            t.p.ws
+                .update_in(t.p.cx, |s, w, cx| s.prepare_quit(runs, true, w, cx));
+        assert!(going);
+        let until = Instant::now() + Duration::from_secs(40);
+        while t.p.cx.read(|cx| t.p.ws.read(cx).quit_compiling(cx)) {
+            assert!(Instant::now() < until, "quitting goes on and on");
+            t.run(Duration::from_millis(30), |_| false);
+        }
+        t.in_pdf("main.pdf", &format!("study {word}"), "typed, then quit");
+        t.in_pdf("main.pdf", &format!("chapter {word}"), "on disk, then quit");
+    }
+    t.end();
+}
+
 /// Chapter Only has the main file's preamble as it is now, and what the chapter itself brings in.
 #[gpui_kit::test]
 #[ignore]
@@ -677,6 +757,9 @@ fn a_sentence_in_a_chapter_costs_few_runs(cx: &mut TestAppContext) {
     t.prints("study begins", "chapter opened");
     t.calm();
     t.p.caret("study begins");
+    // the run that each edit gets once typing has paused
+    t.p.cx.executor().advance_clock(Duration::from_secs(90));
+    t.calm();
     let count = |t: &mut Thesis| t.p.cx.read(|cx| (runs(main.read(cx)), runs(one.read(cx))));
     let before = count(&mut t);
     for letter in "quite new and rather long ".chars() {
@@ -685,6 +768,8 @@ fn a_sentence_in_a_chapter_costs_few_runs(cx: &mut TestAppContext) {
     }
     t.calm();
     let typed = count(&mut t);
+    assert_eq!(typed.0, before.0, "a tab not shown makes no run");
+    assert!(typed.1 <= before.1 + 1, "{before:?} {typed:?}");
     let place = |t: &mut Thesis| t.p.cx.read(|cx| main.read(cx).marks());
     let was = place(&mut t);
     t.show("main.tex");
