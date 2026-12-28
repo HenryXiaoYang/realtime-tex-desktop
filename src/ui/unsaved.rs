@@ -1,5 +1,6 @@
 // Closing a tab or a window, or quitting, with edits not saved: Save, Don't Save or Cancel. With
 // Auto-save on nothing is asked: the edits are saved, as they would have been a moment later.
+use crate::ui::dialog;
 use crate::ui::settings::AppSettings;
 use gpui_kit::*;
 use std::future::Future;
@@ -21,18 +22,23 @@ pub fn silent(cx: &App) -> bool {
 }
 
 /// The question about `files` (their paths in the project), asked over `window`; Cancel when
-/// the question goes away unanswered.
+/// the question goes away unanswered, or while another one waits there.
 pub fn ask(
     files: &[String],
     window: &mut Window,
     cx: &mut App,
 ) -> impl Future<Output = Answer> + 'static + use<> {
     let (message, detail) = question(files);
-    let answer = window.prompt(PromptLevel::Warning, &message, Some(&detail), &BUTTONS, cx);
+    let answer = (!dialog::asking(window, cx))
+        .then(|| dialog::prompt(&message, Some(&detail), &BUTTONS, window, cx));
     async move {
-        match answer.await {
-            Ok(0) => Answer::Save,
-            Ok(1) => Answer::DontSave,
+        let pressed = match answer {
+            Some(answer) => answer.await,
+            None => None,
+        };
+        match pressed {
+            Some(0) => Answer::Save,
+            Some(1) => Answer::DontSave,
             _ => Answer::Cancel,
         }
     }

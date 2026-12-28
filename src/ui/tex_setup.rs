@@ -3,9 +3,13 @@
 // it is, how fast and how long is left) or the system's own way; it may close while the install
 // goes on, and comes back when it is done.
 use crate::engine::{self, Stage, TexCandidate, TexProgress, TexSource};
-use crate::ui::controls::Button;
+use crate::ui::controls::{Button, progress};
+use crate::ui::dialog;
+use crate::ui::palette::backdrop;
 use crate::ui::projects;
-use gpui_kit::component::progress::Progress;
+use beui::alert::{Alert, AlertVariant};
+use beui::card::{Card, CardContent, CardFooter, CardHeader, CardSize, CardTitle};
+use beui::loader::Loader;
 use gpui_kit::component::{ActiveTheme, Icon, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -165,35 +169,33 @@ impl TexSetup {
             });
         }
         let waiting = p.stage != Stage::Packages;
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(what))
+        let title = CardTitle::new(what);
+        card("tex-running")
+            .child(CardHeader::new().child(if waiting {
+                title.icon(Loader::new("tex-waiting").size(px(16.0)))
+            } else {
+                title
+            }))
             .child(
-                Progress::new("tex-progress")
-                    .value(p.fraction() * 100.0)
-                    .loading(waiting)
-                    .accessibility_label("TeX Live installed"),
-            )
-            .child(
-                div()
+                CardContent::new()
                     .flex()
-                    .justify_between()
-                    .gap_3()
-                    .text_xs()
+                    .flex_col()
+                    .gap_2()
                     .text_color(theme.muted_foreground)
-                    .child(facts.join(" · "))
-                    .child(div().truncate().child(p.package.clone())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .child(progress("tex-progress", p.fraction(), "TeX Live installed"))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap_3()
+                            .text_xs()
+                            .child(facts.join(" · "))
+                            .child(div().truncate().child(p.package.clone())),
+                    )
                     .child("You can close this window and go on working: the install goes on, and this window comes back when it’s done."),
             )
             .child(
-                div().flex().justify_end().child(
+                CardFooter::new().justify_end().child(
                     Button::new("tex-cancel")
                         .label("Cancel")
                         .outline()
@@ -206,42 +208,30 @@ impl TexSetup {
     fn own_way(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let mono = theme.mono_font_family.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        card("tex-own-way")
             .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Or install it yourself"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(OWN_WAY_TEXT),
+                CardHeader::new()
+                    .title("Or install it yourself")
+                    .description(OWN_WAY_TEXT),
             )
             .when(cfg!(target_os = "linux"), |d| {
-                d.children(LINUX_COMMANDS.iter().map(|(who, cmd)| {
-                    div()
-                        .flex()
-                        .gap_3()
-                        .text_sm()
-                        .child(
-                            div()
-                                .w(px(110.0))
-                                .text_color(theme.muted_foreground)
-                                .child(*who),
-                        )
-                        .child(div().font_family(mono.clone()).child(*cmd))
-                }))
+                d.child(
+                    CardContent::new().children(LINUX_COMMANDS.iter().map(|(who, cmd)| {
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(110.0))
+                                    .text_color(theme.muted_foreground)
+                                    .child(*who),
+                            )
+                            .child(div().font_family(mono.clone()).child(*cmd))
+                    })),
+                )
             })
             .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .pt_1()
+                CardFooter::new()
                     .children(OWN_WAY.iter().enumerate().map(|(i, (label, url))| {
                         Button::new(("tex-own", i))
                             .label(*label)
@@ -266,6 +256,10 @@ impl TexSetup {
     }
 }
 
+fn card(id: &'static str) -> Card {
+    Card::new(id).size(CardSize::Compact)
+}
+
 /// 5.2 MB, 830 KB.
 fn bytes(b: u64) -> String {
     match b {
@@ -285,57 +279,31 @@ fn duration(s: u64) -> String {
 }
 
 impl Render for TexSetup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let state = cx.try_global::<TexInstall>().cloned().unwrap_or_default();
-        let card = || {
-            div()
-                .p_4()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-        };
         let body: AnyElement = match (&state, &self.tex) {
-            (TexInstall::Running(p), _) => card().child(self.progress(p, cx)).into_any_element(),
-            (TexInstall::Cancelling, _) => card()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Cancelling: removing what was installed…"),
-                )
-                .child(
-                    Progress::new("tex-cancelling")
-                        .loading(true)
-                        .accessibility_label("Cancelling"),
-                )
+            (TexInstall::Running(p), _) => self.progress(p, cx).into_any_element(),
+            (TexInstall::Cancelling, _) => card("tex-cancelling")
+                .child(CardHeader::new().child(
+                    CardTitle::new("Cancelling: removing what was installed…").icon(
+                        Loader::new("tex-removing")
+                            .size(px(16.0))
+                            .aria_label("Cancelling"),
+                    ),
+                ))
                 .into_any_element(),
-            (_, Some(tex)) => card()
+            (_, Some(tex)) => card("tex-ready")
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                    CardHeader::new()
                         .child(
-                            Icon::default()
-                                .path("icons/circle-check.svg")
-                                .text_color(theme.success),
+                            CardTitle::new("LuaLaTeX is ready").icon(
+                                Icon::default()
+                                    .path("icons/circle-check.svg")
+                                    .text_color(theme.success),
+                            ),
                         )
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("LuaLaTeX is ready"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(match tex.source {
+                        .description(match tex.source {
                             TexSource::App => "The pages typeset with the TeX Live this app installed. Open a project, or take the tour.".to_string(),
                             _ => format!(
                                 "The pages typeset with the one in {}. Open a project, or take the tour.",
@@ -351,9 +319,16 @@ impl Render for TexSetup {
                         _ => None,
                     },
                     |d, problems| {
-                        d.child(div().text_sm().text_color(theme.warning).child(format!(
-                            "TeX Live’s installer reported problems, which spared LuaLaTeX: {problems}."
-                        )))
+                        d.child(
+                            CardContent::new().child(
+                                Alert::new("tex-problems")
+                                    .variant(AlertVariant::Warning)
+                                    .show_icon(true)
+                                    .title(format!(
+                                        "TeX Live’s installer reported problems, which spared LuaLaTeX: {problems}."
+                                    )),
+                            ),
+                        )
                     },
                 )
                 .into_any_element(),
@@ -362,17 +337,12 @@ impl Render for TexSetup {
                 .flex_col()
                 .gap_4()
                 .child(
-                    card()
-                        .border_color(theme.primary)
+                    card("tex-live")
                         .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Install TeX Live for this app"),
+                            CardHeader::new()
+                                .title("Install TeX Live for this app")
+                                .description("The complete TeX Live without its documentation: every LaTeX package, about 4,500 of them, in about 5 GB. No administrator password, and nothing changed outside the app. It takes 20 minutes to an hour, depending on the connection."),
                         )
-                        .child(div().text_sm().text_color(theme.muted_foreground).child(
-                            "The complete TeX Live without its documentation: every LaTeX package, about 4,500 of them, in about 5 GB. No administrator password, and nothing changed outside the app. It takes 20 minutes to an hour, depending on the connection.",
-                        ))
                         .when_some(
                             match &state {
                                 TexInstall::Failed(why) => Some(why.clone()),
@@ -380,15 +350,19 @@ impl Render for TexSetup {
                             },
                             |d, why| {
                                 d.child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(theme.danger)
-                                        .child(format!("Couldn’t install TeX Live: {why}.")),
+                                    CardContent::new().child(
+                                        Alert::new("tex-failed")
+                                            .variant(AlertVariant::Destructive)
+                                            .show_icon(true)
+                                            // darker than the alert's own red, to read on its tint
+                                            .text_color(theme.danger)
+                                            .title(format!("Couldn’t install TeX Live: {why}.")),
+                                    ),
                                 )
                             },
                         )
                         .child(
-                            div().flex().pt_1().child(
+                            CardFooter::new().child(
                                 Button::new("tex-install")
                                     .label(if matches!(state, TexInstall::Failed(_)) {
                                         "Try Again"
@@ -401,15 +375,13 @@ impl Render for TexSetup {
                             ),
                         ),
                 )
-                .child(card().child(self.own_way(cx)))
+                .child(self.own_way(cx))
                 .into_any_element(),
         };
-        div()
-            .size_full()
+        dialog::window_root(cx)
             .flex()
             .flex_col()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(backdrop(&theme))
             .child(
                 TitleBar::new()
                     .child(
@@ -419,8 +391,8 @@ impl Render for TexSetup {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Set Up LaTeX"),
                     )
-                    .bg(theme.title_bar)
-                    .border_color(theme.title_bar_border),
+                    .border_b_0()
+                    .bg(transparent_black()),
             )
             .child(
                 div()
@@ -439,6 +411,7 @@ impl Render for TexSetup {
                     }))
                     .child(body),
             )
+            .children(dialog::layers(window, cx))
     }
 }
 

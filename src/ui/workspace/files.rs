@@ -753,8 +753,10 @@ fn trash_command(path: &Path) -> std::process::Command {
 #[cfg(test)]
 mod tests {
     use super::{NOT_TEXT, PLACEHOLDER, hidden, list_dir, unreadable};
+    use crate::ui::dialog::WindowExt as _;
     use crate::ui::workspace::Workspace;
     use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, Window, px, size};
 
     /// A window on `file` of a project holding it, nothing clicked in.
@@ -807,6 +809,82 @@ mod tests {
         assert!(cx.read(|cx| doc.read(cx).dirty));
     }
 
+    /// Whether the question about edits not saved waits.
+    fn asked(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| crate::ui::dialog::asking(window, cx))
+    }
+
+    /// The question answered with `keys`: Save has them as it opens, then Don’t Save, then Cancel.
+    fn answer(keys: &[&str], cx: &mut VisualTestContext) {
+        // the frame that hands it the keys
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        for key in keys {
+            cx.update(|window, cx| window.press(key, cx));
+            cx.run_until_parked();
+        }
+    }
+
+    /// Cancel is the third button; whatever else closes the question cancels too, and asking
+    /// again while it waits asks nothing new.
+    #[gpui_kit::test]
+    fn nothing_but_save_and_dont_save_closes_a_tab_with_edits(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = window_on("cancel", "a.txt", "words\n", asking(), cx);
+        type_in(&ws, "more ", cx);
+        let keys: [&[&str]; 3] = [
+            &["tab", "tab", "enter"],
+            &["tab", "tab", "tab", "enter"],
+            &[],
+        ];
+        for keys in keys {
+            for _ in 0..2 {
+                ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
+                cx.run_until_parked();
+            }
+            assert!(asked(cx));
+            answer(keys, cx);
+            if keys.is_empty() {
+                cx.simulate_click(gpui_kit::point(px(4.0), px(400.0)), Default::default());
+                cx.run_until_parked();
+            }
+            assert!(!asked(cx), "{keys:?}");
+            assert!(
+                !cx.update(|window, cx| window.has_active_dialog(cx)),
+                "one question"
+            );
+            assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"], "{keys:?}");
+        }
+        // a press on the question itself leaves Save the default
+        ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
+        cx.run_until_parked();
+        answer(&[], cx);
+        let save = cx.debug_bounds("answer-0").unwrap();
+        cx.simulate_click(
+            save.origin - gpui_kit::point(px(20.0), px(20.0)),
+            Default::default(),
+        );
+        answer(&["enter"], cx);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "more words\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A window gone with its question open answers it: quitting does not wait for ever.
+    #[gpui_kit::test]
+    fn a_question_goes_with_its_window(cx: &mut TestAppContext) {
+        let (dir, _ws, cx) = window_on("gone", "a.txt", "words\n", asking(), cx);
+        let answer = cx.update(|window, cx| {
+            let answer = crate::ui::unsaved::ask(&["a.txt".into()], window, cx);
+            window.remove_window();
+            answer
+        });
+        cx.run_until_parked();
+        let answer = cx.foreground_executor().block_test(answer);
+        assert_eq!(answer, crate::ui::unsaved::Answer::Cancel);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[gpui_kit::test]
     fn closing_a_tab_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
         let (dir, ws, cx) = window_on("tab", "a.txt", "words\n", asking(), cx);
@@ -820,14 +898,14 @@ mod tests {
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         // Cancel: the tab stays, with its edits
         close(cx);
-        assert!(cx.has_pending_prompt(), "asked");
-        cx.simulate_prompt_answer("Cancel");
+        assert!(asked(cx), "asked");
+        answer(&["escape"], cx);
         cx.run_until_parked();
         assert_eq!(tabs(cx), 1);
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         // Don't Save: closed, the file as it was
         close(cx);
-        cx.simulate_prompt_answer("Don’t Save");
+        answer(&["tab", "enter"], cx);
         cx.run_until_parked();
         assert_eq!(tabs(cx), 0);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "words\n");
@@ -836,7 +914,7 @@ mod tests {
         cx.run_until_parked();
         type_in(&ws, "more ", cx);
         close(cx);
-        cx.simulate_prompt_answer("Save");
+        answer(&["enter"], cx);
         cx.run_until_parked();
         assert_eq!(tabs(cx), 0);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "more words\n");
@@ -844,7 +922,7 @@ mod tests {
         ws.update_in(cx, |ws, window, cx| ws.open("a.txt".into(), window, cx));
         cx.run_until_parked();
         close(cx);
-        assert!(!cx.has_pending_prompt());
+        assert!(!asked(cx));
         assert_eq!(tabs(cx), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -865,14 +943,14 @@ mod tests {
         type_in(&ws, "more ", cx);
         // asked, and it stays open until answered; Cancel keeps it and its edits
         assert!(!close(cx));
-        assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer("Cancel");
+        assert!(asked(cx));
+        answer(&["escape"], cx);
         cx.run_until_parked();
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         assert!(cx.read(|cx| cx.windows().contains(&this)), "still open");
         // Don't Save: it closes, and the file is as it was
         assert!(!close(cx));
-        cx.simulate_prompt_answer("Don’t Save");
+        answer(&["tab", "enter"], cx);
         cx.run_until_parked();
         // (the welcome window takes its place, the last project window being gone)
         assert!(!cx.read(|cx| cx.windows().contains(&this)), "closed");
@@ -897,14 +975,14 @@ mod tests {
             cx.run_until_parked();
         };
         quit(cx);
-        assert!(cx.has_pending_prompt(), "asked before quitting");
-        cx.simulate_prompt_answer("Cancel");
+        assert!(asked(cx), "asked before quitting");
+        answer(&["escape"], cx);
         cx.run_until_parked();
         assert!(!cx.read(projects::quitting), "Cancel: no quitting");
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         // Don't Save: the file as it was, and the app quits
         quit(cx);
-        cx.simulate_prompt_answer("Don’t Save");
+        answer(&["tab", "enter"], cx);
         cx.run_until_parked();
         assert!(cx.read(projects::quitting));
         assert!(cx.read(|cx| ws.read(cx).unsaved(cx)).is_empty());
@@ -923,7 +1001,7 @@ mod tests {
             !cx.update(|window, cx| crate::ui::projects::should_close(&dir, &weak, window, cx))
         );
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Save");
+        answer(&["enter"], cx);
         cx.run_until_parked();
         assert!(!cx.read(|cx| cx.windows().contains(&this)), "closed");
         assert_eq!(
@@ -945,7 +1023,7 @@ mod tests {
         type_in(&ws, "more ", cx);
         cx.dispatch_action(crate::ui::workspace::Quit);
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Save");
+        answer(&["enter"], cx);
         cx.run_until_parked();
         assert!(cx.read(projects::quitting));
         assert!(cx.read(|cx| ws.read(cx).unsaved(cx)).is_empty());
@@ -962,7 +1040,7 @@ mod tests {
         type_in(&ws, "more ", cx);
         ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
         cx.run_until_parked();
-        assert!(!cx.has_pending_prompt());
+        assert!(!asked(cx));
         assert_eq!(cx.read(|cx| ws.read(cx).tabs.len()), 0);
         assert_eq!(
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
