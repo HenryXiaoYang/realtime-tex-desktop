@@ -23,6 +23,7 @@ pub struct Dialog {
     width: Option<Pixels>,
     bare: bool,
     question: bool,
+    keys: Option<AnyElement>,
     children: Vec<AnyElement>,
     actions: Vec<AnyElement>,
 }
@@ -54,6 +55,12 @@ impl Dialog {
     /// goes on is in every dialog.
     pub fn question(mut self) -> Self {
         self.question = true;
+        self
+    }
+
+    /// What takes the keys as it opens, in place of its first control: it takes no room.
+    pub fn keys(mut self, element: impl IntoElement) -> Self {
+        self.keys = Some(element.into_any_element());
         self
     }
 
@@ -321,6 +328,7 @@ impl RenderOnce for Layer {
                     .max_h(tallest)
                     .gap_4()
                     .p_6()
+                    .children(dialog.keys)
                     .children(heading)
                     .children(body)
                     .children(actions)

@@ -415,7 +415,7 @@ pub(super) fn open_dialog(
                     window.close_dialog(cx);
                 }
             });
-        build(dialog.child(first), window, cx)
+        build(dialog.keys(first), window, cx)
     });
 }
 
