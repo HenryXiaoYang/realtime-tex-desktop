@@ -263,10 +263,67 @@ fn edit<A: Action>(root: Div, key: &'static str) -> Div {
         if AGAIN.get() || !in_field(window) {
             return cx.propagate();
         }
-        if let Ok(key) = Keystroke::parse(key) {
+        // (plain `parse` knows no "secondary": it needs the system)
+        if let Ok(key) = Keystroke::parse_with_os(key, cx.platform_info().os) {
             AGAIN.set(true);
             window.dispatch_keystroke(key, cx);
             AGAIN.set(false);
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_root;
+    use crate::ui::controls::{focus, text_input};
+    use beui::field::Field;
+    use gpui_kit::component::Root;
+    use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+    use gpui_kit::{
+        Action, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window,
+        prelude::*,
+    };
+
+    struct Form(Entity<Field>);
+
+    impl Render for Form {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            window_root(cx).child(text_input(&self.0))
+        }
+    }
+
+    /// Every command of the Edit menu works in a text field, as the menu sends it.
+    #[gpui_kit::test]
+    fn the_edit_menu_reaches_text_fields(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::ui::init(cx));
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| Field::new(window, cx));
+            made = Some(field.clone());
+            let form = cx.new(|_| Form(field));
+            Root::new(form, window, cx)
+        });
+        let field = made.unwrap();
+        cx.update(|window, cx| focus(&field, window, cx));
+        cx.run_until_parked();
+        cx.simulate_input("words");
+        let menu = |cx: &mut VisualTestContext, command: &dyn Action| {
+            cx.update(|window, cx| window.dispatch_action(command.boxed_clone(), cx));
+            cx.run_until_parked();
+            cx.read(|cx| field.read(cx).text().to_string())
+        };
+        let copied = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()))
+        };
+        menu(cx, &SelectAll);
+        assert_eq!(menu(cx, &Copy), "words");
+        assert_eq!(copied(cx).as_deref(), Some("words"));
+        cx.simulate_input("more");
+        menu(cx, &SelectAll);
+        assert_eq!(menu(cx, &Cut), "");
+        assert_eq!(copied(cx).as_deref(), Some("more"));
+        assert_eq!(menu(cx, &Paste), "more");
+        assert_eq!(menu(cx, &Undo), "");
+        assert_eq!(menu(cx, &Redo), "more");
+    }
 }
