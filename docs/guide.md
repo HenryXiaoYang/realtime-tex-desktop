@@ -234,7 +234,8 @@ Images and linked files still need to be available in the destination project.
   not turned into source. A second `$` or Escape closes the panel with the caret after the
   formula (a formula left blank goes). `\$` in the source box still prints a dollar sign.
 - In the main file, choose **Layout → Header & Footer** to edit the centred header,
-  left footer and page number position. Enter LaTeX text and escape special characters.
+  left footer and page number position. `%`, `&`, `#` and `_` are escaped; commands such as
+  `\leftmark` go in as they are.
   **Layout → Section Breaks** toggles a page break, an odd-page break or landscape
   pages for a heading. Landscape includes its subsections up to the next peer or
   higher heading. Use headings on their own lines. For a separate chapter file,

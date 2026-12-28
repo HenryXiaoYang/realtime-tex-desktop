@@ -585,7 +585,7 @@ fn revise(src: &str, range: Range<usize>, text: &str, bib: bool) -> Result<Strin
 }
 
 /// `new` in place of `old` in `doc`; not when the file has changed since `old`.
-fn write(
+pub(super) fn write(
     doc: &Entity<Doc>,
     old: &str,
     new: &str,
