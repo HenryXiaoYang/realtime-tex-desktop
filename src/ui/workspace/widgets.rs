@@ -63,7 +63,7 @@ pub(super) fn color_of(spec: &str) -> Option<Hsla> {
 }
 
 /// Two of the Home tab's small-button rows and the gap between them, so both tabs stand as tall.
-const BIG_BUTTON_H: f32 = 52.0;
+const BIG_BUTTON_H: f32 = 60.0;
 
 /// A big ribbon button: its icon over its name, with a caret when it opens a menu. A real
 /// button (focusable, named for VoiceOver, Enter and Space press it).
@@ -78,29 +78,26 @@ pub(super) fn big_button(
 ) -> Button {
     let b = Button::new(id)
         .ghost()
-        .h_auto()
-        .p_0()
         .disabled(!enabled)
         .accessibility_label(label);
     if compact {
-        b.tooltip(label).child(
-            div()
-                .flex()
-                .items_center()
-                .gap_0p5()
-                .px_0p5()
-                .h(px(BIG_BUTTON_H))
-                .child(Icon::default().path(icon).size(px(18.0)))
-                .when(caret, |d| {
-                    d.child(
-                        Icon::default()
-                            .path("icons/chevron-down.svg")
-                            .size(px(10.0)),
-                    )
-                }),
-        )
+        // as tall as the others, so that the ribbon does not jump
+        let button = b
+            .small()
+            .my(px((BIG_BUTTON_H - 28.0) / 2.0))
+            .tooltip(label)
+            .icon(Icon::default().path(icon));
+        // as narrow as the smallest window needs for the whole Insert tab
+        if caret {
+            button.caret().px_0p5().gap_0p5()
+        } else {
+            button.w(px(24.0))
+        }
     } else {
-        b.child(big_face(icon, label, caret))
+        b.h_auto()
+            .p_0()
+            .rounded(px(14.0))
+            .child(big_face(icon, label, caret))
     }
 }
 
@@ -110,14 +107,13 @@ fn big_face(icon: &'static str, label: &'static str, caret: bool) -> Div {
         .flex()
         .flex_col()
         .items_center()
-        .gap_1()
-        .px_1p5()
-        .pt_1()
+        .justify_center()
+        .gap_1p5()
+        .px_2()
         // one height for all, menu or not, so their names line up
         .h(px(BIG_BUTTON_H))
-        .line_height(px(16.0))
+        .line_height(rems(1.0))
         .min_w(px(48.0))
-        .rounded_md()
         .text_xs()
         .child(Icon::default().path(icon).size(px(20.0)))
         .child(
@@ -439,8 +435,8 @@ pub(super) fn segmented(
             Tab::new(value, label)
                 .px_3()
                 .py(px(3.0))
-                .text_size(px(12.0))
-                .line_height(px(16.0))
+                .text_xs()
+                .line_height(rems(1.0))
         }))
         .on_change(move |picked, window, cx| {
             if let Some(value) = values.iter().find(|v| **v == picked.as_ref()) {

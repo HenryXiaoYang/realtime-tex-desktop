@@ -41,25 +41,35 @@ impl Workspace {
         let (target, menu_target) = (self.tree_target.clone(), self.tree_target.clone());
         let renaming = self.rename.clone();
         let rename_error = self.rename_error.clone();
-        let file_tree = tree(&self.tree, move |ix, entry, _selected, _, cx| {
+        // (the kit's own tree puts a menu of the kit's on each row)
+        let file_tree = base::Tree::new(&self.tree).item(move |ix, entry, state, _, cx| {
+            let theme = cx.theme();
+            let (lit, hovered) = (theme.list_active, theme.list_hover);
+            let row = div()
+                .id(ix)
+                .relative()
+                .w_full()
+                .rounded(px(8.0))
+                .px(px(TREE_PAD))
+                .py(px(TREE_PAD_Y))
+                .line_height(rems(1.25))
+                .when(state.is_selected(), |d| d.bg(lit))
+                .when(!state.is_selected(), |d| d.hover(move |d| d.bg(hovered)));
             let item = entry.item();
             let id = item.id.to_string();
             let guides = indent_guides(entry.depth(), cx);
             if id.ends_with(PLACEHOLDER) {
-                return ListItem::new(ix)
-                    .px(px(TREE_PAD))
-                    .py(px(TREE_PAD_Y))
-                    .line_height(rems(1.25))
+                return row
                     .children(guides)
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(rems(0.8125))
                             .whitespace_nowrap()
-                            .italic()
                             .text_color(cx.theme().muted_foreground)
                             .pl(px(entry.depth() as f32 * TREE_INDENT + TREE_INDENT))
                             .child(item.label.clone()),
-                    );
+                    )
+                    .into_any_element();
             }
             let field = renaming
                 .as_ref()
@@ -84,24 +94,26 @@ impl Workspace {
             let weak = weak.clone();
             // the row under a right-click, which its menu is about
             let (target, pressed) = (target.clone(), (id.clone(), entry.is_folder()));
-            ListItem::new(ix)
-                .px(px(TREE_PAD))
-                .py(px(TREE_PAD_Y))
-                .line_height(rems(1.25))
-                .children(guides)
+            row.children(guides)
+                .on_mouse_down(MouseButton::Right, move |_, _, _| {
+                    *target.borrow_mut() = Some(pressed.clone())
+                })
                 .child(
                     div()
-                        .on_mouse_down(MouseButton::Right, move |_, _, _| {
-                            *target.borrow_mut() = Some(pressed.clone())
-                        })
                         .w_full()
                         .flex()
                         .items_center()
                         .gap(px(TREE_INDENT - 12.0))
-                        .text_sm()
+                        .text_size(rems(0.8125))
                         .whitespace_nowrap()
                         .pl(px(entry.depth() as f32 * TREE_INDENT))
-                        .child(Icon::default().path(icon).xsmall().flex_shrink_0())
+                        .child(
+                            Icon::default()
+                                .path(icon)
+                                .xsmall()
+                                .flex_shrink_0()
+                                .text_color(cx.theme().muted_foreground),
+                        )
                         .map(|row| match &field {
                             // Escape cancels before the field's own bindings see it
                             Some(state) => row.child({
@@ -140,7 +152,18 @@ impl Workspace {
                         });
                     }
                 })
+                .into_any_element()
         });
+        let tree_scroll = self.tree.read(cx).scroll_handle().clone();
+        let file_tree = file_tree
+            .list_style(StyleRefinement::default().flex_grow_1().size_full())
+            .relative()
+            .size_full();
+        let file_tree = base::ScrollBounce::new("tree-bounce", &tree_scroll, file_tree);
+        let file_tree = div()
+            .size_full()
+            .child(file_tree)
+            .vertical_scrollbar(&tree_scroll);
         let (menu_weak, root) = (weak_menu, self.root.clone());
         let tree_menu = context_menu("tree-menu", move |_, _| match &*menu_target.borrow() {
             Some((rel, folder)) => Self::tree_menu(&menu_weak, &root, rel, *folder),
@@ -204,11 +227,11 @@ impl Workspace {
                 .flex()
                 .whitespace_nowrap()
                 .gap_2()
-                .text_sm()
+                .text_size(rems(0.8125))
                 .pl(px(12.0 + level as f32 * OUTLINE_INDENT))
                 .h(px(OUTLINE_ROW))
                 .items_center()
-                .rounded_full()
+                .rounded(px(8.0))
                 .hover(|s| s.bg(theme.sidebar_accent))
                 .when(current == Some(off), |d| {
                     d.bg(theme.sidebar_accent).font_weight(FontWeight::MEDIUM)
@@ -286,7 +309,7 @@ impl Workspace {
                 .px_1p5()
                 .debug_selector(move || format!("{id}-header"))
                 .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.muted_foreground)
                 .child(
                     div()
@@ -329,7 +352,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(
-                header("fold-files", "PROJECT", files_open, cx).when(files_open, |h| {
+                header("fold-files", "Project", files_open, cx).when(files_open, |h| {
                     h.child(
                         div()
                             .flex()
@@ -386,7 +409,7 @@ impl Workspace {
                                             div()
                                                 .h_0()
                                                 .overflow_hidden()
-                                                .text_sm()
+                                                .text_size(rems(0.8125))
                                                 .whitespace_nowrap()
                                                 .children(row_widths),
                                         )
@@ -400,7 +423,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .child(header("fold-outline", "OUTLINE", outline_open, cx))
+            .child(header("fold-outline", "Outline", outline_open, cx))
             .when(outline_open, |d| {
                 d.child(
                     div()
@@ -487,15 +510,15 @@ impl Workspace {
 }
 
 /// How much deeper each level of the file tree sits, in px: an icon's column (12) and the gap
-/// after it (2), so a folder's files start under its name.
-const TREE_INDENT: f32 = 14.0;
+/// after it (6), so a folder's files start under its name.
+const TREE_INDENT: f32 = 18.0;
 
 /// A file tree row's padding on its left and right, in px.
-const TREE_PAD: f32 = 6.0;
+const TREE_PAD: f32 = 8.0;
 
 /// A file tree row's padding above and below its line (1.25 rem, 20 px at the default 16 px UI
-/// font; the inherited golden-ratio line would be 22.65), in px: 22 px rows, as VS Code's.
-const TREE_PAD_Y: f32 = 1.0;
+/// font), in px.
+const TREE_PAD_Y: f32 = 3.0;
 
 /// A tree row's indent guides: a thin line under each folder it is in, from that folder's
 /// arrow down, running the row's height so the rows' lines join up (as VS Code draws them).
@@ -514,7 +537,7 @@ fn indent_guides(depth: usize, cx: &App) -> Vec<AnyElement> {
 }
 
 /// How tall each outline row is, in px.
-const OUTLINE_ROW: f32 = 24.0;
+const OUTLINE_ROW: f32 = 26.0;
 
 /// How much deeper each level of the outline sits, in px.
 const OUTLINE_INDENT: f32 = 20.0;
@@ -700,5 +723,45 @@ mod e2e {
             );
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::search::tests::{project, untouched};
+    use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
+
+    /// A right-click on a file opens the menu about that file.
+    #[gpui_kit::test]
+    fn a_right_click_is_about_its_file(cx: &mut TestAppContext) {
+        let dir = project("tree-menu", &[("a.txt", b"one"), ("b.txt", b"two")]);
+        let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
+        let header = cx.debug_bounds("fold-files-header").unwrap();
+        let first = point(header.left() + px(60.0), header.bottom() + px(13.0));
+        for (y, want) in [(0.0, Some("a.txt")), (26.0, Some("b.txt")), (200.0, None)] {
+            let at = first + point(px(0.0), px(y));
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+            cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+            let on = cx.read(|cx| ws.read(cx).tree_target.borrow().clone());
+            assert_eq!(on.map(|t| t.0).as_deref(), want);
+            cx.simulate_keystrokes("escape");
+        }
+        // its first command, by the keys
+        let at = first + point(px(0.0), px(26.0));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        cx.simulate_keystrokes("home enter");
+        let shown = cx.read(|cx| ws.read(cx).doc().map(|d| d.read(cx).name().to_string()));
+        assert_eq!(shown.as_deref(), Some("b.txt"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

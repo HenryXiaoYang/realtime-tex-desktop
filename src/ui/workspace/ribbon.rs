@@ -167,8 +167,8 @@ impl Workspace {
                 Tab::new(name, name)
                     .px_3()
                     .py(px(4.0))
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
+                    .text_xs()
+                    .line_height(rems(1.0))
             }))
             .on_change(cx.listener(move |this, name: &SharedString, _, cx| {
                 let folded = settings::AppSettings::get(cx).ribbon_collapsed;
@@ -725,7 +725,7 @@ impl Workspace {
                         // each style named in its own look
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(rems(0.8125))
                                 .font_weight(weight(style))
                                 .whitespace_nowrap()
                                 .when(style == Style::Quote, |d| d.italic())

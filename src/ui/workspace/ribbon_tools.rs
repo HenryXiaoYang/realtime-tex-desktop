@@ -29,8 +29,7 @@ impl Tools<'_, '_> {
     ) -> Button {
         Button::new(id)
             .ghost()
-            .xsmall()
-            .h(px(24.))
+            .small()
             .justify_start()
             .icon(Icon::default().path(icon))
             .debug_selector(move || id.into())

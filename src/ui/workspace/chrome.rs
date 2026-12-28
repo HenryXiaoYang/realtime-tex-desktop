@@ -370,13 +370,12 @@ impl Workspace {
                 .icon(move || Icon::default().path(icon).size(px(12.0)))
                 .px_2p5()
                 .py(px(3.0))
-                .text_size(px(12.0))
-                .line_height(px(16.0))
+                .text_xs()
+                .line_height(rems(1.0))
         };
         let switch = Tabs::new("mode-switch")
             .variant(TabsVariant::Segment)
             .aria_label("View")
-            .list_style(|row| row.border_1().border_color(cx.theme().border))
             .value(if source { "mode-source" } else { "mode-visual" })
             .tab(option("mode-visual", "Visual", "icons/eye.svg"))
             .tab(option("mode-source", "Source", "icons/code.svg"))
@@ -391,7 +390,13 @@ impl Workspace {
         tooltip(
             "mode-switch-tip",
             crate::ui::keys_in("Edit on the typeset pages, or the LaTeX file (⌘⇧E)"),
-            controls::keep_focus(div().debug_selector(|| "mode-switch".into()).child(switch)),
+            // (its track has the backdrop's colour: a border shows it)
+            controls::keep_focus(div())
+                .debug_selector(|| "mode-switch".into())
+                .rounded_full()
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(switch),
         )
     }
 

@@ -42,8 +42,7 @@ use crate::ui::settings;
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
 use beui::field::{Field as TextField, FieldEvent};
 use gpui_kit::component::input::{Redo, Undo};
-use gpui_kit::component::list::ListItem;
-use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
+use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState};
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, TitleBar, h_resizable, resizable_panel, v_resizable,
 };
