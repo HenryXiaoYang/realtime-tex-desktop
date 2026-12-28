@@ -150,7 +150,12 @@ fn swatch(id: impl Into<ElementId>, c: Hsla, name: SharedString, on: bool, cx: &
                 .rounded_full()
                 .bg(c)
                 .border_1()
-                .border_color(if on { theme.primary } else { theme.border }),
+                // (white on a light panel, black on a dark one: the ring is all that shows)
+                .border_color(if on {
+                    theme.primary
+                } else {
+                    theme.foreground.opacity(0.25)
+                }),
         )
 }
 
