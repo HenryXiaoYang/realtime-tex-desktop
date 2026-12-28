@@ -67,6 +67,9 @@ struct Open {
     build: Build,
     /// Closed, it stays for its way out.
     open: bool,
+    scroll: ScrollHandle,
+    /// What had the keys when it last scrolled for them.
+    keys: Option<FocusHandle>,
 }
 
 /// Each window's dialogs, the last in front.
@@ -123,6 +126,8 @@ impl WindowExt for Window {
             id,
             build: Rc::new(build),
             open: true,
+            scroll: ScrollHandle::new(),
+            keys: None,
         });
         self.refresh();
     }
@@ -140,72 +145,136 @@ impl WindowExt for Window {
 
 /// A window's dialogs, for the end of its view.
 pub fn layers(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    let open: Vec<(usize, Build, bool)> = dialogs(window, cx)
+    let layer = |dialog: &Open| Layer {
+        id: dialog.id,
+        build: dialog.build.clone(),
+        open: dialog.open,
+        scroll: dialog.scroll.clone(),
+    };
+    dialogs(window, cx)
         .iter()
-        .map(|d| (d.id, d.build.clone(), d.open))
-        .collect();
-    open.into_iter()
-        .map(|(id, build, open)| {
-            let dialog = build(Dialog::default(), window, cx);
-            modal(id, dialog, open).into_any_element()
-        })
+        .map(|dialog| layer(dialog).into_any_element())
         .collect()
 }
 
-fn modal(id: usize, dialog: Dialog, open: bool) -> CenterMorphModal {
-    let bare = dialog.bare;
-    CenterMorphModal::new(("dialog", id))
-        .open(open)
-        .on_open_change(move |open, window, cx| {
-            if !open {
-                close(|d| d.id == id, window, cx);
-            }
-        })
-        .close_button(!bare)
-        .when_some(dialog.title.clone(), |m, title| m.aria_label(title))
-        .when_some(dialog.width, |m, width| m.max_w(width))
-        .content(move |_, _, cx| {
-            let theme = *cx.theme();
-            div()
-                .flex()
-                .flex_col()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .when(!bare, |d| d.gap_4().p_6())
-                .children(
-                    (dialog.title.is_some() || dialog.description.is_some()).then(|| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            // clear of the close button
-                            .pr_8()
-                            .children(dialog.title.map(|title| {
-                                div()
-                                    .text_size(px(17.0))
-                                    .line_height(px(24.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title)
-                            }))
-                            .children(
-                                dialog.description.map(|text| {
-                                    div().text_color(theme.muted_foreground).child(text)
-                                }),
-                            )
-                    }),
-                )
-                .children(dialog.children)
-                .when(!dialog.actions.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_end()
-                            .gap_2()
-                            .children(dialog.actions),
-                    )
-                })
-        })
+/// A dialog, built when it is laid out: the view under it, which it may read, is free again then.
+#[derive(IntoElement)]
+struct Layer {
+    id: usize,
+    build: Build,
+    open: bool,
+    scroll: ScrollHandle,
+}
+
+/// What of a small window's height a dialog leaves free: beui's margins around it.
+const AROUND: f32 = 98.0;
+
+impl RenderOnce for Layer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id, open, scroll, ..
+        } = self;
+        let dialog = (self.build)(Dialog::default(), window, cx);
+        let bare = dialog.bare;
+        let tallest = window.viewport_size().height - px(AROUND);
+        CenterMorphModal::new(("dialog", id))
+            .open(open)
+            .on_open_change(move |open, window, cx| {
+                if !open {
+                    close(|d| d.id == id, window, cx);
+                }
+            })
+            .close_button(!bare)
+            .when_some(dialog.title.clone(), |m, title| m.aria_label(title))
+            .when_some(dialog.width, |m, width| m.max_w(width))
+            .content(move |_, _, cx| {
+                let theme = *cx.theme();
+                let content = div().flex().flex_col().text_sm().line_height(rems(1.25));
+                if bare {
+                    return content.children(dialog.children);
+                }
+                let heading = (dialog.title.is_some() || dialog.description.is_some()).then(|| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .gap_1()
+                        // clear of the close button
+                        .pr_8()
+                        .children(dialog.title.map(|title| {
+                            div()
+                                .text_size(rems(1.0625))
+                                .line_height(rems(1.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title)
+                        }))
+                        .children(
+                            dialog
+                                .description
+                                .map(|text| div().text_color(theme.muted_foreground).child(text)),
+                        )
+                });
+                // what it holds scrolls between its title and its buttons, which stay in sight
+                const RING: f32 = 6.0;
+                let body = div()
+                    .id("dialog-body")
+                    .flex_shrink(1.0)
+                    .min_h_0()
+                    // (room for the controls' focus rings, which it would cut)
+                    .m(px(-RING))
+                    .p(px(RING))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(div().flex().flex_col().gap_4().children(dialog.children));
+                let actions = (!dialog.actions.is_empty()).then(|| {
+                    div()
+                        .flex()
+                        .flex_none()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_2()
+                        .children(dialog.actions)
+                });
+                content
+                    .max_h(tallest)
+                    .gap_4()
+                    .p_6()
+                    .children(heading)
+                    .child(body)
+                    .children(actions)
+            })
+    }
+}
+
+/// Scrolls the dialog in front so that `control`, which has the keys, shows: once for each control
+/// they come to, as the wheel may take it out of sight again.
+pub(super) fn reveal(control: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    const ROOM: Pixels = px(8.0);
+    let keys = window.focused(cx);
+    let Some(dialog) = dialogs(window, cx).iter_mut().rfind(|d| d.open) else {
+        return;
+    };
+    if dialog.keys == keys {
+        return;
+    }
+    dialog.keys = keys;
+    let scroll = dialog.scroll.clone();
+    let (view, offset) = (scroll.bounds(), scroll.offset());
+    if control.right() < view.left() || control.left() > view.right() {
+        return;
+    }
+    let over = control.bottom() + ROOM - view.bottom();
+    let under = view.top() + ROOM - control.top();
+    let by = if under > px(0.0) {
+        under
+    } else {
+        -over.max(px(0.0))
+    };
+    let y = (offset.y + by).min(px(0.0)).max(-scroll.max_offset().y);
+    if y != offset.y {
+        scroll.set_offset(point(offset.x, y));
+        window.refresh();
+    }
 }
 
 /// The button that closes its dialog.
@@ -274,36 +343,65 @@ fn edit<A: Action>(root: Div, key: &'static str) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::window_root;
-    use crate::ui::controls::{focus, text_input};
+    use super::{WindowExt as _, layers, toaster, toaster_of, window_root};
+    use crate::ui::controls::{Button, focus, text_input};
+    use beui::animated_toast_stack::{Toast, ToastContent};
     use beui::field::Field;
     use gpui_kit::component::Root;
     use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
     use gpui_kit::{
-        Action, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext, Window,
-        prelude::*,
+        Action, Context, Edges, Entity, IntoElement, Render, TestAppContext, VisualTestContext,
+        Window, div, prelude::*, px, size,
     };
 
-    struct Form(Entity<Field>);
+    /// A window with a text field, which draws dialogs and notifications as the workspace does.
+    struct Form {
+        field: Entity<Field>,
+        drawn: usize,
+    }
 
     impl Render for Form {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            window_root(cx).child(text_input(&self.0))
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.drawn += 1;
+            let notices =
+                (!window.has_active_dialog(cx)).then(|| toaster(Edges::all(px(8.0)), window));
+            window_root(cx)
+                .child(text_input(&self.field))
+                .children(layers(window, cx))
+                .children(notices)
+        }
+    }
+
+    fn form(cx: &mut TestAppContext) -> (Entity<Form>, &mut VisualTestContext) {
+        cx.update(crate::ui::init);
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let field = cx.new(|cx| Field::new(window, cx));
+            let form = cx.new(|_| Form { field, drawn: 0 });
+            made = Some(form.clone());
+            Root::new(form, window, cx)
+        });
+        cx.simulate_resize(size(px(720.0), px(480.0)));
+        cx.run_until_parked();
+        (made.unwrap(), cx)
+    }
+
+    /// The next frames, which hand the keys on and draw what was measured.
+    fn frames(cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
         }
     }
 
     /// Every command of the Edit menu works in a text field, as the menu sends it.
     #[gpui_kit::test]
     fn the_edit_menu_reaches_text_fields(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::ui::init(cx));
-        let mut made = None;
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let field = cx.new(|cx| Field::new(window, cx));
-            made = Some(field.clone());
-            let form = cx.new(|_| Form(field));
-            Root::new(form, window, cx)
-        });
-        let field = made.unwrap();
+        let (form, cx) = form(cx);
+        let field = cx.read(|cx| form.read(cx).field.clone());
         cx.update(|window, cx| focus(&field, window, cx));
         cx.run_until_parked();
         cx.simulate_input("words");
@@ -325,5 +423,81 @@ mod tests {
         assert_eq!(menu(cx, &Paste), "more");
         assert_eq!(menu(cx, &Undo), "");
         assert_eq!(menu(cx, &Redo), "more");
+    }
+
+    /// A dialog may change the view that draws it, as Document Performance does.
+    #[gpui_kit::test]
+    fn a_dialog_may_use_the_view_under_it(cx: &mut TestAppContext) {
+        let (form, cx) = form(cx);
+        let under = form.downgrade();
+        cx.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, cx| {
+                let drawn = under.update(cx, |form, _| form.drawn).unwrap();
+                dialog.title(format!("Drawn {drawn} times"))
+            })
+        });
+        frames(cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+    }
+
+    /// Tab brings a control under the fold of a small window's dialog into sight, and the
+    /// buttons at its foot never leave it.
+    #[gpui_kit::test]
+    fn tab_scrolls_a_dialog(cx: &mut TestAppContext) {
+        const ROWS: [&str; 16] = [
+            "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13",
+            "r14", "r15",
+        ];
+        let (_, cx) = form(cx);
+        let field = cx.update(|window, cx| cx.new(|cx| Field::new(window, cx)));
+        let shown = field.clone();
+        cx.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                let row = |id: &'static str| Button::new(id).debug_selector(move || id.into());
+                dialog
+                    .title("Rows")
+                    .children(ROWS.map(|id| row(id).label(id)))
+                    .child(text_input(&shown))
+                    .action(row("done").label("Done"))
+            })
+        });
+        frames(cx);
+        for id in ROWS {
+            let row = cx.debug_bounds(id).unwrap();
+            let done = cx.debug_bounds("done").unwrap();
+            assert!(done.bottom() < px(480.0), "{done:?}");
+            assert!(
+                row.top() > px(0.0) && row.bottom() < done.top(),
+                "{id}: {row:?}"
+            );
+            cx.simulate_keystrokes("tab");
+            frames(cx);
+        }
+        // past them, the text field
+        assert!(cx.update(|window, cx| field.read(cx).is_focused(window)));
+        let last = cx.debug_bounds("r15").unwrap();
+        let done = cx.debug_bounds("done").unwrap();
+        assert!(last.bottom() + px(36.0) < done.top(), "{last:?} {done:?}");
+    }
+
+    /// A notification waits for a dialog to close: it could lie on the dialog's buttons.
+    #[gpui_kit::test]
+    fn a_notification_waits_for_dialogs(cx: &mut TestAppContext) {
+        let (_, cx) = form(cx);
+        cx.update(|window, cx| {
+            let words = || div().debug_selector(|| "words".into()).child("Not saved");
+            Toast::error(ToastContent::element(move |_, _| words()))
+                .toaster(toaster_of(window))
+                .duration(std::time::Duration::ZERO)
+                .show(cx);
+        });
+        frames(cx);
+        assert!(cx.debug_bounds("words").is_some());
+        cx.update(|window, cx| window.open_dialog(cx, |dialog, _, _| dialog.title("Asks")));
+        frames(cx);
+        assert!(cx.debug_bounds("words").is_none(), "clear of the dialog");
+        cx.update(|window, cx| window.close_dialog(cx));
+        frames(cx);
+        assert!(cx.debug_bounds("words").is_some(), "back after it");
     }
 }

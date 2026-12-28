@@ -235,7 +235,7 @@ fn placement(style: &mut StyleRefinement) -> StyleRefinement {
 }
 
 impl RenderOnce for Button {
-    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use beui_button::ButtonVariant::*;
         let theme = *cx.theme();
         let on = self.selected == Some(true);
@@ -257,9 +257,9 @@ impl RenderOnce for Button {
             .gap(px(if self.height < 30.0 { 5.0 } else { 7.0 }))
             .map(|b| match self.height {
                 _ if round => b.w(px(self.height)).px_0(),
-                h if h < 26.0 => b.px_2(),
-                h if h < 30.0 => b.px_2p5(),
-                _ => b.px_4().text_size(px(13.0)),
+                h if h < 26.0 => b.px_2().text_xs(),
+                h if h < 30.0 => b.px_2p5().text_xs(),
+                _ => b.px_4().text_size(rems(0.8125)),
             })
             .disabled(self.disabled)
             .busy(self.loading);
@@ -283,12 +283,16 @@ impl RenderOnce for Button {
         if let Some(on) = self.selected {
             button = button.toggled(on);
         }
-        if let Some((what, open, focus)) = &self.opens {
-            button = button.opens(*what, *open).track_focus(focus);
+        if let Some((what, open, _)) = &self.opens {
+            button = button.opens(*what, *open);
         }
-        if let Some(focus) = &self.focus {
-            button = button.track_focus(focus);
-        }
+        let menu = self.opens.map(|(_, _, focus)| focus);
+        let focus = menu.or(self.focus).unwrap_or_else(|| {
+            let id = (self.id.clone(), "focus");
+            let own = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle());
+            own.read(cx).clone()
+        });
+        button = button.track_focus(&focus);
         if let Some(on_click) = self.on_click {
             button = button.on_click(on_click);
         }
@@ -316,7 +320,9 @@ impl RenderOnce for Button {
         if let Some(selector) = self.selector {
             place = place.debug_selector(move || selector);
         }
-        let place = place.child(button);
+        let place = place
+            .child(button)
+            .child(in_sight(move |window, _| focus.is_focused(window)));
         let place = keep_focus(place).when(self.own_press, |d| {
             d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         });
@@ -325,6 +331,16 @@ impl RenderOnce for Button {
             _ => place.into_any_element(),
         }
     }
+}
+
+/// Laid over a control in a dialog, scrolls it into sight as the keys come to it.
+fn in_sight(focused: impl Fn(&Window, &App) -> bool + 'static) -> impl IntoElement {
+    let reveal = move |bounds, window: &mut Window, cx: &mut App| {
+        if focused(window, cx) {
+            super::dialog::reveal(bounds, window, cx);
+        }
+    };
+    canvas(reveal, |_, _, _, _| {}).absolute().inset_0()
 }
 
 /// A press in `area` leaves the keys where they are: beui's controls take them, as a browser's do.
@@ -522,26 +538,31 @@ impl RenderOnce for RightClick {
         let state = opened(&self.id, window, cx);
         let open = state.read(cx).open;
         let entries = shows(&self.id, open, window, cx).then(|| (self.entries)(window, cx));
+        let entries = entries.unwrap_or_default();
         div().absolute().inset_0().grid().child(
             ContextMenu::new(self.id)
-                .on_open_change(move |open, _, cx| {
-                    state.update(cx, |state, cx| {
-                        state.open = open;
-                        cx.notify();
-                    })
-                })
+                // (nothing pressed that has commands: no menu)
+                .open(open && !entries.is_empty())
+                .on_open_change(move |open, window, cx| set_open(&state, open, window, cx))
                 .trigger(|_, _, _| div().size_full())
-                .entries(entries.unwrap_or_default()),
+                .entries(entries),
         )
     }
 }
 
 /// A one-line text field, as high as a button.
 pub fn text_input(field: &Entity<Field>) -> Input {
+    let focus = field.downgrade();
     Input::new(("field", field.entity_id()))
         .field(field)
         .box_style(|b| b.h(px(36.0)))
-        .text_style(|t| t.px_3().text_size(px(13.0)))
+        .text_style(|t| t.pr_3().text_size(rems(0.8125)))
+        // (nothing to see: the only place in it that knows where it is)
+        .right_icon(in_sight(move |window, cx| {
+            focus
+                .read_with(cx, |f, _| f.is_focused(window))
+                .unwrap_or(false)
+        }))
 }
 
 /// Puts the caret in `field`.
@@ -554,7 +575,7 @@ pub fn focus(field: &Entity<Field>, window: &mut Window, cx: &mut App) {
 pub fn small_input(field: &Entity<Field>) -> Input {
     text_input(field)
         .box_style(|b| b.h(px(28.0)))
-        .text_style(|t| t.px_2p5().text_size(px(12.0)))
+        .text_style(|t| t.pr_2p5().text_xs())
 }
 
 /// A text field of several lines, `rows` high, which scrolls past that; for a `Field` made with
@@ -574,13 +595,13 @@ struct TextArea {
 
 impl RenderOnce for TextArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const LINE: f32 = 20.0;
+        let line = window.rem_size() * 1.25;
         let theme = *cx.theme();
         let id = ("text-area", self.field.entity_id());
         let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::new());
         let scroll = scroll.read(cx).clone();
         let focused = self.field.read(cx).is_focused(window);
-        let height = px(self.rows as f32 * LINE);
+        let height = line * self.rows as f32;
         let pressed = self.field.clone();
         div()
             .id(id)
@@ -598,8 +619,8 @@ impl RenderOnce for TextArea {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .cursor_text()
-            .text_size(px(13.0))
-            .line_height(px(LINE))
+            .text_size(rems(0.8125))
+            .line_height(line)
             // a press under the last line is the field's too
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 if !window.default_prevented() {
@@ -617,7 +638,7 @@ impl RenderOnce for TextArea {
 
 /// A choice from a list, as high as a small button.
 pub fn small_select(id: impl Into<ElementId>) -> Select {
-    Select::new(id).trigger_style(|t| t.h(px(28.0)).px_3().text_size(px(12.0)))
+    Select::new(id).trigger_style(|t| t.h(px(28.0)).px_3().text_xs())
 }
 
 /// A bar filled as far as `part` (0 to 1) of the work `name` says is done.
@@ -659,5 +680,56 @@ impl RenderOnce for Progress {
                     .rounded_full()
                     .bg(theme.primary),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::context_menu;
+    use beui::dropdown_menu::MenuItem;
+    use gpui_kit::component::Root;
+    use gpui_kit::{
+        App, Context, IntoElement, Modifiers, MouseButton, Render, TestAppContext, Window, div,
+        point, prelude::*, px,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    struct Area(Rc<Cell<bool>>);
+
+    impl Render for Area {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let picked = self.0.clone();
+            let entries = move |_: &mut Window, _: &mut App| {
+                let row = MenuItem::new("open")
+                    .child(div().debug_selector(|| "open".into()).child("Open"))
+                    .on_select(move |_, _| picked.set(true));
+                vec![row.into()]
+            };
+            div()
+                .relative()
+                .size(px(300.0))
+                .child(context_menu("menu", entries))
+                .child(div().size_full().child("over it"))
+        }
+    }
+
+    /// A right-click anywhere in the box opens its menu, under what lies over it too.
+    #[gpui_kit::test]
+    fn a_right_click_opens_the_menu(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let picked = Rc::new(Cell::new(false));
+        let area = picked.clone();
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let area = cx.new(|_| Area(area));
+            Root::new(area, window, cx)
+        });
+        let at = point(px(150.0), px(250.0));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        let row = cx.debug_bounds("open").expect("the menu shows");
+        cx.simulate_click(row.center(), Modifiers::default());
+        assert!(picked.get());
     }
 }
