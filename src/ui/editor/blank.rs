@@ -945,7 +945,8 @@ impl Doc {
         let over = rows.iter().map(|row| row.1).filter(|b| {
             b[1] >= r.cut && b[2] > r.cover.0 && b[0] < r.cover.1 && b[3] + r.gap > foot
         });
-        let end = over.map(|b| b[1] + r.gap).fold(foot, f64::min);
+        // (letters stand a little over their line's height)
+        let end = over.map(|b| b[1] + r.gap - SP_PER_BP).fold(foot, f64::min);
         let line = move |x: f32, text: &'static str| {
             div()
                 .absolute()

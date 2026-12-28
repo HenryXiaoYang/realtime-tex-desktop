@@ -401,7 +401,7 @@ impl Doc {
             } else {
                 "Edit LaTeX"
             })
-            .xsmall()
+            .height(20.0)
             .primary()
             .own_press()
             .aside()
@@ -420,7 +420,7 @@ impl Doc {
             div()
                 .absolute()
                 .right(px((width - page_px(r[2], self.zoom) - pad).max(0.0)))
-                .top(px((page_px(r[1], self.zoom) - pad - 27.0).max(2.0)))
+                .top(px((page_px(r[1], self.zoom) - pad - 22.0).max(2.0)))
                 .child(edit)
                 .into_any_element(),
         )
