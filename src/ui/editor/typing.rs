@@ -1178,17 +1178,19 @@ impl Doc {
         cx.notify();
     }
 
-    /// ⌘M: a formula at the caret, edited as source in its paragraph's box.
+    /// ⌘M: a formula at the caret (after what is selected), open in the formula editor.
     pub fn insert_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready_caret(window, cx) {
             return;
         }
-        let text = format!("${}$", complete::MARK);
-        self.edit_tex_at_caret(&text, window, cx);
+        if let Some(c) = self.caret.as_mut() {
+            c.off = c.anchor.take().map_or(c.off, |a| a.max(c.off));
+        }
+        self.type_dollar(window, cx);
     }
 
     /// The caret's paragraph opened as source, with `text` (TeX, the caret at its MARK) typed
-    /// at the caret: a formula (⌘M), or a command begun with `\\`.
+    /// at the caret: a footnote, or a command begun with `\\`.
     pub(super) fn edit_tex_at_caret(
         &mut self,
         text: &str,

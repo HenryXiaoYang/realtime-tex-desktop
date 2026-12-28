@@ -373,6 +373,12 @@ struct Active {
     /// Edited in a panel under the page, which stays typeset, rather than a box in place of
     /// its lines.
     panel: Option<Panel>,
+    /// How much a new formula was set apart by before and after it, which goes with it if it
+    /// stays blank.
+    pads: [usize; 2],
+    /// A new display formula: `\end` goes on a line of its own once there is something in it
+    /// (blank, that would be a blank line, which TeX takes for the formula's end).
+    display: bool,
     /// Where the box was last drawn (page, box in sp): it stays there while the text has no
     /// typeset lines (a lone `\`, an error). A box that is not drawn loses focus and closes.
     last: Cell<Option<BoxSpot>>,
@@ -386,6 +392,8 @@ impl Active {
             frame,
             gap,
             panel: None,
+            pads: [0; 2],
+            display: false,
             last: Cell::new(None),
         }
     }

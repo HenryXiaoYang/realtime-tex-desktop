@@ -318,3 +318,99 @@ fn the_tikz_check(cx: &mut TestAppContext) {
     assert_eq!(text(cx), better);
     assert_eq!(cx.read(|cx| doc.read(cx).tikz_refusal()), None);
 }
+
+/// The Formula and Equation buttons open the formula editor, wherever the caret is; what is
+/// typed goes in as written, one undo takes it out, and left blank nothing stays behind.
+/// `cargo test the_buttons_open -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn the_buttons_open_the_formula_editor(cx: &mut TestAppContext) {
+    use crate::ui::editor::Panel;
+    const TEX: &str = "\\documentclass{report}\n\\usepackage{graphicx}\n\\begin{document}\n\
+\\section{Heat flow}\n\nHeat moves slowly here.\n\nMore words.\n\n\\begin{itemize}\n  \\item One thing\n\\end{itemize}\n\n\
+\\begin{figure}\n  \\includegraphics{pic}\n  \\caption{A caption}\n\\end{figure}\n\nLast one.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("buttons", TEX), "main.tex", 4);
+    let src = |cx: &mut gpui_kit::VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+    let write = |cx: &mut gpui_kit::VisualTestContext, tex: &str| {
+        doc.update_in(cx, |d, window, cx| {
+            d.input
+                .update(cx, |s, cx| s.replace_text_in_range(None, tex, window, cx));
+        });
+        cx.run_until_parked();
+        doc.update_in(cx, |d, window, cx| d.finish_formula(window, cx));
+    };
+    const EQUATION: &str = "\n\\begin{equation}\n  E % energy\n\\end{equation}";
+    for (at, after, line) in [
+        ("flow", "flow}", ""),
+        ("slowly", "slowly", "\n"),
+        ("words.", "words.", ""),
+        ("thing", "thing", ""),
+        ("A caption", "\\end{figure}", ""),
+        ("Last one.", "Last one.", ""),
+    ] {
+        for display in [false, true] {
+            for typed in ["E % energy", "E", ""] {
+                if typed.contains('%') != (display && !typed.is_empty()) {
+                    continue;
+                }
+                doc.update_in(cx, |d, window, cx| {
+                    d.set_caret(TEX.find(at).unwrap() + at.len(), cx);
+                    match display {
+                        true => d.insert_display_math(window, cx),
+                        false => d.insert_math(window, cx),
+                    }
+                });
+                calm(cx, &doc);
+                cx.read(|cx| {
+                    let d = doc.read(cx);
+                    let a = d.active.as_ref().expect("open");
+                    assert_eq!(a.panel, Some(Panel::Formula), "{at}");
+                    assert!(d.formula_anchor(a.range.start, a.panel).is_some(), "{at}");
+                    // LaTeX has nothing against it while it is blank
+                    assert!(!d.status.contains("LaTeX"), "{at}: {}", d.status);
+                    assert!(d.problems.is_empty(), "{at}: {:?}", d.problems);
+                });
+                write(cx, typed);
+                let want = match (typed, display) {
+                    ("", _) => TEX.to_string(),
+                    (_, true) => TEX.replacen(after, &format!("{after}{EQUATION}{line}"), 1),
+                    (_, false) => TEX.replacen(at, &format!("{at}$E$"), 1),
+                };
+                assert_eq!(src(cx), want, "{at}");
+                calm(cx, &doc);
+                if !typed.is_empty() {
+                    doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+                    assert_eq!(src(cx), TEX, "{at}: one undo step");
+                    calm(cx, &doc);
+                }
+            }
+        }
+    }
+    // a selection is not replaced by it, nor is a formula put into another
+    doc.update_in(cx, |d, window, cx| {
+        d.set_caret(TEX.find("slowly").unwrap(), cx);
+        d.extending(cx, |d, cx| d.move_word(1, cx));
+        d.insert_math(window, cx);
+    });
+    write(cx, "E");
+    assert_eq!(src(cx), TEX.replace("slowly", "slowly$E$"));
+    let with = src(cx);
+    doc.update_in(cx, |d, window, cx| {
+        d.set_caret(with.find("E$").unwrap(), cx);
+        d.insert_math(window, cx);
+        assert!(d.active.is_none());
+        assert_eq!(d.status, "Already inside a formula: edit it there");
+        d.undo(window, cx);
+    });
+    calm(cx, &doc);
+    // where there is no text yet: a new paragraph
+    doc.update_in(cx, |d, window, cx| {
+        d.set_caret(TEX.find("words.").unwrap() + "words.".len(), cx);
+        d.enter(false, cx);
+        d.insert_math(window, cx);
+        assert!(d.active.is_some());
+    });
+    write(cx, "E");
+    calm(cx, &doc);
+    assert_eq!(src(cx), TEX.replace("words.", "words.\n\n$E$"));
+}

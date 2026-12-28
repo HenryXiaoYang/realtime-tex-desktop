@@ -137,7 +137,7 @@ fonts and ticks. Check the typeset pages for the final result.
   line break (`\\`); Tab and Shift-Tab nest and un-nest list items; Backspace and Delete remove a character,
   a whole `\ref`/`\cite` or formula, or join two paragraphs or items. Undo takes back a word at a
   time (in Chinese, Japanese, Thai…, one input-method commit). ⌘M opens a formula in the
-  paragraph's source box, and typing `\` opens that box with the command begun (with its
+  formula editor, and typing `\` opens the paragraph's source box with the command begun (with its
   completions), so `\title{…}` goes in as TeX. A command still being typed (`\ti`, an open
   `{`) waits in the box and reaches the source once it is whole or the box closes, so LaTeX never
   typesets half of it. An empty heading (just its number) takes the caret after the number, and
@@ -227,7 +227,8 @@ Images and linked files still need to be available in the destination project.
   line breaks inside quoted cells to spaces. Undo reverses the paste in one step.
 
 - Formulas have their own editor: double-click one (`$…$`, `\(…\)`, `$$…$$`, `\[…\]` or an
-  equation environment), or type `$` at the caret, and a panel opens under it with the formula's
+  equation environment), type `$` or press ⌘M at the caret, or choose Formula or Equation on the
+  Insert tab, and a panel opens under it with the formula's
   TeX and buttons for structures, Greek letters, operators, relations and arrows. The page keeps
   the formula typeset in place and redraws it with each keystroke; the paragraph around it is
   not turned into source. A second `$` or Escape closes the panel with the caret after the

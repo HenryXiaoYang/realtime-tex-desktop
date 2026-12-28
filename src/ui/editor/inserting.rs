@@ -277,15 +277,25 @@ impl Doc {
         self.new_comment = self.active.is_some().then_some(text);
     }
 
-    /// A numbered display formula at the caret, written in the source box.
+    /// A numbered display formula at the caret, open in the formula editor.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready_caret(window, cx) {
             return;
         }
-        let m = complete::MARK;
         self.caret_for_box(false);
-        self.edit_tex_at_caret(
-            &format!("\n\\begin{{equation}}\n  {m}\n\\end{{equation}}\n"),
+        let Some(off) = self.caret.as_ref().map(|c| c.off) else {
+            return;
+        };
+        const OPEN: &str = "\\begin{equation}\n  ";
+        // on lines of its own, in its paragraph still: no blank line around it
+        let before = self.source[..off].trim_end_matches([' ', '\t']);
+        let after = self.source[off..].trim_start_matches([' ', '\t']);
+        let line = |there: bool| if there { "" } else { "\n" };
+        self.new_formula(
+            off,
+            &format!("{OPEN}\\end{{equation}}"),
+            OPEN.len(),
+            [line(before.ends_with('\n')), line(after.starts_with('\n'))],
             window,
             cx,
         );

@@ -230,6 +230,26 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
+        // beside another formula a space keeps the two apart: `$a$$ $` would read as `$$`
+        let (before, after) = (
+            self.source[..off].ends_with('$'),
+            self.source[off..].starts_with('$'),
+        );
+        let pads = [before, after].map(|beside| if beside { " " } else { "" });
+        self.new_formula(off, math::EMPTY_INLINE, 1, pads, window, cx);
+    }
+
+    /// `formula`, with nothing in it, at `off` between `pads`, open in the formula editor with
+    /// the cursor at `inside` of it.
+    pub(super) fn new_formula(
+        &mut self,
+        off: usize,
+        formula: &str,
+        inside: usize,
+        pads: [&'static str; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // inside a formula already a dollar sign opens nothing (in math mode TeX would take it
         // for the end of the formula, or an error)
         if math::formula_at(&self.source, off).is_some_and(|f| f.start < off && off < f.end) {
@@ -240,21 +260,25 @@ impl Doc {
         self.checkpoint();
         self.typing = None;
         self.overlay = None;
-        // beside another formula a space keeps the two apart: `$a$$ $` would read as `$$`
-        let (before, after) = (
-            self.source[..off].ends_with('$'),
-            self.source[off..].starts_with('$'),
-        );
-        let tex = format!(
-            "{}{}{}",
-            if before { " " } else { "" },
-            math::EMPTY_INLINE,
-            if after { " " } else { "" }
-        );
-        if self.replace(off..off, &tex, cx) {
-            let inside = off + usize::from(before) + 1;
-            self.open_formula(inside, inside, true, window, cx);
+        let mut tex = [pads[0], formula, pads[1]].concat();
+        let at = pads[0].len() + inside;
+        // (the space that holds a blank one open is typed over)
+        let select = formula == math::EMPTY_INLINE;
+        let at_source = off + at;
+        if self.replace(off..off, &tex, cx)
+            && self.open_formula(at_source, at_source, select, window, cx)
+        {
+            if let Some(a) = self.active.as_mut() {
+                a.pads = pads.map(str::len);
+                a.display = !select;
+            }
+            return;
         }
+        // where no block is yet (a new paragraph): a box of its own there
+        self.replace(off..off + tex.len(), "", cx);
+        self.undo.pop();
+        tex.insert(at, complete::MARK);
+        self.edit_tex_at_caret(&tex, window, cx);
     }
 
     /// A `$` typed in the formula editor ends it (and goes no further into the TeX).
@@ -288,6 +312,8 @@ impl Doc {
             // blank: it goes, and only it (never a formula with something in it)
             return Some(match math::blank_formula(&self.source, a.range.clone()) {
                 Some(gone) => {
+                    // with what a new one was set apart by
+                    let gone = gone.start - a.pads[0]..gone.end + a.pads[1];
                     self.replace(gone.clone(), "", cx);
                     gone.start
                 }
@@ -343,6 +369,13 @@ impl Doc {
     pub(super) fn formula_anchor(&self, start: usize, panel: Option<Panel>) -> Option<(u32, f64)> {
         let b = self.active_block()?;
         let bi = self.blocks.iter().position(|x| std::ptr::eq(x, b))?;
+        // nothing of it is on a page yet (a new formula after a heading): under what is before it
+        if b.rows.is_empty() {
+            let drawn = |i: &usize| !self.blocks[*i].rows.is_empty();
+            let mut near = (0..bi).rev().chain(bi + 1..self.blocks.len());
+            let last = self.blocks[near.find(drawn)?].rows.last()?;
+            return Some((last.page, last.bbox[3]));
+        }
         let bottom = |page: u32, from: f64| {
             b.rows
                 .iter()

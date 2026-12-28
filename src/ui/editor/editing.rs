@@ -407,6 +407,7 @@ impl Doc {
         match &a.gap {
             Some(g) if !new.is_empty() && g.sep_before => new.insert_str(0, "\n\n"),
             Some(_) if !new.is_empty() => new.push_str("\n\n"),
+            None if a.display && !new.trim().is_empty() && !new.ends_with('\n') => new.push('\n'),
             _ => {}
         }
         if self.replace(region.clone(), &new, cx)

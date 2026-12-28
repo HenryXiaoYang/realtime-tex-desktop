@@ -98,7 +98,7 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     assert!(src(cx, &doc).contains("Used \\href{https://example.com}{a site}"));
     typesets_and_undoes(cx, &doc, &base, "link with its own text");
 
-    // a footnote and a display formula open the source box at the caret
+    // a footnote opens the source box at the caret
     doc.update_in(cx, |d, window, cx| {
         at(d, cx);
         d.insert_footnote(window, cx);
@@ -125,7 +125,7 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     calm(cx, &doc);
     assert_eq!(src(cx, &doc), base, "footnote undone");
-    // a display formula: an equation in the box, the caret in it
+    // a display formula: an equation open in the formula editor, the cursor in it
     doc.update_in(cx, |d, window, cx| {
         at(d, cx);
         d.insert_display_math(window, cx);
@@ -134,7 +134,7 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     doc.update_in(cx, |d, window, cx| {
         let v = d.input.read(cx).value().to_string();
         let cur = d.input.read(cx).cursor();
-        assert!(v[..cur].ends_with("\\begin{equation}\n  "), "{v:?}");
+        assert_eq!((v.as_str(), cur), ("\n  ", 3));
         d.input.update(cx, |s, cx| {
             s.replace_text_in_range(None, "E=mc^2", window, cx)
         });
