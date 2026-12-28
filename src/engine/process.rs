@@ -2,6 +2,7 @@
 // into messages. Also where rtex, its build files and TeX are found.
 use super::protocol::{Msg, parse};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -92,6 +93,10 @@ pub struct Rtex {
     build: PathBuf,
     /// The file edited (relative to the root): the main file, or one it \input's.
     file: String,
+    /// The main file's folder (relative to the root).
+    main_dir: PathBuf,
+    /// The other files as they were last given.
+    given: HashMap<String, String>,
 }
 
 impl Rtex {
@@ -151,6 +156,8 @@ impl Rtex {
             proc,
             build: build.to_owned(),
             file: file.to_string(),
+            main_dir: Path::new(main).parent().unwrap_or(Path::new("")).into(),
+            given: HashMap::new(),
         })
     }
 
@@ -240,6 +247,7 @@ impl Rtex {
     }
 
     /// Whether it has yet to start, the older rtex in its build folder still ending.
+    #[cfg(test)]
     pub fn waiting(&self) -> bool {
         matches!(*self.proc.lock().unwrap(), Proc::Waiting(_))
     }
@@ -259,9 +267,33 @@ impl Rtex {
     }
 
     /// The file edited made to read `text`, whatever it has on disk.
-    pub fn set_document(&mut self, text: &str) {
-        let path = self.file.clone();
+    pub fn set_edited(&mut self, text: &str) {
+        self.make_output(&self.file);
+        self.send(json!({"cmd": "set_document", "path": self.file, "text": text}));
+    }
+
+    /// The folder LaTeX writes the `.aux` of `path` in, once it is \include'd: the one it is in,
+    /// as seen from the main file. rtex makes those seen from the project's top, which are others
+    /// when the main file is in a folder, and the run fails.
+    fn make_output(&self, path: &str) {
+        let dir = Path::new(path).strip_prefix(&self.main_dir).ok();
+        if let Some(dir) = dir.and_then(Path::parent) {
+            for out in ["bg/pass-0", "bg/pass-1", "export"] {
+                let _ = std::fs::create_dir_all(self.build.join(out).join(dir));
+            }
+        }
+    }
+
+    /// Another file of the document made to read `text`, whatever it has on disk: rtex keeps a copy
+    /// of each, which it reads but once. False when that is what it was last given.
+    pub fn give(&mut self, path: String, text: String) -> bool {
+        if self.given.get(&path) == Some(&text) {
+            return false;
+        }
+        self.make_output(&path);
         self.send(json!({"cmd": "set_document", "path": path, "text": text}));
+        self.given.insert(path, text);
+        true
     }
 
     /// Typeset the whole document to a PDF at `out`; answered by a PdfExported event.

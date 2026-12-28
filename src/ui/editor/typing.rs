@@ -1347,10 +1347,15 @@ impl Doc {
         self.room_seen(rev, false);
     }
 
-    /// The revision rtex gives the last edit sent, once the first reply has told where its count
-    /// began; 0 until then (any update counts).
+    /// The revision rtex gives the last edit sent.
     pub(super) fn expected_revision(&self) -> u64 {
-        self.first_revision.map_or(0, |r| r + self.edits_sent)
+        self.revision + self.unanswered
+    }
+
+    /// rtex answered an edit or a file given: its revision then, none if it was refused.
+    pub(super) fn answered(&mut self, revision: Option<u64>) {
+        self.revision = revision.unwrap_or(self.revision);
+        self.unanswered = self.unanswered.saturating_sub(1);
     }
 
     /// Width in px of `text` in `face` at `size` px.

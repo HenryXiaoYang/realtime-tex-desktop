@@ -24,7 +24,7 @@ pub(super) fn printed_pages(blocks: &[document::Block]) -> BTreeMap<u32, Vec<Str
 
 impl Doc {
     /// The text printed on page `n`, block by block, for VoiceOver.
-    pub(super) fn text_of_page(&self, n: u32) -> SharedString {
+    pub(crate) fn text_of_page(&self, n: u32) -> SharedString {
         if let Some(t) = self.page_text.borrow().get(&n) {
             return t.clone();
         }
@@ -346,6 +346,7 @@ impl Doc {
                         .children(self.render_matches(n, h, cx))
                 })
                 .children(self.render_selection(n, cx))
+                .children(self.render_awaited(n, cx))
                 .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
                 .children(self.render_insert_menu(n))

@@ -312,13 +312,6 @@ impl Doc {
         }
     }
 
-    /// rtex's first reply, before any edit, says what revision its count began at.
-    pub(super) fn note_revision(&mut self, rev: u64) {
-        if self.first_revision.is_none() && self.edits_sent == 0 {
-            self.first_revision = Some(rev);
-        }
-    }
-
     pub(super) fn on_code(&mut self, cx: &mut Context<Self>) {
         let (region, new) = code_change(&self.source, self.code.read(cx).text());
         self.replace(region, &new, cx);
@@ -522,16 +515,9 @@ impl Doc {
         if let Some(r) = self.rtex.as_mut() {
             r.edit(start, end, text);
             self.edits_sent += 1;
+            self.unanswered += 1;
             self.edited_at = Instant::now();
-            // One outstanding span query and one trailing query, regardless
-            // of typing rate. Edits themselves still reach rtex immediately.
-            if self.spans_pending == 0 {
-                r.request_spans();
-                self.spans_pending = 1;
-            } else {
-                self.performance.spans_again = true;
-                self.performance.coalesced += 1;
-            }
+            self.ask_spans();
             self.refresh_saved_later(cx);
         }
         // the spans and the caret follow the edit until rtex's spans come back: the blocks stay
@@ -572,6 +558,9 @@ impl Doc {
         }
         self.last_edit = start..start + text.len();
         self.source.replace_range(start..end, text);
+        if numbers::brings_numbers(&self.source, self.last_edit.clone()) {
+            self.run_after_edits(cx);
+        }
         if !shifted {
             self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
             self.blocks_changed();
@@ -617,13 +606,32 @@ impl Doc {
         true
     }
 
+    /// One outstanding span query and one trailing query, regardless of typing rate. Edits
+    /// themselves still reach rtex immediately.
+    pub(super) fn ask_spans(&mut self) {
+        let Some(r) = self.rtex.as_mut() else { return };
+        if self.spans_pending == 0 {
+            r.request_spans();
+            self.spans_pending = 1;
+        } else {
+            self.performance.spans_again = true;
+            self.performance.coalesced += 1;
+        }
+    }
+
     /// The source offset the user is working at on the pages, for the code editor to open at: the
     /// caret in the box being edited, else the caret, else the selection, else the first block in
     /// view.
-    fn source_focus(&self, cx: &App) -> Option<usize> {
+    pub(super) fn source_focus(&self, cx: &App) -> Option<usize> {
         if let Some(a) = &self.active {
             let inside = (!a.in_panel()).then(|| self.input.read(cx).cursor());
-            return Some(a.range.start + inside.unwrap_or(0));
+            // (after what new text is given around it, once there is some)
+            let new = a
+                .gap
+                .as_ref()
+                .filter(|g| self.source[a.range.clone()] != g.was);
+            let before = new.map_or(0, |g| g.place.before.len());
+            return Some(a.range.start + before + inside.unwrap_or(0));
         }
         if let Some(c) = &self.caret {
             return Some(c.off);

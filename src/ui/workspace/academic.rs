@@ -8,7 +8,7 @@ use super::{
 use crate::document::{
     academic::{self, Operation, Revision},
     element::{self, Kind},
-    insert, preamble, scan,
+    insert, preamble, refer, scan,
 };
 use crate::ui::dialog::WindowExt;
 use crate::ui::editor::read_text;
@@ -18,13 +18,13 @@ use std::{
     ops::Range,
 };
 
-// Use the most recent LaTeX run. Unlabelled displays only have a source order.
-fn equation_numbers(root: &Path, path: &str) -> BTreeMap<String, String> {
+/// The .aux files of the most recent LaTeX run, as one text: the main file's, and those of the
+/// files it includes.
+pub(super) fn aux(root: &Path, path: &str) -> String {
     let main = crate::document::main_for(root, path);
     let name = PathBuf::from(&main).with_extension("aux");
-    let mut numbers = BTreeMap::new();
     let Some(name) = name.file_name() else {
-        return numbers;
+        return String::new();
     };
     let mut dirs = vec![crate::engine::build_dir(root, path).join("bg")];
     if main != path {
@@ -33,23 +33,22 @@ fn equation_numbers(root: &Path, path: &str) -> BTreeMap<String, String> {
     let newest = dirs
         .into_iter()
         .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten())
-        .map(|entry| entry.path().join(name))
-        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .map(|entry| entry.path())
+        .filter_map(|d| Some((d.join(name).metadata().ok()?.modified().ok()?, d)))
         .max_by_key(|(time, _)| *time);
-    if let Some(text) = newest.and_then(|(_, p)| fs::read_to_string(p).ok()) {
-        for line in text.lines() {
-            if let Some((key, rest)) = line
-                .strip_prefix("\\newlabel{")
-                .and_then(|s| s.split_once("}{"))
-                && rest.starts_with('{')
-                && let Some(end) = scan::group_close(rest, 0)
-                && end > 1
-            {
-                numbers.insert(key.into(), rest[1..end].into());
-            }
-        }
+    let Some((_, dir)) = newest else {
+        return String::new();
+    };
+    let mut text = fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let parts: Vec<_> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("\\@input{")?.strip_suffix('}'))
+        .filter_map(|part| fs::read_to_string(dir.join(part)).ok())
+        .collect();
+    for part in parts {
+        text += &part;
     }
-    numbers
+    text
 }
 
 fn project_path(root: &Path, name: &str) -> Result<PathBuf, String> {
@@ -247,13 +246,21 @@ impl Workspace {
                         .label("Apply to All Listed Files")
                         .on_click(move |_, w, cx| {
                             w.close_dialog(cx);
-                            let _ = weak.update(cx, |s, cx| s.apply_plan(&plan, w, cx));
+                            let _ = weak.update(cx, |s, cx| {
+                                s.apply_plan(&plan, w, cx);
+                            });
                         }),
                 )
         });
     }
 
-    fn apply_plan(&mut self, plan: &[Revision], w: &mut Window, cx: &mut Context<Self>) {
+    /// Makes the changes of `plan`, each in its file's tab: whether all of them were made.
+    pub(super) fn apply_plan(
+        &mut self,
+        plan: &[Revision],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let original = self.doc().cloned();
         let mut ready = vec![];
         // Preflight every buffer before editing any. Opening 100 chapters must
@@ -263,11 +270,11 @@ impl Workspace {
             if project_path(&self.root, path).is_err() {
                 self.status = format!("Cannot edit {path}");
                 cx.notify();
-                return;
+                return false;
             }
             self.open_tab(path.clone(), true, w, cx);
             let Some(doc) = self.doc().cloned().filter(|d| d.read(cx).path == *path) else {
-                return;
+                return false;
             };
             let valid = doc.update(cx, |d, cx| {
                 d.leave(w, cx);
@@ -277,7 +284,7 @@ impl Workspace {
             if !valid {
                 self.status = format!("{path} changed. Nothing applied. Run the preview again.");
                 cx.notify();
-                return;
+                return false;
             }
             ready.push(doc);
         }
@@ -298,7 +305,8 @@ impl Workspace {
             "Updated {done} of {} · Undo in each tab",
             count(plan.len(), "file", "files")
         );
-        cx.notify()
+        cx.notify();
+        done == plan.len()
     }
 
     /// The files `doc`'s document is made of and their text, as the tabs have it.
@@ -306,14 +314,19 @@ impl Workspace {
         let mut open = self.snapshots(cx);
         let root = self.root.canonicalize();
         let root = root.as_ref().unwrap_or(&self.root);
-        let files = doc.read(cx).files().tree().into_iter().map(|(path, text)| {
-            let file = path.canonicalize().unwrap_or(path);
-            let path = crate::ui::slashed(file.strip_prefix(root).unwrap_or(&file));
-            // (as a tab reads it: its line ends too)
-            let read = || Some(read_text(&file, true).ok()?.0);
-            let text = open.remove(&path).or_else(read).unwrap_or(text);
-            (path, text)
-        });
+        let files = doc
+            .read(cx)
+            .files(cx)
+            .tree()
+            .into_iter()
+            .map(|(path, text)| {
+                let file = path.canonicalize().unwrap_or(path);
+                let path = crate::ui::slashed(file.strip_prefix(root).unwrap_or(&file));
+                // (as a tab reads it: its line ends too)
+                let read = || Some(read_text(&file, true).ok()?.0);
+                let text = open.remove(&path).or_else(read).unwrap_or(text);
+                (path, text)
+            });
         files.collect()
     }
 
@@ -453,7 +466,7 @@ impl Workspace {
                 for (path, src) in
                     read_project(&root, &settings, open, false, true).unwrap_or_default()
                 {
-                    let numbers = equation_numbers(&root, &path);
+                    let numbers = refer::label_numbers(&aux(&root, &path));
                     let mut regions = scan::display_math_regions(&src);
                     regions.sort_by_key(|r| r.start);
                     for (i, r) in regions.iter().enumerate() {
@@ -669,22 +682,27 @@ fn house_text(dir: &Path, main: &str) -> String {
 }
 
 impl Workspace {
-    /// Cites `key` at the caret of `doc`, whose document then prints it.
+    /// Cites `keys` (`a,b`) by `\command` at the caret of `doc`, whose document then prints them.
     pub(super) fn cite(
         &mut self,
         doc: &Entity<Doc>,
-        key: &str,
+        (keys, command): (&str, &str),
         w: &mut Window,
         c: &mut Context<Self>,
     ) {
-        let bib = doc.read(c).files().bib_files().into_iter().find(|p| {
-            let text = fs::read_to_string(p).unwrap_or_default();
-            insert::bib_entries(&text).iter().any(|e| e.key == key)
+        // the first file that has each
+        let mut left: Vec<_> = keys.split(',').collect();
+        let mut bibs = doc.read(c).files(c).bib_files();
+        bibs.retain(|p| {
+            let before = left.len();
+            let entries = insert::bib_entries(&fs::read_to_string(p).unwrap_or_default());
+            left.retain(|k| !entries.iter().any(|e| e.key == *k));
+            left.len() < before
         });
         let before = doc.read(c).source.len();
-        doc.update(c, |d, c| d.insert_citation(key, c));
+        doc.update(c, |d, c| d.insert_citation(keys, command, c));
         if doc.read(c).source.len() != before {
-            self.link_bibliography(doc, bib.into_iter().collect(), true, "", w, c);
+            self.link_bibliography(doc, bibs, true, "", w, c);
         }
     }
 
@@ -708,7 +726,7 @@ impl Workspace {
             return c.notify();
         }
         // of several, those with something cited
-        let mut bibs = doc.read(c).files().bib_files();
+        let mut bibs = doc.read(c).files(c).bib_files();
         let cited = |p: &PathBuf| {
             let text = fs::read_to_string(p).unwrap_or_default();
             let entries = insert::bib_entries(&text);
@@ -834,7 +852,7 @@ impl Workspace {
         let active = own
             .map(|d| d.path.clone())
             .filter(|p| p.to_lowercase().ends_with(".bib"));
-        let (files, dir) = own.map(|d| (d.files(), d.dir())).unzip();
+        let (files, dir) = own.map(|d| (d.files(c), d.dir())).unzip();
         self.academic_job(
             w,
             c,
@@ -1175,7 +1193,7 @@ mod tests {
                         own.update(c, |d, c| {
                             d.visit_offset(d.source.find("here").unwrap(), w, c)
                         });
-                        s.cite(&own, "a", w, c)
+                        s.cite(&own, ("a", "cite"), w, c)
                     });
                     cx.run_until_parked();
                 };

@@ -364,8 +364,8 @@ fn in_comment(src: &str, at: usize) -> bool {
     super::preamble::commented(src, at)
 }
 
-/// The files `text` brings in with `\input`, `\include` and `\subfile`: where the command stands,
-/// and the name it gives.
+/// The files `text` brings in with `\input`, `\include` and `\subfile`: where the command stands, to
+/// its `}` or the last letter of a name without braces, and the name it gives.
 pub(super) fn includes(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut out = vec![];
     let verbatim = super::scan::verbatim_regions(text);
@@ -380,13 +380,22 @@ pub(super) fn includes(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
                 continue;
             }
             let open = open + text[open..].len() - text[open..].trim_start_matches(' ').len();
-            if text[open..].starts_with('{')
-                && let Some(close) = group_close(text, open)
-            {
-                let name = text[open + 1..close].trim();
-                if !name.is_empty() && !name.contains(['\\', '#', '$']) {
-                    out.push((i..close + 1, name.to_string()));
-                }
+            let (name, close) = if text[open..].starts_with('{') {
+                let Some(close) = group_close(text, open) else {
+                    continue;
+                };
+                (&text[open + 1..close], close)
+            } else if cmd == "\\input" {
+                // TeX's own `\input name`: up to a space, or another command
+                let end = text[open..].find(|c: char| c.is_whitespace() || "\\{}%".contains(c));
+                let end = end.map_or(text.len(), |end| open + end);
+                (&text[open..end], end - 1)
+            } else {
+                continue;
+            };
+            let name = name.trim();
+            if !name.is_empty() && !name.contains(['\\', '#', '$']) {
+                out.push((i..close + 1, name.to_string()));
             }
         }
     }
@@ -542,32 +551,136 @@ fn what_is_labelled(src: &str, at: usize) -> (&'static str, String) {
     }
 }
 
-/// TeX as readable text, roughly: commands and braces dropped.
-fn plain(tex: &str) -> String {
+/// TeX's accents by the command that puts each on the letter after it, as Unicode's combining marks.
+const ACCENTS: &[(&str, char)] = &[
+    ("`", '\u{300}'),
+    ("'", '\u{301}'),
+    ("^", '\u{302}'),
+    ("~", '\u{303}'),
+    ("=", '\u{304}'),
+    ("u", '\u{306}'),
+    (".", '\u{307}'),
+    ("\"", '\u{308}'),
+    ("r", '\u{30a}'),
+    ("H", '\u{30b}'),
+    ("v", '\u{30c}'),
+    ("d", '\u{323}'),
+    ("c", '\u{327}'),
+    ("k", '\u{328}'),
+];
+
+/// The commands that print a letter, or their own name.
+const LETTERS: &[(&str, &str)] = &[
+    ("ss", "ß"),
+    ("o", "ø"),
+    ("O", "Ø"),
+    ("l", "ł"),
+    ("L", "Ł"),
+    ("ae", "æ"),
+    ("AE", "Æ"),
+    ("oe", "œ"),
+    ("OE", "Œ"),
+    ("aa", "å"),
+    ("AA", "Å"),
+    ("i", "i"),
+    ("j", "j"),
+    ("TeX", "TeX"),
+    ("LaTeX", "LaTeX"),
+    ("LaTeXe", "LaTeXe"),
+    ("BibTeX", "BibTeX"),
+];
+
+/// Text as a search compares it: in lower case, without accents (`Erdős` is found by `erdos`).
+pub fn fold(text: &str) -> String {
+    icu_normalizer::DecomposingNormalizer::new_nfkd()
+        .normalize(&text.to_lowercase())
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'ø' => 'o',
+            'ł' => 'l',
+            'đ' => 'd',
+            'ı' => 'i',
+            c => c,
+        })
+        .collect()
+}
+
+/// TeX as readable text, roughly: commands and braces dropped, accented letters as they print.
+pub(super) fn plain(tex: &str) -> String {
     let mut out = String::new();
     let mut chars = tex.chars().peekable();
+    let mut accent = None;
     while let Some(c) = chars.next() {
         match c {
             '\\' => {
-                if chars.peek().is_some_and(|c| !c.is_ascii_alphabetic()) {
-                    out.extend(chars.next());
+                let mut name = String::new();
+                while let Some(c) = chars.next_if(|c| c.is_ascii_alphabetic()) {
+                    name.push(c);
+                }
+                if name.is_empty() {
+                    name.extend(chars.next());
                 } else {
-                    let mut name = String::new();
-                    while let Some(c) = chars.next_if(|c| c.is_ascii_alphabetic()) {
-                        name.push(c);
-                    }
-                    // logos print their name
-                    if ["TeX", "LaTeX", "LaTeXe", "BibTeX"].contains(&name.as_str()) {
-                        out.push_str(&name);
-                    }
+                    // (the space that ends a command is not printed)
+                    while chars.next_if_eq(&' ').is_some() {}
+                }
+                let find = |(n, _): &&(&str, char)| *n == name;
+                if let Some((_, mark)) = ACCENTS.iter().find(find) {
+                    accent = Some(*mark);
+                } else if let Some((_, text)) = LETTERS.iter().find(|(n, _)| *n == name) {
+                    out.push_str(text);
+                    out.extend(accent.take());
+                } else if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    out.push_str(&name);
                 }
             }
             '{' | '}' | '$' => {}
             '~' => out.push(' '),
-            c => out.push(c),
+            c => {
+                out.push(c);
+                out.extend(accent.take());
+            }
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    icu_normalizer::ComposingNormalizer::new_nfc()
+        .normalize(&out)
+        .into_owned()
+}
+
+/// The names of an `author` field as a citation gives them: "Knuth", "Knuth and Lamport",
+/// "Knuth et al.".
+fn cited(names: &str) -> String {
+    // its words, a group being one: `{World Health Organization}`, `Erd{\H o}s`
+    let mut words: Vec<String> = vec![];
+    let mut depth = 0;
+    for part in names.split_whitespace() {
+        match words.last_mut().filter(|_| depth > 0) {
+            Some(word) => *word += &format!(" {part}"),
+            None => words.push(part.into()),
+        }
+        depth += super::scan::depth(part);
+    }
+    let people: Vec<String> = words
+        .split(|w| w == "and")
+        .map(|name| {
+            // `Knuth, Donald` begins with the surname; in `Ludwig van Beethoven` it begins at the
+            // first small letter, else it is the last word
+            let comma = name.iter().position(|w| w.ends_with(','));
+            let from = name.iter().position(|w| w.starts_with(char::is_lowercase));
+            let surname = match comma {
+                Some(end) => &name[..=end],
+                None => &name[from.unwrap_or(name.len().saturating_sub(1))..],
+            };
+            plain(surname.join(" ").trim_end_matches(','))
+        })
+        .collect();
+    match people.as_slice() {
+        [one] => one.clone(),
+        [one, two] if two != "others" => format!("{one} and {two}"),
+        [one, ..] => format!("{one} et al."),
+        [] => String::new(),
+    }
 }
 
 /// Whether a document of these files says where its references come from.
@@ -748,6 +861,8 @@ pub struct BibEntry {
     pub kind: String,
     pub title: String,
     pub author: String,
+    /// The authors as a citation names them.
+    pub by: String,
     pub year: String,
 }
 
@@ -782,12 +897,21 @@ pub fn bib_entries(bib: &str) -> Vec<BibEntry> {
                 .map(|v| plain(&v))
                 .unwrap_or_default()
         };
+        let names = ["author", "editor", "organization"];
+        let names = names.iter().find_map(|n| field_of(fields, n));
+        let names = names.unwrap_or_default();
+        // biblatex's `date = {2019-05-01}`
+        let year = field_of(fields, "year").or_else(|| {
+            let date = field_of(fields, "date")?;
+            Some(date.get(..4)?.to_string())
+        });
         out.push(BibEntry {
             key: key.trim().to_string(),
             kind,
             title: field("title"),
-            author: field("author"),
-            year: field("year"),
+            author: plain(&names),
+            by: cited(&names),
+            year: year.map(|y| plain(&y)).unwrap_or_default(),
         });
         from = body_end;
     }
@@ -816,33 +940,22 @@ fn field_of(fields: &str, name: &str) -> Option<String> {
     None
 }
 
-/// What a picker row shows for an entry: author, year and title.
-pub fn bib_line(e: &BibEntry) -> String {
-    let who = e
-        .author
-        .split(" and ")
-        .next()
-        .map(|a| a.split(',').next().unwrap_or(a).trim())
-        .unwrap_or("");
-    let etal = if e.author.contains(" and ") {
-        " et al."
-    } else {
-        ""
-    };
-    let mut s = String::new();
-    if !who.is_empty() {
-        s.push_str(&format!("{who}{etal}"));
-    }
-    if !e.year.is_empty() {
-        s.push_str(&format!(" ({})", e.year));
-    }
-    if !e.title.is_empty() {
-        if !s.is_empty() {
-            s.push_str(" — ");
+impl BibEntry {
+    /// Who and when, as the text cites it: "Knuth and Lamport (1984)".
+    pub fn cited(&self) -> String {
+        match (self.by.as_str(), self.year.as_str()) {
+            ("", year) => year.into(),
+            (by, "") => by.into(),
+            (by, year) => format!("{by} ({year})"),
         }
-        s.push_str(&e.title);
     }
-    s
+}
+
+/// What a list shows for an entry: author, year and title.
+pub fn bib_line(e: &BibEntry) -> String {
+    let parts = [e.cited(), e.title.clone()];
+    let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    parts.join(" — ")
 }
 
 /// The image formats LuaLaTeX's graphicx reads.
@@ -1117,6 +1230,17 @@ mod tests {
         let t = "\\input{a} text \\include{b/c}\n% \\input{no}\n\\inputminted{x}{y}\n\\subfile{d.e} \\input {f}\n\\input{\\jobname}";
         let names: Vec<_> = includes(t).into_iter().map(|(_, n)| n).collect();
         assert_eq!(names, ["a", "b/c", "d.e", "f"]);
+        // TeX's own form, to the last byte of the name
+        let t = "\\input ch/a % \\input no\n\\input\\x \\input ch/é";
+        let found: Vec<_> = includes(t).into_iter().map(|(r, n)| (&t[r], n)).collect();
+        let want = ["ch/a", "ch/é"].map(|n| (format!("\\input {n}"), n.to_string()));
+        assert_eq!(found.len(), 2);
+        assert!(
+            found
+                .iter()
+                .zip(&want)
+                .all(|(f, w)| f.0 == w.0 && f.1 == w.1)
+        );
     }
 
     #[test]
@@ -1196,10 +1320,35 @@ mod tests {
         assert_eq!(e[0].year, "1984");
         assert_eq!(
             bib_line(&e[0]),
-            "Knuth et al. (1984) — Literate Programming"
+            "Knuth and Other (1984) — Literate Programming"
         );
         assert_eq!(e[1].key, "lamport");
         assert_eq!(e[1].title, "LaTeX: A Document Preparation System");
+    }
+
+    #[test]
+    fn sources_are_named_as_a_citation_names_them() {
+        let by = |author: &str| {
+            let bib = format!("@article{{k,\n author = {{{author}}},\n date = {{2019-05-01}}\n}}");
+            bib_entries(&bib).remove(0).cited()
+        };
+        assert_eq!(by(r#"M{\"u}ller, Jane"#), "Müller (2019)");
+        assert_eq!(
+            by(r"Paul Erd{\H o}s and Alfr\'ed R\'{e}nyi"),
+            "Erdős and Rényi (2019)"
+        );
+        assert_eq!(
+            by("van der Waals, J. and B and C"),
+            "van der Waals et al. (2019)"
+        );
+        assert_eq!(by("Ludwig van Beethoven"), "van Beethoven (2019)");
+        assert_eq!(
+            by("{World Health Organization and Others}"),
+            "World Health Organization and Others (2019)"
+        );
+        assert_eq!(by("Vaswani, A. and others"), "Vaswani et al. (2019)");
+        assert_eq!(by(r"S{\o}ren \v{S}ikic"), "Šikic (2019)");
+        assert_eq!(fold("Erdős, Müller, Søren"), "erdos, muller, soren");
     }
 
     #[test]

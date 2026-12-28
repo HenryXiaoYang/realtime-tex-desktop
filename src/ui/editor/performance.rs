@@ -129,13 +129,9 @@ impl Doc {
             let Ok(text) = fs::read_to_string(self.root.join(main)) else {
                 return error(self, "Cannot read the main file", cx);
             };
-            let Some(end) = document::preamble::begin_document(&text) else {
+            let Some(wrapper) = chapters::wrapper(&text) else {
                 return error(self, "Cannot find the main preamble", cx);
             };
-            let wrapper = format!(
-                "{}\\begin{{document}}\n\\input{{chapter.tex}}\n\\end{{document}}\n",
-                &text[..end]
-            );
             let base = engine::build_dir(&self.root, &self.path);
             let dir = base.join(format!(
                 "chapter-{}-{}",

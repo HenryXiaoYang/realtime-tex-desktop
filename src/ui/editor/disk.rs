@@ -153,6 +153,7 @@ impl Doc {
     /// A look for the watch: a change is let settle for one look first.
     fn poll_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.flush_draft(cx);
+        self.run_if_due(cx);
         let now = stamp(&self.root.join(&self.path));
         if now.is_some() && now != self.disk.stamp && self.disk.pending != now {
             self.disk.pending = now;

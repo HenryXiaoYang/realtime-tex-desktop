@@ -1290,7 +1290,7 @@ mod tests {
             assert_eq!(on(d, FormatOp::List("itemize")), plain);
             assert_eq!(on(d, FormatOp::Inline("textbf")), plain);
             // a citation is not one more in the paragraph's before it
-            d.insert_citation("b", cx);
+            d.insert_citation("b", "cite", cx);
             assert_eq!(
                 d.source,
                 format!("{HEAD}One \\cite{{a}}\n\n\\cite{{b}}{TAIL}")

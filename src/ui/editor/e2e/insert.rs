@@ -48,7 +48,10 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     );
     // a cross-reference to it
     doc.update(cx, |d, cx| {
-        let l = d.labels().into_iter().find(|l| l.key == "fig:rtd-test-pic");
+        let l = d
+            .labels(cx)
+            .into_iter()
+            .find(|l| l.key == "fig:rtd-test-pic");
         let l = l.expect("its label");
         assert_eq!(l.kind, "Figure");
         // (graphicx went into the preamble, above it)
@@ -204,7 +207,9 @@ fn insert_everywhere(cx: &mut TestAppContext) {
         ("ref", 1, |d, _, cx| {
             d.insert_inline("Figure~\\ref{fig:a}", &[], cx)
         }),
-        ("cite-merge", 1, |d, _, cx| d.insert_citation("k", cx)),
+        ("cite-merge", 1, |d, _, cx| {
+            d.insert_citation("k", "cite", cx)
+        }),
         ("link", 1, |d, _, cx| {
             d.insert_link("https://example.com/a b", "site", cx)
         }),
@@ -303,7 +308,7 @@ fn without_a_caret_it_goes_after_the_text(cx: &mut TestAppContext) {
                 (d.blocks[bi].range.start, d.blocks[bi].range.start)
             });
             assert!(d.ready_caret(window, cx), "{after}: {}", d.status);
-            d.insert_citation("k", cx);
+            d.insert_citation("k", "cite", cx);
             assert_eq!(
                 d.source,
                 tex.replace(after, &format!("{after}\\cite{{k}}")),

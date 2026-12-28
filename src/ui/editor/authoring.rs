@@ -41,7 +41,7 @@ impl Doc {
                     self.replace(at..at, &format!("{definition}\n"), cx);
                 }
             }
-        } else if !self.files().others().iter().any(|s| {
+        } else if !self.files(cx).others().iter().any(|s| {
             preamble::packages(s).iter().any(|p| p == "changes") && author_declared(s, author)
         }) {
             self.status =

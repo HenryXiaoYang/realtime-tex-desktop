@@ -74,6 +74,14 @@ take until the next full compile to appear.
 
 ## Work with references and project text
 
+- **Citation** finds a source by any of its authors, its year or words of its title; accents
+  need not be typed. Enter puts in the one found. To cite several, press ↓ and tick them with
+  Space (or click them), search again for the next, and Enter puts them all in one `\cite`.
+  When natbib or biblatex is loaded, by the document or by its class, choose between
+  “(Author, year)” and “Author (year)”. **New Entry** and **Import DOI** are in the same window.
+- **Cross-reference** lists every numbered heading, figure, table and equation, with its number
+  and its caption or formula. One without a label is given one as the reference to it goes in.
+  Its number shows at once; a full LaTeX run, started by itself, then prints it.
 - **References → Bibliography** searches project BibTeX records and edits the complete
   entry. **New Entry** can create a project-relative file. A document with no bibliography
   gets one with its first entry or citation, or from **Print Bibliography**: at the end of the
@@ -107,14 +115,15 @@ to editing.
 
 ## Design graphs and diagrams
 
-**Insert → Graph** opens a PGFPlots preview. Choose Line, Scatter or Bars. Drag
-points or click to append them. Enter pairs such as `0,1; 1,3; 2,2` and choose
-**Apply**. Points connect in entry order. X and Y label the axes. Use up to 250 points.
+**Insert → Graph** opens a PGFPlots preview. **Points** has a table of x and y beside it: type in
+a cell, press Enter for the one below, or paste two columns copied from a spreadsheet. Drag a
+point on the graph, or click to add one. Choose Line, Scatter or Bars. Points connect in the
+order of the table, 250 at most.
 
-Choose **Function** and try `y=sin(x); -6; 6` or `y=x^2-1; -2; 2`. Apply turns
-the formula into 81 editable points. Use explicit multiplication, parentheses,
-pi, sin and cos in radians, exp, sqrt, ln or abs. Choose a continuous domain with
-finite coordinates within ±10000. Lines join adjacent samples across discontinuities.
+**Function** draws a formula as you type it: `sin(x)`, `x^2 - 1`, `3x exp(-x/2)`, and the ends of
+x beside it (`-2pi` will do). It knows sin, cos, tan, their inverses and hyperbolics (in radians),
+exp, ln, log10, log2, sqrt, abs, pi and e. What is wrong is said under the field that has it. The
+TeX has the formula itself, for pgfplots to draw.
 
 **Insert → TikZ Canvas** offers rectangles, rounded boxes and circles. Type a label,
 choose a shape and click to place it. Drag to move it or select it and use **Apply**
@@ -399,6 +408,7 @@ Images and linked files still need to be available in the destination project.
 - A `.tex` file typeset before shows its last pages as soon as it opens, to read and scroll only, until the new ones are ready (which takes minutes for a long document). A label at the top says which they are: **Last typeset pages · updating…**, **Saved pages that don’t match the file · updating…** when the files have changed since, or hold unsaved changes you didn’t keep, (small edits are typeset a paragraph at a time, so about 20 seconds after you stop typing the app has the whole document typeset once more to bring the saved pages up to date; changes made just before closing may not be in them), or **Saved pages · couldn’t be updated** when LaTeX or rtex failed. Clearing the build cache (Settings) removes them.
 - A `.tex` file with Windows line endings (`\r\n`) is rewritten with Unix ones (`\n`) when it opens, and the status bar says so: paragraphs are told apart by a blank line, and the editor and rtex have to count the same bytes. Other files keep their endings.
 - A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
+- A document in several files is typeset with the latest text of each: what is typed in another tab, saved or not, and what another program or Git writes to disk. The tab in view takes it in when you switch to it and within about a second after that, with one full run however much changed; the tabs not in view wait. **Recompile**, **Export PDF** and the runs when quitting take it in first. Only saving writes your files. A `.bib` or `.sty` file is read from disk at the next full run, so save it and use Recompile.
 - Chinese, Japanese and Korean need a document class or package that brings a font, as in any LaTeX document: `\documentclass[fontset=fandol]{ctexart}` typesets Chinese with the fonts TeX Live ships (`ctexart` alone asks for system fonts such as STSong and STKaiti, which current macOS no longer has, and fails with a fontspec error). Without one the characters are typed and kept in the source but LaTeX prints nothing for them.
 
 ## Review changes and check the document
@@ -553,7 +563,7 @@ saved blocks as copies of potentially sensitive text.
 
 ## Keep large projects responsive
 
-**View → Chapter Only** previews an included TeX file with the main file’s saved preamble.
+**View → Chapter Only** previews an included TeX file with the main file’s preamble.
 It creates a temporary wrapper in the build folder. Numbering, cross-references and
 commands defined in other chapters can differ. Turn it off to check the whole project
 and export. The source file you edit is the same in both modes.

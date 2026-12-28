@@ -70,7 +70,6 @@ impl Doc {
                     self.expected_revision(),
                     source_revision,
                 );
-                self.note_revision(source_revision);
                 self.layout_version = layout_version;
                 let first = self.preview.pages.is_empty();
                 let dirty = self
@@ -87,8 +86,7 @@ impl Doc {
                 self.bump(dirty);
                 self.find_fonts(cx);
                 // a layout with the latest edit in it: kept for the next time the file is opened
-                let latest = self.first_revision.unwrap_or(1) + self.edits_sent;
-                if stale_since.is_none() && source_revision >= latest {
+                if stale_since.is_none() && source_revision >= self.expected_revision() {
                     self.keep_pages(cx);
                     self.kept_revision = Some(source_revision);
                 }
@@ -100,6 +98,7 @@ impl Doc {
                 // a full run that caught up with the source
                 if stale_since.is_none() {
                     self.full_run_done();
+                    self.numbers_came(source_revision);
                     self.read_toc(cx);
                     self.quit_run_done(cx);
                     self.image_pending = None;
@@ -138,7 +137,6 @@ impl Doc {
                 );
                 self.bump(dirty);
                 self.status.clear();
-                self.note_revision(source_revision);
                 self.overlay_seen(source_revision);
                 // the fast path typesets a resized picture's paragraph with no full run after it
                 self.image_typeset(source_revision);
@@ -163,6 +161,27 @@ impl Doc {
             engine::Msg::Status(s) => self.status = s,
             // no text, no pages: not an error, but a sheet to start on
             engine::Msg::Failed if Place::none_yet(&self.source) => self.empty_sheet(window, cx),
+            engine::Msg::Taken {
+                revision,
+                background,
+                given,
+            } => {
+                self.answered(Some(revision));
+                if given {
+                    // the preamble may split the text here anew; numbers and pages need a run
+                    self.ask_spans();
+                    self.run_now();
+                } else if background {
+                    self.compiling = true;
+                    self.full_run_started();
+                } else {
+                    return;
+                }
+            }
+            engine::Msg::Refused(why) => {
+                self.answered(None);
+                self.status = why;
+            }
             engine::Msg::Failed => {
                 self.status = "LaTeX couldn’t typeset your last change: the pages still show the document from before it. Undo (⌘Z) or fix the TeX".into();
                 self.typeset_failed = true;
@@ -178,10 +197,12 @@ impl Doc {
                     });
                 }));
                 self.compiling = false;
+                self.awaited = None;
                 self.full_since = None;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
                 self.image_pending = None;
+                self.clear_broken_aux();
             }
             engine::Msg::Compiling => {
                 self.compiling = true;
@@ -320,6 +341,33 @@ impl Doc {
         })
     }
 
+    /// A `\label` half typed takes what follows it for its key, and LaTeX fails on the `.aux` that
+    /// has it. rtex starts every later run from that file, so each would fail, and after a restart
+    /// too: it is removed, and a run made without it, once for what the source is now.
+    fn clear_broken_aux(&mut self) {
+        let name = self.problems.iter().find_map(|p| {
+            let path = &p.message[..p.message.find(".aux:")? + 4];
+            let (_, path) = path.rsplit_once("/bg/pass-")?;
+            Some(path.split_once('/')?.1.to_string())
+        });
+        let Some(name) = name else { return };
+        for pass in ["bg/pass-0", "bg/pass-1"] {
+            let _ = std::fs::remove_file(self.build().join(pass).join(&name));
+        }
+        let now = Some(self.expected_revision());
+        if std::mem::replace(&mut self.aux_cleared, now) != now {
+            self.run_now();
+        }
+    }
+
+    /// rtex's folder for what it makes.
+    fn build(&self) -> PathBuf {
+        match &self.performance.chapter {
+            Some(dir) => dir.join("build"),
+            None => engine::build_dir(&self.root, &self.path),
+        }
+    }
+
     /// The files of the pages' fonts looked up before they are needed: a page drawn from the
     /// PDF needs none until a line is typed on it.
     fn find_fonts(&self, cx: &mut Context<Self>) {
@@ -432,11 +480,7 @@ impl Doc {
             return Some(p.clone());
         }
         let p = self
-            .performance
-            .chapter
-            .as_ref()
-            .map(|dir| dir.join("build"))
-            .unwrap_or_else(|| engine::build_dir(&self.root, &self.path))
+            .build()
             .join(format!("bg/layout-{}.pdf", self.layout_version));
         // only its end is read: this is on the UI thread, and a guide's PDF is tens of MB
         use std::io::{Read, Seek, SeekFrom};

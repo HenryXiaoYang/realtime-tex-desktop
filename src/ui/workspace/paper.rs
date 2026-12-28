@@ -1,0 +1,484 @@
+// What the tools of a paper write, and how the keys go through them: opened, typed into and undone
+// in a window of their own, without rtex.
+use super::Workspace;
+use super::search::tests::{project, untouched};
+use crate::ui::dialog::WindowExt;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{Context, Entity, TestAppContext, VisualTestContext, Window};
+use std::path::PathBuf;
+
+pub(super) struct Paper<'a> {
+    pub(super) ws: Entity<Workspace>,
+    pub(super) cx: &'a mut VisualTestContext,
+    pub(super) dir: PathBuf,
+}
+
+type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+
+impl<'a> Paper<'a> {
+    /// `files`, the first of them open with the caret before `caret`.
+    pub(super) fn new(
+        name: &str,
+        files: &[(&str, &str)],
+        caret: &str,
+        cx: &'a mut TestAppContext,
+    ) -> Self {
+        let bytes: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+        let dir = project(name, &bytes);
+        let (ws, cx) = untouched(&dir, Some(files[0].0), cx);
+        let mut paper = Self { ws, cx, dir };
+        paper.caret(caret);
+        paper
+    }
+
+    pub(super) fn caret(&mut self, before: &str) {
+        self.ws.update_in(self.cx, |s, w, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, c| {
+                let at = d.source.find(before).unwrap();
+                d.visit_offset(at, w, c)
+            });
+        });
+        self.settle();
+    }
+
+    pub(super) fn settle(&mut self) {
+        for _ in 0..3 {
+            self.cx.run_until_parked();
+            self.cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        self.cx.run_until_parked();
+    }
+
+    pub(super) fn open(&mut self, open: Open) {
+        self.ws.update_in(self.cx, open);
+        self.settle();
+    }
+
+    pub(super) fn press(&mut self, keys: &str) {
+        for key in keys.split(' ') {
+            self.cx.update(|window, cx| window.press(key, cx));
+            self.settle();
+        }
+    }
+
+    pub(super) fn type_text(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        self.settle();
+    }
+
+    /// Text to type and keys to press, with a `|` between them.
+    pub(super) fn keys(&mut self, steps: &str) {
+        const KEYS: [&str; 9] = [
+            "down",
+            "space",
+            "tab",
+            "right",
+            "enter",
+            "escape",
+            "left",
+            "up",
+            "backspace",
+        ];
+        for step in steps.split('|').filter(|s| !s.is_empty()) {
+            match KEYS.contains(&step) || step.starts_with("secondary-") {
+                true => self.press(&crate::ui::keymap::platform_key(
+                    &step.replace("secondary", "cmd"),
+                )),
+                false => self.type_text(step),
+            }
+        }
+    }
+
+    pub(super) fn click(&mut self, id: &'static str) {
+        let at = self
+            .cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("no {id}"));
+        self.cx.simulate_click(at.center(), Default::default());
+        self.settle();
+    }
+
+    pub(super) fn dialog(&mut self) -> bool {
+        self.cx.update(|window, cx| window.has_active_dialog(cx))
+    }
+
+    pub(super) fn source(&mut self) -> String {
+        self.cx
+            .read(|cx| self.ws.read(cx).doc().unwrap().read(cx).source.clone())
+    }
+
+    /// One undo goes back to `before`.
+    pub(super) fn undoes_to(&mut self, before: &str) {
+        self.ws.update_in(self.cx, |s, w, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, c| d.undo(w, c))
+        });
+        self.settle();
+        assert_eq!(self.source(), before, "one undo step");
+    }
+}
+
+impl Drop for Paper<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const BIB: &str = r#"@book{fourier,author={Fourier, Joseph},title={Heat},year=1822}
+@article{crank,author={Crank, John and Nicolson, Phyllis},title={A method},year={1947}}
+@article{muller,author={M{\"u}ller, Jana and Li, Wei and Ito, K.},title={Tapered rods},date={2019-05}}
+"#;
+
+fn article(preamble: &str) -> String {
+    format!(
+        "\\documentclass[twocolumn]{{article}}\n{preamble}\\begin{{document}}\nHeat spreads.\n\\end{{document}}\n"
+    )
+}
+
+#[gpui_kit::test]
+fn a_citation_by_the_keyboard(cx: &mut TestAppContext) {
+    // the package, the keys, what they write
+    let cases = [
+        ("", "mull|enter", "\\cite{muller}"),
+        ("", "1947 nicol|enter", "\\cite{crank}"),
+        ("", "heat|down|space|MULL|enter", "\\cite{fourier,muller}"),
+        ("", "|down|space|down|space|enter", "\\cite{crank,muller}"),
+        // a tick taken off again
+        ("", "|down|space|space|enter", "\\cite{crank}"),
+        ("natbib", "fourier|enter", "\\citep{fourier}"),
+        ("natbib", "fourier|tab|right|enter", "\\citet{fourier}"),
+        ("biblatex", "tapered|enter", "\\parencite{muller}"),
+        ("biblatex", "tapered|tab|right|enter", "\\textcite{muller}"),
+        ("", "nothing|enter|escape", ""),
+    ];
+    for (package, keys, tex) in cases {
+        let preamble = match package {
+            "" => String::new(),
+            p => format!("\\usepackage{{{p}}}\n"),
+        };
+        let end = "\\end{document}";
+        let src = article(&preamble).replace(end, &format!("\\bibliography{{refs}}\n{end}"));
+        let files = [("main.tex", &*src), ("refs.bib", BIB)];
+        let mut p = Paper::new("cite-keys", &files, "Heat", cx);
+        p.open(Workspace::open_citation_picker);
+        p.keys(keys);
+        assert!(!p.dialog(), "{package} {keys}");
+        assert_eq!(
+            p.source(),
+            src.replace("Heat", &format!("{tex}Heat")),
+            "{keys}"
+        );
+        if !tex.is_empty() {
+            // another beside it goes into it
+            p.open(Workspace::open_citation_picker);
+            p.type_text("crank");
+            if keys.contains("right") {
+                p.press("tab right");
+            }
+            p.press("enter");
+            let both = tex.replace('}', ",crank}");
+            assert_eq!(p.source(), src.replace("Heat", &format!("{both}Heat")));
+            p.undoes_to(&src.replace("Heat", &format!("{tex}Heat")));
+            p.undoes_to(&src);
+        }
+    }
+}
+
+/// The first citation, of two sources too, links the .bib file once, as the document is set up, and
+/// one undo takes both back.
+#[gpui_kit::test]
+fn a_first_citation_links_its_sources(cx: &mut TestAppContext) {
+    let bibtex =
+        |style: &str| format!("\n\\bibliographystyle{{{style}}}\n\\bibliography{{refs}}\n");
+    let (natbib, biblatex) = ("\\usepackage{natbib}\n", "\\usepackage{biblatex}\n");
+    let resource = format!("{biblatex}\\addbibresource{{refs.bib}}\n");
+    let print = "\n\\printbibliography\n".to_string();
+    for (preamble, after, command, end) in [
+        ("", "", "cite", bibtex("plain")),
+        (natbib, natbib, "citep", bibtex("plainnat")),
+        (biblatex, &*resource, "parencite", print),
+    ] {
+        let src = article(preamble);
+        let files = [("main.tex", &*src), ("refs.bib", BIB)];
+        let mut p = Paper::new("cite-first", &files, "Heat", cx);
+        p.open(Workspace::open_citation_picker);
+        p.keys("heat|down|space|MULL|enter");
+        let cited = format!("\\{command}{{fourier,muller}}Heat");
+        let linked = article(after)
+            .replace("Heat", &cited)
+            .replace("\\end{document}", &format!("{end}\\end{{document}}"));
+        assert_eq!(p.source(), linked);
+        p.open(Workspace::open_citation_picker);
+        p.keys("nicol|enter");
+        assert_eq!(p.source(), linked.replace("muller}", "muller,crank}"));
+        p.undoes_to(&linked);
+        p.undoes_to(&src);
+    }
+}
+
+#[gpui_kit::test]
+fn a_reference_to_anything_labels_it_too(cx: &mut TestAppContext) {
+    let src = "\\documentclass[twocolumn]{article}\n\\begin{document}\n\\section{Heat Flow}\nHeat spreads.\n\n\\begin{equation}\n  q = -k T\n\\end{equation}\n\n\\begin{figure*}\n  \\caption{A rod}\n\\end{figure*}\n\\begin{table}\n  \\caption{Metals}\\label{t}\n\\end{table}\n\\end{document}\n";
+    let label = |after: &str, label: &str| (after.to_string(), format!("{after}{label}"));
+    let cases = [
+        ("metals|enter", "Table~\\ref{t}", label("", "")),
+        (
+            "heat fl|enter",
+            "Section~\\ref{sec:heat-flow}",
+            label("{Heat Flow}", "\\label{sec:heat-flow}"),
+        ),
+        (
+            "fig 1|down|space",
+            "Figure~\\ref{fig:a-rod}",
+            label("{A rod}", "\n  \\label{fig:a-rod}"),
+        ),
+        (
+            "equation|enter",
+            "(\\ref{eq:heat-flow})",
+            label("\\begin{equation}", "\n  \\label{eq:heat-flow}"),
+        ),
+        ("|escape", "", label("", "")),
+    ];
+    for (keys, tex, (from, to)) in cases {
+        let mut p = Paper::new("refer", &[("main.tex", src)], "Heat spreads", cx);
+        p.open(Workspace::open_reference_picker);
+        p.keys(keys);
+        assert!(!p.dialog(), "{keys}");
+        let want = src.replacen("Heat spreads", &format!("{tex}Heat spreads"), 1);
+        assert_eq!(p.source(), want.replacen(&from, &to, 1), "{keys}");
+        if !tex.is_empty() {
+            p.undoes_to(src);
+        }
+    }
+}
+
+/// A chapter's figure, which has no label: the label goes into the chapter, in a tab of its own,
+/// and the reference where the caret is.
+#[gpui_kit::test]
+fn a_reference_into_another_file(cx: &mut TestAppContext) {
+    let main = "\\documentclass{article}\n\\begin{document}\nSee here.\n\\input{ch/one}\n\\end{document}\n";
+    let one = "\\begin{figure}\n  \\caption{Rod}\n\\end{figure}\n";
+    let files = [("main.tex", main), ("ch/one.tex", one)];
+    let mut p = Paper::new("refer-file", &files, "here", cx);
+    p.open(Workspace::open_reference_picker);
+    p.keys("rod|enter");
+    assert_eq!(
+        p.source(),
+        main.replace("here", "Figure~\\ref{fig:rod}here")
+    );
+    let chapter =
+        p.cx.read(|cx| p.ws.read(cx).tabs[1].read(cx).source.clone());
+    assert_eq!(chapter, one.replace("{Rod}", "{Rod}\n  \\label{fig:rod}"));
+    p.undoes_to(main);
+}
+
+#[gpui_kit::test]
+fn a_graph_by_the_keyboard(cx: &mut TestAppContext) {
+    let src = article("");
+    let mut p = Paper::new("graph", &[("main.tex", &src)], "Heat", cx);
+    let graph: Open = |s, w, c| s.designer(true, w, c);
+
+    // a table: Enter goes to the cell below, two copied columns go in where the caret is
+    p.open(graph);
+    p.click("point-0-1");
+    p.keys("secondary-a|7.5|enter|secondary-a|-|enter");
+    p.click("drawing-save");
+    assert!(p.dialog(), "a cell that holds no number");
+    p.click("point-1-1");
+    p.keys("secondary-a|-1.5|tab|secondary-a|2.5");
+    p.click("point-5-0");
+    p.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+        "x\ty\n5\t6\n6\t1,25\n".into(),
+    ));
+    p.keys("secondary-v");
+    p.click("drawing-save");
+    assert!(!p.dialog());
+    let points = "{\n  (0,7.5)\n  (1,-1.5)\n  (2.5,2)\n  (3,5)\n  (4,4)\n  (5,6)\n  (6,1.25)\n};";
+    let made = p.source();
+    assert!(made.contains(points), "{made}");
+
+    // open again it is the same drawing, now of a function
+    p.caret("\\addplot");
+    p.open(graph);
+    p.keys("right");
+    p.keys("exp(-x)sin(x|enter");
+    assert!(p.dialog(), "a formula that is not whole");
+    p.keys(")|enter");
+    assert!(!p.dialog());
+    let source = p.source();
+    assert!(
+        source.contains(
+            "xmin=-6,xmax=6,ymin=-30,ymax=200,trig format plots=rad]\n\\addplot[blue,thick,domain=-6:6,samples=101] {exp(-x)*sin(x)};\n"
+        ),
+        "{source}"
+    );
+    assert_eq!(source.matches("RTD drawing").count(), 1);
+    p.undoes_to(&made);
+
+    // and a function opens as one
+    let mut p = {
+        drop(p);
+        Paper::new("graph", &[("main.tex", &source)], "\\addplot", cx)
+    };
+    p.open(graph);
+    p.click("drawing-save");
+    assert_eq!(p.source(), source);
+}
+
+impl Paper<'_> {
+    /// Runs rtex until page 1 has `text`; what was drawn over it on the way.
+    fn page_has(&mut self, text: &str) -> Vec<bool> {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut covered = vec![];
+        loop {
+            self.settle();
+            let page = self.cx.read(|cx| {
+                let doc = self.ws.read(cx).doc().unwrap().read(cx);
+                doc.text_of_page(1).to_string()
+            });
+            if page.contains(text) {
+                return covered;
+            }
+            if page.contains("??") {
+                covered.push(self.cx.debug_bounds("awaited").is_some());
+            }
+            assert!(std::time::Instant::now() < until, "no {text:?} in {page:?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+}
+
+/// A new label's number, and a source not cited before, come to the page by themselves, in the
+/// file and in another one: `cargo test numbers_come -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn numbers_come_to_the_page(cx: &mut TestAppContext) {
+    crate::engine::configure("", "/Library/TeX/texbin");
+    let figure = "\\begin{figure}[h]\n  A drawing.\n  \\caption{Rod}\n\\end{figure}\n";
+    let text = |preamble: &str, end: &str| {
+        format!(
+            "\\documentclass[twocolumn]{{article}}\n{preamble}\\begin{{document}}\nSee it here.\n\n{end}\\end{{document}}\n"
+        )
+    };
+    let here = text("", figure);
+    let there = text("", "\\input{ch/one}\n");
+    for (main, chapter) in [(&here, ""), (&there, figure)] {
+        let files = [("main.tex", main.as_str()), ("ch/one.tex", chapter)];
+        let mut p = Paper::new("numbers", &files, "See", cx);
+        p.page_has("See it here");
+        p.caret("here");
+        p.open(Workspace::open_reference_picker);
+        p.keys("rod|enter");
+        let covered = p.page_has("See it Figure 1here");
+        // (the page's text is a frame ahead of what is drawn)
+        assert!(
+            covered.len() > 2 && covered[1..].iter().all(|c| *c),
+            "{covered:?}"
+        );
+        p.settle();
+        assert!(p.cx.debug_bounds("awaited").is_none());
+        let source = p.source();
+        assert!(source.contains("it Figure~\\ref{fig:rod}here"), "{source}");
+        assert_eq!(chapter.is_empty(), source.contains("\\label{fig:rod}"));
+    }
+    let bib = "\\bibliographystyle{plainnat}\n\\bibliography{refs}\n";
+    let cited = text("\\usepackage{natbib}\n", bib);
+    let mut p = Paper::new(
+        "numbers",
+        &[("main.tex", &cited), ("refs.bib", BIB)],
+        "See",
+        cx,
+    );
+    p.page_has("See it here");
+    p.caret("here");
+    p.open(Workspace::open_citation_picker);
+    p.keys("crank|enter");
+    p.page_has("Crank and Nicolson");
+    p.open(Workspace::open_citation_picker);
+    p.keys("fourier|enter");
+    p.page_has("Fourier");
+}
+
+/// The same typed letter by letter, in the LaTeX box and in Source mode, and no run for a key half
+/// typed: `cargo test numbers_typed -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn numbers_typed_by_hand_come_to_the_page(cx: &mut TestAppContext) {
+    const TICK: std::time::Duration = std::time::Duration::from_millis(50);
+    crate::engine::configure("", "/Library/TeX/texbin");
+    let text = "\\documentclass{article}\n\\usepackage{natbib}\n\\begin{document}\nSee \\ref{fig:rod} here.\n\n\\begin{figure}[h]\n  A drawing.\n  \\caption{Rod}\n\\end{figure}\n\n\\begin{equation}\n  q = 1\n\\end{equation}\n\nAfter \\ref{eq:q} it.\n\n\\bibliographystyle{plainnat}\n\\bibliography{refs}\n\\end{document}\n";
+    let files = [("main.tex", text), ("refs.bib", BIB)];
+    let cases = [
+        ("Rod}", "\\label{fig:rod}", "See 1 here"),
+        ("1\n\\end{eq", "\\label{eq:q}", "After 1 it"),
+        ("here.", "\\citep{crank}", "Crank and Nicolson"),
+    ];
+    let mut wrong = vec![];
+    for source_mode in [false, true] {
+        for (i, (at, typed, printed)) in cases.into_iter().enumerate() {
+            let name = format!("typed-{source_mode}-{i}");
+            let mut p = Paper::new(&name, &files, "here", cx);
+            p.page_has("See ?? here");
+            let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+            let from = text.find(at).unwrap()
+                + at.find(['}', '\n'])
+                    .map_or(0, |i| i + usize::from(at.ends_with('}')));
+            doc.update_in(p.cx, |d, w, c| d.type_in(from, source_mode, w, c));
+            p.settle();
+            let mut runs = vec![];
+            for letter in typed.chars() {
+                p.type_text(&letter.to_string());
+                for _ in 0..6 {
+                    std::thread::sleep(TICK);
+                    p.cx.executor().advance_clock(TICK);
+                    p.settle();
+                }
+                runs.push(p.cx.read(|cx| {
+                    doc.read(cx)
+                        .log
+                        .matches("\"event\":\"LayoutUpdate\"")
+                        .count()
+                }));
+            }
+            let how = format!("{typed} source mode {source_mode}, runs {runs:?}");
+            assert!(p.source().contains(typed), "{how}: {}", p.source());
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                p.settle();
+                let page = p.cx.read(|cx| doc.read(cx).text_of_page(1).to_string());
+                if page.contains(printed) {
+                    eprintln!("{how}");
+                    break;
+                }
+                if std::time::Instant::now() > until {
+                    eprintln!("WRONG {how}: {page:?}");
+                    wrong.push(format!("{how}: no {printed:?} in {page:?}"));
+                    break;
+                }
+                std::thread::sleep(TICK);
+                p.cx.executor().advance_clock(TICK);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A number is due while the LaTeX box holds back a command half typed: its caret is past the text.
+#[gpui_kit::test]
+fn a_number_due_waits_out_a_half_typed_command(cx: &mut TestAppContext) {
+    let src = "\\documentclass{article}\n\\begin{document}\nHeat.\n\\end{document}";
+    let mut p = Paper::new("due", &[("main.tex", src)], "Heat", cx);
+    let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+    doc.update_in(p.cx, |d, w, c| {
+        d.box_past_the_end("é \\label{a} é\\textbf", w, c);
+        d.await_number("a", "1", c);
+    });
+    p.settle();
+    p.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    p.settle();
+}

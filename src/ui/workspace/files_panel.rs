@@ -374,7 +374,11 @@ impl Workspace {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(1000))
                     .await;
-                if this.update_in(cx, |s, w, c| s.maintain_tabs(w, c)).is_err() {
+                let tabs = this.update_in(cx, |s, w, c| {
+                    s.maintain_tabs(w, c);
+                    s.with_doc(c, |d, c| d.keep_up(c));
+                });
+                if tabs.is_err() {
                     break;
                 }
                 let Ok(look) = this.update(cx, |this, cx| this.look_at_disk(cx)) else {

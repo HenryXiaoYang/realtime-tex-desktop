@@ -86,7 +86,10 @@ impl Workspace {
     pub(super) fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.active = ix;
         if let Some(doc) = self.doc() {
-            doc.update(cx, |d, _| d.touch_tab());
+            doc.update(cx, |d, cx| {
+                d.touch_tab();
+                d.keep_up(cx)
+            });
         }
         self.checkpoint_tabs(cx);
         self.status.clear();

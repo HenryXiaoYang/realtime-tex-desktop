@@ -7,12 +7,16 @@ use document::caret::{self, Edit, MARK};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
 use document::scan;
 
-/// A document's files: the one open here (its text as it is, unsaved edits too) and the others
-/// as they are on disk.
+/// A document's files: those open in a tab with the text they have there, unsaved edits too, and
+/// the others as they are on disk.
 pub struct Files {
     pub(super) root: PathBuf,
     pub(super) path: String,
     pub(super) source: String,
+    /// The file it is of.
+    file: PathBuf,
+    /// The other open files.
+    pub(super) open: HashMap<PathBuf, String>,
 }
 
 impl Files {
@@ -30,32 +34,33 @@ impl Files {
 
     /// Each file's text, and whether it is the one open here.
     fn each(&self) -> Vec<(bool, String)> {
-        let own = self.root.join(&self.path);
-        let own = own.canonicalize().unwrap_or(own);
         self.tree()
             .into_iter()
-            .map(|(p, t)| (p == own, t))
+            .map(|(p, t)| (p == self.file, t))
             .collect()
+    }
+
+    /// The text of the file at `path`, which is not the one open here.
+    fn text(&self, path: &Path) -> Option<String> {
+        let open = path.canonicalize().ok().and_then(|p| self.open.get(&p));
+        open.cloned().or_else(|| std::fs::read_to_string(path).ok())
     }
 
     pub(crate) fn tree(&self) -> Vec<(PathBuf, String)> {
         let main = crate::document::main_for(&self.root, &self.path);
-        let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
-        let own = own.canonicalize().unwrap_or(own);
+        let main_path = self.root.join(&main);
         let main_text = if main == self.path {
             self.source.clone()
         } else {
-            std::fs::read_to_string(&main_path).unwrap_or_default()
+            self.text(&main_path).unwrap_or_default()
         };
         let dir = crate::document::main_dir(&self.root, &self.path);
-        let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| {
-            std::fs::read_to_string(p).ok()
-        });
-        if !files.iter().any(|(p, _)| *p == own) {
-            files.push((own.clone(), self.source.clone()));
+        let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| self.text(p));
+        if !files.iter().any(|(p, _)| *p == self.file) {
+            files.push((self.file.clone(), self.source.clone()));
         }
         for (p, t) in &mut files {
-            if *p == own {
+            if *p == self.file {
                 t.clone_from(&self.source);
             }
         }
@@ -88,7 +93,7 @@ impl Files {
         let named = if main == self.path {
             self.source.clone()
         } else {
-            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
+            let text = self.text(&self.root.join(&main)).unwrap_or_default();
             format!("{text}\n{}", self.source)
         };
         insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
@@ -219,6 +224,49 @@ impl Doc {
         }
         self.add_packages(packages, cx);
         cx.notify();
+    }
+
+    /// `tex` at the caret and `label` where it is for (the text it was found in, the place, the
+    /// label), as one undo step.
+    pub fn insert_labelled(
+        &mut self,
+        (found_in, at, label): (&str, usize, &str),
+        tex: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.caret.is_none() {
+            return;
+        }
+        if self.source != found_in {
+            self.status = "File changed. Open the list again.".into();
+            return cx.notify();
+        }
+        // (the place moves by what an empty block with the caret takes)
+        let blank = self.caret.as_ref().and_then(|c| c.blank.as_ref());
+        let after = blank.is_some_and(|b| at > b.place.range.start);
+        let before = self.source.len();
+        if !self.fill_blank(cx) {
+            self.checkpoint();
+        }
+        let at = if after {
+            at + self.source.len() - before
+        } else {
+            at
+        };
+        self.replace(at..at, label, cx);
+        let with_label = self.source.clone();
+        self.insert_inline(tex, &[], cx);
+        if self.undo.last() == Some(&with_label) {
+            self.undo.pop();
+        }
+    }
+
+    /// Whether `file` (its real path) is the one open here.
+    pub fn is_file(&self, file: &Path) -> bool {
+        self.root
+            .join(&self.path)
+            .canonicalize()
+            .is_ok_and(|p| p == file)
     }
 
     /// The caret moved to where a footnote or a display formula can go (out of a caption, a
@@ -363,9 +411,9 @@ impl Doc {
     /// A `rows` × `cols` table at the caret.
     pub fn insert_table(&mut self, rows: usize, cols: usize, cx: &mut Context<Self>) {
         let label = insert::new_label(
-            &self.document_texts().join("\n"),
+            &self.document_texts(cx).join("\n"),
             "tab",
-            &(self.labels().len() + 1).to_string(),
+            &(self.labels(cx).len() + 1).to_string(),
         );
         self.insert_block(&insert::table(rows, cols, &label), &[], cx);
     }
@@ -420,34 +468,45 @@ impl Doc {
     }
 
     /// What the document's files are read with, off the UI thread too.
-    pub fn files(&self) -> Files {
+    pub fn files(&self, cx: &App) -> Files {
         Files {
             root: self.root.clone(),
             path: self.path.clone(),
             source: self.source.clone(),
+            file: self.file.clone(),
+            open: self.open_elsewhere(cx),
         }
     }
 
-    fn document_texts(&self) -> Vec<String> {
-        self.files().texts()
+    fn document_texts(&self, cx: &App) -> Vec<String> {
+        self.files(cx).texts()
     }
 
     /// The labels in the document (all its files).
-    pub fn labels(&self) -> Vec<Label> {
-        self.files().labels()
+    pub fn labels(&self, cx: &App) -> Vec<Label> {
+        self.files(cx).labels()
     }
 
-    /// A citation of `key` at the caret, after a citation just before it.
-    pub fn insert_citation(&mut self, key: &str, cx: &mut Context<Self>) {
-        // right after `\cite{a}`: one citation of both
+    /// A citation of `keys` (`a,b`) by `\command` at the caret, or in the citation of that kind
+    /// just before it.
+    pub fn insert_citation(&mut self, keys: &str, command: &str, cx: &mut Context<Self>) {
+        // (author, year) and author (year)
+        const KINDS: [&[&str]; 2] = [
+            &["cite", "citep", "parencite", "autocite"],
+            &["citet", "textcite"],
+        ];
+        // right after `\cite{a}`: one citation of them all
         if let Some(off) = self.caret.as_ref().map(|c| c.off)
             && self.selection_range().is_none()
             && !self.in_blank()
-            && self.source[..off].ends_with('}')
-            && let Some(open) = self.source[..off].rfind("\\cite{")
-            && !self.source[open..off - 1].contains('}')
+            && let Some(before) = self.source[..off].strip_suffix('}')
+            && let Some(open) = before.rfind('{')
+            && let Some(name) = before[..open].rfind('\\').map(|i| &before[i + 1..open])
+            && KINDS
+                .iter()
+                .any(|k| k.contains(&name) && k.contains(&command))
         {
-            let text = format!(",{key}");
+            let text = format!(",{keys}");
             let caret = off + text.len();
             self.apply(
                 Edit {
@@ -459,7 +518,7 @@ impl Doc {
             );
             return;
         }
-        self.insert_inline(&format!("\\cite{{{key}}}"), &[], cx);
+        self.insert_inline(&format!("\\{command}{{{keys}}}"), &[], cx);
     }
 
     /// Text put in at each place of `parts` (in their order), as one undo step, or in the last
@@ -572,7 +631,7 @@ impl Doc {
         let stem = Path::new(rel)
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let label = insert::new_label(&self.document_texts().join("\n"), "fig", &stem);
+        let label = insert::new_label(&self.document_texts(cx).join("\n"), "fig", &stem);
         let caption = scan::escape(&stem.replace(['-', '_'], " "));
         // `rel` has no TeX specials (picture_path saw to it)
         let tex = insert::figure(rel, &label, &caption);

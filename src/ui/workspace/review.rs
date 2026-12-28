@@ -146,7 +146,7 @@ impl Workspace {
         };
         let (root, files, path, problems) = (
             self.root.clone(),
-            d.files(),
+            d.files(cx),
             d.path.clone(),
             d.problems.clone(),
         );

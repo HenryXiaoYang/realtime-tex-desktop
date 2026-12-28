@@ -51,6 +51,11 @@
 
 ### Long documents and academic writing
 
+- Show the latest text of every file of a document on its pages and in the exported PDF, typed in
+  any tab or changed on disk.
+- Go on typesetting after a run that failed on a half-typed `\label`.
+- Number a `\label` or a new citation typed by hand once its key is left.
+- Typeset `\include{folder/file}` when the main file is itself in a folder of the project.
 - Preview an included chapter, adjust the page image budget and inspect performance.
   Reuse saved page images and unchanged search paragraphs between edits.
 - Use Layout, References and contextual ribbon tabs, drag sections in the outline,
