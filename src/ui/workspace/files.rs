@@ -25,7 +25,11 @@ impl Workspace {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(1000))
                     .await;
-                if this.update_in(cx, |s, w, c| s.maintain_tabs(w, c)).is_err() {
+                let tabs = this.update_in(cx, |s, w, c| {
+                    s.maintain_tabs(w, c);
+                    s.with_doc(c, |d, c| d.keep_up(c));
+                });
+                if tabs.is_err() {
                     break;
                 }
                 let Ok((root, expanded)) =
@@ -131,7 +135,10 @@ impl Workspace {
     pub(super) fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.active = ix;
         if let Some(doc) = self.doc() {
-            doc.update(cx, |d, _| d.touch_tab());
+            doc.update(cx, |d, cx| {
+                d.touch_tab();
+                d.keep_up(cx)
+            });
         }
         self.checkpoint_tabs(cx);
         self.status.clear();

@@ -325,6 +325,7 @@ Images and linked files still need to be available in the destination project.
 - A `.tex` file typeset before shows its last pages as soon as it opens, to read and scroll only, until the new ones are ready (which takes minutes for a long document). A label at the top says which they are: **Last typeset pages · updating…**, **Saved pages that don’t match the file · updating…** when the files have changed since, or hold unsaved changes you didn’t keep, (small edits are typeset a paragraph at a time, so about 20 seconds after you stop typing the app has the whole document typeset once more to bring the saved pages up to date; changes made just before closing may not be in them), or **Saved pages · couldn’t be updated** when LaTeX or rtex failed. Clearing the build cache (Settings) removes them.
 - A `.tex` file with Windows line endings (`\r\n`) is rewritten with Unix ones (`\n`) when it opens, and the status bar says so: paragraphs are told apart by a blank line, and the editor and rtex have to count the same bytes. Other files keep their endings.
 - A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
+- A document in several files is typeset with the latest text of each: what is typed in another tab, saved or not, and what another program or Git writes to disk. The tab in view takes it in when you switch to it and within about a second after that. Tabs not in view wait. **Recompile**, **Export PDF** and the runs when quitting take it in first. Only saving writes your files. This is for `.tex` files brought in with `\input`, `\include` or `\subfile`.
 - Chinese, Japanese and Korean need a document class or package that brings a font, as in any LaTeX document: `\documentclass[fontset=fandol]{ctexart}` typesets Chinese with the fonts TeX Live ships (`ctexart` alone asks for system fonts such as STSong and STKaiti, which current macOS no longer has, and fails with a fontspec error). Without one the characters are typed and kept in the source but LaTeX prints nothing for them.
 
 ## Review changes and check the document
@@ -467,7 +468,7 @@ saved blocks as copies of potentially sensitive text.
 
 ## Keep large projects responsive
 
-**View → Chapter Only** previews an included TeX file with the main file’s saved preamble.
+**View → Chapter Only** previews an included TeX file with the main file’s preamble.
 It creates a temporary wrapper in the build folder. Numbering, cross-references and
 commands defined in other chapters can differ. Turn it off to check the whole project
 and export. The source file you edit is the same in both modes.

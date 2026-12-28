@@ -70,7 +70,6 @@ impl Doc {
                     self.expected_revision(),
                     source_revision,
                 );
-                self.note_revision(source_revision);
                 self.layout_version = layout_version;
                 let first = self.preview.pages.is_empty();
                 let dirty = self
@@ -87,8 +86,7 @@ impl Doc {
                 self.bump(dirty);
                 self.find_fonts(cx);
                 // a layout with the latest edit in it: kept for the next time the file is opened
-                let latest = self.first_revision.unwrap_or(1) + self.edits_sent;
-                if stale_since.is_none() && source_revision >= latest {
+                if stale_since.is_none() && source_revision >= self.expected_revision() {
                     self.keep_pages(cx);
                     self.kept_revision = Some(source_revision);
                 }
@@ -133,7 +131,6 @@ impl Doc {
                 );
                 self.bump(dirty);
                 self.status.clear();
-                self.note_revision(source_revision);
                 self.overlay_seen(source_revision);
                 // the fast path typesets a resized picture's paragraph with no full run after it
                 self.image_typeset(source_revision);
@@ -156,6 +153,27 @@ impl Doc {
                 }
             }
             engine::Msg::Status(s) => self.status = s,
+            engine::Msg::Taken {
+                revision,
+                background,
+                given,
+            } => {
+                self.answered(Some(revision));
+                if given {
+                    // the preamble may split the text here anew; numbers and pages need a run
+                    self.ask_spans();
+                    self.run_now();
+                } else if background {
+                    self.compiling = true;
+                    self.full_run_started();
+                } else {
+                    return;
+                }
+            }
+            engine::Msg::Refused(why) => {
+                self.answered(None);
+                self.status = why;
+            }
             engine::Msg::Failed => {
                 self.status = "LaTeX couldn’t typeset your last change: the pages still show the document from before it. Undo (⌘Z) or fix the TeX".into();
                 self.typeset_failed = true;
