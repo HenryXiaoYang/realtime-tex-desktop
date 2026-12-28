@@ -6,7 +6,7 @@ use crate::document::{
 };
 use crate::ui::controls::text_area;
 
-pub(super) struct DragLabel(String);
+pub(super) struct DragLabel(pub String);
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()

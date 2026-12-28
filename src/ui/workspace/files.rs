@@ -1,12 +1,8 @@
-// The project's files: the project panel's tree, opening files in tabs, and the file commands
-// (new, rename, duplicate, trash).
+// The project's files in tabs, and a file's name typed in the project panel's tree.
 use super::files_panel::Rename;
 use super::*;
 use crate::ui::unsaved;
 use unicode_segmentation::UnicodeSegmentation as _;
-
-/// A file command on a project path.
-type FileAction = dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>);
 
 pub(super) fn can_open(path: &str) -> bool {
     const BINARY: &[&str] = &["gif", "eps", "svg", "zip", "gz", "synctex"];
@@ -190,81 +186,6 @@ impl Workspace {
         crate::ui::editor::tell_later(kept.collect());
     }
 
-    /// A new file or folder in `dir` (relative; "" is the project root), then its name is
-    /// edited in place.
-    pub(super) fn new_entry(
-        &mut self,
-        dir: &str,
-        folder: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (stem, ext) = if folder {
-            ("New Folder", "")
-        } else {
-            ("untitled", ".tex")
-        };
-        let parent = self.root.join(dir);
-        let path = (1..)
-            .map(|n| {
-                parent.join(if n == 1 {
-                    format!("{stem}{ext}")
-                } else {
-                    format!("{stem} {n}{ext}")
-                })
-            })
-            .find(|p| !p.exists())
-            .unwrap();
-        let res = if folder {
-            std::fs::create_dir(&path)
-        } else {
-            std::fs::write(&path, "")
-        };
-        if !dir.is_empty() {
-            self.files.expanded.insert(dir.to_string());
-        }
-        let look = self.look_at_disk(cx);
-        match res {
-            Err(e) => {
-                self.status = format!("Couldn’t create {}: {e}", path.display());
-                let name = path
-                    .file_name()
-                    .map_or(String::new(), |n| n.to_string_lossy().to_string());
-                self.notify_failed(
-                    format!("Couldn’t create {name}"),
-                    crate::ui::plain_error(&e),
-                    window,
-                    cx,
-                );
-            }
-            Ok(()) => {
-                if let Some(rel) = self.rel(&path) {
-                    self.rename_after(look, rel, window, cx);
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    /// Edit the name of `rel`, made just now, once `look` has it in the tree.
-    fn rename_after(
-        &mut self,
-        look: Task<()>,
-        rel: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn_in(window, async move |this, cx| {
-            look.await;
-            let _ = this.update_in(cx, |this, window, cx| this.start_rename(rel, window, cx));
-        })
-        .detach();
-    }
-
-    pub(super) fn rel(&self, path: &Path) -> Option<String> {
-        Some(crate::ui::slashed(path.strip_prefix(&self.root).ok()?))
-    }
-
     /// Edit the name of the tree entry at `rel` in place; Enter or a click away renames it,
     /// Escape cancels.
     pub(super) fn start_rename(
@@ -351,11 +272,11 @@ impl Workspace {
         };
         let rel = rename.rel.clone();
         let name = rename.field.read(cx).text().trim().to_string();
-        let old = self.root.join(&rel);
-        let new = old.with_file_name(&name);
+        let dir = files_panel::parent(&rel);
+        let same = name == files_panel::base(&rel);
         let invalid = if name.contains('/') || name.starts_with('.') {
             Some("A name can’t contain / or start with a dot".to_string())
-        } else if new != old && new.exists() {
+        } else if !same && self.files.has_other(dir, &name, &rel) {
             Some(format!("{name} is already in this folder"))
         } else {
             None
@@ -371,222 +292,21 @@ impl Workspace {
         if enter {
             window.focus(&self.files.list.focus, cx);
         }
-        if name.is_empty() || new == old || invalid.is_some() {
-        } else if let Some(new_rel) = self.rel(&new) {
-            // open files under it are saved, closed, and reopened under the new name
-            let moved = self.close_under(&rel, true, window, cx);
-            match std::fs::rename(&old, &new) {
-                Ok(()) => {
-                    // (before they open: opening looks for a draft among the versions)
-                    self.move_places(&rel, &new_rel);
-                    for p in moved {
-                        self.open(format!("{new_rel}{}", &p[rel.len()..]), window, cx);
-                    }
-                }
-                Err(e) => {
-                    self.status = format!("Couldn’t rename {rel}: {e}");
-                    self.notify_failed(
-                        format!("Couldn’t rename {rel}"),
-                        crate::ui::plain_error(&e),
-                        window,
-                        cx,
-                    );
-                    for p in moved {
-                        self.open(p, window, cx);
-                    }
-                }
-            }
+        if !name.is_empty() && !same && invalid.is_none() {
+            self.rename_to(rel, &name, window, cx);
         }
-        self.refresh_tree(cx);
         cx.notify();
     }
 
-    /// Close the tabs of `rel` and everything under it (saving them, or dropping their edits);
-    /// returns their paths.
-    pub(super) fn close_under(
-        &mut self,
-        rel: &str,
-        save: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        let under = |p: &str| p == rel || p.starts_with(&format!("{rel}/"));
-        let mut closed = vec![];
-        while let Some(ix) = self.tabs.iter().position(|d| under(&d.read(cx).path)) {
-            let doc = self.tabs[ix].clone();
-            closed.push(doc.read(cx).path.clone());
-            if save {
-                // a rename or move: the edits go with the file, nothing to ask
+    /// Close the tabs of `rel` and everything under it, their edits saved.
+    pub(super) fn close_under(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let under = |d: &Entity<Doc>| file_ops::is_in(&d.read(cx).path, rel);
+        let docs: Vec<_> = self.tabs.iter().filter(|d| under(d)).cloned().collect();
+        for doc in docs {
+            if let Some(ix) = self.tabs.iter().position(|d| *d == doc) {
                 self.close_now(ix, window, cx);
-            } else {
-                self.tabs.remove(ix);
-                doc.update(cx, |d, _| d.release_images(window));
-                self.active = self.active.min(self.tabs.len().saturating_sub(1));
             }
         }
-        let active = self.active;
-        self.activate(active, cx);
-        closed
-    }
-
-    /// Move to the Trash (recoverable), closing its tabs without saving.
-    pub(super) fn trash(&mut self, rel: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_under(&rel, false, window, cx);
-        let path = self.root.join(&rel);
-        let task = cx.background_executor().spawn(async move {
-            match trash_command(&path).output() {
-                Ok(o) if o.status.success() => None,
-                Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-                Err(e) => Some(e.to_string()),
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let failed = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.status = match &failed {
-                    None => format!("Moved {rel} to the Trash"),
-                    Some(why) => format!("Couldn’t move {rel} to the Trash: {why}"),
-                };
-                if let Some(why) = failed {
-                    this.notify_failed(
-                        format!("Couldn’t move {rel} to the Trash"),
-                        why,
-                        window,
-                        cx,
-                    );
-                }
-                this.refresh_tree(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// A copy next to the file: “name copy.ext”, “name copy 2.ext”…
-    pub(super) fn duplicate(&mut self, rel: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_all(cx);
-        let path = self.root.join(&rel);
-        let stem = path
-            .file_stem()
-            .map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let ext = path
-            .extension()
-            .map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
-        let copy = (1..)
-            .map(|n| {
-                path.with_file_name(if n == 1 {
-                    format!("{stem} copy{ext}")
-                } else {
-                    format!("{stem} copy {n}{ext}")
-                })
-            })
-            .find(|p| !p.exists())
-            .unwrap();
-        if let Err(e) = std::fs::copy(&path, &copy) {
-            self.status = format!("Couldn’t duplicate {rel}: {e}");
-            self.notify_failed(
-                format!("Couldn’t duplicate {rel}"),
-                crate::ui::plain_error(&e),
-                window,
-                cx,
-            );
-        }
-        let look = self.look_at_disk(cx);
-        if let Some(r) = self.rel(&copy) {
-            self.rename_after(look, r, window, cx);
-        }
-    }
-
-    /// The right-click menu of a tree entry.
-    pub(super) fn tree_menu(
-        weak: &WeakEntity<Self>,
-        root: &Path,
-        rel: &str,
-        folder: bool,
-    ) -> Vec<MenuEntry> {
-        let item = |label: &'static str, f: Rc<FileAction>| {
-            let (weak, rel) = (weak.clone(), rel.to_string());
-            MenuItem::new(label)
-                .label(label)
-                .on_select(move |window, cx| {
-                    let rel = rel.clone();
-                    let _ = weak.update(cx, |this, cx| f(this, rel, window, cx));
-                })
-        };
-        let abs = root.join(rel);
-        let shell = |label: &'static str, reveal: bool| {
-            let abs = abs.clone();
-            item(
-                label,
-                Rc::new(move |_, _, _, cx| {
-                    if reveal {
-                        cx.reveal_path(&abs)
-                    } else {
-                        cx.open_with_system(&abs)
-                    }
-                }),
-            )
-        };
-        let copy = |label: &'static str, text: String| {
-            item(
-                label,
-                Rc::new(move |_, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                }),
-            )
-        };
-        // new entries go into a folder, or next to a file
-        let dir = if folder {
-            rel.to_string()
-        } else {
-            Path::new(rel)
-                .parent()
-                .map_or(String::new(), |p| p.to_string_lossy().to_string())
-        };
-        let (d1, d2) = (dir.clone(), dir);
-        let mut menu: Vec<MenuEntry> = vec![];
-        if !folder {
-            menu.extend([
-                item("Open", Rc::new(|this, rel, w, cx| this.open(rel, w, cx))).into(),
-                shell("Open in Default App", false).into(),
-                MenuSeparator::new().into(),
-            ]);
-        }
-        menu.extend([
-            item(
-                "New File",
-                Rc::new(move |this, _, w, cx| this.new_entry(&d1, false, w, cx)),
-            )
-            .into(),
-            item(
-                "New Folder",
-                Rc::new(move |this, _, w, cx| this.new_entry(&d2, true, w, cx)),
-            )
-            .into(),
-            MenuSeparator::new().into(),
-            shell(REVEAL, true).into(),
-            copy("Copy Path", abs.to_string_lossy().to_string()).into(),
-            copy("Copy Relative Path", rel.to_string()).into(),
-            MenuSeparator::new().into(),
-            item(
-                "Rename…",
-                Rc::new(|this, rel, w, cx| this.start_rename(rel, w, cx)),
-            )
-            .into(),
-            item(
-                "Duplicate",
-                Rc::new(|this, rel, w, cx| this.duplicate(rel, w, cx)),
-            )
-            .disabled(folder)
-            .into(),
-            item(
-                "Move to Trash",
-                Rc::new(|this, rel, w, cx| this.trash(rel, w, cx)),
-            )
-            .tone(beui::dropdown_menu::MenuTone::Destructive)
-            .into(),
-        ]);
-        menu
     }
 }
 
@@ -626,41 +346,6 @@ fn glob(pat: &[char], name: &[char]) -> bool {
         Some((p, rest)) => name
             .split_first()
             .is_some_and(|(n, name)| (*p == '?' || p == n) && glob(rest, name)),
-    }
-}
-
-/// What the file manager is called here.
-const REVEAL: &str = if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else if cfg!(windows) {
-    "Show in Explorer"
-} else {
-    "Show in File Manager"
-};
-
-/// The command that moves `path` to the Trash (the Recycle Bin on Windows), recoverably.
-fn trash_command(path: &Path) -> std::process::Command {
-    if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("/usr/bin/trash");
-        c.arg(path);
-        c
-    } else if cfg!(windows) {
-        let mut c = std::process::Command::new("powershell");
-        let kind = if path.is_dir() { "Directory" } else { "File" };
-        // a quoted PowerShell string: a ' inside is written ''
-        let quoted = path.to_string_lossy().replace('\'', "''");
-        c.args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::Delete{kind}('{quoted}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
-            ),
-        ]);
-        c
-    } else {
-        let mut c = std::process::Command::new("gio");
-        c.arg("trash").arg(path);
-        c
     }
 }
 
@@ -1028,6 +713,8 @@ mod e2e {
             })
         });
         let (window, ws) = cx.foreground_executor().block_test(opening).unwrap();
+        // (what is there is known once the tree has been read)
+        cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             ws.update(cx, |this, cx| {
                 this.start_rename("a.txt".into(), window, cx);
@@ -1053,24 +740,29 @@ mod e2e {
         use crate::ui::editor::history::list;
         let dir = project("rename-versions", &[("parts/a.txt", b"a")]);
         let (ws, cx) = untouched(&dir, Some("parts/a.txt"), cx);
-        ws.update_in(cx, |this, window, cx| {
+        ws.update(cx, |this, cx| {
             let doc = this.doc().unwrap().clone();
             doc.update(cx, |d, cx| d.named_version("first", cx));
-            for (old, name, now) in [
-                ("parts/a.txt", "b.txt", "parts/b.txt"),
-                ("parts", "chapters", "chapters/b.txt"),
-            ] {
+        });
+        for (old, name, now) in [
+            ("parts/a.txt", "b.txt", "parts/b.txt"),
+            ("parts", "chapters", "chapters/b.txt"),
+        ] {
+            ws.update_in(cx, |this, window, cx| {
                 this.start_rename(old.into(), window, cx);
                 let field = this.files.rename.as_ref().unwrap().field.clone();
                 field.update(cx, |s, cx| s.set_text(name, cx));
                 this.commit_rename(true, window, cx);
-                let doc = this.doc().unwrap().read(cx);
+            });
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let doc = ws.read(cx).doc().unwrap().read(cx);
                 assert_eq!(doc.path, now);
                 let versions = list(&doc.history_dir());
                 assert_eq!(versions.len(), 1, "{now}");
                 assert!(versions[0].to_string_lossy().contains("first"));
-            }
-        });
+            });
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

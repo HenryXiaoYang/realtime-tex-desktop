@@ -4,6 +4,7 @@ mod academic;
 mod authoring;
 mod cells;
 mod chrome;
+mod file_ops;
 mod files;
 mod files_panel;
 mod insert_tab;

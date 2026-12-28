@@ -159,7 +159,7 @@ impl Workspace {
             .when(current, |d| {
                 d.bg(theme.list_active)
                     .font_weight(FontWeight::MEDIUM)
-                    .child(rows::here(&look, cx))
+                    .child(rows::here(cx))
             })
             .child(rows::arrow(&row.id, row.open, window, cx))
             .children(number.map(|n| {

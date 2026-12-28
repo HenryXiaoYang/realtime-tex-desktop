@@ -240,6 +240,24 @@ impl Workspace {
         self.push(failed(what, why, window), window, cx);
     }
 
+    /// Files moved or renamed: said for a while, with a button that takes it back.
+    pub(super) fn notify_undoable(
+        &mut self,
+        what: String,
+        more: String,
+        this: WeakEntity<Self>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let note = note(ToastStatus::Success, more)
+            .id(notice_id("files", window))
+            .title(what);
+        let note = with_action(note, "Undo", move |window, cx| {
+            let _ = this.update(cx, |this, cx| this.undo_files(window, cx));
+        });
+        self.push(note.duration(DONE), window, cx);
+    }
+
     fn push(&self, note: Note, window: &mut Window, cx: &mut App) {
         note.toast(self.fit.notices.clone())
             .toaster(dialog::toaster_of(window))

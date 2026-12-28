@@ -134,12 +134,16 @@ impl Workspace {
             .flex_none()
             .gap_0p5()
             .child(
-                tool("new-file", "icons/file-plus.svg", "New File")
-                    .on_click(cx.listener(|this, _, w, cx| this.new_entry("", false, w, cx))),
+                tool("new-file", "icons/file-plus.svg", "New File").on_click(cx.listener(
+                    |this, _, w, cx| this.new_entry(&this.target_folder(), false, w, cx),
+                )),
             )
             .child(
-                tool("new-folder", "icons/folder-plus.svg", "New Folder")
-                    .on_click(cx.listener(|this, _, w, cx| this.new_entry("", true, w, cx))),
+                tool("new-folder", "icons/folder-plus.svg", "New Folder").on_click(
+                    cx.listener(|this, _, w, cx| {
+                        this.new_entry(&this.target_folder(), true, w, cx)
+                    }),
+                ),
             )
             .child(
                 tool("collapse", "icons/list-collapse.svg", "Collapse All")
@@ -255,7 +259,8 @@ mod tests {
     use super::super::search::tests::{project, untouched};
     use crate::ui::keymap::platform_key;
     use gpui_kit::{
-        Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
+        Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, TestAppContext,
+        VisualTestContext, point, px, size,
     };
 
     /// A right-click on a file opens the menu about that file.
@@ -537,5 +542,91 @@ mod tests {
             "{name:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Files dragged onto a folder go in it; it opens when they are held over it, and the list
+    /// scrolls at its edge.
+    #[gpui_kit::test]
+    fn a_drag_moves_files_and_opens_folders(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = tree("tree-drag", cx);
+        let list = cx.debug_bounds("files").unwrap();
+        let row = |row: usize| list.origin + point(px(60.0), px((row as f32 + 0.5) * ROW));
+        let none = Modifiers::default();
+        let press = |at, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(at, None, none);
+            cx.simulate_mouse_down(at, MouseButton::Left, none);
+        };
+        let to = |at, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(at, MouseButton::Left, none);
+            cx.run_until_parked();
+        };
+        let wait = |ms: u64, cx: &mut VisualTestContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(ms));
+            cx.run_until_parked();
+        };
+        // two selected, dragged by one of them, held over “figures”
+        cx.simulate_click(row(2), none);
+        cx.simulate_click(row(3), Modifiers::shift());
+        press(row(3), cx);
+        to(row(4), cx);
+        to(row(1), cx);
+        wait(400, cx);
+        assert!(cx.read(|cx| ws.read(cx).files.expanded.is_empty()));
+        wait(400, cx);
+        assert!(
+            cx.read(|cx| ws.read(cx).files.expanded.contains("figures")),
+            "opened"
+        );
+        // on a file in it: beside that
+        to(row(2), cx);
+        cx.simulate_mouse_up(row(2), MouseButton::Left, none);
+        wait(10, cx);
+        for f in ["a.txt", "note 0.txt"] {
+            assert!(
+                dir.join("figures").join(f).exists() && !dir.join(f).exists(),
+                "{f}"
+            );
+        }
+        // back with one, let go of under the rows' end: the project's own folder
+        cx.simulate_keystrokes("escape");
+        press(row(2), cx);
+        let edge = point(row(0).x, list.bottom() - px(10.0));
+        to(row(3), cx);
+        to(edge, cx);
+        let scrolled =
+            |cx: &mut VisualTestContext| cx.read(|cx| -ws.read(cx).files.list.scroll.offset().y);
+        let before = scrolled(cx);
+        for _ in 0..5 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        assert!(scrolled(cx) > before, "scrolls at the edge");
+        cx.simulate_mouse_up(edge, MouseButton::Left, none);
+        wait(10, cx);
+        assert!(cx.read(|cx| ws.read(cx).files.over.is_none()));
+        assert!(dir.join("a.txt").exists());
+        // from another app
+        let from = project("tree-drop", &[("theirs.txt", b"theirs")]);
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, _| {
+                ws.files.list.scroll.set_offset(point(px(0.0), px(0.0)))
+            });
+            window.refresh();
+        });
+        cx.run_until_parked();
+        let paths = ExternalPaths([from.join("theirs.txt")].into_iter().collect());
+        cx.simulate_event(FileDropEvent::Entered {
+            position: row(0),
+            paths,
+        });
+        cx.simulate_event(FileDropEvent::Pending { position: row(0) });
+        cx.run_until_parked();
+        cx.simulate_event(FileDropEvent::Submit { position: row(0) });
+        wait(10, cx);
+        assert!(dir.join("chapters/theirs.txt").exists() && from.join("theirs.txt").exists());
+        for d in [dir, from] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 }

@@ -229,6 +229,12 @@ impl Rows {
             .is_some_and(|(_, at)| at.elapsed() < TYPING)
     }
 
+    /// The row at `y` in the window, or past the last one.
+    pub fn row_at(&self, y: Pixels) -> usize {
+        let top = self.scroll.bounds().top() + self.scroll.offset().y;
+        (f32::from(y - top) / ROW).max(0.0) as usize
+    }
+
     /// How far down the list is scrolled, and how tall its view is.
     fn view(&self, count: usize, window: &Window) -> (f32, f32) {
         let height = match f32::from(self.scroll.bounds().size.height) {
@@ -429,7 +435,6 @@ impl Workspace {
         let state = self.rows(side);
         let on = state.cursor.as_ref() == Some(&id);
         let focus = state.focus.clone();
-        let theme = cx.theme();
         div()
             .id(id.clone())
             .debug_selector(move || {
@@ -459,13 +464,6 @@ impl Workspace {
             .aria_level(row.depth + 1)
             .when_some(row.open, |d, open| d.aria_expanded(open))
             .when(on, |d| d.track_focus(&focus))
-            // (drawn inside: outside, the panel's edge would cut it)
-            .when(look.ringed, |d| {
-                d.border_2()
-                    .border_color(theme.ring)
-                    .pl(px(PAD + row.depth as f32 * INDENT - 2.0))
-                    .pr(px(PAD - 2.0))
-            })
             .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
                 let state = this.rows(side);
                 if *inside && state.hovered.as_ref() != Some(&id) {
@@ -473,7 +471,8 @@ impl Workspace {
                     cx.notify();
                 }
             }))
-            .children(guides(row.depth, look.ringed, cx))
+            .children(guides(row.depth, cx))
+            .when(look.ringed, |d| d.child(ring(cx)))
     }
 
     fn move_on_rows(
@@ -626,7 +625,7 @@ fn row_keys(list: Stateful<Div>, side: Side, cx: &mut Context<Workspace>) -> Sta
         cx.listener(move |this, _: &FilterRows, window, cx| this.open_filter(side, window, cx)),
     )
     .on_action(cx.listener(move |this, _: &LeaveRows, window, cx| {
-        if side == Side::Files && this.let_go(cx) {
+        if cx.stop_active_drag(window) || side == Side::Files && this.let_go(cx) {
             return;
         }
         this.take_keys(window, cx)
@@ -679,22 +678,29 @@ fn slide(at: usize, was: Option<Option<&usize>>, window: &mut Window, cx: &mut A
     animated_from("place", from, to, spring, window, cx) - to
 }
 
+/// The ring around a row (inside it: outside, the panel's edge would cut it).
+pub(super) fn ring(cx: &App) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(ROW / 2.0))
+        .border_2()
+        .border_color(cx.theme().ring)
+}
+
 /// The faint lines down a row under each folder or section it is in, joined up from row to row.
-fn guides(depth: usize, ringed: bool, cx: &App) -> Vec<Div> {
+fn guides(depth: usize, cx: &App) -> Vec<Div> {
     let color = cx.theme().sidebar_foreground.opacity(0.15);
-    // (an absolute child counts from inside the ring)
-    let ring = if ringed { 2.0 } else { 0.0 };
-    (0..depth)
-        .map(|level| {
-            div()
-                .absolute()
-                .top(px(-ring))
-                .h(px(ROW))
-                .left(px(PAD + level as f32 * INDENT + ARROW / 2.0 - ring))
-                .w(px(1.0))
-                .bg(color)
-        })
-        .collect()
+    let left = |level: usize| PAD + level as f32 * INDENT + ARROW / 2.0;
+    let line = |level| {
+        div()
+            .absolute()
+            .top_0()
+            .h_full()
+            .left(px(left(level)))
+            .w(px(1.0))
+    };
+    (0..depth).map(|level| line(level).bg(color)).collect()
 }
 
 /// The arrow of a row that holds others, turning as it opens; its room, for one that does not.
@@ -787,12 +793,11 @@ pub(super) fn room(width: f32, depth: usize) -> f32 {
 }
 
 /// The bar at the start of the row that is in view beside the panel.
-pub(super) fn here(look: &Look, cx: &App) -> Div {
-    let ring = if look.ringed { 2.0 } else { 0.0 };
+pub(super) fn here(cx: &App) -> Div {
     div()
         .absolute()
-        .left(px(2.0 - ring))
-        .top(px((ROW - 14.0) / 2.0 - ring))
+        .left(px(2.0))
+        .top(px((ROW - 14.0) / 2.0))
         .w(px(3.0))
         .h(px(14.0))
         .rounded_full()

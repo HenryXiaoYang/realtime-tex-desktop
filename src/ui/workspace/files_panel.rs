@@ -1,8 +1,10 @@
 // The project's files as a tree: what is on disk in the folders that are open (read off the main
 // thread), the rows made of it, and what a click, the keys and a right-click do on them.
+use super::file_ops::{Clip, Done, is_in, outermost};
 use super::rows::{self, Look, Row, Rows, Side};
 use super::*;
-use gpui_kit::component::input::SelectAll;
+use crate::ui::keymap;
+use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -14,8 +16,13 @@ actions!(project_panel, [TrashFiles, DuplicateFiles]);
 pub const FILES: &str = "Files && !Input";
 
 pub(super) fn bind_keys(cx: &mut App) {
-    use crate::ui::keymap::fixed_key;
-    cx.bind_keys([KeyBinding::new(fixed_key("cmd-a"), SelectAll, Some(FILES))]);
+    let on = Some(FILES);
+    cx.bind_keys([
+        KeyBinding::new(keymap::fixed_key("cmd-a"), SelectAll, on),
+        KeyBinding::new(keymap::fixed_key("cmd-c"), Copy, on),
+        KeyBinding::new(keymap::fixed_key("cmd-x"), Cut, on),
+        KeyBinding::new(keymap::fixed_key("cmd-v"), Paste, on),
+    ]);
 }
 
 /// The icon's room, and the gaps beside it.
@@ -41,11 +48,26 @@ pub(super) struct Rename {
     pub _sub: Subscription,
 }
 
-/// What a right-click was on: the files, and whether it is one folder.
+/// What a right-click was on: files, or none beside the rows; and what else the menu offers.
 #[derive(Clone)]
 pub(super) struct Target {
     pub paths: Vec<String>,
-    pub folder: bool,
+    /// Whether it is one folder.
+    folder: bool,
+    paste: bool,
+    /// What there is to undo.
+    undo: Option<&'static str>,
+}
+
+/// Files dragged out of the tree.
+struct Dragged(Rc<[String]>);
+
+/// The folder that what is dragged would go to, and whether the pointer is on its own row (it
+/// opens then).
+#[derive(Clone, PartialEq)]
+pub(super) struct Over {
+    dir: String,
+    on_row: bool,
 }
 
 pub(super) struct Files {
@@ -62,6 +84,11 @@ pub(super) struct Files {
     anchor: Option<SharedString>,
     pub rename: Option<Rename>,
     pub target: Rc<RefCell<Option<Target>>>,
+    pub undo: Vec<Done>,
+    pub clip: Option<Clip>,
+    pub over: Option<Over>,
+    /// The wait before a closed folder under a drag opens.
+    opening: Option<Task<()>>,
     /// The looks at the disk asked for, and the last one taken in: a slow one does not undo a
     /// later one.
     asked: usize,
@@ -80,6 +107,10 @@ impl Files {
             anchor: None,
             rename: None,
             target: Default::default(),
+            undo: vec![],
+            clip: None,
+            over: None,
+            opening: None,
             asked: 0,
             taken: 0,
         }
@@ -108,6 +139,35 @@ impl Files {
         self.list.show(id);
     }
 
+    /// `paths` selected, with the keys on the first.
+    pub fn select(&mut self, paths: impl IntoIterator<Item = String>) {
+        let ids: Vec<SharedString> = paths.into_iter().map(SharedString::from).collect();
+        if let Some(first) = ids.first() {
+            self.pick(first);
+            self.selected.extend(ids);
+        }
+    }
+
+    /// The row that has the keys when `paths` are gone: the one after them, or before.
+    pub fn after(&self, paths: &[String]) -> Option<String> {
+        let gone = |r: &FileRow| paths.iter().any(|p| is_in(&r.id, p));
+        let last = self.shown.iter().rposition(gone)?;
+        let next = self.shown[last + 1..].iter().find(|r| !gone(r));
+        let before = || self.shown[..last].iter().rfind(|r| !gone(r));
+        next.or_else(before).map(|r| r.id.to_string())
+    }
+
+    /// Whether something but `rel` has the name `name` in the folder `dir`, as last read; on most
+    /// Macs and on Windows capitals make no other name.
+    pub fn has_other(&self, dir: &str, name: &str, rel: &str) -> bool {
+        let same = |other: &str| match cfg!(any(target_os = "macos", windows)) {
+            true => other.to_lowercase() == name.to_lowercase(),
+            false => other == name,
+        };
+        let items = self.dirs.get(dir).into_iter().flatten();
+        items.filter(|i| i.name != base(rel)).any(|i| same(&i.name))
+    }
+
     pub fn is_folder(&self, rel: &str) -> bool {
         let items = self.dirs.get(parent(rel)).into_iter().flatten();
         items.filter(|i| i.name == base(rel)).any(|i| i.folder)
@@ -119,6 +179,9 @@ impl Files {
         self.shown = rows.into();
     }
 }
+
+/// How long a closed folder has something held over it before it opens.
+const OPENS: std::time::Duration = std::time::Duration::from_millis(700);
 
 /// `dir` and `name` as one path in the project.
 pub(super) fn join(dir: &str, name: &str) -> String {
@@ -429,15 +492,23 @@ impl Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &TrashFiles, window, cx| {
-                if let [rel] = &this.files.picked()[..] {
-                    this.trash(rel.clone(), window, cx)
-                }
+                this.trash(this.files.picked(), window, cx)
             }))
             .on_action(cx.listener(|this, _: &DuplicateFiles, window, cx| {
-                if let [rel] = &this.files.picked()[..] {
-                    this.duplicate(rel.clone(), window, cx)
-                }
+                this.duplicate(this.files.picked(), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.clip_files(false, cx)))
+            .on_action(cx.listener(|this, _: &Cut, _, cx| this.clip_files(true, cx)))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| {
+                this.paste_files(this.target_folder(), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo_files(window, cx)))
+            // (the pages' redo is not what the keys mean here)
+            .on_action(cx.listener(|this, _: &Redo, _, cx| {
+                this.status = "Files have no redo: do it again instead".into();
+                cx.notify();
             }));
+        let list = self.takes_drops(list, window, cx);
         let (weak, root, target) = (
             cx.entity().downgrade(),
             self.root.clone(),
@@ -445,17 +516,24 @@ impl Workspace {
         );
         let menu = crate::ui::controls::context_menu("tree-menu", {
             let target = target.clone();
-            move |_, _| match &*target.borrow() {
-                Some(target) => Self::tree_menu(&weak, &root, &target.paths[0], target.folder),
+            move |_, cx| match &*target.borrow() {
+                Some(target) => tree_menu(&weak, &root, target, cx),
                 None => vec![],
+            }
+        });
+        let beside = cx.listener({
+            let target = target.clone();
+            move |this, _: &MouseDownEvent, _, cx| {
+                *target.borrow_mut() = Some(this.target_of(vec![], cx))
             }
         });
         div()
             .relative()
             .size_full()
-            // (a press beside the rows is on none)
             .capture_any_mouse_down(move |_, _, _| *target.borrow_mut() = None)
             .child(menu)
+            // (a press beside the rows: theirs come first)
+            .on_mouse_down(MouseButton::Right, beside)
             .child(rows::scrolls(list, &self.files.list.scroll))
     }
 
@@ -475,6 +553,13 @@ impl Workspace {
         let selected = self.files.selected.contains(&rel);
         let rename = self.files.rename.as_ref().filter(|r| *r.rel == *rel);
         let rename = rename.map(|r| (r.field.clone(), r.error.clone()));
+        let clip = self.files.clip.as_ref().filter(|c| c.cut);
+        let going = clip.is_some_and(|c| c.paths.iter().any(|p| is_in(&rel, p)));
+        let over = self.files.over.as_ref().map(|o| o.dir.clone());
+        // what is dragged would go in here
+        let into = over
+            .as_ref()
+            .is_some_and(|dir| !dir.is_empty() && is_in(&rel, dir));
         let empty = row.open == Some(true) && !within && self.files.dirs.contains_key(&*rel);
         let icon = match row.open {
             Some(true) => "icons/folder-open.svg",
@@ -496,10 +581,14 @@ impl Workspace {
             .aria_label(said)
             .aria_selected(selected)
             .when(selected, |d| d.bg(theme.list_active))
+            .when(going, |d| d.opacity(0.5))
+            .when(into, |d| d.bg(theme.list_active))
+            .when(into && over.as_deref() == Some(&*rel), |d| {
+                d.child(rows::ring(cx))
+            })
             // the file in view: a bar at its start, which no other state of a row has
             .when(is_open, |d| {
-                d.font_weight(FontWeight::MEDIUM)
-                    .child(rows::here(&look, cx))
+                d.font_weight(FontWeight::MEDIUM).child(rows::here(cx))
             })
             .child(arrow)
             .child(
@@ -519,6 +608,12 @@ impl Workspace {
                 .into_any_element();
         }
         let target = self.files.target.clone();
+        // a press on one of those selected drags them all
+        let dragged: Rc<[String]> = if selected {
+            outermost(self.files.picked()).into()
+        } else {
+            Rc::new([rel.to_string()])
+        };
         let body = body
             .child(
                 div()
@@ -542,13 +637,131 @@ impl Workspace {
                         this.files.pick(&rel);
                         cx.notify();
                     }
-                    let paths = this.files.picked();
-                    let folder = paths.len() == 1 && this.files.is_folder(&paths[0]);
-                    *target.borrow_mut() = Some(Target { paths, folder });
+                    *target.borrow_mut() = Some(this.target_of(this.files.picked(), cx));
                 }),
             )
-            .on_click(cx.listener(move |this, ev, window, cx| this.click_file(i, ev, window, cx)));
+            .on_click(cx.listener(move |this, ev, window, cx| this.click_file(i, ev, window, cx)))
+            .on_drag(Dragged(dragged), |dragged, _, _, cx| {
+                let label = match &dragged.0[..] {
+                    [one] => base(one).to_string(),
+                    all => format!("{} items", all.len()),
+                };
+                cx.new(|_| authoring::DragLabel(label))
+            });
         rows::tipped(row.id.clone(), tip, body)
+    }
+
+    fn target_of(&self, paths: Vec<String>, cx: &App) -> Target {
+        Target {
+            folder: paths.len() == 1 && self.files.is_folder(&paths[0]),
+            paths,
+            paste: self.can_paste(cx),
+            undo: self.files.undo.last().map(|d| d.what),
+        }
+    }
+
+    /// `list` taking files dragged in it and from other apps, into the folder under the pointer.
+    fn takes_drops(
+        &mut self,
+        list: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        if !cx.has_active_drag() {
+            self.files.over = None;
+        }
+        self.scroll_at_edges(window, cx);
+        let all = self.files.over.as_ref().is_some_and(|o| o.dir.is_empty());
+        list.on_drag_move(cx.listener(|this, ev: &DragMoveEvent<Dragged>, _, cx| {
+            let paths = ev.drag(cx).0.clone();
+            this.aim(ev.event.position, ev.bounds, &paths, cx)
+        }))
+        .on_drag_move(
+            cx.listener(|this, ev: &DragMoveEvent<ExternalPaths>, _, cx| {
+                this.aim(ev.event.position, ev.bounds, &[], cx)
+            }),
+        )
+        .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
+            if let Some(over) = this.files.over.take() {
+                this.move_into(dragged.0.to_vec(), over.dir, window, cx);
+            }
+        }))
+        .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
+            if let Some(over) = this.files.over.take() {
+                this.copy_into(dropped.paths().to_vec(), over.dir, "Copy", window, cx);
+            }
+        }))
+        // (the project's own folder: all of the list)
+        .when(all, |d| {
+            d.rounded(px(rows::ROW / 2.0)).bg(cx.theme().list_active)
+        })
+    }
+
+    /// Something dragged is `at` a place: the folder it would go to is lit, and opens after a
+    /// moment. `paths` are the tree's own files: they do not go where they are, nor into
+    /// themselves.
+    fn aim(
+        &mut self,
+        at: Point<Pixels>,
+        list: Bounds<Pixels>,
+        paths: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let files = &self.files;
+        let over = list.contains(&at).then(|| {
+            let row = files.shown.get(files.list.row_at(at.y));
+            let on_row = row.is_some_and(|r| r.open.is_some());
+            let dir = row.map_or("", |r| if on_row { &*r.id } else { parent(&r.id) });
+            Over {
+                dir: dir.to_string(),
+                on_row,
+            }
+        });
+        let goes = |o: &Over| {
+            paths.is_empty()
+                || !paths.iter().any(|p| is_in(&o.dir, p))
+                    && paths.iter().any(|p| parent(p) != o.dir)
+        };
+        let over = over.filter(goes);
+        if self.files.over == over {
+            return;
+        }
+        self.files.opening = over
+            .clone()
+            .filter(|o| o.on_row && !self.files.expanded.contains(&o.dir))
+            .map(|over| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(OPENS).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.files.over.as_ref() == Some(&over) && cx.has_active_drag() {
+                            this.toggle_folder(&over.dir, cx);
+                        }
+                    });
+                })
+            });
+        self.files.over = over;
+        cx.notify();
+    }
+
+    /// While something is dragged near an edge of the list, it scrolls that way.
+    fn scroll_at_edges(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const EDGE: f32 = 24.0;
+        let scroll = self.files.list.scroll.clone();
+        let (at, view) = (window.mouse_position(), scroll.bounds());
+        if !cx.has_active_drag() || !view.contains(&at) {
+            return;
+        }
+        let (above, below) = (
+            f32::from(at.y - view.top()),
+            f32::from(view.bottom() - at.y),
+        );
+        let by = (EDGE - above).max(0.0) - (EDGE - below).max(0.0);
+        let from = scroll.offset().y;
+        let to = (from + px(by / 2.0)).clamp(-scroll.max_offset().y, px(0.0));
+        if to != from {
+            scroll.set_offset(point(px(0.0), to));
+            window.request_animation_frame();
+        }
     }
 
     /// The field a name is typed in, in the name's place; why it cannot be is under it, over the
@@ -583,6 +796,172 @@ fn file_icon(rel: &str) -> &'static str {
         "bib" => "icons/book-marked.svg",
         _ => "icons/file.svg",
     }
+}
+
+/// What the file manager is called here.
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in File Manager"
+};
+
+/// A file command of the menu, on the files it is about.
+type FileAction = fn(&mut Workspace, Vec<String>, &mut Window, &mut Context<Workspace>);
+
+/// The right-click menu of files, or of the project's folder beside them.
+fn tree_menu(
+    weak: &WeakEntity<Workspace>,
+    root: &Path,
+    target: &Target,
+    cx: &mut App,
+) -> Vec<MenuEntry> {
+    let key = |id: &str| {
+        let all = keymap::commands();
+        let key = all
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| keymap::key_of(c, cx));
+        key.unwrap_or_default()
+    };
+    let fixed = |k: &str| keymap::platform_key(k);
+    let item = |label: String, key: String, f: FileAction| {
+        let (weak, paths) = (weak.clone(), target.paths.clone());
+        let item = MenuItem::new(label.clone()).label(label);
+        let item = if key.is_empty() {
+            item
+        } else {
+            item.shortcut(keymap::display(&key))
+        };
+        item.on_select(move |window, cx| {
+            let paths = paths.clone();
+            let _ = weak.update(cx, |this, cx| f(this, paths, window, cx));
+        })
+    };
+    let plain = |label: &str, f: FileAction| item(label.into(), String::new(), f);
+    let copied = |label: &str, texts: Vec<String>| {
+        MenuItem::new(label.to_string())
+            .label(label.to_string())
+            .on_select(move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(texts.join("\n")))
+            })
+    };
+    let line = || MenuEntry::from(MenuSeparator::new());
+    let one = target.paths.len() == 1;
+    let paste = item("Paste".into(), fixed("cmd-v"), |this, paths, window, cx| {
+        // into the folder, or beside the file
+        let dir = match &paths[..] {
+            [one] if this.files.is_folder(one) => one.clone(),
+            [first, ..] => parent(first).to_string(),
+            [] => String::new(),
+        };
+        this.paste_files(dir, window, cx)
+    })
+    .disabled(!target.paste);
+    let undo = target.undo.map(|what| {
+        item(
+            format!("Undo {what}"),
+            fixed("cmd-z"),
+            |this, _, window, cx| this.undo_files(window, cx),
+        )
+    });
+    let mut menu: Vec<MenuEntry> = vec![];
+    if one && !target.folder {
+        menu.extend([
+            item("Open".into(), "enter".into(), |this, paths, window, cx| {
+                this.open(paths[0].clone(), window, cx);
+                this.take_keys(window, cx);
+            })
+            .into(),
+            plain("Open in Default App", |this, paths, _, cx| {
+                cx.open_with_system(&this.root.join(&paths[0]))
+            })
+            .into(),
+            line(),
+        ]);
+    }
+    if target.paths.len() < 2 {
+        menu.extend([
+            plain("New File", |this, _, window, cx| {
+                this.new_entry(&this.target_folder(), false, window, cx)
+            })
+            .into(),
+            plain("New Folder", |this, _, window, cx| {
+                this.new_entry(&this.target_folder(), true, window, cx)
+            })
+            .into(),
+            line(),
+        ]);
+    }
+    if target.paths.is_empty() {
+        menu.push(paste.into());
+        menu.extend(undo.map(MenuEntry::from));
+        menu.push(line());
+        menu.push(plain(REVEAL, |this, _, _, cx| cx.reveal_path(&this.root)).into());
+        return menu;
+    }
+    menu.extend([
+        item("Cut".into(), fixed("cmd-x"), |this, _, _, cx| {
+            this.clip_files(true, cx)
+        })
+        .into(),
+        item("Copy".into(), fixed("cmd-c"), |this, _, _, cx| {
+            this.clip_files(false, cx)
+        })
+        .into(),
+        paste.into(),
+        line(),
+    ]);
+    if one {
+        menu.push(
+            plain(REVEAL, |this, paths, _, cx| {
+                cx.reveal_path(&this.root.join(&paths[0]))
+            })
+            .into(),
+        );
+    }
+    let absolute = target.paths.iter().map(|p| root.join(p));
+    let absolute = absolute.map(|p| p.to_string_lossy().to_string()).collect();
+    let (full, relative) = if one {
+        ("Copy Path", "Copy Relative Path")
+    } else {
+        ("Copy Paths", "Copy Relative Paths")
+    };
+    menu.extend([
+        copied(full, absolute).into(),
+        copied(relative, target.paths.clone()).into(),
+        line(),
+    ]);
+    if one {
+        menu.push(
+            item(
+                "Rename…".into(),
+                key("panel-rename"),
+                |this, paths, window, cx| this.start_rename(paths[0].clone(), window, cx),
+            )
+            .into(),
+        );
+    }
+    menu.push(
+        item(
+            "Duplicate".into(),
+            key("files-duplicate"),
+            |this, paths, window, cx| this.duplicate(paths, window, cx),
+        )
+        .into(),
+    );
+    menu.extend(undo.map(MenuEntry::from));
+    menu.push(
+        item(
+            "Move to Trash".into(),
+            key("files-trash"),
+            |this, paths, window, cx| this.trash(paths, window, cx),
+        )
+        .tone(beui::dropdown_menu::MenuTone::Destructive)
+        .into(),
+    );
+    menu
 }
 
 #[cfg(test)]
