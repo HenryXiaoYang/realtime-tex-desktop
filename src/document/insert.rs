@@ -80,7 +80,18 @@ impl Place {
     /// Where the text of a document with none yet goes.
     pub fn first(src: &str) -> Self {
         let at = super::preamble::begin_document(src).map_or(0, |i| i + "\\begin{document}".len());
-        Self::over(src, at..at)
+        let blank = src[at..].len() - src[at..].trim_start().len();
+        Self::over(src, at..at + blank)
+    }
+
+    /// Whether a whole document has no text yet: LaTeX makes no page of it.
+    pub fn none_yet(src: &str) -> bool {
+        super::preamble::begin_document(src).is_some_and(|at| {
+            let body = &src[at + "\\begin{document}".len()..];
+            let body = body.split("\\end{document}").next().unwrap_or(body);
+            body.lines()
+                .all(|l| matches!(l.trim_start().chars().next(), None | Some('%')))
+        })
     }
 
     /// The empty paragraph the caret at `off` is in, as Enter leaves one: nothing before it but a

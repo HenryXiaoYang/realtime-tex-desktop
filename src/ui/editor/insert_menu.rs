@@ -32,8 +32,8 @@ pub(super) enum What {
     },
     /// Text taken as it is, typed in a box: its source around it.
     Plain((&'static str, &'static str)),
-    /// A numbered formula, in the formula editor.
-    Equation,
+    /// A formula of its own, in the formula editor: its source around it.
+    Equation((&'static str, &'static str)),
     /// A table, once its size is picked.
     Table,
     /// Source as it is.
@@ -73,14 +73,23 @@ pub(super) const TEXT: Item = text(
     (0.0, 1.0),
 );
 
+/// A numbered equation's source around it.
+pub(super) const EQUATION: (&str, &str) = ("\\begin{equation}\n  ", "\n\\end{equation}");
+
 /// Everything that can be added, as often as a paper needs it.
 pub(super) const ITEMS: &[Item] = &[
     TEXT,
     Item {
         name: "Equation",
         icon: "icons/sigma.svg",
-        words: "formula math display",
-        what: What::Equation,
+        words: "formula math",
+        what: What::Equation(EQUATION),
+    },
+    Item {
+        name: "Unnumbered Equation",
+        icon: "icons/sigma.svg",
+        words: "display math formula",
+        what: What::Equation(("\\[\n  ", "\n\\]")),
     },
     Item {
         name: "Picture",
@@ -702,9 +711,9 @@ impl Doc {
                     self.edit_tex_at_caret("", window, cx);
                 }
             }
-            What::Equation => {
+            What::Equation(around) => {
                 self.close_menu(window, cx);
-                self.insert_display_math(window, cx);
+                self.insert_formula(around, window, cx);
             }
             What::Tex(tex) => {
                 self.close_menu(window, cx);
@@ -765,8 +774,10 @@ mod tests {
     use super::{ITEMS, Item, Style, TEXT, What};
     use crate::engine::{ByteRange, Span};
     use gpui_kit::{
-        Context, Entity, EntityInputHandler, TestAppContext, VisualTestContext, Window,
+        AppContext as _, Context, Entity, EntityInputHandler, Focusable, TestAppContext,
+        VisualTestContext, Window,
     };
+    use gpui_kit::{component::Root, test::TestWindowExt as _};
 
     const HEAD: &str = "\\documentclass{article}\n\\begin{document}\n";
     const TAIL: &str = "\n\\end{document}\n";
@@ -786,14 +797,20 @@ mod tests {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
-        let (doc, cx) = cx.add_window_view(|window, cx| {
+        let mut doc = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
             let main = "main.tex".into();
-            // (set aside, then not: no engine is started)
-            let mut d = Doc::load(dir, main, Default::default(), true, window, cx);
-            d.deferred = false;
-            spans(&mut d);
-            d
+            let view = cx.new(|cx| {
+                // (set aside, then not: no engine is started)
+                let mut d = Doc::load(dir, main, Default::default(), true, window, cx);
+                d.deferred = false;
+                spans(&mut d);
+                d
+            });
+            doc = Some(view.clone());
+            Root::new(view, window, cx)
         });
+        let doc = doc.unwrap();
         (doc, cx)
     }
 
@@ -844,6 +861,7 @@ mod tests {
             ),
             ("Quote", "\\begin{quote}\n50\\% \\& more\n\\end{quote}"),
             ("Equation", "\\begin{equation}\n  a % b\n\\end{equation}"),
+            ("Unnumbered Equation", "\\[\n  a % b\n\\]"),
             ("Code", "\\begin{verbatim}\na % b\n\\end{verbatim}"),
             ("Page Break", "\\newpage"),
             ("Table", table),
@@ -899,7 +917,7 @@ mod tests {
                             d.type_text(t, false, cx);
                         }
                     }
-                    What::Equation | What::Plain(_) => d.input.update(cx, |s, cx| {
+                    What::Equation(_) | What::Plain(_) => d.input.update(cx, |s, cx| {
                         s.replace_text_in_range(None, "a % b", window, cx)
                     }),
                     _ => {}
@@ -1019,6 +1037,116 @@ mod tests {
         }
     }
 
+    /// A document with no text, its sheet on the pages with the keys.
+    fn sheet<'a>(
+        name: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+        let (doc, cx) = doc(name, "", cx);
+        cx.update(|window, cx| {
+            crate::ui::editor::bind_keys(cx);
+            window.activate_window();
+        });
+        doc.update_in(cx, |d, window, cx| {
+            d.empty_sheet(window, cx);
+            d.focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+        (doc, cx)
+    }
+
+    /// The keys in the menu: the field has them from the start, ↑ and ↓ move and go round, Enter
+    /// and Tab take the row, Escape and Backspace go back.
+    #[gpui_kit::test]
+    fn the_menus_keys(cx: &mut TestAppContext) {
+        let (doc, cx) = sheet("keys", cx);
+        let source = |cx: &mut VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+        let base = source(cx);
+        for (keys, taken) in [
+            ("enter", "Paragraph"),
+            ("tab", "Paragraph"),
+            ("s e c enter", "Section"),
+            ("l i s t down tab", "Numbered List"),
+            // three match: up from the first is the last
+            ("l i s t up up tab", "Numbered List"),
+            ("backspace", "Paragraph"),
+        ] {
+            cx.simulate_keystrokes("/");
+            cx.run_until_parked();
+            assert!(cx.read(|cx| doc.read(cx).insert_menu.is_some()), "{keys}");
+            for key in keys.split_whitespace() {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
+            cx.update(|window, cx| {
+                let d = doc.read(cx);
+                assert!(d.insert_menu.is_none(), "{keys}: closed");
+                assert!(d.focus.is_focused(window), "{keys}: the keys on the page");
+                let blank = d.caret.as_ref().and_then(|c| c.blank.as_ref());
+                assert_eq!(blank.map(|b| b.item.name), Some(taken), "{keys}");
+            });
+            // a section or a list is a paragraph again, where / means the menu
+            doc.update(cx, |d, cx| d.plain_blank(cx));
+        }
+        assert_eq!(source(cx), base);
+        // Escape: a / after all; words that name nothing too, at the space after them
+        for (keys, text) in [("escape", "/"), ("q u x space", "/qux ")] {
+            cx.simulate_keystrokes("/");
+            cx.run_until_parked();
+            for key in keys.split_whitespace() {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
+            let written = format!("{HEAD}{text}{TAIL}");
+            assert_eq!(source(cx).replace("\n\n", "\n"), written, "{keys}");
+            doc.update_in(cx, |d, window, cx| {
+                d.undo(window, cx);
+                d.empty_sheet(window, cx);
+            });
+        }
+        assert_eq!(source(cx), base);
+    }
+
+    /// The size of a table by the keys alone: rows, columns, Insert.
+    #[gpui_kit::test]
+    fn a_tables_size_is_walked_with_tab(cx: &mut TestAppContext) {
+        let (doc, cx) = sheet("size", cx);
+        cx.simulate_keystrokes("/");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("t a b l e enter");
+        cx.run_until_parked();
+        let on = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let menu = doc.read(cx).insert_menu.clone().unwrap();
+                let [rows, cols] = menu.read(cx).table.clone().unwrap();
+                match () {
+                    _ if rows.focus_handle(cx).is_focused(window) => "Rows",
+                    _ if cols.focus_handle(cx).is_focused(window) => "Columns",
+                    _ => "Insert",
+                }
+            })
+        };
+        assert_eq!(on(cx), "Rows");
+        // (what is there is selected: the digit takes its place)
+        cx.simulate_keystrokes("2 tab");
+        assert_eq!(on(cx), "Columns");
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(on(cx), "Rows");
+        cx.simulate_keystrokes("tab 4 tab");
+        assert_eq!(on(cx), "Insert");
+        // (a button is pressed when the key is let go)
+        cx.update(|window, cx| window.press("enter", cx));
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            assert!(d.source.contains("{|l|l|l|l|}"), "{}", d.source);
+            assert_eq!(d.source.matches("\\\\\n").count(), 2, "{}", d.source);
+            assert!(d.insert_menu.is_none());
+            assert_eq!(d.selected_text(), "Column 1");
+        });
+    }
+
     /// What the search field finds, best first; a paragraph with nothing typed.
     #[gpui_kit::test]
     fn the_menu_finds_by_name_and_by_latex_word(cx: &mut TestAppContext) {
@@ -1034,6 +1162,7 @@ mod tests {
             ("LIST", "Bulleted List"),
             ("item", "Bulleted List"),
             ("math", "Equation"),
+            ("display math", "Unnumbered Equation"),
             ("text", "Paragraph"),
         ] {
             let found = menu.update(cx, |m, cx| {
@@ -1045,6 +1174,55 @@ mod tests {
         menu.update(cx, |m, cx| {
             m.search.update(cx, |f, cx| f.set_text("xyz", cx));
             assert!(m.rows(cx).is_empty());
+        });
+    }
+
+    /// With Track Changes on, a new block and its first letter are one undo step and take no other
+    /// with them, however many there are; a refused letter leaves nothing.
+    #[gpui_kit::test]
+    fn a_tracked_block_is_one_step_or_none(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("track", "One.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            d.tracking = Some("Alex".into());
+            // (200 are kept)
+            for before in [1, 200] {
+                spans(d);
+                d.undo = (1..before).map(|i| format!("step {i}")).collect();
+                let first = d.source.clone();
+                d.set_caret(HEAD.len(), cx);
+                d.type_text("x", false, cx);
+                let edited = d.source.clone();
+                assert_ne!(edited, first);
+                spans(d);
+                let steps = d.undo.clone();
+                assert_eq!(steps.len(), before);
+
+                // refused: two paragraphs at once
+                d.redo = vec!["redone".into()];
+                d.insert_item(item("Section"), Spot::Below(0), window, cx);
+                d.type_text("a\n\nb", false, cx);
+                assert_eq!((&d.source, &d.undo), (&edited, &steps));
+                assert_eq!(d.redo, ["redone"]);
+                assert!(d.in_blank(), "still there to type in");
+                // Backspace is about the empty block, not the text before it
+                d.delete(true, cx);
+                d.delete(true, cx);
+                assert!(!d.in_blank());
+                assert_eq!((&d.source, &d.undo), (&edited, &steps));
+
+                d.insert_item(item("Section"), Spot::Below(0), window, cx);
+                d.type_text("a", false, cx);
+                d.type_text("b", false, cx);
+                let section = "\n\n\\section{\\added[id=Alex]{ab}}";
+                assert_eq!(d.source, edited.replace(TAIL, &format!("{section}{TAIL}")));
+                assert_eq!(d.undo[d.undo.len().saturating_sub(before)..].len(), before);
+                d.undo(window, cx);
+                assert_eq!(d.source, edited, "one undo takes the block");
+                d.undo(window, cx);
+                assert_eq!(d.source, first, "the next the edit before it");
+                // the oldest step made room for the new one, as for any
+                assert_eq!(d.undo.len(), (before - 1).min(198));
+            }
         });
     }
 

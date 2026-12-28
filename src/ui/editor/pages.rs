@@ -364,7 +364,7 @@ impl Doc {
                 .children(self.render_block_grip(n, cx))
                 .children(self.render_table_handles(n, cx))
                 .children(self.render_table_insert(n, cx))
-                .children(self.render_plus(n, cx))
+                .children(self.render_plus(n, window, cx))
                 // (what is marked under a new block is not where the marks are)
                 .when(!parted, |d| {
                     d.children(self.render_spelling(n, cx))

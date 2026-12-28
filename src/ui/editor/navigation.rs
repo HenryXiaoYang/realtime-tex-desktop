@@ -101,8 +101,14 @@ impl Doc {
         if clicks < 2 {
             // the first click of a double-click lands here too: it places the caret (or
             // selects), the second edits
+            let free = self.active.is_none();
             self.leave(window, cx);
             self.caret = None;
+            // in the empty space under the text: a new last paragraph
+            if let Some(spot) = self.spot_under(page, y).filter(|_| free && bi.is_none()) {
+                self.dragging = false;
+                return self.at_spot(spot, window, cx, |_, _, _| {});
+            }
             let placed = bi.is_some_and(|i| self.caret_click(i, page, x, y, cx));
             // a drag from here selects
             self.dragging = placed;

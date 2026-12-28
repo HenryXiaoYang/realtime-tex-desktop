@@ -233,9 +233,19 @@ impl Doc {
         self.new_comment = self.active.is_some().then_some(text);
     }
 
-    /// A numbered display formula at the caret, or in the empty block there, written in the
-    /// formula editor; nothing goes into the source before its first character.
+    /// A numbered display formula at the caret, or in the empty block there.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.insert_formula(insert_menu::EQUATION, window, cx);
+    }
+
+    /// A display formula, `around` it its source, written in the formula editor; nothing goes into
+    /// the source before its first character.
+    pub(super) fn insert_formula(
+        &mut self,
+        (open, close): (&str, &str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let spot = self.blank_room().map(|r| (r.page, r.cut + 0.5 * r.size));
         let place = match self.take_blank() {
             Some(b) => b.place,
@@ -258,8 +268,8 @@ impl Doc {
         let (page, y) = at.unwrap_or((1, 0.0));
         self.sync_box(true, cx);
         let place = Place {
-            before: format!("{}\\begin{{equation}}\n  ", place.before),
-            after: format!("\n\\end{{equation}}{}", place.after),
+            before: format!("{}{open}", place.before),
+            after: format!("{close}{}", place.after),
             ..place
         };
         self.typing = None;

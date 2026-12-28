@@ -1516,6 +1516,12 @@ impl Doc {
                 _ => "Pages",
             })
             .track_focus(&self.focus)
+            // ⌥ held on the +: its line goes over the block
+            .on_modifiers_changed(cx.listener(|this, _, _, cx| {
+                if this.hover.is_some() {
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.activate_range(lo, hi, w, cx));
                 move |this, _: &EditBlock, w, cx| f(this, w, cx)

@@ -69,6 +69,10 @@ pub(super) struct Hover {
     between: Option<f64>,
     /// The block's bottom on the page: the + of one that began out of view stays in view.
     bottom: f64,
+    /// Where the line for a new block under it is, and over it, unless on another page.
+    lines: [Option<f64>; 2],
+    /// The pointer is on the +.
+    on: bool,
     /// The text of the column it is in, from and to, and whether there is another to its left.
     text: (f64, f64),
     second: bool,
@@ -191,6 +195,18 @@ impl Doc {
         Some((Place::at(&self.source, at, above), above))
     }
 
+    /// The end of the document, when `y` on `page` is under all of its text.
+    pub(super) fn spot_under(&self, page: u32, y: f64) -> Option<Spot> {
+        if self.blocks.is_empty() {
+            return Some(Spot::Gap(page, y));
+        }
+        let rows = self.blocks.iter().flat_map(|b| &b.rows);
+        let last = rows
+            .map(|r| (r.page, r.bbox[3]))
+            .fold((0, 0.0), |a, b| if b > a { b } else { a });
+        ((page, y) > last).then(|| Spot::Below(self.blocks.len() - 1))
+    }
+
     /// The caret in an empty paragraph at `spot`, then `then`: at once, or when rtex has told where
     /// the blocks are after the last edit (offsets from before it could be inside a word).
     pub(super) fn at_spot(
@@ -253,6 +269,37 @@ impl Doc {
         self.scroll_to(at, true, cx);
     }
 
+    /// A document with no text yet, of which LaTeX makes no page: an empty one, the caret on it.
+    pub(super) fn empty_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.preview.pages.is_empty();
+        // (as big as the pages were, when there were any)
+        let last = self.preview.pages.pop_first().map(|(_, dl)| dl);
+        let sheet = engine::DisplayList {
+            page_width: last.as_ref().and_then(|dl| dl.page_width),
+            page_height: last.as_ref().and_then(|dl| dl.page_height),
+            ..Default::default()
+        };
+        self.preview = Default::default();
+        self.preview.pages.insert(1, Arc::new(sheet));
+        self.preview.pages_total = 1;
+        if first
+            && !self.drop_saved(window, cx)
+            && AppSettings::get(cx).default_zoom == Zoom::FitWidth
+        {
+            self.fit_width(window, cx);
+        }
+        self.bump([1].into());
+        self.blocks.clear();
+        self.maps.borrow_mut().clear();
+        self.blocks_changed();
+        self.status.clear();
+        (self.compiling, self.full_since) = (false, None);
+        (self.typeset_failed, self.typeset_notice) = (false, None);
+        if self.active.is_none() && !self.source_mode && !self.in_blank() {
+            self.enter_blank(Place::first(&self.source), false, cx);
+        }
+    }
+
     /// The empty block at the caret, taken from it: what comes next is written in its place.
     pub(super) fn take_blank(&mut self) -> Option<Blank> {
         self.caret.as_mut()?.blank.take()
@@ -261,11 +308,19 @@ impl Doc {
     /// The empty block at the caret written into the source, for what comes next to go in it, in the
     /// undo step made here. False when the caret is in none.
     pub(super) fn fill_blank(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(blank) = self.take_blank() else {
+        if !self.in_blank() {
             return false;
+        }
+        self.checkpoint();
+        self.write_blank(cx);
+        true
+    }
+
+    fn write_blank(&mut self, cx: &mut Context<Self>) {
+        let Some(blank) = self.take_blank() else {
+            return;
         };
         let place = blank.filled();
-        self.checkpoint();
         self.typing = None;
         self.overlay = None;
         self.replace(
@@ -277,11 +332,45 @@ impl Doc {
             c.off = place.range.start + place.before.len();
             c.goal_x = None;
         }
+    }
+
+    /// `text` in the empty block at the caret with Track Changes on: one undo step with the block,
+    /// and when it is refused, nothing at all. False when they are off or the caret is in none.
+    pub(super) fn track_blank(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.caret.as_ref().filter(|c| c.blank.is_some()) else {
+            return false;
+        };
+        if self.tracking.is_none() {
+            return false;
+        }
+        let mut caret = Caret::at(c.off);
+        caret.blank.clone_from(&c.blank);
+        let (source, dirty) = (self.source.clone(), self.dirty);
+        // (its own step, from the empty block, is none)
+        let (undo, redo) = (
+            std::mem::take(&mut self.undo),
+            std::mem::take(&mut self.redo),
+        );
+        self.write_blank(cx);
+        let outcome = self.track_prose(Some(text), false, cx);
+        self.undo = undo;
+        if outcome == authoring::TrackOutcome::Blocked {
+            self.replace(0..self.source.len(), &source, cx);
+            (self.caret, self.dirty, self.redo) = (Some(caret), dirty, redo);
+        } else {
+            let now = std::mem::replace(&mut self.source, source);
+            self.checkpoint();
+            self.source = now;
+        }
         true
     }
 
     /// The empty block at the caret gone, the caret at the text beside it.
     pub(super) fn drop_blank(&mut self, cx: &mut Context<Self>) {
+        // (in a document with no text there is no other place)
+        if self.blocks.is_empty() && !self.preview.pages.is_empty() {
+            return;
+        }
         if self.take_blank().is_some() {
             self.restart_blink(cx);
             cx.notify();
@@ -330,7 +419,13 @@ impl Doc {
                 return (font, size);
             }
         }
-        let font = nearest(&caret::is_prose);
+        // (LaTeX's own, where there is no text yet)
+        let font = nearest(&caret::is_prose).or_else(|| {
+            Some(engine::FontDesc {
+                name: Some("lmr10".into()),
+                ..Default::default()
+            })
+        });
         let size = size(&font).unwrap_or(10.0 * 65536.0) * item.scale();
         (font, size)
     }
@@ -355,6 +450,15 @@ impl Doc {
         };
         let above = blank.above || prev.is_some_and(heading);
         let (prev, next) = (prev.and_then(under), next.and_then(over));
+        // where LaTeX's own classes begin a page
+        let start = [134.0, 116.0, 478.0, 124.0].map(|bp| bp * SP_PER_BP);
+        let (prev, next) = match self.blocks.is_empty() {
+            true => (
+                None,
+                Some((*self.preview.pages.keys().next()?, start, false)),
+            ),
+            false => (prev, next),
+        };
         let (page, of, under) = match (above, prev, next) {
             (true, Some(p), Some(n)) if !blank.above && p.0 != n.0 => p,
             (true, prev, next) => next.or(prev)?,
@@ -529,7 +633,9 @@ impl Doc {
             && (x - NEAR..=x + PLUS + NEAR).contains(&f32::from(at.x))
             && (y - NEAR..=y + PLUS + NEAR).contains(&f32::from(at.y))
         {
-            return Some(h);
+            let on = (x..=x + PLUS).contains(&f32::from(at.x))
+                && (y..=y + PLUS).contains(&f32::from(at.y));
+            return Some(Hover { on, ..h });
         }
         let (x, y, bi) = self.hit(page, pos)?;
         let rows = self.rows_on(page);
@@ -549,12 +655,14 @@ impl Doc {
                 None => spans.push((*i, r[1], r[3])),
             }
         }
-        let hover = |spot, y, between, bottom| Hover {
+        let hover = |spot, y, between, bottom, lines| Hover {
             page,
             spot,
             y,
             between,
             bottom,
+            lines,
+            on: false,
             text,
             second: cover.0 > 0.0,
         };
@@ -578,22 +686,31 @@ impl Doc {
             _ => true,
         };
         if let Some((y, apart, spot)) = line.filter(|l| !table && ends(&l.2)) {
-            return Some(hover(spot, y, Some(apart), y));
+            return Some(hover(spot, y, Some(apart), y, [Some(y); 2]));
         }
         let bi = bi?;
         let (_, top, bottom) = *spans.iter().find(|s| s.0 == bi)?;
         let line = rows.iter().find(|(i, r)| *i == bi && r[1] == top)?.1;
-        Some(hover(
-            Spot::Below(bi),
-            (line[1] + line[3]) / 2.0,
-            None,
-            bottom,
-        ))
+        // (halfway to the next block, or just past the last)
+        let past = 6.0 * 65536.0;
+        let next = spans.iter().map(|s| s.1).filter(|t| *t > top);
+        let under = next
+            .reduce(f64::min)
+            .map_or(bottom + past, |t| (bottom + t) / 2.0);
+        let prev = spans.iter().map(|s| s.2).filter(|b| *b < bottom);
+        let over = prev
+            .reduce(f64::max)
+            .map_or(top - past, |b| (b + top) / 2.0);
+        let starts = self.blocks[bi].rows.iter().all(|r| r.page >= page);
+        let below = Spot::Below(bi);
+        let lines = [ends(&below).then_some(under), starts.then_some(over)];
+        let middle = (line[1] + line[3]) / 2.0;
+        Some(hover(below, middle, None, bottom, lines))
     }
 
     /// The top left corner of the + on its page, in px: in the margin beside the text, on the desk
     /// where the margin is too narrow, or on the line itself where there is room.
-    fn plus_at(&self, h: &Hover) -> (f32, f32) {
+    pub(super) fn plus_at(&self, h: &Hover) -> (f32, f32) {
         let px = |v: f64| page_px(v, self.zoom);
         let (left, right) = (px(h.text.0), px(h.text.1));
         let width = self.page_size(h.page).0;
@@ -629,9 +746,14 @@ impl Doc {
         (x, y)
     }
 
-    /// The + on page `n` while the pointer is by a block or between two, there with the line the new
-    /// block goes on; and the desk beside the page, which keeps it.
-    pub(super) fn render_plus(&self, n: u32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The + on page `n` while the pointer is by a block or between two, with the line the new block
+    /// goes on once the pointer is on it or between two; and the desk beside the page, which keeps it.
+    pub(super) fn render_plus(
+        &self,
+        n: u32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let (width, height) = self.page_size(n);
         let mut out: Vec<AnyElement> = [("desk-left", -DESK), ("desk-right", width)]
             .into_iter()
@@ -666,13 +788,15 @@ impl Doc {
         };
         let marks = palette::marks(self.dark_pages(cx), cx);
         let (x, y) = self.plus_at(&h);
-        if h.between.is_some() {
+        // on the + of a block, whose end may be far from it, the line says where a click adds one
+        let above = usize::from(window.modifiers().alt);
+        if let Some(y) = h.lines[above].filter(|_| h.on || h.between.is_some()) {
             let (left, right) = (page_px(h.text.0, self.zoom), page_px(h.text.1, self.zoom));
             out.push(
                 div()
                     .absolute()
                     .left(px(left))
-                    .top(px(page_px(h.y, self.zoom) - 1.0))
+                    .top(px(page_px(y, self.zoom) - 1.0))
                     .w(px(right - left))
                     .h(px(2.0))
                     .rounded_full()

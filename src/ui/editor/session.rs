@@ -161,6 +161,8 @@ impl Doc {
                 }
             }
             engine::Msg::Status(s) => self.status = s,
+            // no text, no pages: not an error, but a sheet to start on
+            engine::Msg::Failed if Place::none_yet(&self.source) => self.empty_sheet(window, cx),
             engine::Msg::Failed => {
                 self.status = "LaTeX couldn’t typeset your last change: the pages still show the document from before it. Undo (⌘Z) or fix the TeX".into();
                 self.typeset_failed = true;

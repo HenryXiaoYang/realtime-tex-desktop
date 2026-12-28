@@ -819,15 +819,13 @@ impl Doc {
         if self.in_blank() && text.trim().is_empty() {
             return;
         }
-        let room = self.blank_room();
-        let filled = self.fill_blank(cx);
-        let steps = self.undo.len();
-        if self.track_prose(Some(text), false, cx) != authoring::TrackOutcome::Off {
-            if filled {
-                self.undo.truncate(steps);
-            }
+        if self.track_blank(text, cx)
+            || self.track_prose(Some(text), false, cx) != authoring::TrackOutcome::Off
+        {
             return;
         }
+        let room = self.blank_room();
+        let filled = self.fill_blank(cx);
         // typing over a selection replaces it, in the same undo step
         let replaced = filled || self.delete_selection(cx);
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
@@ -910,10 +908,10 @@ impl Doc {
     /// Backspace (`back`) or Delete: the char beside the caret, a whole macro or formula, or at
     /// a paragraph's or item's edge, joining it to the one before (after).
     pub(super) fn delete(&mut self, back: bool, cx: &mut Context<Self>) {
-        if self.track_prose(None, back, cx) != authoring::TrackOutcome::Off {
-            return;
-        }
-        if self.delete_selection(cx) || self.clear_blank(cx) {
+        if self.clear_blank(cx)
+            || self.track_prose(None, back, cx) != authoring::TrackOutcome::Off
+            || self.delete_selection(cx)
+        {
             return;
         }
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
