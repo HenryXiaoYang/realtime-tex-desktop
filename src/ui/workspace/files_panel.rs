@@ -1021,8 +1021,11 @@ fn tree_menu(
             item.shortcut(keymap::display(&key))
         };
         item.on_select(move |window, cx| {
-            let paths = paths.clone();
-            let _ = weak.update(cx, |this, cx| f(this, paths, window, cx));
+            let (weak, paths) = (weak.clone(), paths.clone());
+            // once the menu has closed: that gives the keys back to the list
+            window.defer(cx, move |window, cx| {
+                let _ = weak.update(cx, |this, cx| f(this, paths, window, cx));
+            });
         })
     };
     let plain = |label: &str, f: FileAction| item(label.into(), String::new(), f);

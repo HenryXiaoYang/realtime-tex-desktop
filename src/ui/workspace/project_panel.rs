@@ -340,6 +340,7 @@ mod tests {
     use super::super::search::tests::{project, untouched};
     use super::Side;
     use crate::ui::keymap::platform_key;
+    use crate::ui::tab::walk::settle;
     use gpui_kit::{
         Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, TestAppContext,
         VisualTestContext, point, px, size,
@@ -376,6 +377,18 @@ mod tests {
         cx.simulate_keystrokes("home enter");
         let shown = cx.read(|cx| ws.read(cx).doc().map(|d| d.read(cx).name().to_string()));
         assert_eq!(shown.as_deref(), Some("b.txt"));
+        // Rename, from the last one: its field has the keys after the menu has closed
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        for keys in ["", "end up up enter", "", ""] {
+            cx.simulate_keystrokes(keys);
+            settle(cx);
+        }
+        cx.simulate_input("c");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert!(dir.join("c.txt").exists() && !dir.join("b.txt").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

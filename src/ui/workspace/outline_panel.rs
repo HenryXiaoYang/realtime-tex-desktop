@@ -813,7 +813,11 @@ impl Workspace {
                 MenuItem::new(label)
                     .label(label)
                     .on_select(move |window, cx| {
-                        let _ = weak.update(cx, |this, cx| act(this, window, cx));
+                        let weak = weak.clone();
+                        // once the menu has closed: that gives the keys back to the list
+                        window.defer(cx, move |window, cx| {
+                            let _ = weak.update(cx, |this, cx| act(this, window, cx));
+                        });
                     })
             };
             fn on(
@@ -1104,6 +1108,55 @@ mod tests {
         // the field's own keys
         press("f2 end alt-shift-left x escape", cx);
         assert_eq!(text(&ws, cx).1, ONE);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What a row of the right-click menu opens keeps the keys after the menu has closed, for a
+    /// heading of a file that is not open too.
+    #[gpui_kit::test]
+    fn the_menu_gives_the_keys_on(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = thesis("outline-menu-keys", cx);
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        for (row, downs, file) in [(1, 1, "one.tex"), (4, 1, "two.tex"), (1, 3, "two.tex")] {
+            let name: &'static str = Box::leak(format!("heading-{row}").into_boxed_str());
+            let at = cx.debug_bounds(name).unwrap().center();
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+            cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+            for _ in 0..3 {
+                settle(cx);
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.draw(cx).clear(cx);
+                });
+            }
+            press("home", cx);
+            (0..downs).for_each(|_| press("down", cx));
+            press("enter", cx);
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                settle(cx);
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.draw(cx).clear(cx);
+                });
+            }
+            assert_eq!(text(&ws, cx).0, file);
+            // Edit Heading: the text of the heading; Rename: its field
+            let part = cx.update(|window, cx| {
+                let field = ws
+                    .read(cx)
+                    .headings
+                    .rename
+                    .as_ref()
+                    .map(|r| r.field.clone());
+                match field {
+                    Some(field) => format!("field {}", field.read(cx).is_focused(window)),
+                    None => crate::ui::tab::region_of(window).unwrap().to_string(),
+                }
+            });
+            assert_eq!(part, if downs == 1 { "pages" } else { "field true" });
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
