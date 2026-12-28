@@ -70,17 +70,25 @@ pub fn marks(dark: bool, cx: &App) -> Marks {
         } else {
             black
         },
-        text_selection: accent.opacity(selection_alpha(accent, paper, ink(dark), dark)),
-        match_current: theme.warning.opacity(0.6),
+        // (dark paper needs more of it)
+        text_selection: accent.opacity(cover(
+            accent,
+            paper,
+            ink(dark),
+            if dark { 0.6 } else { 0.4 },
+        )),
+        match_current: theme
+            .warning
+            .opacity(cover(theme.warning, paper, ink(dark), 0.6)),
         match_other: theme.warning.opacity(0.28),
     }
 }
 
-/// How much of `c` fills selected text: enough that the fill stands 1.5:1 from the paper (dark
-/// paper needs more of it), less where the text over it would read under 4.5:1.
-fn selection_alpha(c: Hsla, paper: Hsla, ink: Hsla, dark: bool) -> f32 {
-    let mut a = if dark { 0.6 } else { 0.4 };
-    while a > 0.2 && contrast(ink, paper.blend(c.alpha(a))) < 4.5 {
+/// How much of `c`, at most `most`, lies over text: less where the text, which it tints as well as
+/// the paper, would read under 4.5:1.
+fn cover(c: Hsla, paper: Hsla, ink: Hsla, most: f32) -> f32 {
+    let mut a = most;
+    while a > 0.2 && contrast(ink.blend(c.alpha(a)), paper.blend(c.alpha(a))) < 4.5 {
         a -= 0.05;
     }
     a
@@ -139,7 +147,7 @@ pub fn hex(c: Hsla) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{contrast, readable_on, selection_alpha};
+    use super::{contrast, cover, ink, paper, readable_on};
     use gpui_kit::{Hsla, rgb};
 
     #[test]
@@ -164,29 +172,19 @@ mod tests {
             };
             Hsla::from(r)
         };
-        // white paper and black ink, black paper and light gray ink: the fill stands 1.5:1, the
-        // text over it reads
-        let gray: Hsla = rgb(0xe0e0e0).into();
-        for (sel, paper, ink, dark) in [
-            (0x55a0fc, white, black, false),
-            (0x1d4ed8, black, gray, true),
-        ] {
-            let accent = readable_on(rgb(sel).into(), paper, 3.0);
-            let fill = blend(accent, selection_alpha(accent, paper, ink, dark), paper);
-            assert!(contrast(fill, paper) >= 1.5, "{}", contrast(fill, paper));
-            assert!(contrast(ink, fill) >= 4.5, "{}", contrast(ink, fill));
+        // over the app's own ink and paper: the selection stands 1.5:1 from the paper, the find
+        // match at hand 1.4:1, and the text under them reads
+        for (theme, dark) in [(beui::Theme::light(), false), (beui::Theme::dark(), true)] {
+            let (paper, ink) = (paper(dark), ink(dark));
+            let accent = readable_on(theme.accent, paper, 3.0);
+            let most = if dark { 0.6 } else { 0.4 };
+            for (c, most, stands) in [(accent, most, 1.5), (theme.warning, 0.6, 1.4)] {
+                let a = cover(c, paper, ink, most);
+                let (fill, text) = (blend(c, a, paper), blend(c, a, ink));
+                assert!(contrast(fill, paper) >= stands, "{}", contrast(fill, paper));
+                assert!(contrast(text, fill) >= 4.5, "{}", contrast(text, fill));
+            }
         }
-        // a bright accent under dim ink (One Dark Pro's page): less fill, the text still reads
-        let (paper, ink, accent) = (
-            rgb(0x282c34).into(),
-            rgb(0xabb2bf).into(),
-            rgb(0x4d78cc).into(),
-        );
-        let a = selection_alpha(accent, paper, ink, true);
-        assert!(
-            a < 0.6 && contrast(ink, blend(accent, a, paper)) >= 4.5,
-            "{a}"
-        );
         // a colour that already reads stays as it is
         let ok: Hsla = rgb(0x1d4ed8).into();
         assert_eq!(readable_on(ok, white, 3.0), ok);
