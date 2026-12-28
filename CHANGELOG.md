@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Right-click on the pages for a short menu about what you clicked: selected text, a misspelled
+  word, a paragraph, a table's cell, a picture, a formula, several blocks or empty space. Selected
+  text stays selected, and Cut and Copy take it and not its paragraph. Replace a picture with its
+  caption and size kept. Paste beside a block goes in as text, not as raw LaTeX.
 - Draw the app with [beui](https://github.com/HenryXiaoYang/beui-for-gpui): its light and dark
   themes, Inter, the document on a rounded card, and its motion. Drag a file's tab to move it.
   The other themes, theme files, accent and page colours are gone.

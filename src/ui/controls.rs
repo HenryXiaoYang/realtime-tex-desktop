@@ -524,17 +524,36 @@ impl RenderOnce for Popover {
 pub fn context_menu(
     id: impl Into<ElementId>,
     entries: impl FnOnce(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
-) -> impl IntoElement {
+) -> RightClick {
     RightClick {
         id: id.into(),
         entries: Box::new(entries),
+        down: px(0.0),
+        on_close: Box::new(|_, _| {}),
     }
 }
 
+type OnClose = Box<dyn Fn(&mut Window, &mut App)>;
+
 #[derive(IntoElement)]
-struct RightClick {
+pub struct RightClick {
     id: ElementId,
     entries: Entries,
+    down: Pixels,
+    on_close: OnClose,
+}
+
+impl RightClick {
+    /// Opens this far under the pointer.
+    pub fn down(mut self, down: Pixels) -> Self {
+        self.down = down;
+        self
+    }
+
+    pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Box::new(f);
+        self
+    }
 }
 
 impl RenderOnce for RightClick {
@@ -559,10 +578,17 @@ impl RenderOnce for RightClick {
         } else {
             area.on_mouse_down(MouseButton::Right, move |_, window, cx| none(window, cx))
         };
+        let on_close = self.on_close;
         div().absolute().inset_0().grid().child(
             ContextMenu::new(self.id)
                 .open(open)
-                .on_open_change(move |open, window, cx| set_open(&state, open, window, cx))
+                .mt(self.down)
+                .on_open_change(move |open, window, cx| {
+                    set_open(&state, open, window, cx);
+                    if !open {
+                        on_close(window, cx);
+                    }
+                })
                 .trigger(|_, _, _| area)
                 .entries(entries),
         )

@@ -64,6 +64,26 @@ fn misspelled_words_are_found(cx: &mut TestAppContext) {
     assert_eq!(boxes(cx, "texxt").as_deref(), Some("texxt"));
     assert_eq!(boxes(cx, "wrold").as_deref(), Some("wrold"));
     assert_eq!(boxes(cx, "One"), None);
+    // a right-click on one selects it and has the guesses; the one chosen is one undo step
+    let at = cx.read(|cx| {
+        let d = doc.read(cx);
+        let at = d.source.find("wrold").unwrap();
+        let [l, t, r, b] = d.boxes_over(1, at..at + 5, true)[0];
+        super::menu::on_page(d, (l + r) / 2.0, (t + b) / 2.0)
+    });
+    let rows = super::menu::right_click(cx, &doc, at);
+    assert!(
+        rows.ends_with(" | Add to Dictionary | - | Cut | Copy | Paste | - | More >"),
+        "{rows}"
+    );
+    doc.update_in(cx, |d, window, cx| {
+        let r = d.selection_range().unwrap();
+        assert_eq!(&d.source[r], "wrold");
+        d.choose(&["world"], window, cx);
+        assert_eq!(d.source, DOC.replace("wrold", "world"));
+        d.undo(window, cx);
+        assert_eq!(d.source, DOC);
+    });
     // a corrected word is no longer flagged
     doc.update(cx, |d, cx| {
         let at = d.source.find("wrold").unwrap();

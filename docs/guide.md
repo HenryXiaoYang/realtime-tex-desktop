@@ -193,7 +193,7 @@ fonts and ticks. Check the typeset pages for the final result.
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
   beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, BMP, WebP and, on a Mac, HEIC converted to PNG) and goes in as a figure with
   its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
-  list offers its settings in the sidebar.
+  list offers its settings, and shows them in the sidebar (in the terminal's place when that is open).
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
   of what the caret is in or what is selected — a figure (width, whether text wraps around it, placement, caption, label), an
   image, a table, a heading (level, numbered, short title, label), an equation (numbered,
@@ -281,7 +281,7 @@ Images and linked files still need to be available in the destination project.
 - Macros' text, references and citations are edited as source: double-click one to edit its
   block's source, with the caret at the clicked character; Up on the first line or Down on the
   last moves to the neighbouring block; Escape leaves it. Escape on the caret selects its block
-  instead. Right-click → Edit Source opens any block this way.
+  instead. Right-click → More → Edit LaTeX opens any block this way.
 - The source box shows the source in the font the document sets that text in (Latin Modern,
   Times, whatever fontspec loaded), at its size and the zoom; Settings → Source box font can name
   another family. TFM-based Latin Modern and Computer Modern fonts (`ec-lmr12`, `cmbx10`) show
@@ -302,15 +302,33 @@ Images and linked files still need to be available in the destination project.
 
 ## Work with whole blocks
 
-- Right-click a block for Edit Source, Show in Source, Cut, Copy, Paste Below, Duplicate, Delete,
-  Insert Paragraph Above/Below and Insert Below (section, equation, list, figure, table…).
-  Right-click empty space to insert a paragraph, a template or the clipboard there. A misspelled word is underlined in red
-  (the system's spell checker, so its language and your own dictionary; Settings → Underline misspelled words turns it off);
-  right-click it for the checker's guesses, Ignore Spelling and Add to Dictionary. ⌘; (Edit → Find → Next Misspelled Word) selects the next misspelled word.
-  The language follows the system's spelling settings.
+- Right-click anything on the pages for a short menu about it, which it outlines. Cut, Copy and
+  Paste are in every one, and **More** has the rest: duplicating and moving, adding a paragraph above,
+  **Edit LaTeX** and **Show in Source**.
+  - Selected text stays selected: Bold, Italic, Add Link… (⌘K) and Add Comment act on it, and
+    Cut, Copy and Paste on the text alone.
+  - A paragraph, a heading or a list gets the caret where you click, so Paste goes in there. Cut
+    Paragraph, Copy Paragraph and Delete Paragraph take all of it. **Add Below** puts a paragraph, section,
+    equation, list, picture or table under it.
+  - A table: Edit Cells…, **Add** and **Delete** for the row or column you clicked (or the whole
+    table), and Table Settings.
+  - A picture: Picture Settings, Replace Picture… (its caption, label and size stay) and, under More,
+    Reveal in Finder (Show in Explorer on Windows). A formula: Edit Formula opens the formula
+    panel, as a double-click does.
+  - Several selected blocks are duplicated, moved and deleted together. In empty space the menu adds
+    or pastes there.
+  - A misspelled word is underlined in red (the system's spell checker, so its language and your own
+    dictionary; Settings → Underline misspelled words turns it off). Its menu has the checker's
+    guesses, Add to Dictionary and, under More, Ignore Spelling. ⌘; (Edit → Find → Next Misspelled
+    Word) selects the next one. The language follows the system's spelling settings.
+  - The menu works by keyboard too: ⌃↩ on the Mac, ⇧F10 or the menu key elsewhere, opens it for the caret or
+    what is selected. Then use the arrows, a row's first letter, Enter and Escape.
+- Paste puts plain text in as text (`50% & more` prints as written), rich text with its formatting
+  and a picture as a figure. With a block selected, or in empty space, it goes in as a block of
+  its own. LaTeX copied from the pages stays LaTeX.
 - Selecting blocks, while no source box is open: a click or right-click selects one (outlined in blue),
   Shift-click or Shift-right-click extends to another, ⇧↑/⇧↓ extend by a block, ⌘A selects all.
-  On the selection: Enter (or Edit Source) edits all of it in one box, Show in Source selects it there, ↑/↓ select the previous/next block, ⌃⇧↑/⌃⇧↓ move
+  On the selection: Enter (or Edit LaTeX) edits all of it in one box, Show in Source selects it there, ↑/↓ select the previous/next block, ⌃⇧↑/⌃⇧↓ move
   them, ⌫ deletes them, ⌘D duplicates them, ⌘C/⌘X copy or cut their source, ⌘V pastes below,
   Escape clears. With a box open, all these keys edit the box's text instead.
 

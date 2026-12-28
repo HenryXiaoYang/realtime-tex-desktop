@@ -176,7 +176,8 @@ actions!(
         FindNext,
         FindPrev,
         CloseFind,
-        NextMisspelling
+        NextMisspelling,
+        ShowMenu
     ]
 );
 
@@ -311,12 +312,13 @@ pub fn bind_keys(cx: &mut App) {
     let pages = Some("Pages");
     cx.bind_keys([
         KeyBinding::new(crate::ui::keymap::fixed_key("enter"), EditBlock, pages),
+        // (a menu shows the last one)
+        KeyBinding::new(crate::ui::keymap::fixed_key("delete"), DeleteBlock, pages),
         KeyBinding::new(
             crate::ui::keymap::fixed_key("backspace"),
             DeleteBlock,
             pages,
         ),
-        KeyBinding::new(crate::ui::keymap::fixed_key("delete"), DeleteBlock, pages),
         KeyBinding::new(crate::ui::keymap::fixed_key("up"), SelectPrevBlock, pages),
         KeyBinding::new(crate::ui::keymap::fixed_key("down"), SelectNextBlock, pages),
         KeyBinding::new(
@@ -339,6 +341,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::ui::keymap::fixed_key("cmd-x"), Cut, pages),
         KeyBinding::new(crate::ui::keymap::fixed_key("cmd-v"), Paste, pages),
     ]);
+    for context in [caret, pages] {
+        for key in ["shift-f10", "menu"] {
+            cx.bind_keys([KeyBinding::new(key, ShowMenu, context)]);
+        }
+        // the Mac's own
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([KeyBinding::new("ctrl-enter", ShowMenu, context)]);
+    }
 }
 
 /// A page, a box on it in sp, and the font of the text there.
@@ -348,9 +358,6 @@ type BoxSpot = (u32, [f64; 4], Option<engine::FontDesc>);
 type CaretSpot = (u32, f64, f64, f64, Option<engine::FontDesc>);
 /// A page and where it was last drawn (window coordinates).
 type PageBounds = (u32, Bounds<Pixels>);
-/// A right-click: (page, x and y in sp, the start of the block clicked, that of the misspelled
-/// word clicked)
-type MenuTarget = (u32, f64, f64, Option<usize>, Option<usize>);
 
 /// What a panel under the page edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -554,10 +561,8 @@ pub struct Doc {
     redo: Vec<String>,
     /// The pages', so actions reach the workspace while no editor is focused.
     focus: FocusHandle,
-    /// What the last right-click hit: page, y (sp) and the start of the block there, for the
-    /// context menu. Its actions find the block again by that offset when they run.
-    menu_target: Rc<Cell<Option<MenuTarget>>>,
-    menu_facts: menu::MenuFacts,
+    /// What the last right-click was on, for its menu.
+    menu: Option<menu::Clicked>,
     /// The selected blocks (outlined) while no box is open: the anchor and head blocks, by the
     /// source offsets of their starts. Right-click selects one; Shift extends; ⌘A takes all.
     selected: Option<(usize, usize)>,
@@ -812,8 +817,7 @@ impl Doc {
             edits_sent: 0,
             first_revision: None,
             edited_at: Instant::now(),
-            menu_target: Default::default(),
-            menu_facts: Default::default(),
+            menu: None,
             selected: None,
             undo: vec![],
             redo: vec![],
@@ -1460,12 +1464,14 @@ impl Doc {
                     d.paste_at_caret(true, cx)
                 }
             }))
+            .on_action(cx.listener(|d, _: &ShowMenu, w, cx| d.menu_by_key(w, cx)))
             .on_action(cx.listener(|d, _: &OpenReplace, w, cx| d.open_find(true, w, cx)))
             .on_action(cx.listener(|d, _: &FindNext, w, cx| d.find_step(1, w, cx)))
             .on_action(cx.listener(|d, _: &NextMisspelling, _, cx| d.next_misspelling(cx)))
             .on_action(cx.listener(|d, _: &FindPrev, w, cx| d.find_step(-1, w, cx)));
         let view = view
-            .key_context(if typing { "Caret" } else { "Pages" })
+            // (an open menu lies in them: their keys are its own then)
+            .when(!self.menu_open(), |v| v.key_context(self.keys()))
             .track_focus(&self.focus)
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.activate_range(lo, hi, w, cx));
@@ -1612,10 +1618,10 @@ impl Doc {
                     // the block of the one before
                     .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
                         if ev.button == MouseButton::Right {
-                            this.menu_target.set(None);
+                            this.menu = None;
                         }
                     }))
-                    .child(context_menu("page-menu", self.page_menu(cx)))
+                    .child(self.page_menu(cx))
                     .children(pages),
             );
         // the scrollbars sit over the scroll area as a sibling, so they do not scroll with the

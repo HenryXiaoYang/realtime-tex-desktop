@@ -100,7 +100,7 @@ src/
       editing.rs       opening, typing in and leaving the box; insert spots; undo
       selection.rs     block selection and block commands
       navigation.rs    hit-testing, clicks, scrolling, zoom
-      menu.rs          the right-click menu and Insert templates
+      menu.rs          the right-click menu: what the click was on, its rows, the Add templates
       spell.rs         spell checking with the system's checker
       export_progress.rs  how far a PDF export has got
       file_view.rs     non-TeX files: PDFs and images

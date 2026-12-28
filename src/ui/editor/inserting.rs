@@ -378,7 +378,7 @@ impl Doc {
 
     /// How the document names picture `file` (called `name`): where it is when it is in the
     /// document's folder already, else its copy in figures/ (as PNG when LaTeX cannot read it).
-    fn picture_path(&self, file: &Path, name: &str) -> Result<String, String> {
+    pub(super) fn picture_path(&self, file: &Path, name: &str) -> Result<String, String> {
         let dir = self.dir();
         let ext = file
             .extension()
