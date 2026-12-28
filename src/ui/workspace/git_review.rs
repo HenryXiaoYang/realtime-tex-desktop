@@ -208,26 +208,57 @@ impl Workspace {
         .detach();
     }
 
+    /// A patch line by line, tinted as beui's File Diff is. (That one cuts a line off at its
+    /// right edge, where a paragraph of LaTeX is often one line, and has no place for the commit
+    /// and the several files that a patch can hold.)
     fn show_patch(title: String, text: String, w: &mut Window, cx: &mut App) {
-        widgets::open_dialog(w, cx, move |d, _, cx| {
-            let mut list = div()
-                .id("git-patch")
-                .max_h(px(430.))
-                .overflow_y_scroll()
-                .text_sm()
-                .font_family("Menlo");
-            for line in text.lines() {
-                let mut row = div().px_2().child(line.to_string());
-                if line.starts_with('+') {
-                    row = row.bg(cx.theme().success.opacity(0.16))
-                } else if line.starts_with('-') {
-                    row = row.bg(cx.theme().danger.opacity(0.14))
-                } else if line.starts_with("@@") {
-                    row = row.bg(cx.theme().secondary)
-                }
-                list = list.child(row);
-            }
-            d.title(title.clone()).w(px(740.)).child(list)
+        const LINE: f32 = 20.;
+        let lines: Rc<[SharedString]> = text.lines().map(|l| l.to_owned().into()).collect();
+        let state = ListState::new(lines.len(), ListAlignment::Top, px(400.));
+        widgets::open_dialog(w, cx, move |d, w, cx| {
+            let height = room(w, 430.);
+            let theme = cx.theme().clone();
+            let lines = lines.clone();
+            let count = lines.len();
+            let row = move |i: usize| {
+                let line = &lines[i];
+                let (bar, fill) = match line.as_bytes() {
+                    [b'+', ..] => (theme.success, theme.success.opacity(0.12)),
+                    [b'-', ..] => (theme.danger, theme.danger.opacity(0.1)),
+                    [b'@', b'@', ..] => (transparent_black(), theme.muted),
+                    _ => (transparent_black(), transparent_black()),
+                };
+                div()
+                    .w_full()
+                    .min_h(px(LINE))
+                    .px_3()
+                    .border_l_2()
+                    .border_color(bar)
+                    .bg(fill)
+                    .when(line.starts_with("diff --git "), |d| {
+                        d.font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .child(line.clone())
+            };
+            // only a patch longer than the box is worth a list that draws what is in view
+            let rows = if px(count as f32 * LINE) > height {
+                list(state.clone(), move |i, _, _| row(i).into_any_element())
+                    .h(height)
+                    .into_any_element()
+            } else {
+                div()
+                    .id("git-patch")
+                    .max_h(height)
+                    .overflow_y_scroll()
+                    .children((0..count).map(row))
+                    .into_any_element()
+            };
+            d.title(title.clone()).w(px(740.)).child(
+                code_box(cx)
+                    .text_size(px(12.))
+                    .line_height(px(LINE))
+                    .child(rows),
+            )
         });
     }
     pub(super) fn git_diff(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -336,7 +367,10 @@ impl Workspace {
                 doc.clone(),
                 source.clone(),
                 format!("Conflict · line {}", c.line),
-                format!("Current (top)\n{}\nIncoming (bottom)\n{}", c.ours, c.theirs),
+                [
+                    ("Current (top)", c.ours.clone()),
+                    ("Incoming (bottom)", c.theirs.clone()),
+                ],
                 opts,
                 w,
                 cx,
@@ -370,7 +404,8 @@ impl Workspace {
             let message = format!(
                 "Stage all saved edits in {file} with git add? Other files stay untouched."
             );
-            dialog.title("Mark File Resolved").child(message).child(
+            let dialog = dialog.title("Mark File Resolved").description(message);
+            dialog.action(dialog::cancel("stage-cancel")).action(
                 Button::new("stage")
                     .primary()
                     .label("Stage File")
@@ -403,6 +438,25 @@ impl Workspace {
     }
 }
 
+/// The height of a list in a dialog: `most`, less in a low window, so that the dialog fits it.
+fn room(w: &Window, most: f32) -> Pixels {
+    px(most)
+        .min(w.viewport_size().height - px(250.))
+        .max(px(120.))
+}
+
+/// A soft-edged box for lines of code.
+fn code_box(cx: &App) -> Div {
+    div()
+        .py_2()
+        .rounded_xl()
+        .border_1()
+        .border_color(cx.theme().border)
+        .font_family(beui::font::MONO)
+        // -> and --- as they are typed
+        .font_features(FontFeatures::disable_ligatures())
+}
+
 fn branch_change(root: &Path, op: &str, name: &str) -> Result<String, String> {
     if name.starts_with('-')
         || git(root, &["check-ref-format", &format!("refs/heads/{name}")]).is_err()
@@ -430,6 +484,19 @@ fn branch_change(root: &Path, op: &str, name: &str) -> Result<String, String> {
     }
     git(root, &args)?;
     Ok(format!("{op} · {name}"))
+}
+
+/// A line of git's graph: its lanes and, where there is a commit, its hash and what to show of it.
+type GraphLine = (SharedString, Option<(String, SharedString)>);
+
+fn graph_line(line: &str) -> GraphLine {
+    let mut parts = line.splitn(3, '\0');
+    let lanes = parts.next().unwrap_or("").replace('*', "●");
+    let commit = parts.next().zip(parts.next());
+    (
+        lanes.into(),
+        commit.map(|(hash, title)| (hash.to_owned(), title.to_owned().into())),
+    )
 }
 
 impl Workspace {
@@ -460,8 +527,13 @@ impl Workspace {
             },
             |_, (current, names, graph), w, c| {
                 let ws = c.entity().downgrade();
-                widgets::open_dialog(w, c, move |dialog, _, cx| {
-                    let mut buttons = div().flex().gap_2();
+                let commits: Rc<[GraphLine]> = graph.lines().map(graph_line).collect();
+                let widest = (0..commits.len()).max_by_key(|&i| {
+                    let commit = commits[i].1.as_ref();
+                    commits[i].0.chars().count() + commit.map_or(0, |(_, t)| t.chars().count())
+                });
+                widgets::open_dialog(w, c, move |dialog, w, cx| {
+                    let mut buttons = div().flex().flex_wrap().gap_2();
                     for op in ["Create", "Switch", "Rename current", "Delete merged"] {
                         let (weak, names, current) = (ws.clone(), names.clone(), current.clone());
                         buttons = buttons.child(Button::new(op).small().label(op).on_click(
@@ -472,11 +544,11 @@ impl Workspace {
                                 w.defer(c, move |w, c| {
                                     let _ = weak.update(c, |s, c| {
                                         if op == "Create" || op == "Rename current" {
-                                            s.branch_form(op, String::new(), w, c);
+                                            s.branch_form(op, w, c);
                                             return;
                                         }
                                         let pick = Self::chosen(c, move |s, k, w, c| {
-                                            s.branch_form(op, k.into(), w, c)
+                                            s.confirm_branch(op, k.into(), w, c)
                                         });
                                         Self::show_picker(
                                             ("Choose Local Branch", "No other branches"),
@@ -499,50 +571,16 @@ impl Workspace {
                             },
                         ));
                     }
-                    let mut list = div()
-                        .id("commit-graph")
-                        .max_h(px(380.))
-                        .overflow_scroll()
-                        .text_sm()
-                        .font_family("Menlo");
-                    for (i, line) in graph.lines().enumerate() {
-                        let mut parts = line.splitn(3, '\0');
-                        let lane = parts.next().unwrap_or("").replace('*', "●");
-                        let mut item = div()
-                            .id(("commit", i))
-                            .flex()
-                            .whitespace_nowrap()
-                            .px_2()
-                            .child(div().flex_none().text_color(cx.theme().link).child(lane));
-                        if let (Some(hash), Some(title)) = (parts.next(), parts.next()) {
-                            let (hash, weak) = (hash.to_owned(), ws.clone());
-                            item = item
-                                .cursor_pointer()
-                                .hover(|d| d.bg(cx.theme().secondary))
-                                .child(title.to_string())
-                                .on_click(move |_, w, c| {
-                                    let hash = hash.clone();
-                                    w.close_dialog(c);
-                                    let _ = weak.update(c, |s, c| {
-                                        let root = s.root.clone();
-                                        s.git_job(
-                                            w,
-                                            c,
-                                            move || patch(&root, "", &hash),
-                                            |_, text, w, c| {
-                                                Self::show_patch(
-                                                    "Commit Changes".into(),
-                                                    text,
-                                                    w,
-                                                    c,
-                                                )
-                                            },
-                                        );
-                                    });
-                                });
-                        }
-                        list = list.child(item);
-                    }
+                    let (ws, shown) = (ws.clone(), commits.clone());
+                    let list = uniform_list("commit-graph", commits.len(), move |range, _, cx| {
+                        range
+                            .map(|i| Self::commit_row(i, &shown[i], &ws, cx))
+                            .collect()
+                    })
+                    .with_width_from_item(widest)
+                    .with_sizing_behavior(ListSizingBehavior::Infer)
+                    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+                    .max_h(room(w, 380.));
                     dialog
                         .title(format!(
                             "Branches · {}",
@@ -554,75 +592,170 @@ impl Workspace {
                         ))
                         .w(px(790.))
                         .child(buttons)
-                        .child("Recent commits across branches · Select a commit for its diff")
-                        .child(list)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(
+                                            "Recent commits across branches · Select a commit for \
+                                             its diff",
+                                        ),
+                                )
+                                .child(code_box(cx).px_2().text_size(px(12.)).child(list)),
+                        )
                 });
             },
         );
     }
 
-    fn branch_form(
+    fn commit_row(
+        i: usize,
+        (lane, commit): &GraphLine,
+        ws: &WeakEntity<Self>,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let row = div()
+            .id(("commit", i))
+            .flex()
+            .items_center()
+            .h(px(20.))
+            .px_2()
+            .rounded_md()
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(lane.clone()),
+            );
+        let Some((hash, title)) = commit else {
+            return row;
+        };
+        let (hash, weak, hover) = (hash.clone(), ws.clone(), cx.theme().list_hover);
+        row.debug_selector(move || format!("commit-{i}"))
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
+            .child(div().flex_none().child(title.clone()))
+            .on_click(move |_, w, c| {
+                let hash = hash.clone();
+                w.close_dialog(c);
+                let _ = weak.update(c, |s, c| {
+                    let root = s.root.clone();
+                    s.git_job(
+                        w,
+                        c,
+                        move || patch(&root, "", &hash),
+                        |_, text, w, c| Self::show_patch("Commit Changes".into(), text, w, c),
+                    );
+                });
+            })
+    }
+
+    /// Switches to a branch that was picked, or deletes it, once a button says so: an Enter too
+    /// many must not.
+    fn confirm_branch(
         &mut self,
         op: &'static str,
         name: String,
         w: &mut Window,
         c: &mut Context<Self>,
     ) {
+        let ws = c.entity().downgrade();
+        let switch = op == "Switch";
+        widgets::open_dialog(w, c, move |dialog, _, _| {
+            let (ws, name) = (ws.clone(), name.clone());
+            let button = Button::new("branch-confirm").debug_selector(|| "branch-confirm".into());
+            let (title, description, button) = if switch {
+                (
+                    format!("Switch to “{name}”?"),
+                    "The project’s files become those of this branch.",
+                    button.primary().label("Switch"),
+                )
+            } else {
+                (
+                    format!("Delete “{name}”?"),
+                    "Git deletes it only if its commits are merged.",
+                    button.danger().label("Delete"),
+                )
+            };
+            dialog
+                .title(title)
+                .description(description)
+                .action(dialog::cancel("branch-cancel"))
+                .action(button.on_click(move |_, w, c| {
+                    w.close_dialog(c);
+                    let _ = ws.update(c, |s, c| s.change_branch(op, name.clone(), w, c));
+                }))
+        });
+    }
+
+    fn branch_form(&mut self, op: &'static str, w: &mut Window, c: &mut Context<Self>) {
         self.form(
             "Local Branch",
-            vec![("Branch name", name)],
+            vec![("Branch name", String::new())],
             false,
             op,
-            Rc::new(move |s, v, w, c| {
-                let name = v[0].trim().to_owned();
-                if op == "Switch" {
-                    for doc in &s.tabs {
-                        doc.update(c, |d, c| d.leave(w, c));
-                        let d = doc.read(c);
-                        if d.dirty || d.conflict.is_some() {
-                            s.status =
-                                "Save all tabs and resolve conflicts before switching".into();
-                            c.notify();
-                            return;
-                        }
-                    }
-                }
-                let root = s.root.clone();
-                s.git_job(
-                    w,
-                    c,
-                    move || branch_change(&root, op, &name),
-                    move |s, msg, w, c| {
-                        s.status = msg;
-                        if op == "Switch" {
-                            s.refresh_tree(c);
-                            let mut missing = Vec::new();
-                            for doc in &s.tabs {
-                                doc.update(c, |d, c| d.check_disk(w, c));
-                                let path = doc.read(c).path.clone();
-                                if !s.root.join(&path).exists() {
-                                    missing.push(path);
-                                }
-                            }
-                            if !missing.is_empty() {
-                                s.status = format!(
-                                    "Absent on this branch: {}. Close old tabs before saving.",
-                                    missing.join(", ")
-                                );
-                            }
-                            if let Some(doc) = s
-                                .doc()
-                                .filter(|d| d.read(c).tex && s.root.join(&d.read(c).path).is_file())
-                            {
-                                doc.update(c, |d, c| d.recompile(w, c));
-                            }
-                        }
-                        c.notify();
-                    },
-                );
-            }),
+            Rc::new(move |s, v, w, c| s.change_branch(op, v[0].trim().to_owned(), w, c)),
             w,
             c,
+        );
+    }
+
+    fn change_branch(
+        &mut self,
+        op: &'static str,
+        name: String,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        if op == "Switch" {
+            for doc in &self.tabs {
+                doc.update(c, |d, c| d.leave(w, c));
+                let d = doc.read(c);
+                if d.dirty || d.conflict.is_some() {
+                    self.status = "Save all tabs and resolve conflicts before switching".into();
+                    c.notify();
+                    return;
+                }
+            }
+        }
+        let root = self.root.clone();
+        self.git_job(
+            w,
+            c,
+            move || branch_change(&root, op, &name),
+            move |s, msg, w, c| {
+                s.status = msg;
+                if op == "Switch" {
+                    s.refresh_tree(c);
+                    let mut missing = Vec::new();
+                    for doc in &s.tabs {
+                        doc.update(c, |d, c| d.check_disk(w, c));
+                        let path = doc.read(c).path.clone();
+                        if !s.root.join(&path).exists() {
+                            missing.push(path);
+                        }
+                    }
+                    if !missing.is_empty() {
+                        s.status = format!(
+                            "Absent on this branch: {}. Close old tabs before saving.",
+                            missing.join(", ")
+                        );
+                    }
+                    if let Some(doc) = s
+                        .doc()
+                        .filter(|d| d.read(c).tex && s.root.join(&d.read(c).path).is_file())
+                    {
+                        doc.update(c, |d, c| d.recompile(w, c));
+                    }
+                }
+                c.notify();
+            },
         );
     }
 }
@@ -653,6 +786,44 @@ mod tests {
             cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).source.clone()),
             format!("Intro\nincoming\nNext\n{marker}")
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Enter picks a branch; one more does not switch to it. Its button does.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn a_picked_branch_waits_for_its_button(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::untouched;
+        let root = project("branch-ui", &[("notes.txt", b"words\n")]);
+        for args in [
+            &["init", "-b", "main"][..],
+            &["config", "user.name", "Test Reviewer"],
+            &["config", "user.email", "test@example.invalid"],
+            &["config", "commit.gpgSign", "false"],
+            &["add", "."],
+            &["commit", "-m", "Start"],
+            &["branch", "trial"],
+        ] {
+            git(&root, args).unwrap();
+        }
+        let branch = || git(&root, &["branch", "--show-current"]).unwrap();
+        let (ws, cx) = untouched(&root, Some("notes.txt"), cx);
+        let confirm = |cx: &mut gpui_kit::VisualTestContext| {
+            ws.update_in(cx, |ws, w, cx| {
+                ws.confirm_branch("Switch", "trial".into(), w, cx)
+            });
+            cx.run_until_parked();
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+        };
+        confirm(cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(branch().trim(), "main");
+        confirm(cx);
+        let button = cx.debug_bounds("branch-confirm").unwrap();
+        cx.simulate_click(button.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(branch().trim(), "trial");
         fs::remove_dir_all(root).unwrap();
     }
 

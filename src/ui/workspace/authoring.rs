@@ -10,13 +10,16 @@ pub(super) struct DragLabel(String);
 impl Render for DragLabel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .rounded_md()
-            .bg(cx.theme().background)
+            .rounded_full()
+            .bg(cx.theme().popover)
             .border_1()
-            .border_color(cx.theme().border)
-            .px_2()
+            .border_color(cx.theme().input)
+            .shadow_md()
+            .px_3()
             .py_1()
-            .text_sm()
+            .font_family(beui::font::SANS)
+            .text_size(px(13.0))
+            .text_color(cx.theme().foreground)
             .child(self.0.clone())
     }
 }
@@ -186,15 +189,23 @@ impl Workspace {
             }
         }
         w.open_dialog(cx, move |dialog, _, _| {
-            let mut body = div().flex().flex_col().gap_2().text_sm();
+            let mut body = div().flex().flex_col().gap_4();
             for (name, input) in &inputs {
-                body = body.child(*name).child(text_input(input));
+                body = body.child(text_input(input).label(*name));
             }
             if let Some((name, input)) = &area {
-                body = body.child(*name).child(
+                body = body.child(
                     div()
-                        .font_family(crate::ui::editor::MONO)
-                        .child(text_area(input, 7)),
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        // as an Input's own label
+                        .child(div().px_1().font_weight(FontWeight::MEDIUM).child(*name))
+                        .child(
+                            div()
+                                .font_family(beui::font::MONO)
+                                .child(text_area(input, 7)),
+                        ),
                 );
             }
             let fire = run_submit.clone();
@@ -202,12 +213,7 @@ impl Workspace {
                 .title(title)
                 .w(px(520.))
                 .child(body)
-                .action(
-                    Button::new("cancel-tool")
-                        .outline()
-                        .label("Cancel")
-                        .on_click(|_, w, cx| w.close_dialog(cx)),
-                )
+                .action(dialog::cancel("cancel-tool"))
                 .action(
                     Button::new("submit-tool")
                         .primary()
