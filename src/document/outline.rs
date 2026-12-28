@@ -479,8 +479,8 @@ pub fn retitle(src: &str, offset: usize, typed: &str) -> Result<String, &'static
 }
 
 /// `src` with the command at `from` (an \input or \include, alone on its line) moved to before
-/// the one at `to`, or after it when it stands below. None when one shares its line, or when the
-/// appendix begins between them.
+/// the one at `to`, or after it when it stands below, the blank lines between them kept. None when
+/// one shares its line, or when the appendix begins between them.
 pub fn move_include(src: &str, from: usize, to: usize) -> Option<String> {
     let line = |at: usize| {
         let start = src[..at].rfind('\n').map_or(0, |n| n + 1);
@@ -500,23 +500,38 @@ pub fn move_include(src: &str, from: usize, to: usize) -> Option<String> {
     if a == b || parted {
         return None;
     }
-    let mut moved = src[a.clone()].to_string();
-    if !moved.ends_with('\n') {
-        moved.push('\n');
+    // the blank lines between it and where it goes come along
+    let blanks = |lines: &mut dyn Iterator<Item = &str>| {
+        let blank = lines.take_while(|l| l.trim().is_empty());
+        blank.map(str::len).sum::<usize>()
+    };
+    let mut line = src[a.clone()].to_string();
+    if !line.ends_with('\n') {
+        line.push('\n');
     }
-    let mut new = src.to_string();
-    let at = if a.start < b.start { b.end } else { b.start };
-    if a.start < b.start {
-        if !src[..at].ends_with('\n') {
-            moved.insert(0, '\n');
-        }
-        new.insert_str(at, &moved);
-        new.replace_range(a, "");
+    Some(if a.start < b.start {
+        let gap = a.end + blanks(&mut src[a.end..b.start].split_inclusive('\n'));
+        let whole = src[..b.end].ends_with('\n');
+        [
+            &src[..a.start],
+            &src[gap..b.end],
+            if whole { "" } else { "\n" },
+            &src[a.end..gap],
+            &line,
+            &src[b.end..],
+        ]
+        .concat()
     } else {
-        new.replace_range(a, "");
-        new.insert_str(at, &moved);
-    }
-    Some(new)
+        let gap = a.start - blanks(&mut src[b.end..a.start].split_inclusive('\n').rev());
+        [
+            &src[..b.start],
+            &line,
+            &src[gap..a.start],
+            &src[b.start..gap],
+            &src[a.end..],
+        ]
+        .concat()
+    })
 }
 
 /// A figure, table or equation that the text can refer to.
@@ -1013,6 +1028,25 @@ mod tests {
         );
         assert_eq!(move_include(main, at("one"), at("app")), None);
         assert_eq!(move_include(main, at("one"), at("one")), None);
+        // the blank lines between them stay as the file had them
+        let paper =
+            "\\maketitle\n\\input{a}\n\n\\input{b}\n\n% long\n\\input{c}\n\\end{document}\n";
+        let at = |name: &str| paper.find(&format!("\\input{{{name}}}")).unwrap();
+        for (from, to, want) in [
+            ("a", "c", "\\input{b}\n\n% long\n\\input{c}\n\n\\input{a}\n"),
+            ("a", "b", "\\input{b}\n\n\\input{a}\n\n% long\n\\input{c}\n"),
+            ("b", "a", "\\input{b}\n\n\\input{a}\n\n% long\n\\input{c}\n"),
+        ] {
+            assert_eq!(
+                move_include(paper, at(from), at(to)).unwrap(),
+                format!("\\maketitle\n{want}\\end{{document}}\n"),
+                "{from} to {to}"
+            );
+        }
+        assert_eq!(
+            move_include("\\input{a}\n\n\\input{c}", 0, 11).unwrap(),
+            "\\input{c}\n\n\\input{a}\n"
+        );
         let line = "\\input{a}\\input{b}\n\\input{c}";
         assert_eq!(
             move_include(line, 9, line.find("\\input{c}").unwrap()),
