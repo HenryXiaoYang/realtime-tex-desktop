@@ -492,6 +492,42 @@ fn f6_goes_from_part_to_part(cx: &mut TestAppContext) {
         check("search", &["Search Project", "Match case", "b.tex"], cx);
         press("escape", cx);
         assert_eq!(part(cx), "pages");
+        // what comes and goes: the lists under the pages, the notice over them, a notification
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        doc.update(cx, |d, cx| {
+            let problem = serde_json::json!({
+                "severity": "error", "file": "./main.tex", "line": 3,
+                "message": "Undefined control sequence", "context": null,
+            });
+            d.problems = vec![serde_json::from_value(problem).unwrap()];
+            d.log = "ready".into();
+            d.conflict = Some("Hello".into());
+            cx.notify();
+        });
+        for (list, stops) in [
+            (
+                super::chrome::Bottom::Problems,
+                &["Undefined control sequence, main.tex:3"][..],
+            ),
+            (super::chrome::Bottom::Logs, &["Copy Log"]),
+        ] {
+            ws.update(cx, |ws, cx| {
+                ws.bottom = Some(list);
+                cx.notify();
+            });
+            go("bottom", cx);
+            check("bottom", stops, cx);
+        }
+        go("conflict", cx);
+        check("conflict", &["Keep mine", "Load from disk"], cx);
+        doc.update(cx, |d, _| d.conflict = None);
+        ws.update_in(cx, |ws, w, cx| {
+            ws.bottom = None;
+            ws.notify_failed("Could not rename".into(), "There is one".into(), w, cx)
+        });
+        go("notices", cx);
+        cx.update(|_, cx| Toast::dismiss_all(cx));
+        settle(cx);
         ws.update_in(cx, |ws, w, cx| ws.tour_start(w, cx));
         go("tour", cx);
         check("tour", &["Next", "Skip Tour"], cx);

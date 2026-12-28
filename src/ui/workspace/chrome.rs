@@ -726,11 +726,13 @@ impl Workspace {
                 .top_2()
                 .left_0()
                 .right_0()
+                .px_2()
                 .flex()
                 .justify_center()
                 .child(
                     div()
                         .id("disk-conflict")
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap_3()
@@ -748,7 +750,7 @@ impl Workspace {
                                 .text_color(theme.warning),
                         )
                         .child(
-                            div().text_sm().child(format!(
+                            div().flex_1().min_w_0().text_sm().child(format!(
                                 "{msg} Keep your version, or load the one on disk (undo brings yours back)."
                             )),
                         )
