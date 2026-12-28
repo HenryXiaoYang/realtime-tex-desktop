@@ -30,7 +30,7 @@ pub struct Line {
     pub items: Vec<Value>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Default, Deserialize, Clone, Debug)]
 pub struct DisplayList {
     #[serde(default)]
     pub fonts: HashMap<String, FontDesc>,

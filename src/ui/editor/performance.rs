@@ -336,6 +336,7 @@ mod tests {
             pdf: None,
             clear: vec![],
             dark: None,
+            other_reflow: None,
         };
         let key = || Some((file.clone(), fingerprint(&file).unwrap()));
         let draw = || (2, 2, vec![1; 16]);

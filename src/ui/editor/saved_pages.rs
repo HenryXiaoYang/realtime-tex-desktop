@@ -402,6 +402,7 @@ impl Doc {
             pdf: Some((pdf.to_path_buf(), n as usize - 1)),
             clear: vec![],
             dark,
+            other_reflow: None,
         })
     }
 

@@ -453,6 +453,7 @@ fn heavy_costs(cx: &mut TestAppContext) {
                 clear: vec![],
                 pdf: None,
                 dark: None,
+                other_reflow: None,
             };
             let files: Vec<_> = dl
                 .images_info
@@ -514,6 +515,7 @@ fn heavy_costs(cx: &mut TestAppContext) {
                 clear: vec![],
                 pdf: None,
                 dark: None,
+                other_reflow: None,
             };
             for pass in ["first", "again"] {
                 let t = Instant::now();
@@ -549,6 +551,7 @@ fn heavy_costs(cx: &mut TestAppContext) {
                 clear: if from_pdf { clear } else { vec![] },
                 pdf: from_pdf.then(|| (pdf.clone(), n as usize - 1)),
                 dark: None,
+                other_reflow: None,
             };
             for pass in ["first", "again"] {
                 let t = Instant::now();
@@ -649,6 +652,7 @@ fn zoom_frames(cx: &mut TestAppContext) {
                 clear: vec![],
                 pdf: None,
                 dark: None,
+                other_reflow: None,
             };
             let mut times = vec![];
             let mut px = (0, 0);

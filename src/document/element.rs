@@ -1145,6 +1145,27 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
             ]
         }
         Kind::Document => {
+            const STANDARD_CLASSES: &[&str] = &[
+                "article",
+                "report",
+                "book",
+                "letter",
+                "beamer",
+                "memoir",
+                "scrartcl",
+                "scrreprt",
+                "scrbook",
+                "extarticle",
+                "extreport",
+                "extbook",
+                "amsart",
+                "amsbook",
+                "amsproc",
+                "IEEEtran",
+                "ctexart",
+                "ctexrep",
+                "ctexbook",
+            ];
             let class = src
                 .find("\\documentclass")
                 .and_then(|_| find_cmd(src, 0..src.len(), "documentclass"));
@@ -1155,34 +1176,31 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 .map(|o| parse_opts(&src[o]))
                 .unwrap_or_default();
             let has = |k: &str| opts.iter().any(|(o, _)| o == k);
-            let size = ["10pt", "11pt", "12pt"]
-                .into_iter()
-                .find(|s| has(s))
-                .unwrap_or("10pt");
+            let size = ["10pt", "11pt", "12pt"].into_iter().find(|s| has(s));
             let paper = ["a4paper", "letterpaper", "a5paper", "legalpaper"]
                 .into_iter()
-                .find(|s| has(s))
-                .unwrap_or("letterpaper");
+                .find(|s| has(s));
             let side = |k: &str| geometry_opt(src, k).unwrap_or_default();
             let name = class
                 .and_then(|c| c.arg)
                 .map(|a| src[a].to_string())
                 .unwrap_or_default();
-            vec![
-                f(
-                    "class",
-                    "Class",
-                    Input::Choice(vec![
-                        ("article", "Article"),
-                        ("report", "Report"),
-                        ("book", "Book"),
-                        ("letter", "Letter"),
-                        ("beamer", "Slides (beamer)"),
-                    ]),
-                    false,
-                    name,
-                ),
-                f(
+            let standard = name.is_empty() || STANDARD_CLASSES.contains(&name.as_str());
+            let mut out = vec![f(
+                "class",
+                "Class",
+                Input::Choice(vec![
+                    ("article", "Article"),
+                    ("report", "Report"),
+                    ("book", "Book"),
+                    ("letter", "Letter"),
+                    ("beamer", "Slides (beamer)"),
+                ]),
+                false,
+                name,
+            )];
+            if standard || size.is_some() {
+                out.push(f(
                     "fontsize",
                     "Font size",
                     Input::Choice(vec![
@@ -1191,9 +1209,11 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                         ("12pt", "12 pt"),
                     ]),
                     false,
-                    size.into(),
-                ),
-                f(
+                    size.unwrap_or("10pt").into(),
+                ));
+            }
+            if standard || paper.is_some() {
+                out.push(f(
                     "paper",
                     "Paper",
                     Input::Choice(vec![
@@ -1203,15 +1223,19 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                         ("legalpaper", "Legal"),
                     ]),
                     false,
-                    paper.into(),
-                ),
-                f(
+                    paper.unwrap_or("letterpaper").into(),
+                ));
+            }
+            if standard || has("landscape") {
+                out.push(f(
                     "landscape",
                     "Landscape",
                     Input::Toggle,
                     false,
                     has("landscape").to_string(),
-                ),
+                ));
+            }
+            out.extend([
                 f(
                     "spacing",
                     "Line spacing",
@@ -1289,21 +1313,26 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 f("bottom", "Bottom", Input::Text, false, side("bottom")),
                 f("left", "Left", Input::Text, false, side("left")),
                 f("right", "Right", Input::Text, false, side("right")),
-                f(
+            ]);
+            if standard || has("twoside") || has("oneside") {
+                out.push(f(
                     "twoside",
                     "Two-sided",
                     Input::Toggle,
                     true,
                     has("twoside").to_string(),
-                ),
-                f(
+                ));
+            }
+            if standard || has("twocolumn") || has("onecolumn") {
+                out.push(f(
                     "twocolumn",
                     "Two columns",
                     Input::Toggle,
                     true,
                     has("twocolumn").to_string(),
-                ),
-            ]
+                ));
+            }
+            out
         }
     }
 }
@@ -3241,6 +3270,31 @@ mod size_tests {
             pct("width=0.5\\linewidth,height=3cm,keepaspectratio").1,
             None,
             "fitted in a box"
+        );
+    }
+
+    #[test]
+    fn custom_documentclass_omits_unsupported_class_options() {
+        let custom =
+            "\\documentclass{mcmthesis}\n\\title{MCM}\n\\begin{document}\nx\n\\end{document}";
+        let fs = fields(custom, &element_at(custom, None, 0));
+        let keys: Vec<&str> = fs.iter().map(|f| f.key).collect();
+        assert_eq!(fs[0].value, "mcmthesis");
+        for unsupported in ["fontsize", "paper", "landscape", "twoside", "twocolumn"] {
+            assert!(
+                !keys.contains(&unsupported),
+                "unexpected {unsupported} in {keys:?}"
+            );
+        }
+        assert!(keys.contains(&"title") && keys.contains(&"margin"));
+
+        let with_opt = "\\documentclass[12pt]{mcmthesis}\n\\begin{document}\nx\n\\end{document}";
+        let fs2 = fields(with_opt, &element_at(with_opt, None, 0));
+        assert_eq!(
+            fs2.iter()
+                .find(|f| f.key == "fontsize")
+                .map(|f| f.value.as_str()),
+            Some("12pt")
         );
     }
 }

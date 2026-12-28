@@ -7,6 +7,32 @@ use std::sync::Arc;
 
 const MATCH_TOLERANCE: f64 = 64.0; // sp
 
+/// A temporary vertical shift applied to content below a live-edited paragraph that grew or
+/// shrank before the background full pass finishes re-paginating the page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReflowShift {
+    /// Page-space baseline (sp) below which items shift.
+    pub after_y: f64,
+    /// Horizontal column span (sp) of the edited paragraph so multi-column pages stay independent.
+    pub col_x0: f64,
+    pub col_x1: f64,
+    /// Vertical delta in sp (`> 0` pushes down, `< 0` pulls up).
+    pub dy: f64,
+}
+
+/// Cumulative vertical reflow shift (sp) for an item spanning `[x0, x1]` at page-space `y`.
+pub fn reflow_dy(shifts: &[ReflowShift], x0: f64, x1: f64, y: f64, footer_y: f64) -> f64 {
+    if shifts.is_empty() || y >= footer_y {
+        return 0.0;
+    }
+    const COL_PAD: f64 = 2.0 * 65536.0;
+    shifts
+        .iter()
+        .filter(|s| y > s.after_y && x1 >= s.col_x0 - COL_PAD && x0 <= s.col_x1 + COL_PAD)
+        .map(|s| s.dy)
+        .sum()
+}
+
 struct Overlay {
     dl: Arc<DisplayList>,
     fragments: Vec<Fragment>,
@@ -155,6 +181,68 @@ impl Preview {
         set
     }
 
+    /// Vertical reflow shifts from active live overlays on `page` whose height changed before
+    /// the background pass catches up, plus the page's running-footer threshold `footer_y`.
+    pub fn reflow_for_page(&self, page: u32) -> (Vec<ReflowShift>, f64) {
+        if self.inexact.contains(&page) || self.overlays.is_empty() {
+            return (Vec::new(), f64::INFINITY);
+        }
+        let Some(dl) = self.pages.get(&page) else {
+            return (Vec::new(), f64::INFINITY);
+        };
+        let page_w = dl.page_width.unwrap_or(612.0 * 65536.0);
+        let page_h = dl.page_height.unwrap_or(792.0 * 65536.0);
+        // Running footers have `unit: None` near the bottom of the page; never shift them.
+        let footer_y = dl
+            .lines
+            .iter()
+            .filter(|l| l.unit.is_none() && l.y > page_h * 0.85)
+            .map(|l| l.y - l.h - MATCH_TOLERANCE)
+            .fold(page_h - 36.0 * 65536.0, f64::min);
+
+        let mut shifts = Vec::new();
+        for (&par_id, ov) in &self.overlays {
+            let old_frag = self.placements.get(&par_id).and_then(|fs| {
+                fs.iter()
+                    .rfind(|f| f.page == page && !f.baselines.is_empty())
+            });
+            let new_frag = ov
+                .fragments
+                .iter()
+                .rfind(|f| f.page == page && !f.baselines.is_empty());
+            let (Some(old_f), Some(new_f)) = (old_frag, new_frag) else {
+                continue;
+            };
+            let old_bottom = *old_f.baselines.last().unwrap();
+            let new_bottom = *new_f.baselines.last().unwrap();
+            let dy = new_bottom - old_bottom;
+            if dy.abs() <= MATCH_TOLERANCE {
+                continue;
+            }
+            let (mut col_x0, mut col_x1) = (f64::INFINITY, f64::NEG_INFINITY);
+            for &(p, idx) in self.placed_lines.get(&par_id).into_iter().flatten() {
+                if p == page
+                    && let Some(l) = dl.lines.get(idx)
+                {
+                    col_x0 = col_x0.min(l.x);
+                    col_x1 = col_x1.max(l.x + l.w);
+                }
+            }
+            if !col_x0.is_finite() || col_x1 <= col_x0 {
+                col_x0 = 0.0;
+                col_x1 = page_w;
+            }
+            shifts.push(ReflowShift {
+                after_y: old_bottom + MATCH_TOLERANCE,
+                col_x0,
+                col_x1,
+                dy,
+            });
+        }
+        shifts.sort_by(|a, b| a.after_y.total_cmp(&b.after_y));
+        (shifts, footer_y)
+    }
+
     fn overlay_rows(&self, ov: &Overlay, page: Option<u32>) -> Vec<(u32, Row)> {
         let mut out = vec![];
         for f in ov
@@ -162,6 +250,18 @@ impl Preview {
             .iter()
             .filter(|f| page.is_none_or(|p| p == f.page))
         {
+            let (shifts, footer_y) = self.reflow_for_page(f.page);
+            let first_base = f.baselines.first().copied().unwrap_or(0.0);
+            let col_x0 = f.xs.iter().copied().fold(f.x, f64::min);
+            let col_x1 = f
+                .baselines
+                .iter()
+                .enumerate()
+                .filter_map(|(k, _)| ov.dl.lines.get(f.first_line + k - 1))
+                .map(|l| f.x + l.w)
+                .fold(col_x0, f64::max);
+            // Shift this overlay if another overlay strictly above it on the same page grew/shrank.
+            let extra_dy = reflow_dy(&shifts, col_x0, col_x1, first_base, footer_y);
             for (k, &base) in f.baselines.iter().enumerate() {
                 let idx = f.first_line + k - 1;
                 let Some(line) = ov.dl.lines.get(idx) else {
@@ -174,7 +274,7 @@ impl Preview {
                         dl: ov.dl.clone(),
                         line: idx,
                         dx: x - line.x,
-                        dy: base - line.y,
+                        dy: base - line.y + extra_dy,
                     },
                 ));
             }
@@ -188,6 +288,7 @@ impl Preview {
         let Some(dl) = self.pages.get(&page) else {
             return Default::default();
         };
+        let (shifts, footer_y) = self.reflow_for_page(page);
         let hidden: BTreeSet<usize> = self
             .overlays
             .keys()
@@ -197,11 +298,19 @@ impl Preview {
             .collect();
         let own = (0..dl.lines.len())
             .filter(|i| !hidden.contains(i))
-            .map(|i| Row {
-                dl: dl.clone(),
-                line: i,
-                dx: 0.0,
-                dy: 0.0,
+            .map(|i| {
+                let l = &dl.lines[i];
+                let dy = if l.unit.is_some() {
+                    reflow_dy(&shifts, l.x, l.x + l.w, l.y, footer_y)
+                } else {
+                    0.0
+                };
+                Row {
+                    dl: dl.clone(),
+                    line: i,
+                    dx: 0.0,
+                    dy,
+                }
             })
             .collect();
         let live = self
@@ -252,13 +361,21 @@ impl Preview {
     }
 
     fn layout_row(&self, (page, line): (u32, usize)) -> PlacedRow {
+        let dl = self.pages[&page].clone();
+        let (shifts, footer_y) = self.reflow_for_page(page);
+        let l = &dl.lines[line];
+        let dy = if l.unit.is_some() {
+            reflow_dy(&shifts, l.x, l.x + l.w, l.y, footer_y)
+        } else {
+            0.0
+        };
         placed(
             page,
             Row {
-                dl: self.pages[&page].clone(),
+                dl,
                 line,
                 dx: 0.,
-                dy: 0.,
+                dy,
             },
         )
     }
@@ -286,6 +403,83 @@ impl Preview {
             .iter()
             .map(|&line| self.layout_row(line))
             .collect()
+    }
+
+    /// Images drawn directly in vertical-mode boxes (`dl.other`, such as `\centerline{\includegraphics{…}}`),
+    /// which have no line entry in `dl.lines`: `(page, [left, top, right, bottom])` in sp.
+    pub fn unplaced_images(&self) -> Vec<(u32, [f64; 4])> {
+        let num = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
+        let mul = |a: [f64; 6], b: [f64; 6]| {
+            [
+                a[0] * b[0] + a[2] * b[1],
+                a[1] * b[0] + a[3] * b[1],
+                a[0] * b[2] + a[2] * b[3],
+                a[1] * b[2] + a[3] * b[3],
+                a[0] * b[4] + a[2] * b[5] + a[4],
+                a[1] * b[4] + a[3] * b[5] + a[5],
+            ]
+        };
+        const ID: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let mut out = vec![];
+        for (&page, dl) in &self.pages {
+            let (shifts, footer_y) = self.reflow_for_page(page);
+            let mut cur = ID;
+            let mut stack = vec![];
+            for it in &dl.other {
+                let Some(a) = it.as_array() else { continue };
+                match a.first().and_then(serde_json::Value::as_str) {
+                    Some("M") if a.len() >= 4 => match a[1].as_str() {
+                        Some("save") => stack.push(cur),
+                        Some("restore") => cur = stack.pop().unwrap_or(ID),
+                        _ => {
+                            let v: Vec<f64> = a
+                                .get(4)
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("")
+                                .split_whitespace()
+                                .filter_map(|t| t.parse().ok())
+                                .collect();
+                            if v.len() == 4 {
+                                let (ma, mb, mc, md) = (v[0], -v[1], -v[2], v[3]);
+                                let (px, py) = (num(&a[2]), num(&a[3]));
+                                cur = mul(
+                                    cur,
+                                    [
+                                        ma,
+                                        mb,
+                                        mc,
+                                        md,
+                                        px - (ma * px + mc * py),
+                                        py - (mb * px + md * py),
+                                    ],
+                                );
+                            }
+                        }
+                    },
+                    Some("i") if a.len() >= 6 => {
+                        let id = a[1].as_i64().unwrap_or(0).to_string();
+                        if dl.images_info.get(&id).is_some_and(|i| i.cached_picture) {
+                            continue;
+                        }
+                        let (x, y) = (num(&a[2]), num(&a[3]));
+                        let (ax, ay, aw, ah) = (
+                            cur[0] * x + cur[4],
+                            cur[3] * y + cur[5],
+                            num(&a[4]) * cur[0],
+                            num(&a[5]) * cur[3],
+                        );
+                        if aw.abs() > 0.0 && ah.abs() > 0.0 {
+                            let (x0, x1) = (ax.min(ax + aw), ax.max(ax + aw));
+                            let (y0, y1) = (ay.min(ay + ah), ay.max(ay + ah));
+                            let dy = reflow_dy(&shifts, x0, x1, y0, footer_y);
+                            out.push((page, [x0, y0 + dy, x1, y1 + dy]));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
     }
 }
 
@@ -380,5 +574,113 @@ mod tests {
         // an unchanged layout (undo restored the text) must still redraw page 1
         let dirty = p.apply_layout(vec![], 1, vec![], None);
         assert!(dirty.contains(&1));
+    }
+
+    #[test]
+    fn live_reflow_shifts_following_same_column_content_and_keeps_footers_and_other_columns() {
+        let pt = 65536.0;
+        let mut preview = Preview::default();
+        // Left column: par 1 (y=100pt), heading 2 (y=130pt), image in dl.other (y=160pt).
+        // Right column: par 3 (x=320pt, y=130pt). Running footer (unit=null, y=750pt).
+        let page: PageUpdate = val(&format!(
+            r#"{{
+                "page": 1,
+                "dl": {{
+                    "page_width": {},
+                    "page_height": {},
+                    "lines": [
+                        {{"unit": 1, "x": {}, "y": {}, "w": {}, "h": {}, "d": 0, "items": []}},
+                        {{"unit": 2, "x": {}, "y": {}, "w": {}, "h": {}, "d": 0, "items": []}},
+                        {{"unit": 3, "x": {}, "y": {}, "w": {}, "h": {}, "d": 0, "items": []}},
+                        {{"unit": null, "x": {}, "y": {}, "w": {}, "h": {}, "d": 0, "items": []}}
+                    ],
+                    "other": [
+                        ["i", 1, {}, {}, {}, {}]
+                    ],
+                    "images_info": {{"1": {{"file": "qr.png", "cached_picture": false}}}}
+                }}
+            }}"#,
+            612.0 * pt,
+            792.0 * pt,
+            72.0 * pt,
+            100.0 * pt,
+            200.0 * pt,
+            10.0 * pt,
+            72.0 * pt,
+            130.0 * pt,
+            200.0 * pt,
+            10.0 * pt,
+            320.0 * pt,
+            130.0 * pt,
+            200.0 * pt,
+            10.0 * pt,
+            72.0 * pt,
+            750.0 * pt,
+            200.0 * pt,
+            10.0 * pt,
+            100.0 * pt,
+            160.0 * pt,
+            100.0 * pt,
+            100.0 * pt,
+        ));
+        let placements: Vec<Placement> = vec![
+            val(&format!(
+                r#"{{"par_id": 10, "fragments": [{{"page": 1, "first_line": 1, "x": {}, "xs": [{}], "baselines": [{}]}}]}}"#,
+                72.0 * pt,
+                72.0 * pt,
+                100.0 * pt
+            )),
+            val(&format!(
+                r#"{{"par_id": 20, "fragments": [{{"page": 1, "first_line": 1, "x": {}, "xs": [{}], "baselines": [{}]}}]}}"#,
+                72.0 * pt,
+                72.0 * pt,
+                130.0 * pt
+            )),
+            val(&format!(
+                r#"{{"par_id": 30, "fragments": [{{"page": 1, "first_line": 1, "x": {}, "xs": [{}], "baselines": [{}]}}]}}"#,
+                320.0 * pt,
+                320.0 * pt,
+                130.0 * pt
+            )),
+        ];
+        preview.apply_layout(vec![page], 1, placements, None);
+
+        // Live edit grows par 10 by +14pt (from 1 line at 100pt to 2 lines at 100pt, 114pt).
+        let live_dl: DisplayList = val(&format!(
+            r#"{{"lines": [
+                {{"unit": 1, "x": 0, "y": 0, "w": {}, "h": {}, "d": 0, "items": []}},
+                {{"unit": 1, "x": 0, "y": {}, "w": {}, "h": {}, "d": 0, "items": []}}
+            ]}}"#,
+            200.0 * pt,
+            10.0 * pt,
+            14.0 * pt,
+            200.0 * pt,
+            10.0 * pt
+        ));
+        let live_frags: Vec<Fragment> = vec![val(&format!(
+            r#"{{"page": 1, "first_line": 1, "x": {}, "xs": [{}, {}], "baselines": [{}, {}]}}"#,
+            72.0 * pt,
+            72.0 * pt,
+            72.0 * pt,
+            100.0 * pt,
+            114.0 * pt
+        ))];
+        preview.apply_paragraph(10, live_dl, live_frags, 2);
+
+        let (own, _live, _clear) = preview.page_parts(1);
+        // Heading 2 (line 1, left col) shifted down by +14pt.
+        let h2 = own.iter().find(|r| r.line == 1).unwrap();
+        assert!((h2.dy - 14.0 * pt).abs() < 1.0);
+        // Par 3 (line 2, right col) did NOT shift.
+        let p3 = own.iter().find(|r| r.line == 2).unwrap();
+        assert!(p3.dy.abs() < 1.0);
+        // Running footer (line 3, unit=None) did NOT shift.
+        let footer = own.iter().find(|r| r.line == 3).unwrap();
+        assert!(footer.dy.abs() < 1.0);
+        // Hit-testing boxes for par 20 and unplaced QR image shifted down by +14pt too.
+        assert!((preview.unit_rows(20)[0].row.dy - 14.0 * pt).abs() < 1.0);
+        let imgs = preview.unplaced_images();
+        assert_eq!(imgs.len(), 1);
+        assert!((imgs[0].1[1] - 174.0 * pt).abs() < 1.0);
     }
 }

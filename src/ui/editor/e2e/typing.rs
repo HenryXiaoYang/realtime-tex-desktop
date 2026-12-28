@@ -1224,3 +1224,178 @@ fn enter_over_a_selection_undoes_at_once(cx: &mut TestAppContext) {
         "one undo step"
     );
 }
+
+/// Custom `.cls` templates with `environ`-deferred abstracts, `\maketitle` summary sheets,
+/// `\tableofcontents`, class-defined `\newtheorem`s, `\lipsum` placeholders, `appendices`, and
+/// `\bibitem` + `lstlisting` environments support clicking and editing across every section.
+#[gpui_kit::test]
+#[ignore]
+fn custom_template_visual_clicks_and_edits(cx: &mut TestAppContext) {
+    let cls = "\\NeedsTeXFormat{LaTeX2e}\n\
+        \\ProvidesClass{contestcls}[2026/01/01 Contest template]\n\
+        \\LoadClass[12pt]{article}\n\
+        \\RequirePackage{etoolbox, environ, amsthm, amsmath, listings, lipsum}\n\
+        \\RequirePackage[toc, page]{appendix}\n\
+        \\RenewEnviron{abstract}{\\xdef\\@abstract{\\expandonce\\BODY}}\n\
+        \\NewEnviron{keywords}{\\xdef\\@keywords{\\expandonce\\BODY}}\n\
+        \\def\\maketitle{\\begin{center}\\textbf{Problem Chosen C --- Team 2705724}\\end{center}\n\
+          \\centerline{\\textbf{Summary}}\\par\\@abstract\\par\\noindent\\textbf{Keywords}: \\@keywords\\par\\newpage}\n\
+        \\newtheorem{Theorem}{Theorem}[section]\n\
+        \\newtheorem{Lemma}[Theorem]{Lemma}\n\
+        \\newenvironment{ReportAiUse}[1]{\\list{\\arabic{enumiv}.}{\\usecounter{enumiv}}}{\\endlist}\n";
+    let tex = "\\documentclass{contestcls}\n\
+        \\begin{document}\n\
+        \\begin{abstract}\n\
+        Use this template to begin typing the summary sheet.\n\n\
+        \\begin{keywords}\n\
+        optimization; simulation\n\
+        \\end{keywords}\n\
+        \\end{abstract}\n\
+        \\maketitle\n\
+        \\tableofcontents\n\
+        \\newpage\n\
+        \\section{Introduction}\n\
+        \\subsection{What's \\LaTeX?}\n\
+        \\lipsum[3]\n\
+        \\begin{itemize}\n\
+        \\item angular velocity of the bat\n\
+        \\end{itemize}\n\n\
+        \\begin{Theorem}\n\
+        Main theorem statement.\n\
+        \\end{Theorem}\n\
+        \\begin{Lemma}\n\
+        Supporting lemma.\n\
+        \\end{Lemma}\n\n\
+        \\lipsum[6]\n\n\
+        \\begin{appendices}\n\
+        \\section{First appendix}\n\n\
+        Appendix prose paragraph for editing.\n\
+        \\end{appendices}\n\n\
+        \\begin{ReportAiUse}{9}\n\
+        \\bibitem{AI1}\n\
+        Model query summary\n\
+        \\begin{lstlisting}[language=python]\n\
+        def solve(arr):\n\
+            min_idx = 0\n\
+        \\end{lstlisting}\n\
+        Explanation after code.\n\
+        \\end{ReportAiUse}\n\
+        \\end{document}\n";
+    let dir = super::scratch("custom-template", tex);
+    std::fs::write(dir.join("contestcls.cls"), cls).unwrap();
+    let (doc, cx) = super::open(cx, dir, "main.tex", 8);
+
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        // Outline expands \LaTeX cleanly
+        assert!(
+            d.outline.iter().any(|h| h.title == "What's LaTeX?"),
+            "outline titles: {:?}",
+            d.outline.iter().map(|h| &h.title).collect::<Vec<_>>()
+        );
+        // Page 1 abstract block owns only Page 1 abstract/keywords rows (not Page 2 TOC)
+        let abs_ix = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].starts_with("\\begin{abstract}"))
+            .expect("abstract block");
+        assert!(
+            d.blocks[abs_ix].rows.iter().all(|r| r.page == 1),
+            "abstract must stay on page 1"
+        );
+        assert!(d.is_text_block(abs_ix), "abstract is a text block");
+
+        let toc_ix = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].starts_with("\\tableofcontents"))
+            .expect("toc block");
+        assert!(
+            d.blocks[toc_ix].rows.iter().all(|r| r.page == 2),
+            "toc rows on page 2"
+        );
+        assert!(!d.is_text_block(toc_ix), "toc has no prose caret");
+
+        // Theorem and Lemma from local .cls are distinct editable text blocks
+        let thm_ix = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].starts_with("\\begin{Theorem}"))
+            .expect("Theorem block");
+        let lem_ix = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].starts_with("\\begin{Lemma}"))
+            .expect("Lemma block");
+        assert_ne!(thm_ix, lem_ix);
+        assert!(d.is_text_block(thm_ix) && d.is_text_block(lem_ix));
+
+        // Appendix section and prose are segmented inside \begin{appendices}
+        let app_prose = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].starts_with("Appendix prose"))
+            .expect("appendix prose block");
+        assert!(d.is_text_block(app_prose));
+    });
+
+    // Click on abstract prose on Page 1 -> places caret in abstract, and typing updates it
+    let abs_click = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].starts_with("\\begin{abstract}"))
+            .unwrap();
+        let r = &d.blocks[bi].rows[0];
+        (
+            bi,
+            r.page,
+            r.bbox[0] + 655360.0,
+            (r.bbox[1] + r.bbox[3]) / 2.0,
+        )
+    });
+    doc.update(cx, |d, cx| {
+        assert!(d.caret_click(abs_click.0, abs_click.1, abs_click.2, abs_click.3, cx));
+        let off = d.caret.as_ref().unwrap().off;
+        assert!(
+            d.blocks[abs_click.0].range.contains(&off),
+            "caret in abstract"
+        );
+        d.type_text("MCM ", false, cx);
+    });
+    calm(cx, &doc);
+    assert!(cx.read(|cx| doc.read(cx).source.contains("MCM ")));
+
+    // Mixed \lipsum[3] + itemize block: clicking \lipsum row returns false (selects block instead
+    // of teleporting into \item), while clicking \item row places the caret in the item.
+    let (mix_bi, mix_page, lipsum_pt, item_pt) = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bi = d
+            .blocks
+            .iter()
+            .position(|b| d.source[b.range.clone()].starts_with("\\lipsum[3]"))
+            .unwrap();
+        let first = &d.blocks[bi].rows[0];
+        let last = d.blocks[bi].rows.last().unwrap();
+        (
+            bi,
+            first.page,
+            (
+                first.bbox[0] + 655360.0,
+                (first.bbox[1] + first.bbox[3]) / 2.0,
+            ),
+            (last.bbox[0] + 655360.0, (last.bbox[1] + last.bbox[3]) / 2.0),
+        )
+    });
+    doc.update(cx, |d, cx| {
+        assert!(
+            !d.caret_click(mix_bi, mix_page, lipsum_pt.0, lipsum_pt.1, cx),
+            "clicking \\lipsum row must not teleport caret"
+        );
+        assert!(
+            d.caret_click(mix_bi, mix_page, item_pt.0, item_pt.1, cx),
+            "clicking \\item row places caret"
+        );
+    });
+}

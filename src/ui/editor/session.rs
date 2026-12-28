@@ -108,10 +108,9 @@ impl Doc {
                     self.typeset_notice = None;
                     self.notices.push(Notice::Typeset);
                 }
-                // behind the source, it has not the typed text yet
-                if stale_since.is_none() {
-                    self.overlay_seen(source_revision);
-                }
+                // even a stale intermediate layout has painted earlier typed units onto the page;
+                // overlay_seen tracks the acked revision so already-rendered prefixes are trimmed
+                self.overlay_seen(source_revision);
             }
             engine::Msg::Paragraph {
                 par_id,
@@ -612,6 +611,7 @@ impl Doc {
     ) -> Option<render::Job> {
         let dl = self.preview.pages.get(&n)?;
         let (mut rows, live, clear) = self.preview.page_parts(n);
+        let (shifts, footer_y) = self.preview.reflow_for_page(n);
         // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
         let pdf = self
             .preview
@@ -619,7 +619,8 @@ impl Doc {
             .contains(&n)
             .then(|| self.layout_pdf())
             .flatten();
-        if pdf.is_some() {
+        let from_pdf = pdf.is_some();
+        if from_pdf {
             rows.clear();
         }
         rows.extend(live);
@@ -633,9 +634,10 @@ impl Doc {
                 dl.page_height.unwrap_or(52099153.0),
             ],
             scale,
-            clear: if pdf.is_some() { clear } else { vec![] },
+            clear: if from_pdf { clear } else { vec![] },
             pdf: pdf.zip(n.checked_sub(1).map(|i| i as usize)),
             dark,
+            other_reflow: (!from_pdf && !shifts.is_empty()).then_some((shifts, footer_y)),
         })
     }
 
@@ -666,6 +668,7 @@ impl Doc {
             pdf: None,
             clear: vec![],
             dark,
+            other_reflow: None,
         };
         let fonts = self.resources.clone();
         let task = cx.background_executor().spawn(async move {
