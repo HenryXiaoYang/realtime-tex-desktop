@@ -188,6 +188,44 @@ fn a_citation_by_the_keyboard(cx: &mut TestAppContext) {
     }
 }
 
+/// Opened with the caret inside a word, both dialogs write at the word's end, a new label too.
+#[gpui_kit::test]
+fn a_reference_goes_after_the_word_the_caret_is_in(cx: &mut TestAppContext) {
+    let end = "\\end{document}";
+    let parts = "\\section{Rods}\\label{rods}\nA.\n\n\\section{Plates}\nB.\n\\bibliography{refs}\n";
+    let src = article("").replace(end, &format!("{parts}{end}"));
+    let files = [("main.tex", &*src), ("refs.bib", BIB)];
+    for (open, keys, tex) in [
+        (
+            Workspace::open_citation_picker as Open,
+            "fourier|enter",
+            "\\cite{fourier}",
+        ),
+        (
+            Workspace::open_reference_picker,
+            "rods|enter",
+            "Section~\\ref{rods}",
+        ),
+        (
+            Workspace::open_reference_picker,
+            "plates|enter",
+            "Section~\\ref{sec:plates}",
+        ),
+    ] {
+        let mut p = Paper::new("whole-words", &files, "reads.", cx);
+        p.open(open);
+        p.keys(keys);
+        let want = src.replace("spreads", &format!("spreads{tex}"));
+        let label = "\\section{Plates}";
+        let want = match tex.contains("plates") {
+            true => want.replace(label, &format!("{label}\\label{{sec:plates}}")),
+            false => want,
+        };
+        assert_eq!(p.source(), want, "{keys}");
+        p.undoes_to(&src);
+    }
+}
+
 /// The first citation, of two sources too, links the .bib file once, as the document is set up, and
 /// one undo takes both back.
 #[gpui_kit::test]

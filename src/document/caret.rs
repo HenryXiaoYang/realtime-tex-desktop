@@ -1530,6 +1530,17 @@ pub fn box_spot(src: &str, block: Range<usize>, off: usize) -> usize {
     if prose { off } else { block.end }
 }
 
+/// The end of the word `off` is inside of; `off` itself at a word's edge or outside one.
+pub fn word_end(src: &str, off: usize) -> usize {
+    let line = src[..off].rfind('\n').map_or(0, |i| i + 1);
+    let text = src[line..].split('\n').next().unwrap_or_default();
+    let mut words = text.split_word_bound_indices();
+    let around = words.find(|(at, w)| line + at < off && off < line + at + w.len());
+    around
+        .filter(|(_, w)| w.contains(char::is_alphanumeric))
+        .map_or(off, |(at, w)| line + at + w.len())
+}
+
 /// Where a new block goes with the caret at `off` in `block`: in the place of an empty paragraph,
 /// before the caret's paragraph from its start, else after it. In a list item that is a paragraph of
 /// the item; out of a heading, a caption, a table's cell or an environment it cannot go into, it is

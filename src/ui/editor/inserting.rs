@@ -220,6 +220,19 @@ impl Doc {
         cx.notify();
     }
 
+    /// A citation or a cross-reference `tex` at the caret, or at the end of the word that is inside.
+    pub fn insert_reference(&mut self, tex: &str, cx: &mut Context<Self>) {
+        self.past_word();
+        self.insert_inline(tex, &[], cx);
+    }
+
+    /// The caret out of the word it is inside of, at its end.
+    fn past_word(&mut self) {
+        if let Some(c) = self.caret.as_mut().filter(|c| c.anchor.is_none()) {
+            c.off = caret::word_end(&self.source, c.off);
+        }
+    }
+
     /// `tex` at the caret and `label` where it is for (the text it was found in, the place, the
     /// label), as one undo step.
     pub fn insert_labelled(
@@ -249,7 +262,7 @@ impl Doc {
         };
         self.replace(at..at, label, cx);
         let with_label = self.source.clone();
-        self.insert_inline(tex, &[], cx);
+        self.insert_reference(tex, cx);
         if self.undo.last() == Some(&with_label) {
             self.undo.pop();
         }
@@ -271,6 +284,7 @@ impl Doc {
         if self.in_blank() {
             return false;
         }
+        self.past_word();
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return false;
         };
@@ -507,7 +521,7 @@ impl Doc {
             );
             return;
         }
-        self.insert_inline(&format!("\\{command}{{{keys}}}"), &[], cx);
+        self.insert_reference(&format!("\\{command}{{{keys}}}"), cx);
     }
 
     /// Text put in at each place of `parts` (in their order), as one undo step, or in the last

@@ -1080,6 +1080,56 @@ mod tests {
         });
     }
 
+    /// With the caret inside a word a footnote and a citation go to the word's end; at its edge they
+    /// go in there.
+    #[gpui_kit::test]
+    fn a_reference_does_not_split_a_word(cx: &mut TestAppContext) {
+        let text = "Copper cools faster, don't it? 热扩散方程。";
+        let (doc, cx) = doc("word", text, cx);
+        let base = cx.read(|cx| doc.read(cx).source.clone());
+        for (at, ends) in [
+            ("", ""),
+            ("Cop", "Copper"),
+            ("Copper cools fast", "Copper cools faster"),
+            ("Copper cools faster", "Copper cools faster"),
+            ("Copper cools faster, do", "Copper cools faster, don't"),
+            (
+                "Copper cools faster, don't it? 热扩",
+                "Copper cools faster, don't it? 热扩",
+            ),
+            (text, text),
+        ] {
+            for (tex, footnote) in [("\\cite{k}", false), ("\\footnote{n}", true)] {
+                doc.update_in(cx, |d, window, cx| {
+                    d.set_caret(HEAD.len() + at.len(), cx);
+                    match footnote {
+                        true => d.insert_footnote(window, cx),
+                        false => d.insert_citation("k", "cite", cx),
+                    }
+                });
+                cx.run_until_parked();
+                doc.update_in(cx, |d, window, cx| {
+                    if footnote {
+                        d.input
+                            .update(cx, |s, cx| s.replace_text_in_range(None, "n", window, cx));
+                    }
+                });
+                cx.run_until_parked();
+                doc.update_in(cx, |d, window, cx| {
+                    d.leave(window, cx);
+                    let mut want = base.clone();
+                    want.insert_str(HEAD.len() + ends.len(), tex);
+                    assert_eq!(d.source, want, "{at:?}");
+                    assert_eq!(d.undo.len(), 1, "{at:?}: one step");
+                    d.undo(window, cx);
+                    assert_eq!(d.source, base, "{at:?}");
+                    d.undo.clear();
+                    spans(d);
+                });
+            }
+        }
+    }
+
     /// An empty block left alone leaves the source and the undo steps as they were, however it is
     /// left; Backspace makes a list a paragraph first.
     #[gpui_kit::test]

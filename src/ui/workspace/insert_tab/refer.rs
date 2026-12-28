@@ -58,7 +58,7 @@ impl Workspace {
             };
             if let Some(key) = &target.key {
                 let tex = target.reference(key);
-                return doc.update(cx, |d, cx| d.insert_inline(&tex, &[], cx));
+                return doc.update(cx, |d, cx| d.insert_reference(&tex, cx));
             }
             let key = target.new_key(&whole.text);
             let (tex, label) = (target.reference(&key), target.labelled(&key));
@@ -88,7 +88,7 @@ impl Workspace {
             }
             doc.update(cx, |d, cx| {
                 d.give_files(cx);
-                d.insert_inline(&tex, &[], cx);
+                d.insert_reference(&tex, cx);
                 d.await_number(&key, &target.number, cx);
             });
         });

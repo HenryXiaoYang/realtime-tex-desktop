@@ -24,6 +24,7 @@
 - A picture, table, graph, equation or page break from the ribbon, the menu bar or a shortcut goes
   beside the caret's paragraph, as from the +, and no longer splits a word or a sentence. An
   equation has no blank line over it, which LaTeX would print as an empty line.
+- A citation, cross-reference or footnote put in with the caret inside a word goes to its end.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies

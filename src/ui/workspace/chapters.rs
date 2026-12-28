@@ -293,8 +293,8 @@ fn a_writer_goes_through_a_paper(cx: &mut TestAppContext) {
     t.end();
 }
 
-/// In a chapter, by the menu bar's commands: a block goes before or after the caret's paragraph,
-/// whole, with no LaTeX error, and one undo takes it back.
+/// In a chapter, by the menu bar's commands: a block goes before or after the caret's paragraph and a
+/// citation or a footnote after the word, with no LaTeX error, and one undo takes each back.
 #[gpui_kit::test]
 #[ignore]
 fn what_is_added_in_a_chapter_splits_nothing(cx: &mut TestAppContext) {
@@ -328,6 +328,33 @@ fn what_is_added_in_a_chapter_splits_nothing(cx: &mut TestAppContext) {
             t.calm();
             let status = t.p.cx.read(|cx| doc.read(cx).status.clone());
             assert!(!status.contains("LaTeX"), "at {before:?}: {status}");
+            t.p.undoes_to(ONE);
+            t.calm();
+        }
+        // a footnote is written in the box, a citation is there at once
+        let end = if before.ends_with("spre") {
+            "Copper spreads"
+        } else {
+            before
+        };
+        for tex in ["\\cite{k}", "\\footnote{n}"] {
+            let doc = t.doc();
+            doc.update_in(t.p.cx, |d, w, cx| {
+                d.visit_offset(before.len(), w, cx);
+                match tex {
+                    "\\cite{k}" => d.insert_citation("k", "cite", cx),
+                    _ => d.insert_footnote(w, cx),
+                }
+            });
+            t.p.settle();
+            if tex.contains("foot") {
+                t.p.type_text("n");
+                t.p.press("escape");
+            }
+            assert_eq!(t.p.source(), ONE.replacen(end, &format!("{end}{tex}"), 1));
+            t.calm();
+            let status = t.p.cx.read(|cx| doc.read(cx).status.clone());
+            assert!(!status.contains("LaTeX"), "{tex} at {before:?}: {status}");
             t.p.undoes_to(ONE);
             t.calm();
         }

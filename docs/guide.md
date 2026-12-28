@@ -81,6 +81,7 @@ take until the next full compile to appear.
 - **Cross-reference** lists every numbered heading, figure, table and equation, with its number
   and its caption or formula. One without a label is given one as the reference to it goes in.
   Its number shows at once; a full LaTeX run, started by itself, then prints it.
+  With the caret inside a word, a citation, a cross-reference or a footnote goes to its end.
 - **References → Bibliography** searches project BibTeX records and edits the complete
   entry. **New Entry** can create a project-relative file. A document with no bibliography
   gets one with its first entry or citation, or from **Print Bibliography**: at the end of the
