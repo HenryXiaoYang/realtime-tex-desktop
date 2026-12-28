@@ -140,16 +140,28 @@ impl WindowExt for Window {
 
 /// A window's dialogs, for the end of its view.
 pub fn layers(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    let open: Vec<(usize, Build, bool)> = dialogs(window, cx)
+    dialogs(window, cx)
         .iter()
-        .map(|d| (d.id, d.build.clone(), d.open))
-        .collect();
-    open.into_iter()
-        .map(|(id, build, open)| {
-            let dialog = build(Dialog::default(), window, cx);
-            modal(id, dialog, open).into_any_element()
+        .map(|d| {
+            let (id, build, open) = (d.id, d.build.clone(), d.open);
+            Layer { id, build, open }.into_any_element()
         })
         .collect()
+}
+
+/// Its content is made once the view that draws it has let go of itself: it may read that view.
+#[derive(IntoElement)]
+struct Layer {
+    id: usize,
+    build: Build,
+    open: bool,
+}
+
+impl RenderOnce for Layer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let dialog = (self.build)(Dialog::default(), window, cx);
+        modal(self.id, dialog, self.open)
+    }
 }
 
 fn modal(id: usize, dialog: Dialog, open: bool) -> CenterMorphModal {
