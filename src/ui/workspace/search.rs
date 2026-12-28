@@ -328,7 +328,7 @@ impl Workspace {
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
-            .child("SEARCH PROJECT")
+            .child("Search Project")
             .child(
                 tool("search-close", "icons/x.svg", "Close (Esc)")
                     .on_click(cx.listener(|this, _, w, cx| this.close_search(w, cx))),
