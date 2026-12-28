@@ -539,6 +539,7 @@ impl Workspace {
                         div()
                             .relative()
                             .flex()
+                            .min_w_0()
                             .items_center()
                             .gap_2()
                             .child(
@@ -564,7 +565,8 @@ impl Workspace {
                                     crate::ui::keys_in("Go to Page (⌥⌘G)"),
                                     div()
                                         .id("go-to-page")
-                                        .flex_none()
+                                        .min_w_0()
+                                        .truncate()
                                         .cursor_pointer()
                                         .hover(|d| d.text_color(theme.foreground))
                                         .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
@@ -575,6 +577,7 @@ impl Workspace {
                     .child(
                         div()
                             .relative()
+                            .flex_none()
                             .child(self.problems_button(cx))
                             .children(self.tour_mark("problems")),
                     )
