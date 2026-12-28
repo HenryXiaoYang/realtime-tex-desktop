@@ -291,8 +291,7 @@ impl Render for SettingsView {
                 div().px_3().pt_1().pb_3().child(
                     small_input(&self.search)
                         .aria_label("Search settings")
-                        .left_icon(lucide::SEARCH.size_3p5())
-                        .text_style(|t| t.pl_8()),
+                        .left_icon(lucide::SEARCH.size_3p5()),
                 ),
             )
             .child(

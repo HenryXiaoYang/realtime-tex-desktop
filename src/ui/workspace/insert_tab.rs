@@ -235,8 +235,7 @@ impl Render for Picker {
         self.scroll.scroll_to_item(selected_child);
         let search = text_input(&self.input)
             .aria_label("Search")
-            .left_icon(Icon::default().path("icons/search.svg").size(px(14.0)))
-            .text_style(|t| t.pl_9());
+            .left_icon(Icon::default().path("icons/search.svg").size(px(14.0)));
         shell.child(search).child(list)
     }
 }

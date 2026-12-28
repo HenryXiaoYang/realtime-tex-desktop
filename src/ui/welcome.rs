@@ -9,7 +9,7 @@ use crate::ui::tex_setup::{TexInstall, open_tex_setup};
 use crate::ui::workspace::{CloseTab, open_settings};
 use beui::alert::{Alert, AlertVariant};
 use beui::field::{Field as TextField, FieldEvent};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, Theme, TitleBar};
+use gpui_kit::component::{ActiveTheme, Icon, Theme, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -330,9 +330,7 @@ impl Welcome {
     fn header(&self) -> impl IntoElement {
         div().p_3().child(
             text_input(&self.search)
-                .left_icon(Icon::new(IconName::Search).small())
-                // clear of the icon
-                .text_style(|t| t.pl(px(36.0))),
+                .left_icon(Icon::default().path("icons/search.svg").size(px(14.0))),
         )
     }
 
