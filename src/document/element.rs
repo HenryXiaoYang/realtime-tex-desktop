@@ -915,6 +915,22 @@ pub fn places(v: &str, both_columns: bool) -> Vec<(String, String)> {
     out
 }
 
+/// What a list's items can start with, as enumitem takes it and as it prints: numbers, bullets.
+pub const NUMBERS: &[(&str, &str)] = &[
+    ("\\arabic*.", "1. 2. 3."),
+    ("\\arabic*)", "1) 2) 3)"),
+    ("(\\alph*)", "(a) (b) (c)"),
+    ("\\alph*)", "a) b) c)"),
+    ("(\\roman*)", "(i) (ii) (iii)"),
+    ("\\Alph*.", "A. B. C."),
+];
+pub const BULLETS: &[(&str, &str)] = &[
+    ("$\\bullet$", "•"),
+    ("--", "–"),
+    ("$\\circ$", "◦"),
+    ("$\\ast$", "∗"),
+];
+
 fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> {
     let opts = parse_opts(&src[cmd.opts.clone()?]);
     opts.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
@@ -1244,7 +1260,8 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     .map(|(_, v)| v.clone().unwrap_or_else(|| "true".into()))
                     .unwrap_or_default()
             };
-            vec![
+            let described = env == "description";
+            let mut out = vec![
                 f(
                     "env",
                     "Kind",
@@ -1256,16 +1273,13 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     false,
                     env,
                 ),
-                f(
-                    "label",
-                    "Item label (enumitem)",
-                    Input::Text,
-                    true,
-                    get("label"),
-                ),
+                f("label", "Item label", Input::Text, false, get("label")),
                 f("start", "Start at", Input::Number, true, get("start")),
                 f("nosep", "Compact", Input::Toggle, true, get("nosep")),
-            ]
+            ];
+            // (its items have their own words for labels)
+            out.retain(|f| !described || f.key != "label");
+            out
         }
         Kind::Document => {
             let class = src

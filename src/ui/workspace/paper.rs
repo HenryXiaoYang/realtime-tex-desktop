@@ -787,3 +787,25 @@ fn a_colour_by_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(p.source(), with("{green}"));
     p.undoes_to(main);
 }
+
+/// A list's numbers chosen as they print, and one of its own typed.
+#[gpui_kit::test]
+fn a_list_is_numbered_as_it_prints(cx: &mut TestAppContext) {
+    let doc = |package: &str, opts: &str| {
+        format!(
+            "\\documentclass{{article}}\n{package}\\begin{{document}}\nHeat.\n\n\\begin{{enumerate}}{opts}\n  \\item one\n\\end{{enumerate}}\n\\end{{document}}\n"
+        )
+    };
+    let main = doc("", "");
+    for (keys, opts) in [
+        ("tab|space|down|down|down|enter", "[label=(\\alph*)]"),
+        ("Q\\arabic*|enter", "[label=Q\\arabic*]"),
+    ] {
+        let mut p = Paper::new("list", &[("main.tex", &main)], "Heat", cx);
+        p.cx.update(|w, _| w.activate_window());
+        p.on("one");
+        p.field("label", keys);
+        assert_eq!(p.source(), doc("\\usepackage{enumitem}\n", opts));
+        p.undoes_to(&main);
+    }
+}

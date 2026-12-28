@@ -11,6 +11,9 @@ use std::path::PathBuf;
 /// The pictures LaTeX reads.
 const PICTURES: [&str; 4] = ["pdf", "png", "jpg", "jpeg"];
 
+/// What stands for no value: a list with nothing chosen takes an empty one for that.
+const OWN: &str = "own";
+
 /// The project's pictures, by the names that the document has for them.
 #[derive(Default)]
 pub(super) struct Pictures {
@@ -165,8 +168,6 @@ impl Workspace {
             }
             // the widths of a paper's columns, and any other as a number
             "width" => {
-                // (a list with nothing chosen takes an empty value for that)
-                const OWN: &str = "own";
                 let choices: &[(&str, &str)] = match span {
                     Some(_) => &[
                         ("one 100", "Column width"),
@@ -214,6 +215,37 @@ impl Workspace {
                             .flex_none()
                             .child(self.field_input(f.key, cx)),
                     )
+                    .child(div().flex_1().min_w_0().child(common))
+                    .into_any_element()
+            }
+            // a list's: as it prints, and any other as LaTeX has it
+            "label" if fields.iter().any(|f| f.key == "nosep") => {
+                let numbered = fields
+                    .iter()
+                    .any(|f| f.key == "env" && f.value == "enumerate");
+                let choices = match numbered {
+                    true => element::NUMBERS,
+                    false => element::BULLETS,
+                };
+                let now = match f.value.as_str() {
+                    "" => OWN,
+                    v => v,
+                };
+                let choices = [(OWN, "By its level")]
+                    .into_iter()
+                    .chain(choices.iter().copied());
+                let choices: Vec<_> = choices.map(|(v, l)| (v.into(), l.into())).collect();
+                let known = choices.iter().any(|(v, _): &(String, String)| v == now);
+                let set = |d: &mut Doc, v: &str, cx: &mut Context<Doc>| {
+                    d.set_element_field("label", if v == OWN { "" } else { v }, cx)
+                };
+                let common = self
+                    .picks(f, "common", choices, known.then(|| now.into()), cx, set)
+                    .placeholder("Other");
+                div()
+                    .flex()
+                    .gap_1p5()
+                    .child(self.field_input(f.key, cx).w(px(76.0)).flex_none())
                     .child(div().flex_1().min_w_0().child(common))
                     .into_any_element()
             }
