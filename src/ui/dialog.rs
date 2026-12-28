@@ -581,6 +581,41 @@ mod tests {
         assert!(under.bottom() + px(58.0) < done.top(), "{under:?} {done:?}");
     }
 
+    /// A question's buttons stand from the right in their order, the first with the keys, and
+    /// each answers with its own index, by key as by click.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn a_question_answers_with_the_button_pressed(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestWindowExt;
+        const BUTTONS: [&str; 3] = ["Save", "Don’t Save", "Cancel"];
+        const IDS: [&str; 3] = ["answer-0", "answer-1", "answer-2"];
+        let (_, cx) = form(cx);
+        for (ix, id) in IDS.into_iter().enumerate() {
+            for click in [true, false] {
+                let answer = cx.update(|window, cx| {
+                    super::prompt("Save your changes?", None, &BUTTONS, window, cx)
+                });
+                frames(cx);
+                let [save, dont, cancel] = IDS.map(|id| cx.debug_bounds(id).unwrap());
+                assert!(cancel.right() < dont.left() && dont.right() < save.left());
+                if click {
+                    let at = cx.debug_bounds(id).unwrap().center();
+                    cx.simulate_click(at, Default::default());
+                } else {
+                    for _ in 0..ix {
+                        cx.update(|window, cx| window.press("tab", cx));
+                    }
+                    cx.update(|window, cx| window.press("enter", cx));
+                }
+                assert_eq!(cx.foreground_executor().block_test(answer), Some(ix));
+                // the question gone, for the next
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_secs(2));
+                frames(cx);
+            }
+        }
+    }
+
     /// A notification waits for a dialog to close: it could lie on the dialog's buttons.
     #[cfg(debug_assertions)]
     #[gpui_kit::test]
