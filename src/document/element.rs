@@ -88,7 +88,7 @@ const HEADINGS: &[(&str, &str)] = &[
 const EQUATIONS: &[(&str, &str)] = &[
     ("equation", "Equation"),
     ("align", "Aligned (align)"),
-    ("gather", "Centred lines (gather)"),
+    ("gather", "Centered lines (gather)"),
     ("multline", "Long equation (multline)"),
 ];
 
@@ -1320,7 +1320,7 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                 n => n,
             };
             const NUMBERS: [(&str, &str); 4] = [
-                ("center", "Bottom centre"),
+                ("center", "Bottom center"),
                 ("right", "Bottom right"),
                 ("headright", "Top right"),
                 ("none", "None"),
@@ -1415,8 +1415,8 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                         ("", "As the class sets them"),
                         ("sans", "Sans-serif"),
                         ("smallcaps", "Small capitals"),
-                        ("centered", "Centred"),
-                        ("sans-centered", "Sans-serif, centred"),
+                        ("centered", "Centered"),
+                        ("sans-centered", "Sans-serif, centered"),
                     ]),
                     false,
                     pagelayout::headings(src),

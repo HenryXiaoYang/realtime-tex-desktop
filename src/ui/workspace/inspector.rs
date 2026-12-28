@@ -87,7 +87,13 @@ impl Workspace {
             let entered = self.inspector.entered.take_if(|k| *k == f.key).is_some();
             if refill || ((!focused || entered) && input.read(cx).text() != f.value) {
                 let v = f.value.clone();
-                input.update(cx, |s, cx| s.set_text(v, cx));
+                input.update(cx, |s, cx| {
+                    s.set_text(v, cx);
+                    // (a long one shows its beginning)
+                    if !focused {
+                        s.move_to(0, cx);
+                    }
+                });
             }
         }
         if let Some(f) = fields.iter().find(|f| f.key == "file") {
@@ -217,6 +223,9 @@ impl Workspace {
             &input,
             window,
             move |this, input, ev: &FieldEvent, window, cx| {
+                if matches!(ev, FieldEvent::Blur) {
+                    input.update(cx, |s, cx| s.move_to(0, cx));
+                }
                 if !matches!(ev, FieldEvent::Change | FieldEvent::Submit) {
                     return;
                 }

@@ -632,6 +632,10 @@ fn a_chapter_has_its_main_files_setup(cx: &mut TestAppContext) {
                 .to_string()
         });
         assert_eq!(typed, "Heat in Rods");
+        // (its beginning shows)
+        let at =
+            p.cx.read(|cx| p.ws.read(cx).inspector.inputs["title"].read(cx).selection());
+        assert_eq!(at, 0..0);
         // typed, with the keys kept in the field
         p.field("title", "Cold Rods");
         let (tab, text) = p.text_of("main.tex");

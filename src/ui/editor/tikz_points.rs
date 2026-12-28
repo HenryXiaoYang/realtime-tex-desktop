@@ -121,7 +121,7 @@ const FILLS: &[(&str, &str, u32)] = &[
     ("cyan!30", "Blue", 0xbae6fd),
     ("red!25", "Red", 0xfecaca),
     ("green!30", "Green", 0xbbf7d0),
-    ("gray!30", "Grey", 0xd4d4d8),
+    ("gray!30", "Gray", 0xd4d4d8),
 ];
 const WIDTHS: &[(&str, &str)] = &[
     ("thin", "Thin"),

@@ -185,7 +185,7 @@ pub(super) fn color_palette(
         .ghost()
         .small()
         .disabled(!enabled)
-        .tip(format!("Text colour: {}", color_name(last)))
+        .tip(format!("Text color: {}", color_name(last)))
         .on_click(move |_, window, cx| on_apply((), window, cx))
         .child(
             div()
@@ -208,7 +208,7 @@ pub(super) fn color_palette(
             .height(20.0)
             .disabled(!enabled)
             .icon(Icon::default().path("icons/chevron-down.svg"))
-            .tip("More colours"),
+            .tip("More colors"),
         move |popover, window, cx| {
             let pick = |spec: String| {
                 let (on_pick, popover) = (on_pick.clone(), popover.clone());
@@ -258,7 +258,7 @@ pub(super) fn color_palette(
             let (change, commit, entered, enter) =
                 (chosen.clone(), chosen.clone(), chosen, apply.clone());
             let other = ColorPicker::new("other-color")
-                .aria_label("Another colour")
+                .aria_label("Another color")
                 .alpha(false)
                 .value(shown)
                 .on_change(move |hex, _, cx| {
@@ -318,12 +318,12 @@ pub(super) fn color_palette(
                         .label("Automatic")
                         .on_click(pick(String::new())),
                 )
-                .child(label("Named colours"))
+                .child(label("Named colors"))
                 .child(named)
                 .when(!used.is_empty(), |d| {
                     d.child(label("Used before")).child(mine)
                 })
-                .child(label("Another colour"))
+                .child(label("Another color"))
                 .child(
                     div()
                         .capture_key_down(move |ev, _, cx| {
