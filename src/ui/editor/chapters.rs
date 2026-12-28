@@ -110,4 +110,39 @@ impl Doc {
         let caret = self.caret.as_ref().map(|c| c.off);
         (caret, self.scroll.offset(), self.undo.len())
     }
+
+    /// The LaTeX box, or Source mode, with the caret at `at` of the source.
+    pub(crate) fn type_in(
+        &mut self,
+        at: usize,
+        source_mode: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if source_mode {
+            self.set_source_mode(true, window, cx);
+            return self
+                .code
+                .update(cx, |s, cx| s.set_selected_range(at..at, cx));
+        }
+        let block = self
+            .blocks
+            .iter()
+            .rposition(|b| b.range.start <= at)
+            .unwrap();
+        let from = self.blocks[block].range.start;
+        self.activate(block, at - from, window, cx);
+    }
+
+    /// The LaTeX box open at the end of the file, with text that is not in the source yet.
+    pub(crate) fn box_past_the_end(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.source.len();
+        self.active = Some(Active::new(0, end..end, false, None));
+        self.edit_in_box(text.into(), text.len(), window, cx);
+    }
 }

@@ -610,9 +610,6 @@ impl Doc {
         }
         let (start, end) = (region.start + p, region.end - s);
         let text = &new[p..new.len() - s];
-        if numbers::brings_numbers(text, &self.source) {
-            self.run_after_edits(cx);
-        }
         if let Some(r) = self.rtex.as_mut() {
             r.edit(start, end, text);
             self.edits_sent += 1;
@@ -658,6 +655,9 @@ impl Doc {
         }
         self.last_edit = start..start + text.len();
         self.source.replace_range(start..end, text);
+        if numbers::brings_numbers(&self.source, self.last_edit.clone()) {
+            self.run_after_edits(cx);
+        }
         if !shifted {
             self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
             self.page_text.borrow_mut().clear();
@@ -719,10 +719,12 @@ impl Doc {
     /// The source offset the user is working at on the pages, for the code editor to open at: the
     /// caret in the box being edited, else the caret, else the selection, else the first block in
     /// view.
-    fn source_focus(&self, cx: &App) -> Option<usize> {
+    pub(super) fn source_focus(&self, cx: &App) -> Option<usize> {
         if let Some(a) = &self.active {
             let inside = (!a.in_panel()).then(|| self.input.read(cx).cursor());
-            return Some(a.range.start + inside.unwrap_or(0));
+            // (after the blank line that new text is given)
+            let blank = a.gap.as_ref().is_some_and(|g| g.sep_before) && !a.range.is_empty();
+            return Some(a.range.start + if blank { 2 } else { 0 } + inside.unwrap_or(0));
         }
         if let Some(c) = &self.caret {
             return Some(c.off);

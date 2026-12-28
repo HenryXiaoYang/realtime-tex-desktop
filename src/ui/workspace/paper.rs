@@ -368,3 +368,83 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
     p.keys("fourier|enter");
     p.page_has("Fourier");
 }
+
+/// The same typed letter by letter, in the LaTeX box and in Source mode, and no run for a key half
+/// typed: `cargo test numbers_typed -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn numbers_typed_by_hand_come_to_the_page(cx: &mut TestAppContext) {
+    const TICK: std::time::Duration = std::time::Duration::from_millis(50);
+    crate::engine::configure("", "/Library/TeX/texbin");
+    let text = "\\documentclass{article}\n\\usepackage{natbib}\n\\begin{document}\nSee \\ref{fig:rod} here.\n\n\\begin{figure}[h]\n  A drawing.\n  \\caption{Rod}\n\\end{figure}\n\n\\begin{equation}\n  q = 1\n\\end{equation}\n\nAfter \\ref{eq:q} it.\n\n\\bibliographystyle{plainnat}\n\\bibliography{refs}\n\\end{document}\n";
+    let files = [("main.tex", text), ("refs.bib", BIB)];
+    let cases = [
+        ("Rod}", "\\label{fig:rod}", "See 1 here"),
+        ("1\n\\end{eq", "\\label{eq:q}", "After 1 it"),
+        ("here.", "\\citep{crank}", "Crank and Nicolson"),
+    ];
+    let mut wrong = vec![];
+    for source_mode in [false, true] {
+        for (i, (at, typed, printed)) in cases.into_iter().enumerate() {
+            let name = format!("typed-{source_mode}-{i}");
+            let mut p = Paper::new(&name, &files, "here", cx);
+            p.page_has("See ?? here");
+            let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+            let from = text.find(at).unwrap()
+                + at.find(['}', '\n'])
+                    .map_or(0, |i| i + usize::from(at.ends_with('}')));
+            doc.update_in(p.cx, |d, w, c| d.type_in(from, source_mode, w, c));
+            p.settle();
+            let mut runs = vec![];
+            for letter in typed.chars() {
+                p.type_text(&letter.to_string());
+                for _ in 0..6 {
+                    std::thread::sleep(TICK);
+                    p.cx.executor().advance_clock(TICK);
+                    p.settle();
+                }
+                runs.push(p.cx.read(|cx| {
+                    doc.read(cx)
+                        .log
+                        .matches("\"event\":\"LayoutUpdate\"")
+                        .count()
+                }));
+            }
+            let how = format!("{typed} source mode {source_mode}, runs {runs:?}");
+            assert!(p.source().contains(typed), "{how}: {}", p.source());
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                p.settle();
+                let page = p.cx.read(|cx| doc.read(cx).text_of_page(1).to_string());
+                if page.contains(printed) {
+                    eprintln!("{how}");
+                    break;
+                }
+                if std::time::Instant::now() > until {
+                    eprintln!("WRONG {how}: {page:?}");
+                    wrong.push(format!("{how}: no {printed:?} in {page:?}"));
+                    break;
+                }
+                std::thread::sleep(TICK);
+                p.cx.executor().advance_clock(TICK);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// A number is due while the LaTeX box holds back a command half typed: its caret is past the text.
+#[gpui_kit::test]
+fn a_number_due_waits_out_a_half_typed_command(cx: &mut TestAppContext) {
+    let src = "\\documentclass{article}\n\\begin{document}\nHeat.\n\\end{document}";
+    let mut p = Paper::new("due", &[("main.tex", src)], "Heat", cx);
+    let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+    doc.update_in(p.cx, |d, w, c| {
+        d.box_past_the_end("é \\label{a} é\\textbf", w, c);
+        d.await_number("a", "1", c);
+    });
+    p.settle();
+    p.cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    p.settle();
+}

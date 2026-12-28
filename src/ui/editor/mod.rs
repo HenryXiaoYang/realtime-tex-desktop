@@ -594,6 +594,8 @@ pub struct Doc {
     /// Text typed since the pages last caught up, drawn at the caret until they do.
     overlay: Option<Overlay>,
     awaited: Option<numbers::Awaited>,
+    /// A full run is to number what was typed, once the key it was typed in is left.
+    numbers_due: bool,
     /// The source revision a broken `.aux` was last cleared at.
     aux_cleared: Option<u64>,
     /// The document's other files being read for rtex.
@@ -848,6 +850,7 @@ impl Doc {
             caret: None,
             overlay: None,
             awaited: None,
+            numbers_due: false,
             aux_cleared: None,
             look: None,
             typing: None,

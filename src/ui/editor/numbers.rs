@@ -12,34 +12,53 @@ pub(super) struct Awaited {
     need: u64,
 }
 
-/// Whether `text`, put into `before`, has a label, or cites what was not cited there.
-pub(super) fn brings_numbers(text: &str, before: &str) -> bool {
-    if text.contains("\\label{") {
-        return true;
-    }
-    text.match_indices('\\').any(|(at, _)| {
-        let rest = &text[at + 1..];
-        let end = rest.find(|c: char| !c.is_ascii_alphabetic());
-        let (name, rest) = rest.split_at(end.unwrap_or(rest.len()));
-        let keys = rest.split_once('{').and_then(|(_, r)| r.split_once('}'));
-        let mut keys = keys.into_iter().flat_map(|(keys, _)| keys.split(','));
-        name.contains("cite") && keys.any(|k| !before.contains(k.trim()))
+/// The labels and citations that `edit` made, or whose key it is in: the name of each, and what is
+/// between its braces.
+fn keyed(src: &str, edit: Range<usize>) -> impl Iterator<Item = (&str, Range<usize>)> {
+    let from = src[..edit.start].rfind("\n\n").unwrap_or(0);
+    let commands = src[from..edit.end].match_indices('\\');
+    commands.filter_map(move |(at, _)| {
+        let at = from + at + 1;
+        let name = &src[at..];
+        let name = &name[..name.find(|c: char| !c.is_ascii_alphabetic())?];
+        if name != "label" && !name.contains("cite") {
+            return None;
+        }
+        let open = at + src[at..].find('{')? + 1;
+        let key = open..open + src[open..].find('}')?;
+        (key.start <= edit.end && edit.start <= key.end).then_some((name, key))
+    })
+}
+
+/// Whether `edit`, just made in `src`, wrote a label, or cites what is not cited beside it.
+pub(super) fn brings_numbers(src: &str, edit: Range<usize>) -> bool {
+    keyed(src, edit).any(|(name, at)| {
+        let new = |k: &str| !src[..at.start].contains(k) && !src[at.end..].contains(k);
+        let mut keys = src[at.clone()].split(',').map(str::trim);
+        keys.any(|k| !k.is_empty() && (name == "label" || new(k)))
     })
 }
 
 impl Doc {
-    /// A full run once the edits being made are all sent.
+    /// A full run once the edits being made are all sent, and the key being typed is left.
     pub(super) fn run_after_edits(&mut self, cx: &mut Context<Self>) {
-        if self.rtex.is_none() {
-            return;
-        }
+        self.numbers_due = true;
         let this = cx.weak_entity();
         cx.defer(move |cx| {
-            let _ = this.update(cx, |d, cx| {
-                d.run_now();
-                cx.notify();
-            });
+            let _ = this.update(cx, |d, cx| d.run_if_due(cx));
         });
+    }
+
+    pub(super) fn run_if_due(&mut self, cx: &mut Context<Self>) {
+        // (past the end or inside a letter while the box has text it has not passed on)
+        let at = self.source_focus(cx);
+        let at = at.map(|at| self.source.floor_char_boundary(at));
+        let typing = |at| keyed(&self.source, at..at).next().is_some();
+        if self.numbers_due && !at.is_some_and(typing) {
+            self.numbers_due = false;
+            self.run_now();
+            cx.notify();
+        }
     }
 
     /// `number` is what `key`, a label just written, is to print.
@@ -107,16 +126,29 @@ mod tests {
 
     #[test]
     fn what_only_a_full_run_can_number() {
-        let before = "\\cite{a} text";
+        // the edit is between the bars
         for (text, does) in [
-            ("\\caption{A}\n  \\label{fig:a}", true),
-            ("\\citep[p.~3]{a, b}", true),
-            ("\\textcite{b}", true),
-            ("\\cite{a}", false),
-            ("Figure~\\ref{fig:a}", false),
-            ("plain text", false),
+            ("|\\caption{A}\n  \\label{fig:a}|", true),
+            ("|\\citep[p.~3]{a, b}| \\cite{a}", true),
+            ("|\\textcite{b}|", true),
+            ("|\\cite{a}| \\cite{a}", false),
+            ("|Figure~\\ref{fig:a}|", false),
+            ("|plain text|", false),
+            // a letter at a time
+            ("\\label{fig:|a|}", true),
+            ("\\label{fig:a|}|", true),
+            ("\\cite[\\S 3]{a,|b|} \\cite{a}", true),
+            ("\\label|{|}", false),
+            ("\\label{fig:|a|", false),
+            ("\\label{a}|b|", false),
+            ("|b|\\label{a}", false),
+            ("\\cite[p.~|3|]{a}", false),
+            ("\\ref{|a|}", false),
         ] {
-            assert_eq!(brings_numbers(text, before), does, "{text}");
+            let mut parts = text.split('|');
+            let start = parts.next().unwrap().len();
+            let edit = start..start + parts.next().unwrap().len();
+            assert_eq!(brings_numbers(&text.replace('|', ""), edit), does, "{text}");
         }
     }
 }

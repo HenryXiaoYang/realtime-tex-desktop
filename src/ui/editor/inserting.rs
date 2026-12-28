@@ -371,10 +371,6 @@ impl Doc {
                 .iter()
                 .any(|k| k.contains(&name) && k.contains(&command))
         {
-            // (the edit has the keys alone, which tell nothing by themselves)
-            if keys.split(',').any(|k| !self.source.contains(k)) {
-                self.run_after_edits(cx);
-            }
             let text = format!(",{keys}");
             let caret = off + text.len();
             self.apply(
