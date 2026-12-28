@@ -213,7 +213,14 @@ impl Doc {
         let last = rows
             .map(|r| (r.page, r.bbox[3]))
             .fold((0, 0.0), |a, b| if b > a { b } else { a });
-        ((page, y) > last).then(|| Spot::Below(self.blocks.len() - 1))
+        // (the text of a file read in by \input is in no block; the page's number may be left)
+        let near = 4.0 * SP_PER_BP;
+        let (&end, dl) = self.preview.pages.last_key_value()?;
+        let over = |l: &&engine::Line| l.y + l.d > y - near;
+        let mut lines = dl.lines.iter().filter(over);
+        let number = lines.next().is_none_or(|l| y < l.y - l.h - near) && lines.next().is_none();
+        let free = page == end && number && (page, y) > last;
+        free.then(|| Spot::Below(self.blocks.len() - 1))
     }
 
     /// The caret in an empty paragraph at `spot`, then `then`: at once, or when rtex has told where
