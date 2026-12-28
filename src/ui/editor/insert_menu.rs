@@ -1,0 +1,1328 @@
+// What can be added to a document as a block, and the menu that offers it: opened by the + on the
+// pages, by / in an empty paragraph, or by its command, under the empty block it is about. A search
+// field has the keys; ↑ and ↓ move, Enter or Tab takes a row, Escape goes back.
+// (beui's Command Palette is a window over everything, and finds the starts of words only.)
+use super::*;
+use crate::ui::controls::text_input;
+use crate::ui::workspace::{self, saved_blocks, table_size};
+use beui::field::{Field as TextField, FieldEvent};
+use beui::motion::{Ease, Transition, animated, reduced_motion};
+use beui::overlay::Align;
+use beui::popover::MorphPopover;
+use document::{format::Style, insert::Place};
+
+/// Something to add, as the menus name it.
+pub(super) struct Item {
+    pub(super) name: &'static str,
+    pub(super) icon: &'static str,
+    /// Other names it is found by.
+    words: &'static str,
+    pub(super) what: What,
+}
+
+/// What an item adds.
+pub(super) enum What {
+    /// A block typed on the page: its source around the text, what an empty one says after its
+    /// mark, how far in it starts and how big it is (of the text's size).
+    Text {
+        around: (&'static str, &'static str),
+        hint: (&'static str, &'static str),
+        indent: f64,
+        scale: f64,
+    },
+    /// Text taken as it is, typed in a box: its source around it.
+    Plain((&'static str, &'static str)),
+    /// A formula of its own, in the formula editor: its source around it.
+    Equation((&'static str, &'static str)),
+    /// A table, once its size is picked.
+    Table,
+    /// Source as it is.
+    Tex(&'static str),
+    /// The workspace's own dialog: a file, a drawing.
+    Ask(fn() -> Box<dyn Action>),
+}
+
+const fn text(
+    name: &'static str,
+    icon: &'static str,
+    words: &'static str,
+    around: (&'static str, &'static str),
+    hint: (&'static str, &'static str),
+    (indent, scale): (f64, f64),
+) -> Item {
+    Item {
+        name,
+        icon,
+        words,
+        what: What::Text {
+            around,
+            hint,
+            indent,
+            scale,
+        },
+    }
+}
+
+/// A plain paragraph.
+pub(super) const TEXT: Item = text(
+    "Paragraph",
+    "icons/pilcrow.svg",
+    "text",
+    ("", ""),
+    ("", "Type, or press / to add"),
+    (0.0, 1.0),
+);
+
+/// A numbered equation's source around it.
+pub(super) const EQUATION: (&str, &str) = ("\\begin{equation}\n  ", "\n\\end{equation}");
+
+/// Everything that can be added, as often as a paper needs it.
+pub(super) const ITEMS: &[Item] = &[
+    TEXT,
+    Item {
+        name: "Equation",
+        icon: "icons/sigma.svg",
+        words: "formula math",
+        what: What::Equation(EQUATION),
+    },
+    Item {
+        name: "Unnumbered Equation",
+        icon: "icons/sigma.svg",
+        words: "display math formula",
+        what: What::Equation(("\\[\n  ", "\n\\]")),
+    },
+    Item {
+        name: "Picture",
+        icon: "icons/image.svg",
+        words: "figure image photo includegraphics",
+        what: What::Ask(|| Box::new(workspace::InsertPicture)),
+    },
+    Item {
+        name: "Table",
+        icon: "icons/table.svg",
+        words: "tabular grid",
+        what: What::Table,
+    },
+    text(
+        "Section",
+        "icons/heading-1.svg",
+        "heading title",
+        ("\\section{", "}"),
+        ("", "Section title"),
+        (0.0, 1.44),
+    ),
+    text(
+        "Subsection",
+        "icons/heading-2.svg",
+        "subheading heading title",
+        ("\\subsection{", "}"),
+        ("", "Subsection title"),
+        (0.0, 1.2),
+    ),
+    text(
+        "Bulleted List",
+        "icons/list.svg",
+        "itemize points",
+        ("\\begin{itemize}\n  \\item ", "\n\\end{itemize}"),
+        ("•", "List item"),
+        (2.5, 1.0),
+    ),
+    text(
+        "Numbered List",
+        "icons/list-ordered.svg",
+        "enumerate steps",
+        ("\\begin{enumerate}\n  \\item ", "\n\\end{enumerate}"),
+        ("1.", "List item"),
+        (2.5, 1.0),
+    ),
+    text(
+        "Quote",
+        "icons/text-quote.svg",
+        "quotation citation",
+        ("\\begin{quote}\n", "\n\\end{quote}"),
+        ("", "Quote"),
+        (2.5, 1.0),
+    ),
+    Item {
+        name: "Code",
+        icon: "icons/code.svg",
+        words: "verbatim listing program",
+        what: What::Plain(("\\begin{verbatim}\n", "\n\\end{verbatim}")),
+    },
+    Item {
+        name: "Graph",
+        icon: "icons/chart-line.svg",
+        words: "plot chart pgfplots",
+        what: What::Ask(|| Box::new(workspace::InsertGraph)),
+    },
+    Item {
+        name: "Diagram",
+        icon: "icons/shapes.svg",
+        words: "tikz drawing flowchart",
+        what: What::Ask(|| Box::new(workspace::InsertDiagram)),
+    },
+    Item {
+        name: "Page Break",
+        icon: "icons/separator-horizontal.svg",
+        words: "newpage",
+        what: What::Tex("\\newpage"),
+    },
+];
+
+impl Item {
+    pub(super) fn is(&self, other: &Item) -> bool {
+        self.name == other.name
+    }
+
+    pub(super) fn around(&self) -> (&'static str, &'static str) {
+        match self.what {
+            What::Text { around, .. } | What::Plain(around) => around,
+            _ => ("", ""),
+        }
+    }
+
+    pub(super) fn hint(&self) -> (&'static str, &'static str) {
+        match self.what {
+            What::Text { hint, .. } => hint,
+            _ => ("", ""),
+        }
+    }
+
+    pub(super) fn indent(&self) -> f64 {
+        match self.what {
+            What::Text { indent, .. } => indent,
+            _ => 0.0,
+        }
+    }
+
+    pub(super) fn scale(&self) -> f64 {
+        match self.what {
+            What::Text { scale, .. } => scale,
+            _ => 1.0,
+        }
+    }
+
+    /// The block a formatting command makes of an empty one.
+    fn formatted(op: &FormatOp) -> Option<&'static Item> {
+        let open = match op {
+            FormatOp::Style(Style::Normal) => return Some(&TEXT),
+            FormatOp::Style(Style::Heading(cmd)) => format!("\\{cmd}{{"),
+            FormatOp::Style(Style::Quote) => "\\begin{quote}".into(),
+            FormatOp::List(env) => format!("\\begin{{{env}}}"),
+            _ => return None,
+        };
+        ITEMS.iter().find(|i| i.around().0.starts_with(&open))
+    }
+
+    /// What the ribbon shows as on in an empty one.
+    pub(super) fn shown(&self) -> RibbonState {
+        let is = |op| Item::formatted(&op).is_some_and(|i| i.is(self));
+        let mut list = ["itemize", "enumerate"].into_iter();
+        let style = ["section", "subsection"].map(Style::Heading);
+        let mut style = style.into_iter().chain([Style::Quote, Style::Normal]);
+        RibbonState {
+            list: list.find(|env| is(FormatOp::List(env))).map(String::from),
+            style: style.find(|s| is(FormatOp::Style(*s))),
+            ..Default::default()
+        }
+    }
+
+    /// About the space LaTeX leaves over and under it, of its own size.
+    pub(super) fn air(&self) -> (f64, f64) {
+        match self.what {
+            What::Text { scale, .. } if scale > 1.0 => (1.1, 0.2),
+            What::Text { indent, .. } if indent > 0.0 => (0.8, 0.8),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// Whether it can go at `place`: a heading or a page break not inside a quote or a box. (What
+    /// has to be at the top level, a figure or a table, goes after what `place` is in.)
+    pub(super) fn fits(&self, src: &str, place: &Place) -> bool {
+        let anywhere = match self.what {
+            What::Text { around, .. } => !around.0.contains("section{"),
+            What::Tex(_) => false,
+            _ => true,
+        };
+        anywhere || place.top_level(src)
+    }
+}
+
+/// How high a row is, and the most of the list shown, in px.
+const ROW: f32 = 34.0;
+const PAD: f32 = 6.0;
+const LIST: f32 = 7.5 * ROW + PAD;
+
+/// The menu, open.
+pub(super) struct InsertMenu {
+    doc: WeakEntity<Doc>,
+    search: Entity<TextField>,
+    items: Vec<&'static Item>,
+    /// The user's saved blocks: name, source and packages.
+    saved: Vec<(String, String, Vec<String>)>,
+    /// The row the keys are on, among those that match.
+    at: usize,
+    scroll: ScrollHandle,
+    /// Picking a table's size: its rows and columns, to type.
+    table: Option<[Entity<TextField>; 2]>,
+    /// The caret to go back to when nothing is taken.
+    back: Option<Caret>,
+    /// A / typed in the text opened it: going back leaves what was typed.
+    slash: bool,
+    _subs: Vec<Subscription>,
+}
+
+/// A row of the menu: something the app adds, or a block of the user's.
+#[derive(Clone, Copy)]
+enum Row {
+    Item(&'static Item),
+    Saved(usize),
+}
+
+impl InsertMenu {
+    fn name(&self, row: Row) -> SharedString {
+        match row {
+            Row::Item(item) => item.name.into(),
+            Row::Saved(i) => self.saved[i].0.clone().into(),
+        }
+    }
+
+    /// The rows for what is typed: those a word of which begins with it first.
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        let typed = self.search.read(cx).text().trim().to_lowercase();
+        let items = self.items.iter().map(|i| Row::Item(i));
+        let all = items.chain((0..self.saved.len()).map(Row::Saved));
+        let mut found: Vec<(usize, Row)> = all
+            .filter_map(|row| {
+                let name = self.name(row).to_lowercase();
+                let words = match row {
+                    Row::Item(item) => item.words,
+                    Row::Saved(_) => "",
+                };
+                let starts = |s: &str| s.split_whitespace().any(|w| w.starts_with(&typed));
+                let rank = [
+                    name.starts_with(&typed),
+                    starts(&name),
+                    starts(words),
+                    name.contains(&typed) || words.contains(&typed),
+                ];
+                Some((rank.iter().position(|r| *r)?, row))
+            })
+            .collect();
+        found.sort_by_key(|f| f.0);
+        found.into_iter().map(|f| f.1).collect()
+    }
+
+    /// The row the keys are on taken.
+    fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.rows(cx);
+        if let Some(row) = rows.get(self.at) {
+            self.pick(*row, window, cx);
+        }
+    }
+
+    fn pick(&mut self, row: Row, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = match row {
+            Row::Item(_) => None,
+            Row::Saved(i) => Some(self.saved.swap_remove(i)),
+        };
+        let doc = self.doc.clone();
+        // (the document closes the menu, which is being updated)
+        window.defer(cx, move |window, cx| {
+            let _ = doc.update(cx, |d, cx| match (row, saved) {
+                (Row::Item(item), _) => d.take_item(item, window, cx),
+                (_, Some((_, tex, packages))) => {
+                    d.close_menu(window, cx);
+                    let packages: Vec<&str> = packages.iter().map(String::as_str).collect();
+                    d.insert_block(&tex, &packages, cx);
+                }
+                _ => {}
+            });
+        });
+    }
+
+    /// Nothing taken: `typed` stays as text after a /.
+    fn cancel(&self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = format!("/{}", self.search.read(cx).text());
+        let doc = self.doc.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = doc.update(cx, |d, cx| {
+                d.cancel_menu(keep.then_some(&typed), window, cx)
+            });
+        });
+    }
+
+    /// The size to pick a table by instead of the list, its first field with the keys.
+    fn ask_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut field = || cx.new(|cx| TextField::new(window, cx).with_text("3"));
+        let fields = [field(), field()];
+        for f in &fields {
+            self._subs.push(
+                cx.subscribe_in(f, window, |m, _, ev: &FieldEvent, window, cx| {
+                    if matches!(ev, FieldEvent::Submit)
+                        && let Some([rows, cols]) = &m.table
+                        && let Some(size) = workspace::table_size_of(rows, cols, cx)
+                    {
+                        let doc = m.doc.clone();
+                        window.defer(cx, move |window, cx| {
+                            let _ = doc.update(cx, |d, cx| d.take_table(size, window, cx));
+                        });
+                    }
+                }),
+            );
+        }
+        fields[0].update(cx, |f, cx| f.select_all(cx));
+        crate::ui::controls::focus(&fields[0], window, cx);
+        self.table = Some(fields);
+        cx.notify();
+    }
+
+    fn row(&self, i: usize, row: Row, cx: &Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let name = self.name(row);
+        let icon = match row {
+            Row::Item(item) => item.icon,
+            Row::Saved(_) => "icons/library.svg",
+        };
+        div()
+            .id(("insert", i))
+            .debug_selector({
+                let name = name.clone();
+                move || format!("insert-{name}")
+            })
+            .role(Role::ListBoxOption)
+            .aria_label(name.clone())
+            .aria_selected(i == self.at)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .h(px(ROW))
+            .px_3()
+            .rounded_lg()
+            .cursor_pointer()
+            .text_sm()
+            .child(
+                Icon::default()
+                    .path(icon)
+                    .size(px(16.0))
+                    .flex_none()
+                    .text_color(theme.muted_foreground),
+            )
+            .child(div().min_w_0().truncate().child(name))
+            .on_mouse_move(cx.listener(move |m, _, _, cx| {
+                if m.at != i {
+                    m.at = i;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |m, _, window, cx| m.pick(row, window, cx)))
+            .into_any_element()
+    }
+}
+
+impl Render for InsertMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some([rows, cols]) = self.table.clone() {
+            let (picked, doc) = (self.doc.clone(), self.doc.clone());
+            let size = table_size(
+                Rc::new(move |window, cx| {
+                    let _ = doc.update(cx, |d, cx| d.close_menu(window, cx));
+                }),
+                rows,
+                cols,
+                Rc::new(move |size, window, cx| {
+                    let _ = picked.update(cx, |d, cx| d.take_table(size, window, cx));
+                }),
+                window,
+                cx,
+            );
+            return div().p_3().child(size);
+        }
+        let theme = cx.theme().clone();
+        let rows = self.rows(cx);
+        self.at = self.at.min(rows.len().saturating_sub(1));
+        let glide = match reduced_motion(cx) {
+            true => Transition::NONE,
+            false => Transition::tween(0.15, Ease::OUT),
+        };
+        let fill = animated("fill", self.at as f32 * ROW + PAD, glide, window, cx);
+        let list = div()
+            .id("insert-list")
+            .role(Role::ListBox)
+            .relative()
+            .flex()
+            .flex_col()
+            .max_h(px(LIST))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p(px(PAD));
+        let list = match rows.is_empty() {
+            true => list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("Nothing matches"),
+            ),
+            false => list
+                .children(
+                    rows.iter()
+                        .enumerate()
+                        .map(|(i, row)| self.row(i, *row, cx)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(PAD))
+                        .right(px(PAD))
+                        .top(px(fill))
+                        .h(px(ROW))
+                        .rounded_lg()
+                        .bg(theme.foreground.opacity(0.06)),
+                ),
+        };
+        div()
+            .w(px(264.0))
+            .flex()
+            .flex_col()
+            .key_context("InsertMenu")
+            .on_action(cx.listener(|m, _: &Indent, window, cx| m.take(window, cx)))
+            .capture_key_down(cx.listener(|m, ev: &KeyDownEvent, window, cx| {
+                let n = m.rows(cx).len();
+                match ev.keystroke.key.as_str() {
+                    "down" if n > 0 => m.at = (m.at + 1) % n,
+                    "up" if n > 0 => m.at = (m.at + n - 1) % n,
+                    // the / itself goes
+                    "backspace" if m.search.read(cx).text().is_empty() => {
+                        m.cancel(false, window, cx)
+                    }
+                    _ => return,
+                }
+                m.scroll.scroll_to_item(m.at);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .p(px(PAD))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        text_input(&self.search)
+                            .aria_label("What to add")
+                            .left_icon(Icon::default().path("icons/search.svg").size(px(14.0))),
+                    ),
+            )
+            .child(list)
+    }
+}
+
+impl Doc {
+    /// What can be added at `spot`.
+    pub(super) fn insert_items(&self, spot: Spot) -> Vec<&'static Item> {
+        match self.place(spot) {
+            Some((place, _)) => self.items_at(&place),
+            None => vec![],
+        }
+    }
+
+    fn items_at(&self, place: &Place) -> Vec<&'static Item> {
+        let fits = |i: &&Item| i.fits(&self.source, place);
+        ITEMS.iter().filter(fits).collect()
+    }
+
+    /// `item` added at `spot`: the caret in an empty one to type in, or its panel, size, file or
+    /// drawing asked for first. One undo step once there is something in it, none before.
+    pub(super) fn insert_item(
+        &mut self,
+        item: &'static Item,
+        spot: Spot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.at_spot(spot, window, cx, move |d, window, cx| {
+            d.take_item(item, window, cx)
+        });
+    }
+
+    /// The menu of what can be added at `spot`, under the empty block there.
+    pub(super) fn add_at(&mut self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(window, cx);
+        let back = self.caret.take();
+        self.at_spot(spot, window, cx, move |d, window, cx| {
+            d.open_menu(back, false, window, cx)
+        });
+    }
+
+    /// The menu for a new block after the caret's, or the selected ones; with neither, in the
+    /// middle of what is on screen.
+    pub(super) fn add_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_blank() {
+            return self.open_menu_here(false, window, cx);
+        }
+        let at = match (self.selection(), &self.caret) {
+            (Some((_, last)), _) => Some(last),
+            (None, Some(c)) => self.block_of(c.off),
+            (None, None) => None,
+        };
+        let spot = at.map(Spot::Below).or_else(|| self.middle_of_view());
+        let end = self.blocks.len().saturating_sub(1);
+        let spot = spot.unwrap_or(Spot::Below(end));
+        self.add_at(spot, window, cx);
+    }
+
+    /// A / typed at the caret: the menu, in an empty paragraph; false anywhere else.
+    pub(super) fn slash(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.caret.as_ref().filter(|c| c.anchor.is_none()) else {
+            return false;
+        };
+        if let Some(b) = &c.blank {
+            let plain = b.item.is(&TEXT);
+            if plain {
+                self.open_menu_here(true, window, cx);
+            }
+            return plain;
+        }
+        let off = c.off;
+        // (a stale map could put it inside a word; there / is a slash)
+        let Some(place) = Place::empty(&self.source, off).filter(|_| self.tracking.is_none())
+        else {
+            return false;
+        };
+        self.typing = None;
+        let back = self.caret.take();
+        self.enter_blank(place, false, cx);
+        self.open_menu(back, true, window, cx);
+        true
+    }
+
+    /// The menu on the empty block the caret is in.
+    fn open_menu_here(&mut self, slash: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.caret.as_ref() else { return };
+        let mut back = Caret::at(c.off);
+        back.blank.clone_from(&c.blank);
+        self.open_menu(Some(back), slash, window, cx);
+    }
+
+    fn open_menu(
+        &mut self,
+        back: Option<Caret>,
+        slash: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(blank) = self.caret.as_ref().and_then(|c| c.blank.as_ref()) else {
+            return;
+        };
+        let items = self.items_at(&blank.place);
+        let search = cx.new(|cx| TextField::new(window, cx).placeholder("What to add"));
+        crate::ui::controls::focus(&search, window, cx);
+        let doc = cx.weak_entity();
+        let menu = cx.new(|cx| {
+            let changed = |m: &mut InsertMenu,
+                           _: &Entity<TextField>,
+                           ev: &FieldEvent,
+                           window: &mut Window,
+                           cx: &mut Context<InsertMenu>| match ev {
+                FieldEvent::Submit => m.take(window, cx),
+                FieldEvent::Change => {
+                    m.at = 0;
+                    m.scroll.scroll_to_item(0);
+                    // words, not the name of something to add
+                    if m.slash && m.search.read(cx).text().ends_with(' ') && m.rows(cx).is_empty() {
+                        m.cancel(true, window, cx);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            };
+            InsertMenu {
+                doc,
+                _subs: vec![cx.subscribe_in(&search, window, changed)],
+                search,
+                items,
+                saved: saved_blocks(),
+                at: 0,
+                scroll: ScrollHandle::new(),
+                table: None,
+                back,
+                slash,
+            }
+        });
+        self.insert_menu = Some(menu);
+        cx.notify();
+    }
+
+    /// A formatting command in an empty block: a style or a list makes it one of those (a list's
+    /// again, a paragraph); the rest is for text.
+    pub(super) fn format_blank(&mut self, op: &FormatOp, cx: &mut Context<Self>) {
+        let item = Item::formatted(op);
+        if let Some(b) = self.caret.as_mut().and_then(|c| c.blank.as_mut())
+            && let Some(item) = item.filter(|i| i.fits(&self.source, &b.place))
+        {
+            let again = matches!(op, FormatOp::List(_)) && b.item.is(item);
+            b.item = if again { &TEXT } else { item };
+        } else {
+            self.status = "Type the text first, then format it".into();
+        }
+        cx.notify();
+    }
+
+    /// The menu gone, the keys back on the pages.
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.insert_menu = None;
+        self.focus.focus(window, cx);
+        self.restart_blink(cx);
+        cx.notify();
+    }
+
+    /// The menu gone with nothing taken, the caret back where it was; `typed` (a / and what
+    /// followed) is text after all.
+    fn cancel_menu(&mut self, typed: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.insert_menu.clone() else {
+            return;
+        };
+        let (back, slash) = menu.update(cx, |m, _| (m.back.take(), m.slash));
+        self.caret = back;
+        self.close_menu(window, cx);
+        if let Some(typed) = typed.filter(|_| slash) {
+            self.type_text(typed, false, cx);
+        }
+    }
+
+    /// The menu gone at a press elsewhere, before what that does.
+    pub(super) fn leave_insert_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(menu) = &self.insert_menu {
+            let typed = format!("/{}", menu.read(cx).search.read(cx).text());
+            self.cancel_menu(Some(&typed), window, cx);
+        }
+    }
+
+    /// `item` in the empty block at the caret.
+    fn take_item(&mut self, item: &'static Item, window: &mut Window, cx: &mut Context<Self>) {
+        match item.what {
+            What::Table => {
+                if self.insert_menu.is_none() {
+                    self.open_menu_here(false, window, cx);
+                }
+                if let Some(menu) = self.insert_menu.clone() {
+                    menu.update(cx, |m, cx| m.ask_size(window, cx));
+                }
+            }
+            What::Text { .. } | What::Plain(_) => {
+                if let Some(b) = self.caret.as_mut().and_then(|c| c.blank.as_mut()) {
+                    b.item = item;
+                }
+                self.close_menu(window, cx);
+                if matches!(item.what, What::Plain(_)) {
+                    self.edit_tex_at_caret("", window, cx);
+                }
+            }
+            What::Equation(around) => {
+                self.close_menu(window, cx);
+                self.insert_formula(around, window, cx);
+            }
+            What::Tex(tex) => {
+                self.close_menu(window, cx);
+                self.insert_block(tex, &[], cx);
+            }
+            What::Ask(action) => {
+                self.close_menu(window, cx);
+                window.dispatch_action(action(), cx);
+            }
+        }
+    }
+
+    /// A table of `size` (rows, columns) in the empty block at the caret, the first cell's text
+    /// selected.
+    fn take_table(&mut self, size: (usize, usize), window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu(window, cx);
+        self.insert_table(size.0, size.1, cx);
+        const FIRST: &str = "Column 1";
+        if let Some(c) = self.caret.as_mut()
+            && self.source[..c.off].ends_with(FIRST)
+        {
+            c.anchor = Some(c.off - FIRST.len());
+        }
+    }
+
+    /// The menu under the empty block on page `n`.
+    pub(super) fn render_insert_menu(&self, n: u32) -> Option<AnyElement> {
+        let menu = self.insert_menu.clone()?;
+        let r = self.blank_room().filter(|r| r.page == n)?;
+        let zoomed = |v: f64| page_px(v, self.zoom);
+        let (over, height) = (menu.downgrade(), px(zoomed(1.3 * r.size)));
+        let popover = MorphPopover::new("insert-menu")
+            .open(true)
+            .align(Align::Start)
+            .side_offset(px(4.0))
+            .aria_label("Add a block")
+            .on_open_change(move |open, window, cx| {
+                if !open {
+                    let _ = over.update(cx, |m, cx| m.cancel(true, window, cx));
+                }
+            })
+            .trigger(move |_, _, _| div().w(px(1.0)).h(height))
+            .content(move |_, _, _| crate::ui::tab::region("Add a block").child(menu));
+        Some(
+            div()
+                .absolute()
+                .left(px(zoomed(r.x)))
+                .top(px(zoomed(r.base - r.size)))
+                .child(popover)
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{AppSettings, Doc, FormatOp, Spot, document, e2e};
+    use super::{ITEMS, Item, Style, TEXT, What};
+    use crate::engine::{ByteRange, Span};
+    use crate::ui::dialog::window_root;
+    use gpui_kit::{
+        AppContext as _, Context, Entity, EntityInputHandler, Focusable, IntoElement,
+        ParentElement as _, Render, TestAppContext, VisualTestContext, Window,
+    };
+    use gpui_kit::{component::Root, test::TestWindowExt as _};
+
+    /// The document in a window with the app's own Tab.
+    struct Shown(Entity<Doc>);
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            window_root(cx).child(self.0.clone())
+        }
+    }
+
+    const HEAD: &str = "\\documentclass{article}\n\\begin{document}\n";
+    const TAIL: &str = "\n\\end{document}\n";
+
+    /// A document of `paragraphs` without rtex, its blocks known.
+    fn doc<'a>(
+        name: &str,
+        text: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-add-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.tex"), format!("{HEAD}{text}{TAIL}")).unwrap();
+        std::fs::write(dir.join("my pic.png"), e2e::PNG).unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let mut doc = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let main = "main.tex".into();
+            let view = cx.new(|cx| {
+                // (set aside, then not: no engine is started)
+                let mut d = Doc::load(dir, main, Default::default(), true, window, cx);
+                d.deferred = false;
+                spans(&mut d);
+                d
+            });
+            doc = Some(view.clone());
+            Root::new(cx.new(|_| Shown(view)), window, cx)
+        });
+        let doc = doc.unwrap();
+        (doc, cx)
+    }
+
+    /// The blocks as rtex would tell them: what blank lines are around.
+    fn spans(d: &mut Doc) {
+        let body = HEAD.len()..d.source.find(TAIL).unwrap();
+        let mut at = body.start;
+        d.spans = d.source[body]
+            .split("\n\n")
+            .enumerate()
+            .map(|(i, p)| {
+                let range = ByteRange {
+                    start: at,
+                    end: at + p.len(),
+                };
+                at += p.len() + 2;
+                Span {
+                    id: i as u64,
+                    kind: "Body".into(),
+                    range,
+                }
+            })
+            .collect();
+        d.blocks = document::blocks(&d.spans, &d.source, &d.preview);
+    }
+
+    fn item(name: &str) -> &'static Item {
+        ITEMS.iter().find(|i| i.name == name).unwrap()
+    }
+
+    /// Every item at the start, in the middle and at the end of a document: the source it makes,
+    /// byte for byte, in one undo step; and nothing before there is something in it.
+    #[gpui_kit::test]
+    fn each_item_writes_clean_latex(cx: &mut TestAppContext) {
+        let table = "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{|l|}\n    \\hline\n    Column 1 \\\\\n    \\hline\n     \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{Table}\n  \\label{tab:1}\n\\end{table}";
+        let figure = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
+        let written: &[(&str, &str)] = &[
+            ("Paragraph", "50\\% \\& more"),
+            ("Section", "\\section{50\\% \\& more}"),
+            ("Subsection", "\\subsection{50\\% \\& more}"),
+            (
+                "Bulleted List",
+                "\\begin{itemize}\n  \\item 50\\% \\& more\n\\end{itemize}",
+            ),
+            (
+                "Numbered List",
+                "\\begin{enumerate}\n  \\item 50\\% \\& more\n\\end{enumerate}",
+            ),
+            ("Quote", "\\begin{quote}\n50\\% \\& more\n\\end{quote}"),
+            ("Equation", "\\begin{equation}\n  a % b\n\\end{equation}"),
+            ("Unnumbered Equation", "\\[\n  a % b\n\\]"),
+            ("Code", "\\begin{verbatim}\na % b\n\\end{verbatim}"),
+            ("Page Break", "\\newpage"),
+            ("Table", table),
+            ("Picture", figure),
+            ("Graph", "\\begin{tikzpicture}\\end{tikzpicture}"),
+            ("Diagram", "\\begin{tikzpicture}\\end{tikzpicture}"),
+        ];
+        assert_eq!(written.len(), ITEMS.len());
+        let (doc, cx) = doc("each", "One.\n\nTwo.", cx);
+        let base = cx.read(|cx| doc.read(cx).source.clone());
+        for (name, tex) in written {
+            let packages = match *name {
+                "Picture" => "\\usepackage{graphicx}\n",
+                "Graph" => "\\usepackage{pgfplots}\n",
+                "Diagram" => "\\usepackage{tikz}\n",
+                _ => "",
+            };
+            let head = HEAD.replace(
+                "\\begin{document}",
+                &format!("{packages}\\begin{{document}}"),
+            );
+            for (spot, body) in [
+                (Spot::Above(0), format!("{tex}\n\nOne.\n\nTwo.")),
+                (Spot::Below(0), format!("One.\n\n{tex}\n\nTwo.")),
+                (Spot::Below(1), format!("One.\n\nTwo.\n\n{tex}")),
+            ] {
+                let what = item(name);
+                doc.update_in(cx, |d, window, cx| {
+                    d.insert_item(what, spot, window, cx);
+                    match what.what {
+                        What::Tex(_) => {}
+                        What::Table => d.take_table((2, 1), window, cx),
+                        // what the file chooser and the drawing dialogs end with
+                        What::Ask(_) if *name == "Picture" => {
+                            let file = d.root.join("my pic.png");
+                            d.insert_pictures(&[file], cx)
+                        }
+                        What::Ask(_) => {
+                            let with = if *name == "Graph" { "pgfplots" } else { "tikz" };
+                            d.insert_block(tex, &[with], cx)
+                        }
+                        _ => {
+                            assert_eq!(d.source, base, "{name}: nothing yet");
+                            assert!(d.undo.is_empty(), "{name}: nothing to undo yet");
+                        }
+                    }
+                });
+                cx.run_until_parked();
+                doc.update_in(cx, |d, window, cx| match what.what {
+                    What::Text { .. } => {
+                        // (a space first is none)
+                        for t in [" ", "50%", " ", "&", " ", "more"] {
+                            d.type_text(t, false, cx);
+                        }
+                    }
+                    What::Equation(_) | What::Plain(_) => d.input.update(cx, |s, cx| {
+                        s.replace_text_in_range(None, "a % b", window, cx)
+                    }),
+                    _ => {}
+                });
+                cx.run_until_parked();
+                doc.update_in(cx, |d, window, cx| {
+                    d.leave(window, cx);
+                    assert_eq!(d.source, format!("{head}{body}{TAIL}"), "{name} {spot:?}");
+                    // (typing makes steps of its own words)
+                    while d.source != base {
+                        assert!(
+                            d.undo.len() == 1 || matches!(what.what, What::Text { .. }),
+                            "{name}: one step"
+                        );
+                        d.undo(window, cx);
+                    }
+                    d.undo.clear();
+                    spans(d);
+                });
+            }
+        }
+    }
+
+    /// An empty block left alone leaves the source and the undo steps as they were, however it is
+    /// left; Backspace makes a list a paragraph first.
+    #[gpui_kit::test]
+    fn an_abandoned_block_leaves_nothing(cx: &mut TestAppContext) {
+        type Leave = fn(&mut Doc, &mut Window, &mut Context<Doc>);
+        let ways: &[(&str, Leave)] = &[
+            ("Escape", |d, _, cx| d.drop_blank(cx)),
+            ("a click elsewhere", |d, _, cx| d.set_caret(HEAD.len(), cx)),
+            ("⌘Z", |d, window, cx| d.undo(window, cx)),
+            ("Source mode", |d, window, cx| {
+                d.set_source_mode(true, window, cx);
+                d.set_source_mode(false, window, cx);
+            }),
+            ("Backspace twice", |d, _, cx| {
+                d.delete(true, cx);
+                assert!(d.in_blank(), "a paragraph first");
+                d.delete(true, cx);
+            }),
+        ];
+        let (doc, cx) = doc("left", "One.\n\nTwo.", cx);
+        let base = cx.read(|cx| doc.read(cx).source.clone());
+        for (way, leave) in ways {
+            doc.update_in(cx, |d, window, cx| {
+                d.undo.clear();
+                d.insert_item(item("Bulleted List"), Spot::Below(0), window, cx);
+                assert!(d.in_blank(), "{way}: {:?} {}", d.blocks.len(), d.status);
+                leave(d, window, cx);
+                assert!(!d.in_blank(), "{way}");
+                assert_eq!(d.source, base, "{way}");
+                assert!(d.undo.iter().all(|u| *u == base), "{way}: nothing to undo");
+                assert!(!d.dirty, "{way}");
+            });
+        }
+        // a formula with nothing in it, too
+        doc.update_in(cx, |d, window, cx| {
+            d.undo.clear();
+            d.insert_item(item("Equation"), Spot::Below(1), window, cx);
+            d.finish_formula(window, cx);
+            assert_eq!(d.source, base);
+            assert!(d.undo.is_empty());
+        });
+    }
+
+    /// / opens the menu in an empty paragraph, and is a slash anywhere else; Escape leaves it as
+    /// text, and what is taken leaves nothing of the empty paragraph.
+    #[gpui_kit::test]
+    fn a_slash_opens_the_menu_in_an_empty_paragraph_only(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("slash", "One.\n\nTwo.", cx);
+        let body = |d: &Doc| d.source[HEAD.len()..d.source.len() - TAIL.len()].to_string();
+        let slash = |cx: &mut VisualTestContext| {
+            doc.update_in(cx, |d, window, cx| {
+                d.replace_text_in_range(None, "/", window, cx);
+                d.insert_menu.is_some()
+            })
+        };
+        let end = HEAD.len() + "One.".len();
+        // after text
+        doc.update(cx, |d, cx| d.set_caret(end, cx));
+        assert!(!slash(cx));
+        assert_eq!(cx.read(|cx| body(doc.read(cx))), "One./\n\nTwo.");
+        doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+        // in the paragraph Enter opened, however it breaks lines
+        for soft in [false, true] {
+            cx.update(|_, cx| AppSettings::set(cx, |s| s.enter_no_indent = soft));
+            let entered = doc.update(cx, |d, cx| {
+                spans(d);
+                d.set_caret(end, cx);
+                d.enter(false, cx);
+                body(d)
+            });
+            let back = cx.read(|cx| doc.read(cx).caret.as_ref().unwrap().off);
+            assert!(slash(cx), "{entered:?}");
+            // Escape: a slash after all, where it was typed
+            doc.update_in(cx, |d, window, cx| {
+                d.cancel_menu(Some("/a"), window, cx);
+                let mut typed = entered.clone();
+                typed.insert_str(back - HEAD.len(), "/a");
+                assert_eq!(body(d), typed);
+                d.undo(window, cx);
+                d.set_caret(back, cx);
+            });
+            // a heading instead: no empty paragraph, no line breaks before it
+            assert!(slash(cx));
+            doc.update_in(cx, |d, window, cx| {
+                d.take_item(item("Section"), window, cx);
+                assert_eq!(body(d), entered, "nothing yet");
+                d.type_text("H", false, cx);
+                assert_eq!(body(d), "One.\n\n\\section{H}\n\nTwo.");
+                d.undo(window, cx);
+                assert_eq!(body(d), entered, "one step");
+                d.undo(window, cx);
+                assert_eq!(body(d), "One.\n\nTwo.");
+            });
+        }
+    }
+
+    /// A document with no text, its sheet on the pages with the keys.
+    fn sheet<'a>(
+        name: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+        let (doc, cx) = doc(name, "", cx);
+        cx.update(|window, cx| {
+            crate::ui::editor::bind_keys(cx);
+            window.activate_window();
+        });
+        doc.update_in(cx, |d, window, cx| {
+            d.empty_sheet(window, cx);
+            d.focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+        (doc, cx)
+    }
+
+    /// The keys in the menu: the field has them from the start, ↑ and ↓ move and go round, Enter
+    /// and Tab take the row, Escape and Backspace go back.
+    #[gpui_kit::test]
+    fn the_menus_keys(cx: &mut TestAppContext) {
+        let (doc, cx) = sheet("keys", cx);
+        let source = |cx: &mut VisualTestContext| cx.read(|cx| doc.read(cx).source.clone());
+        let base = source(cx);
+        for (keys, taken) in [
+            ("enter", "Paragraph"),
+            ("tab", "Paragraph"),
+            ("s e c enter", "Section"),
+            ("l i s t down tab", "Numbered List"),
+            // three match: up from the first is the last
+            ("l i s t up up tab", "Numbered List"),
+            ("backspace", "Paragraph"),
+        ] {
+            cx.simulate_keystrokes("/");
+            cx.run_until_parked();
+            assert!(cx.read(|cx| doc.read(cx).insert_menu.is_some()), "{keys}");
+            for key in keys.split_whitespace() {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
+            cx.update(|window, cx| {
+                let d = doc.read(cx);
+                assert!(d.insert_menu.is_none(), "{keys}: closed");
+                assert!(d.focus.is_focused(window), "{keys}: the keys on the page");
+                let blank = d.caret.as_ref().and_then(|c| c.blank.as_ref());
+                assert_eq!(blank.map(|b| b.item.name), Some(taken), "{keys}");
+            });
+            // a section or a list is a paragraph again, where / means the menu
+            doc.update(cx, |d, cx| d.plain_blank(cx));
+        }
+        assert_eq!(source(cx), base);
+        // Escape: a / after all; words that name nothing too, at the space after them
+        for (keys, text) in [("escape", "/"), ("q u x space", "/qux ")] {
+            cx.simulate_keystrokes("/");
+            cx.run_until_parked();
+            for key in keys.split_whitespace() {
+                cx.simulate_keystrokes(key);
+                cx.run_until_parked();
+            }
+            let written = format!("{HEAD}{text}{TAIL}");
+            assert_eq!(source(cx).replace("\n\n", "\n"), written, "{keys}");
+            doc.update_in(cx, |d, window, cx| {
+                d.undo(window, cx);
+                d.empty_sheet(window, cx);
+            });
+        }
+        assert_eq!(source(cx), base);
+    }
+
+    /// An input method composes in an empty block: nothing is written until it is done.
+    #[gpui_kit::test]
+    fn an_input_method_composes_in_an_empty_block(cx: &mut TestAppContext) {
+        let (doc, cx) = sheet("compose", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            for typed in ["n", "ni", ""] {
+                d.replace_and_mark_text_in_range(None, typed, None, window, cx);
+                assert_eq!(d.source, base, "{typed:?}");
+                assert!(d.in_blank());
+            }
+            d.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            d.replace_text_in_range(None, "你", window, cx);
+            assert_eq!(d.source, format!("{HEAD}你{TAIL}"));
+            d.undo(window, cx);
+            assert_eq!(d.source, base, "one step");
+        });
+    }
+
+    /// The size of a table by the keys alone: rows, columns, Insert.
+    #[gpui_kit::test]
+    fn a_tables_size_is_walked_with_tab(cx: &mut TestAppContext) {
+        let (doc, cx) = sheet("size", cx);
+        cx.simulate_keystrokes("/");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("t a b l e enter");
+        cx.run_until_parked();
+        let on = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let menu = doc.read(cx).insert_menu.clone().unwrap();
+                let [rows, cols] = menu.read(cx).table.clone().unwrap();
+                match () {
+                    _ if rows.focus_handle(cx).is_focused(window) => "Rows",
+                    _ if cols.focus_handle(cx).is_focused(window) => "Columns",
+                    _ => "Insert",
+                }
+            })
+        };
+        assert_eq!(on(cx), "Rows");
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            crate::ui::tab::walk::walk(cx).unwrap(),
+            ["Rows", "Columns", "Insert"]
+        );
+        // (what is there is selected: the digit takes its place)
+        cx.simulate_keystrokes("2 tab");
+        assert_eq!(on(cx), "Columns");
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(on(cx), "Rows");
+        cx.simulate_keystrokes("tab 4 tab");
+        assert_eq!(on(cx), "Insert");
+        // (a button is pressed when the key is let go)
+        cx.update(|window, cx| window.press("enter", cx));
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            assert!(d.source.contains("{|l|l|l|l|}"), "{}", d.source);
+            assert_eq!(d.source.matches("\\\\\n").count(), 2, "{}", d.source);
+            assert!(d.insert_menu.is_none());
+            assert_eq!(d.selected_text(), "Column 1");
+        });
+    }
+
+    /// What the search field finds, best first; a paragraph with nothing typed.
+    #[gpui_kit::test]
+    fn the_menu_finds_by_name_and_by_latex_word(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("find", "One.", cx);
+        doc.update_in(cx, |d, window, cx| d.add_at(Spot::Below(0), window, cx));
+        let menu = cx.read(|cx| doc.read(cx).insert_menu.clone().unwrap());
+        for (typed, first) in [
+            ("", "Paragraph"),
+            ("sec", "Section"),
+            ("head", "Section"),
+            ("sub", "Subsection"),
+            ("fig", "Picture"),
+            ("LIST", "Bulleted List"),
+            ("item", "Bulleted List"),
+            ("math", "Equation"),
+            ("display math", "Unnumbered Equation"),
+            ("text", "Paragraph"),
+        ] {
+            let found = menu.update(cx, |m, cx| {
+                m.search.update(cx, |f, cx| f.set_text(typed, cx));
+                m.rows(cx).first().map(|r| m.name(*r).to_string())
+            });
+            assert_eq!(found.as_deref(), Some(first), "{typed:?}");
+        }
+        menu.update(cx, |m, cx| {
+            m.search.update(cx, |f, cx| f.set_text("xyz", cx));
+            assert!(m.rows(cx).is_empty());
+        });
+    }
+
+    /// With Track Changes on, a new block and its first letter are one undo step and take no other
+    /// with them, however many there are; a refused letter leaves nothing.
+    #[gpui_kit::test]
+    fn a_tracked_block_is_one_step_or_none(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("track", "One.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            d.tracking = Some("Alex".into());
+            // (200 are kept)
+            for before in [1, 200] {
+                spans(d);
+                d.undo = (1..before).map(|i| format!("step {i}")).collect();
+                let first = d.source.clone();
+                d.set_caret(HEAD.len(), cx);
+                d.type_text("x", false, cx);
+                let edited = d.source.clone();
+                assert_ne!(edited, first);
+                spans(d);
+                let steps = d.undo.clone();
+                assert_eq!(steps.len(), before);
+
+                // refused: two paragraphs at once
+                d.redo = vec!["redone".into()];
+                d.insert_item(item("Section"), Spot::Below(0), window, cx);
+                d.type_text("a\n\nb", false, cx);
+                assert_eq!((&d.source, &d.undo), (&edited, &steps));
+                assert_eq!(d.redo, ["redone"]);
+                assert!(d.in_blank(), "still there to type in");
+                // Backspace is about the empty block, not the text before it
+                d.delete(true, cx);
+                d.delete(true, cx);
+                assert!(!d.in_blank());
+                assert_eq!((&d.source, &d.undo), (&edited, &steps));
+
+                d.insert_item(item("Section"), Spot::Below(0), window, cx);
+                d.type_text("a", false, cx);
+                d.type_text("b", false, cx);
+                let section = "\n\n\\section{\\added[id=Alex]{ab}}";
+                assert_eq!(d.source, edited.replace(TAIL, &format!("{section}{TAIL}")));
+                assert_eq!(d.undo[d.undo.len().saturating_sub(before)..].len(), before);
+                d.undo(window, cx);
+                assert_eq!(d.source, edited, "one undo takes the block");
+                d.undo(window, cx);
+                assert_eq!(d.source, first, "the next the edit before it");
+                // the oldest step made room for the new one, as for any
+                assert_eq!(d.undo.len(), (before - 1).min(198));
+            }
+        });
+    }
+
+    /// The ribbon's styles and lists make an empty block one of theirs, never the text before it.
+    #[gpui_kit::test]
+    fn formatting_an_empty_block_is_about_that_block(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("format", "One \\cite{a}", cx);
+        let base = cx.read(|cx| doc.read(cx).source.clone());
+        doc.update_in(cx, |d, window, cx| {
+            d.insert_item(&TEXT, Spot::Below(0), window, cx);
+            let mut on = |d: &mut Doc, op| {
+                d.format(op, window, cx);
+                assert_eq!(d.source, base);
+                (d.ribbon_state().style, d.ribbon_state().list)
+            };
+            let section = Style::Heading("section");
+            assert_eq!(on(d, FormatOp::Style(section)), (Some(section), None));
+            let list = Some("itemize".to_string());
+            assert_eq!(on(d, FormatOp::List("itemize")), (None, list));
+            // again: off; bold is for text
+            let plain = (Some(Style::Normal), None);
+            assert_eq!(on(d, FormatOp::List("itemize")), plain);
+            assert_eq!(on(d, FormatOp::Inline("textbf")), plain);
+            // a citation is not one more in the paragraph's before it
+            d.insert_citation("b", cx);
+            assert_eq!(
+                d.source,
+                format!("{HEAD}One \\cite{{a}}\n\n\\cite{{b}}{TAIL}")
+            );
+        });
+    }
+
+    /// While rtex has not told where the last edit's blocks are, a block waits; with no rtex to
+    /// tell, the status bar says so.
+    #[gpui_kit::test]
+    fn a_block_waits_for_the_places_of_the_blocks(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("wait", "One.\n\nTwo.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            d.spans_pending = 1;
+            d.insert_item(&TEXT, Spot::Below(0), window, cx);
+            assert!(!d.in_blank());
+            assert!(d.status.contains("Recompile"), "{}", d.status);
+        });
+    }
+
+    /// Only a paragraph's own kind of block goes inside a quote.
+    #[gpui_kit::test]
+    fn a_quote_takes_no_heading(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("legal", "One.\n\n\\begin{quote}a\n\nb\\end{quote}", cx);
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let names =
+                |spot| -> Vec<&str> { d.insert_items(spot).iter().map(|i| i.name).collect() };
+            assert_eq!(names(Spot::Below(0)).len(), ITEMS.len());
+            let quoted = names(Spot::Below(1));
+            assert!(quoted.contains(&"Paragraph") && quoted.contains(&"Table"));
+            assert!(!quoted.contains(&"Section") && !quoted.contains(&"Page Break"));
+        });
+    }
+}

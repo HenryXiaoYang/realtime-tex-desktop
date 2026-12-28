@@ -440,18 +440,21 @@ impl Doc {
         let (x, y, _) = self.hit(page, pos)?;
         let (x, y) = (page_px(x, self.zoom), page_px(y, self.zoom));
         let reach = ZONE + ZONE_PAST;
-        let near = |r: &document::PlacedRow| {
-            let [l, t, rt, b] = r.bbox.map(|v| page_px(v, self.zoom));
-            r.page == page && x > l - reach && x < rt && y > t - reach && y < b + reach
+        let near = |r: &[f64; 4]| {
+            let [l, t, rt, b] = r.map(|v| page_px(v, self.zoom));
+            x > l - reach && x < rt && y > t - reach && y < b + reach
         };
-        self.blocks
+        let mut at: Vec<usize> = self
+            .rows_on(page)
             .iter()
-            .enumerate()
-            .filter(|(_, b)| b.rows.iter().any(near))
-            .find_map(|(bi, _)| {
-                let lines = self.lines_of(bi, page)?;
-                Some((bi, insert_near(&lines, x, y, self.zoom)?))
-            })
+            .filter(|(_, r)| near(r))
+            .map(|(bi, _)| *bi)
+            .collect();
+        at.dedup();
+        at.into_iter().find_map(|bi| {
+            let lines = self.lines_of(bi, page)?;
+            Some((bi, insert_near(&lines, x, y, self.zoom)?))
+        })
     }
 
     /// The ⊕ and the accent along its line on page `n`, while the pointer is at one.

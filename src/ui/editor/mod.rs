@@ -3,6 +3,7 @@
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
 mod authoring;
 mod autoscroll;
+mod blank;
 mod complete;
 mod disk;
 #[cfg(test)]
@@ -20,6 +21,7 @@ mod gutter;
 pub(crate) mod history;
 mod image_move;
 mod image_resize;
+mod insert_menu;
 mod inserting;
 mod menu;
 mod navigation;
@@ -38,13 +40,14 @@ mod text_selection;
 mod tikz_points;
 mod typing;
 
-use crate::document::{self, glyphmap};
+use crate::document::{self, glyphmap, insert::Place};
 use crate::engine;
 use crate::render::{self, viewer};
 use crate::ui::controls::{Button, context_menu, tooltip};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 use beui::loader::Loader;
+use blank::{Blank, Hover, Room};
 pub(crate) use disk::read as read_text;
 pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
@@ -177,7 +180,8 @@ actions!(
         FindPrev,
         CloseFind,
         NextMisspelling,
-        ShowMenu
+        ShowMenu,
+        AddBlock
     ]
 );
 
@@ -310,6 +314,7 @@ pub fn bind_keys(cx: &mut App) {
             Some("FindBar"),
         ),
     ]);
+    cx.bind_keys([KeyBinding::new("tab", Indent, Some("InsertMenu"))]);
     let pages = Some("Pages");
     cx.bind_keys([
         KeyBinding::new(crate::ui::keymap::fixed_key("enter"), EditBlock, pages),
@@ -418,11 +423,8 @@ struct BoxPlace {
     multi: bool,
 }
 
-/// How far below the block it follows new text's box opens, in sp.
-const GAP_PAD: f64 = 3.0 * 65536.0;
-
-/// Where the right-click menu puts new text.
-#[derive(Clone, Copy)]
+/// Where new text goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Spot {
     Above(usize),
     Below(usize),
@@ -434,9 +436,31 @@ struct Gap {
     page: u32,
     /// Where the box opens, in sp from the page top.
     y: f64,
-    /// The blank line that makes it a paragraph goes before it (after the previous block) or,
-    /// above the first block, after it.
-    sep_before: bool,
+    /// Where it goes in the source and what goes around it, and what is there while the box is
+    /// empty.
+    place: Place,
+    was: String,
+}
+
+impl Gap {
+    fn new(page: u32, y: f64, src: &str, place: Place) -> Self {
+        Self {
+            page,
+            y,
+            was: src.get(place.range.clone()).unwrap_or_default().into(),
+            place,
+        }
+    }
+
+    /// At `off`, a paragraph's own place already.
+    fn at(page: u32, y: f64, off: usize) -> Self {
+        let place = Place {
+            range: off..off,
+            before: String::new(),
+            after: String::new(),
+        };
+        Self::new(page, y, "", place)
+    }
 }
 
 /// Where the PDF exported as the app quits is.
@@ -552,8 +576,16 @@ pub struct Doc {
     formula_tab: usize,
     /// Document fonts registered for the source box: file to family (None: unusable).
     doc_fonts: std::cell::RefCell<HashMap<String, Option<Font>>>,
-    /// The insert line under the pointer: its page, height (sp) and where a new block goes.
-    hover_gap: Option<(u32, f64, Spot)>,
+    /// Where the pointer shows the + that adds a block.
+    hover: Option<Hover>,
+    /// The menu of what can be added, open at the empty block the caret is in.
+    insert_menu: Option<Entity<insert_menu::InsertMenu>>,
+    /// The room made on a page for a block being typed, until the page has it.
+    room: Option<Room>,
+    /// A block asked for before rtex had told where the last edit's blocks are.
+    held: Option<blank::Held>,
+    /// The lines of each page's blocks, until the blocks change.
+    page_rows: blank::PageRows,
     /// The table grid line whose ⊕ is under the pointer: its block, page and line.
     table_insert: Option<(usize, u32, table_handles::Insert)>,
     /// The last single click's page, point (sp) and block: the first half of a double-click.
@@ -814,7 +846,11 @@ impl Doc {
             box_bounds: Default::default(),
             box_cut: Cell::new(None),
             first_click: None,
-            hover_gap: None,
+            hover: None,
+            insert_menu: None,
+            room: None,
+            held: None,
+            page_rows: Default::default(),
             table_insert: None,
             doc_fonts: Default::default(),
             box_fit: Default::default(),
@@ -1314,7 +1350,13 @@ impl Doc {
         self.fit_saved(window, cx);
         self.visit_pending(cx);
         self.ensure_images(window, cx);
+        let was = self.room.as_ref().and_then(|r| r.was.clone());
         self.settle_overlay();
+        if let Some(was) = was.filter(|_| self.room.is_none())
+            && !self.images.values().any(|im| Arc::ptr_eq(&im.img, &was))
+        {
+            let _ = window.drop_image(was);
+        }
         // the source box's page, or the last one if the document got shorter
         let at = self.box_place();
         let box_page = at.as_ref().map(|at| {
@@ -1461,7 +1503,9 @@ impl Doc {
                 None => cx.propagate(),
             }
         };
-        let typing = self.caret.is_some() && self.active.is_none();
+        // (the menu of what can be added has the keys itself)
+        let menu = self.insert_menu.is_some();
+        let typing = self.caret.is_some() && self.active.is_none() && !menu;
         let view = caret_actions(div().id("pages"), cx)
             .on_action(cx.listener(|d, _: &OpenFind, w, cx| d.open_find(false, w, cx)))
             .on_action(cx.listener(|d, _: &PastePlain, _, cx| {
@@ -1470,14 +1514,24 @@ impl Doc {
                 }
             }))
             .on_action(cx.listener(|d, _: &ShowMenu, w, cx| d.menu_by_key(w, cx)))
+            .on_action(cx.listener(|d, _: &AddBlock, w, cx| d.add_block(w, cx)))
             .on_action(cx.listener(|d, _: &OpenReplace, w, cx| d.open_find(true, w, cx)))
             .on_action(cx.listener(|d, _: &FindNext, w, cx| d.find_step(1, w, cx)))
             .on_action(cx.listener(|d, _: &NextMisspelling, _, cx| d.next_misspelling(cx)))
             .on_action(cx.listener(|d, _: &FindPrev, w, cx| d.find_step(-1, w, cx)));
         let view = view
-            // (an open menu lies in them: their keys are its own then)
-            .when(!self.menu_open(), |v| v.key_context(self.keys()))
+            // (the right-click menu lies in them: their keys are its own then; the menu of what can
+            // be added has the keys itself)
+            .when(!self.menu_open(), |v| {
+                v.key_context(if menu { "Menu" } else { self.keys() })
+            })
             .track_focus(&self.focus)
+            // ⌥ held on the +: its line goes over the block
+            .on_modifiers_changed(cx.listener(|this, _, _, cx| {
+                if this.hover.is_some() {
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.activate_range(lo, hi, w, cx));
                 move |this, _: &EditBlock, w, cx| f(this, w, cx)

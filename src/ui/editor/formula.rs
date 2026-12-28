@@ -237,7 +237,12 @@ impl Doc {
             cx.notify();
             return;
         }
-        self.checkpoint();
+        if !self.fill_blank(cx) {
+            self.checkpoint();
+        }
+        let Some(off) = self.caret.as_ref().map(|c| c.off) else {
+            return;
+        };
         self.typing = None;
         self.overlay = None;
         // beside another formula a space keeps the two apart: `$a$$ $` would read as `$$`
@@ -284,6 +289,9 @@ impl Doc {
             .active
             .as_ref()
             .filter(|a| a.panel == Some(Panel::Formula))?;
+        if a.gap.is_some() {
+            return Some(a.range.start);
+        }
         if self.source.get(a.range.clone())?.trim().is_empty() {
             // blank: it goes, and only it (never a formula with something in it)
             return Some(match math::blank_formula(&self.source, a.range.clone()) {
@@ -341,6 +349,21 @@ impl Doc {
     /// The page and the bottom (sp) of the line the open formula is on, where the panel goes
     /// under; for a display formula or a source block, under it.
     pub(super) fn formula_anchor(&self, start: usize, panel: Option<Panel>) -> Option<(u32, f64)> {
+        let a = self.active.as_ref()?;
+        // a new one is on no page until it is typeset, and a panel that is not drawn loses the keys
+        let at = match &a.gap {
+            Some(g) => Some((g.page, g.y)),
+            None => self.formula_line(start, panel),
+        };
+        if let Some((page, y)) = at {
+            a.last.set(Some((page, [0.0, y, 0.0, y], None)));
+        }
+        let last = a.last.take();
+        a.last.set(last.clone());
+        last.map(|(page, [_, y, ..], _)| (page, y))
+    }
+
+    fn formula_line(&self, start: usize, panel: Option<Panel>) -> Option<(u32, f64)> {
         let b = self.active_block()?;
         let bi = self.blocks.iter().position(|x| std::ptr::eq(x, b))?;
         let bottom = |page: u32, from: f64| {

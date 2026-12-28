@@ -3,6 +3,7 @@
 // #[ignore]d (they need a TeX installation): `cargo test --release <name> -- --ignored
 // --nocapture`, with RTD_TYPE=/abs/copy.tex for those that take a document (use a copy: rtex
 // writes beside it).
+mod blocks;
 mod comment;
 mod disk;
 mod errors;
@@ -63,6 +64,20 @@ pub(super) fn open<'a>(
     main: &str,
     blocks: usize,
 ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+    let (doc, cx) = start(cx, root, main);
+    wait(cx, &doc, "the first layout", |d| {
+        d.spans_pending == 0 && d.blocks.iter().filter(|b| !b.rows.is_empty()).count() > blocks
+    });
+    calm(cx, &doc);
+    (doc, cx)
+}
+
+/// `main` in `root` opened in a window of its own, with rtex, nothing waited for.
+fn start<'a>(
+    cx: &'a mut TestAppContext,
+    root: PathBuf,
+    main: &str,
+) -> (Entity<Doc>, &'a mut VisualTestContext) {
     // rtex wakes the test from its own thread
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -75,14 +90,9 @@ pub(super) fn open<'a>(
     });
     engine::configure("", "/Library/TeX/texbin");
     let main = main.to_string();
-    let (doc, cx) = cx.add_window_view(|window: &mut Window, cx| {
+    cx.add_window_view(|window: &mut Window, cx| {
         Doc::new(root, main, Default::default(), window, cx)
-    });
-    wait(cx, &doc, "the first layout", |d| {
-        d.spans_pending == 0 && d.blocks.iter().filter(|b| !b.rows.is_empty()).count() > blocks
-    });
-    calm(cx, &doc);
-    (doc, cx)
+    })
 }
 
 /// Run the app until `done` holds for the doc (rtex answers from its own process).

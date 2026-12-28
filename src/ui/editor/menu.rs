@@ -5,32 +5,8 @@ use crate::ui::workspace::{EditCells, InsertLink, REVEAL, ShowSettings};
 use beui::context_menu::{MenuEntry, MenuItem, MenuSeparator, MenuSub, MenuTone};
 use document::element::{Kind, element_at};
 use document::insert::IMAGE_TYPES;
+use insert_menu::Item;
 use table_handles::Op;
-
-/// Starters for the Add menu; MARK is where the caret goes.
-pub(super) const TEMPLATES: &[(&str, &str)] = &[
-    ("Paragraph", ""),
-    ("Section", "\\section{\u{E000}}"),
-    ("Subsection", "\\subsection{\u{E000}}"),
-    ("Equation", "\\begin{equation}\n  \u{E000}\n\\end{equation}"),
-    ("Display Math", "\\[\n  \u{E000}\n\\]"),
-    (
-        "Bulleted List",
-        "\\begin{itemize}\n  \\item \u{E000}\n\\end{itemize}",
-    ),
-    (
-        "Numbered List",
-        "\\begin{enumerate}\n  \\item \u{E000}\n\\end{enumerate}",
-    ),
-    (
-        "Picture",
-        "\\begin{figure}[h]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{\u{E000}}\n  \\caption{}\n\\end{figure}",
-    ),
-    (
-        "Table",
-        "\\begin{table}[h]\n  \\centering\n  \\begin{tabular}{ll}\n    \u{E000} & \\\\\n  \\end{tabular}\n  \\caption{}\n\\end{table}",
-    ),
-];
 
 /// What a right-click was on.
 #[derive(Debug, PartialEq)]
@@ -54,7 +30,6 @@ pub(super) enum On {
 }
 
 /// A right-click: found out once, as the menu's rows are made again at each redraw.
-#[derive(Debug)]
 pub(super) struct Clicked {
     pub(super) on: On,
     /// Where the block clicked starts, kept on it by `Doc::replace`: a row finds the block again
@@ -68,6 +43,8 @@ pub(super) struct Clicked {
     caret: bool,
     /// There is something to paste.
     paste: bool,
+    /// What can be added there.
+    adds: Vec<&'static Item>,
     /// How far under the pointer the menu opens, to leave what was clicked in sight.
     down: Pixels,
     open: bool,
@@ -149,27 +126,14 @@ fn send(label: impl Into<SharedString>, action: impl Action) -> Row {
     })
 }
 
-/// What can be added, in the empty space clicked or under the block.
-fn add_rows() -> Vec<Row> {
-    let mut rows = vec![];
-    for (i, &(label, text)) in TEMPLATES.iter().enumerate() {
-        if [1, 3, 5, 7].contains(&i) {
-            rows.push(Row::Line);
+/// `item` added in the empty space clicked, or under the block.
+fn add_row(item: &'static Item) -> Row {
+    row(item.name, move |d, window, cx| {
+        if let Some(spot) = d.clicked_spot() {
+            d.caret = None;
+            d.insert_item(item, spot, window, cx)
         }
-        rows.push(row(label, move |d, window, cx| {
-            let spot = match d.menu.as_ref().map(|m| &m.on) {
-                Some(&On::Space(page, y)) => Some(Spot::Gap(page, y)),
-                _ => d
-                    .clicked_block()
-                    .map(|ix| Spot::Below(d.selection_with(ix).1)),
-            };
-            if let Some(spot) = spot {
-                d.caret = None;
-                d.insert_at(spot, text, window, cx)
-            }
-        }));
-    }
-    rows
+    })
 }
 
 /// A block's name in the menu.
@@ -206,6 +170,7 @@ impl Clicked {
             .key(DeleteBlock)
             .red()
         };
+        let adds = || self.adds.iter().map(|item| add_row(item)).collect();
         let mut rows = vec![];
         match &self.on {
             On::Word(word, guesses) => {
@@ -277,14 +242,14 @@ impl Clicked {
                 }
                 rows.extend(settings());
             }
-            On::Space(..) => rows.push(Sub("Add", add_rows())),
+            On::Space(..) => rows.push(Sub("Add", adds())),
             On::Text | On::Block | On::Blocks => {}
         }
         if !rows.is_empty() {
             rows.push(Line);
         }
 
-        let paste = row("Paste", |d, _, cx| d.paste_clicked(cx))
+        let paste = row("Paste", |d, w, cx| d.paste_clicked(w, cx))
             .key(Paste)
             .off(!self.paste);
         if let On::Space(..) = self.on {
@@ -334,7 +299,7 @@ impl Clicked {
             up.key(MoveBlockUp).key(MoveParagraphUp),
             down.key(MoveBlockDown).key(MoveParagraphDown),
         ];
-        let mut below = Some(Sub("Add Below", add_rows()));
+        let mut below = Some(Sub("Add Below", adds()));
         let mut last = Some(delete());
         match &self.on {
             On::Text => {
@@ -392,7 +357,7 @@ impl Clicked {
             more.push(Line);
         }
         more.push(blocks_row("Add Paragraph Above", |d, lo, _, w, cx| {
-            d.insert_at(Spot::Above(lo), "", w, cx)
+            d.at_spot(Spot::Above(lo), w, cx, |_, _, _| {})
         }));
         more.extend(below);
         more.push(Line);
@@ -433,6 +398,14 @@ impl Doc {
         Some(self.selection_with(self.clicked_block()?))
     }
 
+    /// Where a block added from the menu goes.
+    fn clicked_spot(&self) -> Option<Spot> {
+        match self.menu.as_ref()?.on {
+            On::Space(page, y) => Some(Spot::Gap(page, y)),
+            _ => Some(Spot::Below(self.clicked_blocks()?.1)),
+        }
+    }
+
     pub(super) fn menu_open(&self) -> bool {
         self.menu.as_ref().is_some_and(|m| m.open)
     }
@@ -453,12 +426,13 @@ impl Doc {
 
     /// The clipboard, where the click was: at the caret or over the selected text, under the
     /// selected blocks, or as a paragraph in the empty space.
-    fn paste_clicked(&mut self, cx: &mut Context<Self>) {
+    fn paste_clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(&On::Space(page, y)) = self.menu.as_ref().map(|m| &m.on)
-            && let Some((at, ..)) = self.place(Spot::Gap(page, y))
+            && !self.in_blank()
         {
-            self.set_caret(at, cx);
-            return self.paste(false, true, cx);
+            return self.at_spot(Spot::Gap(page, y), window, cx, |d, _, cx| {
+                d.paste(false, true, cx)
+            });
         }
         self.paste(false, self.caret.is_none(), cx)
     }
@@ -534,6 +508,7 @@ impl Doc {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.leave_insert_menu(window, cx);
         let Some((x, y, bi)) = self.hit(n, ev.position) else {
             return;
         };
@@ -541,10 +516,15 @@ impl Doc {
         self.focus.focus(window, cx);
         // (the text of a box just closed may have made other blocks)
         let bi = bi.filter(|&i| i < self.blocks.len());
+        // (the empty block with the caret stays, and takes what is pasted)
+        let blank = self.in_blank() && self.in_room(n, ev.position);
+        let bi = bi.filter(|_| !blank);
         let on = match bi {
             Some(bi) => self.select_clicked(bi, n, (x, y), ev.modifiers.shift, cx),
             None => {
-                (self.caret, self.selected) = (None, None);
+                if !blank {
+                    (self.caret, self.selected) = (None, None);
+                }
                 On::Space(n, y)
             }
         };
@@ -565,10 +545,13 @@ impl Doc {
                     _ => true,
                 })
             }),
+            adds: vec![],
             down: bi.map_or(px(0.0), |bi| self.clear_of(bi, n, y)),
             open: true,
             on,
         };
+        let below = |bi| Spot::Below(self.selection_with(bi).1);
+        menu.adds = self.insert_items(bi.map_or(Spot::Gap(n, y), below));
         // (beui keeps the menu in the window, but does not count this in)
         let room = window.viewport_size().height - px(8.0) - ev.position.y;
         menu.down = menu
@@ -818,6 +801,7 @@ fn entries(
 
 #[cfg(test)]
 mod tests {
+    use super::insert_menu::ITEMS;
     use super::{Clicked, Context, Doc, HashSet, On, PathBuf, REVEAL, Row, Window, px};
 
     /// A level's names: `-` is a line and `Add >` a submenu.
@@ -866,13 +850,11 @@ mod tests {
             settings,
             caret,
             paste: true,
+            adds: ITEMS.iter().collect(),
             down: px(0.0),
             open: true,
         }
     }
-
-    const ADD: &str = "Paragraph | - | Section | Subsection | - | Equation | Display Math | - | \
-                       Bulleted List | Numbered List | - | Picture | Table";
 
     /// Each thing a right-click can be on: its rows, and those under More.
     #[test]
@@ -984,7 +966,10 @@ mod tests {
             for r in rows {
                 match r {
                     Row::Sub("Add" | "Add Below", rows) if rows.len() > 6 => {
-                        assert_eq!(level(rows).join(" | "), ADD)
+                        assert_eq!(
+                            level(rows),
+                            ITEMS.iter().map(|i| i.name).collect::<Vec<_>>()
+                        )
                     }
                     Row::Sub(_, rows) => check(rows, 10),
                     Row::Do { label, red, .. } => {

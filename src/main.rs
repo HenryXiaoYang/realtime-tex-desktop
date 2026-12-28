@@ -113,6 +113,8 @@ fn main() {
             menu(
                 "Insert",
                 vec![
+                    MenuItem::action("Add Below…", editor::AddBlock),
+                    MenuItem::separator(),
                     MenuItem::action("Picture…", InsertPicture),
                     MenuItem::action("Paste Spreadsheet Cells", PasteSpreadsheet),
                     MenuItem::action("Save Content Block…", SaveContent),

@@ -38,6 +38,11 @@ pub fn ink(dark: bool) -> Hsla {
     from_rgb8(if dark { DARK.ink } else { [0; 3] })
 }
 
+/// What to do in an empty place on that paper: pale, but read.
+pub fn hint(dark: bool) -> Hsla {
+    readable_on(rgb(0x8a8a8a).into(), paper(dark), 4.5)
+}
+
 fn from_rgb8([r, g, b]: [u8; 3]) -> Hsla {
     rgb(u32::from_be_bytes([0, r, g, b])).into()
 }

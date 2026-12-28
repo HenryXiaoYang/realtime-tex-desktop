@@ -100,8 +100,13 @@ impl Doc {
     /// `tex` (its caret at MARK, else after it) as a block of its own at the caret, or after
     /// the selected blocks, its packages added.
     pub fn insert_block(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
+        // an empty block gives its place
+        let place = self
+            .take_blank()
+            .map(|b| b.place.for_tex(&self.source, tex));
         let caret = self.caret.as_ref().map(|c| c.off);
         let e = match (caret, self.selection()) {
+            _ if let Some(place) = &place => place.edit(tex),
             (Some(off), _) => match self.block_of(off) {
                 Some(bi) => {
                     caret::insert_block(&self.source, self.blocks[bi].range.clone(), off, tex)
@@ -124,12 +129,7 @@ impl Doc {
         };
         self.selected = None;
         if self.caret.is_none() {
-            self.caret = Some(Caret {
-                off: e.caret,
-                anchor: None,
-                goal_x: None,
-                marked: None,
-            });
+            self.caret = Some(Caret::at(e.caret));
         }
         if let Some(c) = self.caret.as_mut() {
             c.anchor = None;
@@ -143,8 +143,10 @@ impl Doc {
         if self.caret.is_none() {
             return;
         }
-        // one undo step with the selection it replaces
+        // one undo step with the selection it replaces, or the empty block it fills
+        let filled = self.fill_blank(cx);
         match self.delete_selection_checked(cx) {
+            _ if filled => {}
             None => return,
             Some(false) => self.checkpoint(),
             Some(true) => {}
@@ -168,6 +170,10 @@ impl Doc {
     /// heading, a table's cell: after the block). `heading_ok`: a footnote may stay in a
     /// heading, protected from the contents' moving argument; whether it did.
     fn caret_for_box(&mut self, heading_ok: bool) -> bool {
+        // (an empty block is a place of its own)
+        if self.in_blank() {
+            return false;
+        }
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return false;
         };
@@ -203,10 +209,13 @@ impl Doc {
             return;
         }
         // one undo step, the package with it
-        self.checkpoint();
+        let filled = self.fill_blank(cx);
+        if !filled {
+            self.checkpoint();
+        }
         // the package first: the box opened below keeps offsets into the source as it is then
         self.add_packages(&["todonotes"], cx);
-        let p = if self.caret_for_box(true) {
+        let p = if !filled && self.caret_for_box(true) {
             "\\protect"
         } else {
             ""
@@ -226,15 +235,55 @@ impl Doc {
         self.new_comment = self.active.is_some().then_some(text);
     }
 
-    /// A numbered display formula at the caret, written in the source box.
+    /// A numbered display formula at the caret, or in the empty block there.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let m = complete::MARK;
-        self.caret_for_box(false);
-        self.edit_tex_at_caret(
-            &format!("\n\\begin{{equation}}\n  {m}\n\\end{{equation}}\n"),
-            window,
-            cx,
-        );
+        self.insert_formula(insert_menu::EQUATION, window, cx);
+    }
+
+    /// A display formula, `around` it its source, written in the formula editor; nothing goes into
+    /// the source before its first character.
+    pub(super) fn insert_formula(
+        &mut self,
+        (open, close): (&str, &str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spot = self.blank_room().map(|r| (r.page, r.cut + 0.5 * r.size));
+        let place = match self.take_blank() {
+            Some(b) => b.place,
+            None => {
+                self.caret_for_box(false);
+                let Some(off) = self.caret.as_ref().map(|c| c.off) else {
+                    return;
+                };
+                Place {
+                    range: off..off,
+                    before: "\n".into(),
+                    after: "\n".into(),
+                }
+            }
+        };
+        let at = spot.or_else(|| {
+            let (page, _, y, size) = self.caret_at()?;
+            Some((page, y + 0.3 * size))
+        });
+        let (page, y) = at.unwrap_or((1, 0.0));
+        self.sync_box(true, cx);
+        let place = Place {
+            before: format!("{}{open}", place.before),
+            after: format!("{close}{}", place.after),
+            ..place
+        };
+        self.typing = None;
+        self.overlay = None;
+        self.selected = None;
+        self.caret = None;
+        let range = place.range.clone();
+        let gap = Gap::new(page, y, &self.source, place);
+        let mut active = Active::new(u64::MAX, range, false, Some(gap));
+        active.panel = Some(Panel::Formula);
+        self.active = Some(active);
+        self.edit_in_box(String::new(), 0, window, cx);
     }
 
     /// A `rows` × `cols` table at the caret.
@@ -319,6 +368,7 @@ impl Doc {
         // right after `\cite{a}`: one citation of both
         if let Some(off) = self.caret.as_ref().map(|c| c.off)
             && self.selection_range().is_none()
+            && !self.in_blank()
             && self.source[..off].ends_with('}')
             && let Some(open) = self.source[..off].rfind("\\cite{")
             && !self.source[open..off - 1].contains('}')
@@ -340,6 +390,7 @@ impl Doc {
 
     /// Pictures as figures at the caret (or where they were dropped), copied into figures/.
     pub fn insert_pictures(&mut self, files: &[PathBuf], cx: &mut Context<Self>) {
+        let new = self.in_blank();
         for f in files {
             let name = f
                 .file_name()
@@ -355,6 +406,16 @@ impl Doc {
                 }
             }
             cx.notify();
+        }
+        // one added as a block lands selected, with its handles, once it has a place
+        if let Some(at) = self.caret.as_ref().map(|c| c.off).filter(|_| new) {
+            let edited = self.edited_at;
+            self.held = Some(Box::new(move |d, _, cx| {
+                let still = d.caret.as_ref().is_some_and(|c| c.off == at) && d.edited_at == edited;
+                if let Some(bi) = d.block_of(at).filter(|_| still) {
+                    d.set_selection(bi, bi, cx);
+                }
+            }));
         }
     }
 

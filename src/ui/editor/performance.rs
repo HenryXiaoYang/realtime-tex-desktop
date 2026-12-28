@@ -171,7 +171,7 @@ impl Doc {
         self.spans.clear();
         self.blocks.clear();
         self.maps.borrow_mut().clear();
-        self.page_text.borrow_mut().clear();
+        self.blocks_changed();
         self.layout_version = 0;
         self.full_since = None;
         self.scroll.set_offset(point(px(0.), px(0.)));

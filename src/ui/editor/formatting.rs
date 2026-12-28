@@ -101,6 +101,14 @@ impl Doc {
                 ..Default::default()
             };
         };
+        if let Some(b) = self.caret.as_ref().and_then(|c| c.blank.as_ref()) {
+            return RibbonState {
+                size: "normalsize",
+                headings,
+                enabled: true,
+                ..b.item.shown()
+            };
+        }
         let item = document::caret::item_at(&self.source, t.start);
         let (font, color) = format::font_and_color_at(&self.source, blocks.clone(), t.start);
         RibbonState {
@@ -132,6 +140,9 @@ impl Doc {
         self.leave(window, cx);
         self.focus.focus(window, cx);
         let attributed = !id.is_empty() && matches!(op, FormatOp::Inline("added" | "deleted"));
+        if self.in_blank() {
+            return self.format_blank(&op, cx);
+        }
         let define = if attributed {
             let def = format!("\\definechangesauthor{{{id}}}");
             let pre = document::preamble::begin_document(&self.source);

@@ -152,9 +152,19 @@ fonts and ticks. Check the typeset pages for the final result.
   cuts. ⌘V of rich text from another app (a web page, Word, Pages) keeps its bold, italic,
   underline, links (adding hyperref), headings, paragraphs, line breaks, lists, code and super-
   and subscripts as TeX, the rest as plain text; ⌘⇧V pastes plain text.
-- Adding a block: hover between two blocks, or above the first or below the last, and an insert
-  line with a + appears; click the + for an empty box there. What you type becomes a new
-  paragraph at that point.
+- Adding a block: point at a block and a + appears beside it. Click it to add something below, or
+  ⌥-click to add it above; a line shows where it will go. The + also appears on the line between
+  two blocks, above the first and below the last. ⌘↩ (Insert → Add Below…) does the same from the
+  keyboard, and so does `/` in an empty paragraph.
+- The menu that opens has the keys: Enter adds a paragraph at once; or type part of a name
+  (equation, picture, table, section, list, quote, code…) or a LaTeX word (`itemize`), move with
+  ↑ and ↓, and take it with Enter or Tab. Your saved content blocks are at its end. Escape goes back.
+- What you add is an empty block on the page to type in, with a pale hint. It goes into the source
+  with its first letter: leave it empty and the document stays as it was. An equation opens the
+  formula editor, a table asks for its size, a picture for its file. In an empty block the ribbon's
+  styles and lists choose what it is, and Backspace makes a list or a heading a paragraph again.
+- A click in the empty space under the last block starts a new last paragraph. A document with no
+  text yet shows an empty page to type on.
 - The preamble (`\documentclass` … `\begin{document}`) prints nothing: it is edited as text at
   the bottom of the sidebar's Document panel (nothing selected), where the controls above it
   (class, size, paper, margins, packages) change the same text. `\end{document}` prints nothing
@@ -474,6 +484,7 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌘H | Hide Realtime Tex Desktop on macOS, keeping documents open |
 | ⌘\ | Toggle the project panel |
 | ⌘B ⌘I ⌘U | Bold, italic, underline (on the pages) |
+| ⌘↩ | Add a block below |
 | ⌘⇧. / ⌘⇧, | Bigger / smaller text |
 | ⌘⌥1 ⌘⌥2 ⌘⌥3 | Section, subsection, subsubsection |
 | ⌘L ⌘E ⌘R ⌘J | Align left, center, right, justify |

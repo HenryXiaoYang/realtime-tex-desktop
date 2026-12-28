@@ -130,7 +130,7 @@ const STEPS: &[Step] = &[
         Show::Nothing,
         Done::TypedInMain,
         "Write on the page",
-        "Click in the sentence under “1 Write on the pages” and type a few words.",
+        "Click in the sentence under “1 Write on the pages” and type a few words. To add a paragraph, a table or a picture, click the + beside the text.",
     ),
     act(
         &["pages"],

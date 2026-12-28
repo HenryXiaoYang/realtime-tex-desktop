@@ -1,6 +1,7 @@
 // The source box: the block's TeX in the font it typesets in, flat on the page in place of its
 // lines, growing with its text.
 use super::*;
+use std::collections::BTreeMap;
 
 impl Doc {
     /// The source box of the block being edited on page `n`, placed over the page (relative to
@@ -414,11 +415,25 @@ fn load_font(path: &Path, index: u32, cx: &App) -> Option<Font> {
         let all: HashSet<String> = ts.all_font_names().into_iter().collect();
         names.iter().find(|n| all.contains(*n)).cloned()
     };
-    let family = known(ts).or_else(|| {
-        ts.add_fonts(vec![bytes.clone().into()]).ok()?;
-        known(ts)
-    })?;
-    let mut f = font(family);
+    // the families registered here, and how many of their files: a heading's bold is not there yet
+    // when the family is known by its regular face
+    static ADDED: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+    let mut added = ADDED.lock().unwrap_or_else(|e| e.into_inner());
+    let installed = known(ts).filter(|n| !added.contains_key(n));
+    let mut f = match installed {
+        Some(family) => font(family),
+        None => {
+            ts.add_fonts(vec![bytes.clone().into()]).ok()?;
+            let family = known(ts)?;
+            let files = added.entry(family.clone()).or_default();
+            *files += 1;
+            let mut f = font(family);
+            // GPUI keeps the faces a family had when first asked for it, by its name and
+            // features: with a feature no font has, it looks again
+            f.features = FontFeatures(Arc::new(vec![("rtdx".into(), *files)]));
+            f
+        }
+    };
     f.weight = FontWeight(attrs.weight.value());
     if attrs.style != skrifa::attribute::Style::Normal {
         f.style = FontStyle::Italic;

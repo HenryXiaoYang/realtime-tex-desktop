@@ -18,6 +18,9 @@
   the state in Git, and a filter finds files by name.
 - See the whole paper in the outline, also when it is in several files. Fold sections, filter them,
   rename, promote, demote and move them, and list figures, tables and equations.
+- Add a paragraph, equation, picture, table, section or list from a + beside the text, with ⌘↩,
+  or with / in an empty paragraph, and type it on the page. Click under the text to go on writing.
+  A document with no text opens as an empty page.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies

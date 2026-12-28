@@ -23,6 +23,13 @@ fn read(path: &Path) -> io::Result<Vec<Block>> {
         Err(e) => Err(e),
     }
 }
+/// The user's saved blocks: name, source and packages. (A library that cannot be read is told of
+/// where it is opened.)
+pub(in crate::ui) fn saved_blocks() -> Vec<(String, String, Vec<String>)> {
+    let blocks = read(&library_path()).unwrap_or_default();
+    let parts = |b: Block| (b.name, b.tex, b.packages);
+    blocks.into_iter().map(parts).collect()
+}
 fn save(path: &Path, block: Block) -> io::Result<()> {
     let mut blocks = read(path)?;
     if blocks.iter().any(|b| b.name == block.name) {
