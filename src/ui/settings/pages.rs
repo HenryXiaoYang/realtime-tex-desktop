@@ -65,6 +65,7 @@ fn shortcut_keys(id: &'static str, cx: &mut App) -> AnyElement {
     let key = keymap::key_of(c, cx);
     let rec = cx.try_global::<keymap::Recording>();
     let recording = rec.is_some_and(|r| r.id == Some(id));
+    let refused = rec.and_then(|r| r.refused.clone()).filter(|_| recording);
     let clash = rec
         .and_then(|r| r.clash.clone())
         .filter(|(who, ..)| *who == id);
@@ -110,6 +111,14 @@ fn shortcut_keys(id: &'static str, cx: &mut App) -> AnyElement {
     let changed = key != c.key;
     let default = c.key.clone();
     row.gap_1()
+        .children(refused.map(|why| {
+            div()
+                .debug_selector(|| "sc-refused".into())
+                .pr_1()
+                .text_xs()
+                .text_color(Theme::global(cx).danger)
+                .child(why)
+        }))
         .child(
             Button::new(SharedString::from(format!("sc-{id}")))
                 .debug_selector(|| format!("sc-{id}"))
@@ -121,7 +130,7 @@ fn shortcut_keys(id: &'static str, cx: &mut App) -> AnyElement {
                 .small()
                 .outline()
                 .w(px(120.0))
-                .tooltip("Click, then press the new shortcut (Escape cancels)")
+                .tooltip("Click, then press the new shortcut (⌫ removes it, Escape cancels)")
                 .on_click(move |_, window, cx| {
                     keymap::record(id, cx);
                     window.refresh();

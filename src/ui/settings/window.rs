@@ -676,6 +676,20 @@ mod tests {
         click("sc-reset-bold", cx);
         assert_eq!(key("bold", cx), None);
         assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "bold");
+        // an editing key stays what it is, and says so until another is pressed; Backspace
+        // leaves the command none
+        click("sc-bold", cx);
+        for fixed in ["cmd-c", "cmd-v", "cmd-z", "cmd-shift-left"] {
+            press(&keymap::platform_key(fixed), cx);
+            assert_eq!(key("bold", cx), None, "{fixed}");
+            assert!(cx.debug_bounds("sc-refused").is_some(), "{fixed}");
+        }
+        press("ctrl-alt-b", cx);
+        assert!(cx.debug_bounds("sc-refused").is_none());
+        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-b"));
+        click("sc-bold", cx);
+        press("backspace", cx);
+        assert_eq!(key("bold", cx).as_deref(), Some(""));
     }
 
     /// Tab goes from the search through the pages' names to the page's controls, which the

@@ -428,7 +428,7 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌃⇧↑ / ⌃⇧↓ | Move the paragraph at the caret (or the selected blocks) up / down |
 
 Every shortcut above except the plain editing keys can be changed in Settings → Keyboard
-shortcuts: click a key and press the new one (Escape cancels); a key another command has asks
+shortcuts: click a key and press the new one (⌫ removes it, Escape cancels); a key another command has asks
 whether to take it from that one; each row and the whole list reset to the defaults. Only the
 changes are saved, under `shortcuts` in the settings file.
 
