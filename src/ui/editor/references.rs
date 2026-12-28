@@ -104,7 +104,7 @@ impl Doc {
             }
             return true;
         }
-        let files = self.files();
+        let files = self.files(cx);
         let wanted = key.clone();
         let task = cx.spawn(async move |this, cx| {
             if !follow {

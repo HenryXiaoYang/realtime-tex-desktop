@@ -7,12 +7,16 @@ use document::caret::{self, Edit, MARK};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
 use document::scan;
 
-/// A document's files: the one open here (its text as it is, unsaved edits too) and the others
-/// as they are on disk.
+/// A document's files: those open in a tab with the text they have there, unsaved edits too, and
+/// the others as they are on disk.
 pub struct Files {
     pub(super) root: PathBuf,
     pub(super) path: String,
     pub(super) source: String,
+    /// The file it is of.
+    file: PathBuf,
+    /// The other open files.
+    pub(super) open: HashMap<PathBuf, String>,
 }
 
 impl Files {
@@ -30,30 +34,33 @@ impl Files {
 
     /// Each file's text, and whether it is the one open here.
     fn each(&self) -> Vec<(bool, String)> {
-        let own = self.root.join(&self.path);
-        let own = own.canonicalize().unwrap_or(own);
         self.tree()
             .into_iter()
-            .map(|(p, t)| (p == own, t))
+            .map(|(p, t)| (p == self.file, t))
             .collect()
+    }
+
+    /// The text of the file at `path`, which is not the one open here.
+    fn text(&self, path: &Path) -> Option<String> {
+        let open = path.canonicalize().ok().and_then(|p| self.open.get(&p));
+        open.cloned().or_else(|| std::fs::read_to_string(path).ok())
     }
 
     pub(crate) fn tree(&self) -> Vec<(PathBuf, String)> {
         let main = crate::document::main_for(&self.root, &self.path);
-        let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
-        let own = own.canonicalize().unwrap_or(own);
+        let main_path = self.root.join(&main);
         let main_text = if main == self.path {
             self.source.clone()
         } else {
-            std::fs::read_to_string(&main_path).unwrap_or_default()
+            self.text(&main_path).unwrap_or_default()
         };
         let dir = crate::document::main_dir(&self.root, &self.path);
-        let mut files = insert::tex_tree(&main_path, &main_text, &dir);
-        if !files.iter().any(|(p, _)| *p == own) {
-            files.push((own.clone(), self.source.clone()));
+        let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| self.text(p));
+        if !files.iter().any(|(p, _)| *p == self.file) {
+            files.push((self.file.clone(), self.source.clone()));
         }
         for (p, t) in &mut files {
-            if *p == own {
+            if *p == self.file {
                 t.clone_from(&self.source);
             }
         }
@@ -77,7 +84,7 @@ impl Files {
         let named = if main == self.path {
             self.source.clone()
         } else {
-            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
+            let text = self.text(&self.root.join(&main)).unwrap_or_default();
             format!("{text}\n{}", self.source)
         };
         insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
@@ -270,9 +277,9 @@ impl Doc {
     /// A `rows` × `cols` table at the caret.
     pub fn insert_table(&mut self, rows: usize, cols: usize, cx: &mut Context<Self>) {
         let label = insert::new_label(
-            &self.document_texts().join("\n"),
+            &self.document_texts(cx).join("\n"),
             "tab",
-            &(self.labels().len() + 1).to_string(),
+            &(self.labels(cx).len() + 1).to_string(),
         );
         self.insert_block(&insert::table(rows, cols, &label), &[], cx);
     }
@@ -327,21 +334,23 @@ impl Doc {
     }
 
     /// What the document's files are read with, off the UI thread too.
-    pub fn files(&self) -> Files {
+    pub fn files(&self, cx: &App) -> Files {
         Files {
             root: self.root.clone(),
             path: self.path.clone(),
             source: self.source.clone(),
+            file: self.file.clone(),
+            open: self.open_elsewhere(cx),
         }
     }
 
-    fn document_texts(&self) -> Vec<String> {
-        self.files().texts()
+    fn document_texts(&self, cx: &App) -> Vec<String> {
+        self.files(cx).texts()
     }
 
     /// The labels in the document (all its files).
-    pub fn labels(&self) -> Vec<Label> {
-        self.files().labels()
+    pub fn labels(&self, cx: &App) -> Vec<Label> {
+        self.files(cx).labels()
     }
 
     /// A citation of `keys` (`a,b`) by `\command` at the caret, or in the citation of that kind
@@ -457,7 +466,7 @@ impl Doc {
         let stem = Path::new(rel)
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let label = insert::new_label(&self.document_texts().join("\n"), "fig", &stem);
+        let label = insert::new_label(&self.document_texts(cx).join("\n"), "fig", &stem);
         let caption = scan::escape(&stem.replace(['-', '_'], " "));
         // `rel` has no TeX specials (picture_path saw to it)
         let tex = insert::figure(rel, &label, &caption);

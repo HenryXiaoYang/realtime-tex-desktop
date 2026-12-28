@@ -184,7 +184,7 @@ fn in_comment(src: &str, at: usize) -> bool {
 }
 
 /// The files `text` brings in with `\input`, `\include` and `\subfile`, by the names it gives: from
-/// where to where (its `}`) it names each.
+/// where to where (its `}`, or the last byte of a name without braces) it names each.
 pub(super) fn includes(text: &str) -> Vec<(usize, usize, String)> {
     let mut out = vec![];
     for cmd in ["\\input", "\\include", "\\subfile"] {
@@ -195,13 +195,22 @@ pub(super) fn includes(text: &str) -> Vec<(usize, usize, String)> {
                 continue;
             }
             let open = open + text[open..].len() - text[open..].trim_start_matches(' ').len();
-            if text[open..].starts_with('{')
-                && let Some(close) = group_close(text, open)
-            {
-                let name = text[open + 1..close].trim();
-                if !name.is_empty() && !name.contains(['\\', '#', '$']) {
-                    out.push((i, close, name.to_string()));
-                }
+            let (name, close) = if text[open..].starts_with('{') {
+                let Some(close) = group_close(text, open) else {
+                    continue;
+                };
+                (&text[open + 1..close], close)
+            } else if cmd == "\\input" {
+                // TeX's own `\input name`: up to a space, or another command
+                let end = text[open..].find(|c: char| c.is_whitespace() || "\\{}%".contains(c));
+                let end = end.map_or(text.len(), |end| open + end);
+                (&text[open..end], end - 1)
+            } else {
+                continue;
+            };
+            let name = name.trim();
+            if !name.is_empty() && !name.contains(['\\', '#', '$']) {
+                out.push((i, close, name.to_string()));
             }
         }
     }
@@ -211,9 +220,21 @@ pub(super) fn includes(text: &str) -> Vec<(usize, usize, String)> {
 
 /// `text` (the file `path`) and every .tex file it brings in, and those bring in, in the order
 /// LaTeX reads them and each once: the path and the text. Names are relative to `dir`, the
-/// folder of the main document, as LaTeX takes them; a file that is not there is left out.
-pub fn tex_tree(path: &Path, text: &str, dir: &Path) -> Vec<(std::path::PathBuf, String)> {
-    fn walk(path: &Path, text: &str, dir: &Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+/// folder of the main document, as LaTeX takes them; a file that is not there is left out. `read`
+/// has the text of each.
+pub fn tex_tree(
+    path: &Path,
+    text: &str,
+    dir: &Path,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> Vec<(std::path::PathBuf, String)> {
+    fn walk(
+        path: &Path,
+        text: &str,
+        dir: &Path,
+        read: &dyn Fn(&Path) -> Option<String>,
+        out: &mut Vec<(std::path::PathBuf, String)>,
+    ) {
         // by the file itself, not the way it was named (`./a`, `b/../a`); a cap against a very
         // large project, or names that go round in a loop
         let path = path.canonicalize().unwrap_or(path.to_path_buf());
@@ -231,13 +252,13 @@ pub fn tex_tree(path: &Path, text: &str, dir: &Path) -> Vec<(std::path::PathBuf,
             let Some(p) = found.filter(|_| named.starts_with(dir)) else {
                 continue;
             };
-            if let Ok(t) = std::fs::read_to_string(&p) {
-                walk(&p, &t, dir, out);
+            if let Some(t) = read(&p) {
+                walk(&p, &t, dir, read, out);
             }
         }
     }
     let mut out = vec![];
-    walk(path, text, dir, &mut out);
+    walk(path, text, dir, read, &mut out);
     out
 }
 
@@ -686,6 +707,12 @@ mod tests {
         let t = "\\input{a} text \\include{b/c}\n% \\input{no}\n\\inputminted{x}{y}\n\\subfile{d.e} \\input {f}\n\\input{\\jobname}";
         let names: Vec<_> = includes(t).into_iter().map(|i| i.2).collect();
         assert_eq!(names, ["a", "b/c", "d.e", "f"]);
+        // TeX's own form, to the last byte of the name
+        let t = "\\input ch/a % \\input no\n\\input\\x \\input ch/é";
+        let found = includes(t);
+        assert_eq!((found[0].1, &*found[0].2), (t.find("a %").unwrap(), "ch/a"));
+        assert_eq!((found[1].1, &*found[1].2), (t.len() - 1, "ch/é"));
+        assert_eq!(found.len(), 2);
     }
 
     #[test]
@@ -702,7 +729,9 @@ mod tests {
         w("ch/two.tex", "two \\input{main}");
         w("ch/three.tex", "three");
         let main = std::fs::read_to_string(d.join("main.tex")).unwrap();
-        let tree = tex_tree(&d.join("main.tex"), &main, &d);
+        let tree = tex_tree(&d.join("main.tex"), &main, &d, &|p| {
+            std::fs::read_to_string(p).ok()
+        });
         let names: Vec<_> = tree
             .iter()
             .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string())

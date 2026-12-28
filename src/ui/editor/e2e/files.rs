@@ -101,7 +101,7 @@ fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAp
     // the bibliography is the main document's, not found in the chapter or its folder
     let keys: Vec<String> = cx.read(|cx| {
         doc.read(cx)
-            .files()
+            .files(cx)
             .bib_entries()
             .into_iter()
             .map(|e| e.key)
@@ -114,7 +114,7 @@ fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAp
     // list is of both files
     assert!(src.contains("\\label{fig:rtd-chapter-pic-2}"), "{src}");
     let keys: Vec<String> =
-        cx.read(|cx| doc.read(cx).labels().into_iter().map(|l| l.key).collect());
+        cx.read(|cx| doc.read(cx).labels(cx).into_iter().map(|l| l.key).collect());
     assert_eq!(
         keys,
         ["sec:top", "fig:rtd-chapter-pic", "fig:rtd-chapter-pic-2"]

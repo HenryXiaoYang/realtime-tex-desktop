@@ -2,6 +2,7 @@
 // into messages. Also where rtex, its build files and TeX are found.
 use super::protocol::{Msg, parse};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -92,6 +93,8 @@ pub struct Rtex {
     build: PathBuf,
     /// The file edited (relative to the root): the main file, or one it \input's.
     file: String,
+    /// The other files as they were last given.
+    given: HashMap<String, String>,
 }
 
 impl Rtex {
@@ -151,6 +154,7 @@ impl Rtex {
             proc,
             build: build.to_owned(),
             file: file.to_string(),
+            given: HashMap::new(),
         })
     }
 
@@ -240,6 +244,7 @@ impl Rtex {
     }
 
     /// Whether it has yet to start, the older rtex in its build folder still ending.
+    #[cfg(test)]
     pub fn waiting(&self) -> bool {
         matches!(*self.proc.lock().unwrap(), Proc::Waiting(_))
     }
@@ -258,9 +263,20 @@ impl Rtex {
         self.send(json!({"cmd": "edit", "path": path, "start": start, "end": end, "text": text}));
     }
 
-    /// The project's file `path` made to read `text`, whatever it has on disk.
-    pub fn set_document(&mut self, path: &str, text: &str) {
+    /// The file edited made to read `text`, whatever it has on disk.
+    pub fn set_edited(&mut self, text: &str) {
+        self.send(json!({"cmd": "set_document", "path": self.file, "text": text}));
+    }
+
+    /// Another file of the document made to read `text`, whatever it has on disk: rtex keeps a copy
+    /// of each, which it reads but once. False when that is what it was last given.
+    pub fn give(&mut self, path: String, text: String) -> bool {
+        if self.given.get(&path) == Some(&text) {
+            return false;
+        }
         self.send(json!({"cmd": "set_document", "path": path, "text": text}));
+        self.given.insert(path, text);
+        true
     }
 
     /// Typeset the whole document to a PDF at `out`; answered by a PdfExported event.

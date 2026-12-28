@@ -10,7 +10,7 @@ use std::path::PathBuf;
 pub(super) struct Paper<'a> {
     pub(super) ws: Entity<Workspace>,
     pub(super) cx: &'a mut VisualTestContext,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
 }
 
 type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);

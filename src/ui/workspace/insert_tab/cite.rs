@@ -35,7 +35,7 @@ impl Workspace {
         let Some(doc) = self.doc().cloned().filter(|_| self.visual(cx)) else {
             return;
         };
-        let files = doc.read(cx).files();
+        let files = doc.read(cx).files(cx);
         let items = move || {
             let sources = files.bib_entries().into_iter().map(|e| PickItem {
                 group: "Sources".into(),

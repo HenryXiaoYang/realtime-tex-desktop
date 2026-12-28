@@ -42,15 +42,6 @@ impl Doc {
         });
     }
 
-    /// Another file of the document reads `text` now, saved or not: rtex has its own copy, which
-    /// it reads but once.
-    pub fn set_other_file(&mut self, path: &str, text: &str) {
-        if let Some(r) = self.rtex.as_mut() {
-            r.set_document(path, text);
-            self.edits_sent += 1;
-        }
-    }
-
     /// `number` is what `key`, a label just written, is to print.
     pub fn await_number(&mut self, key: &str, number: &str, cx: &mut Context<Self>) {
         self.awaited = (!number.is_empty()).then(|| Awaited {

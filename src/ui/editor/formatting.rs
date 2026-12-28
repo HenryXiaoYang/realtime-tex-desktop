@@ -143,7 +143,7 @@ impl Doc {
             };
             if let Some(at) = pre {
                 (!declared(&self.source[..at])).then_some(def)
-            } else if self.files().others().iter().any(|s| declared(s)) {
+            } else if self.files(cx).others().iter().any(|s| declared(s)) {
                 None
             } else {
                 self.status =

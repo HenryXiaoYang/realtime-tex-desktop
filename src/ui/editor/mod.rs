@@ -3,6 +3,7 @@
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
 mod authoring;
 mod autoscroll;
+mod chapters;
 mod complete;
 mod disk;
 #[cfg(test)]
@@ -450,6 +451,8 @@ pub struct Doc {
     root: PathBuf,
     /// Relative to `root`.
     pub path: String,
+    /// The file itself, as it was when opened: links followed, and the same once it is gone.
+    file: PathBuf,
     /// Typeset with rtex (a .tex file); otherwise edited as plain source.
     pub tex: bool,
     deferred: bool,
@@ -591,6 +594,8 @@ pub struct Doc {
     /// Text typed since the pages last caught up, drawn at the caret until they do.
     overlay: Option<Overlay>,
     awaited: Option<numbers::Awaited>,
+    /// The document's other files being read for rtex.
+    look: Option<Task<()>>,
     /// The undo step typing is in.
     typing: Option<Typing>,
     /// Caret maps by (block start, page), until the blocks or the source change.
@@ -632,10 +637,11 @@ pub struct Doc {
     /// A history jump to a reopened file may precede the first layout.
     pending_page: Option<u32>,
     reference: Option<references::Preview>,
-    /// Edits sent to rtex, and the source revision it began at (what its first reply had): the
-    /// revision of the last edit is their sum.
+    /// Edits sent to rtex.
     edits_sent: u64,
-    first_revision: Option<u64>,
+    /// The source revision rtex last answered with, and the edits and files it has yet to answer.
+    revision: u64,
+    unanswered: u64,
     /// When the last edit was made.
     edited_at: Instant,
     /// What the last edit made: the bytes it wrote.
@@ -663,7 +669,9 @@ impl Doc {
         cx: &mut Context<Self>,
     ) -> Self {
         let tex = path.ends_with(".tex");
-        let source = disk::read(&root.join(&path), tex);
+        let file = root.join(&path);
+        let source = disk::read(&file, tex);
+        let file = file.canonicalize().unwrap_or(file);
         // an editor (not a textarea) for its completion menu; it never scrolls: the box grows to
         // its text and the page below moves
         let input = cx.new(|cx| box_state(tex, window, cx));
@@ -744,6 +752,7 @@ impl Doc {
             view_images: HashMap::new(),
             root,
             path,
+            file,
             tex,
             source: String::new(),
             dirty: false,
@@ -812,7 +821,8 @@ impl Doc {
             box_fit: Default::default(),
             formula_tab: 0,
             edits_sent: 0,
-            first_revision: None,
+            revision: 0,
+            unanswered: 0,
             edited_at: Instant::now(),
             menu_target: Default::default(),
             menu_facts: Default::default(),
@@ -836,6 +846,7 @@ impl Doc {
             caret: None,
             overlay: None,
             awaited: None,
+            look: None,
             typing: None,
             maps: Default::default(),
             page_text: Default::default(),
@@ -897,6 +908,7 @@ impl Doc {
                 return this;
             }
         };
+        this.now_open(cx);
         this.refresh_outline();
         this.disk = disk::Disk::of(&this.source, crlf, &this.root, &this.path);
         this.recover();
@@ -938,22 +950,17 @@ impl Doc {
             Ok(mut r) => {
                 // rtex read the file itself: its offsets must be those of the text here
                 // (which has Unix line endings whatever the file has)
-                let file = self.root.join(&self.path);
-                // (one that has yet to start would read the edits made until then, and be sent them)
-                if self.chapter_only()
-                    || r.waiting()
-                    || std::fs::read_to_string(file).is_ok_and(|t| t != self.source)
-                {
-                    r.set_document(&self.path, &self.source);
-                }
-                r.request_spans();
-                self.spans_pending = 1;
-                (self.edits_sent, self.first_revision) = (0, None);
+                r.set_edited(&self.source);
+                self.rtex = Some(r);
+                // (its count starts at 1)
+                (self.edits_sent, self.revision, self.unanswered) = (0, 1, 1);
+                self.give_files(cx);
+                self.spans_pending = 0;
+                self.ask_spans();
                 self.kept_revision = None;
                 // it deletes the layout PDFs of the one before, and counts its own from the start
                 self.layout_version = 0;
                 self.cached_layout_pdf.take();
-                self.rtex = Some(r);
                 self.full_run_started();
                 self.status = "Typesetting…".into();
                 if std::mem::take(&mut self.engine_failed) {
@@ -1042,7 +1049,10 @@ impl Doc {
     /// engine started again (on the file, saved first) if it had stopped.
     pub fn recompile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.rtex {
-            Some(_) => self.run_now(),
+            Some(_) => {
+                self.give_files(cx);
+                self.run_now()
+            }
             None if self.tex => {
                 self.save(cx);
                 self.start_engine(window, cx);
@@ -1078,11 +1088,8 @@ impl Doc {
             return false;
         }
         self.save(cx);
-        if let Some(r) = self.rtex.as_mut() {
-            r.request_layout();
-        }
-        self.compiling = true;
-        self.full_run_started();
+        self.give_files(cx);
+        self.run_now();
         self.quit_runs = runs;
         self.status = "Compiling before quitting… (⌘Q again quits now)".into();
         cx.notify();
@@ -1114,6 +1121,7 @@ impl Doc {
         if self.quit_export != QuitExport::Wanted {
             return;
         }
+        self.give_files(cx);
         let Some(r) = self.rtex.as_mut() else {
             self.quit_export = QuitExport::No;
             return;
@@ -1202,6 +1210,7 @@ impl Doc {
                     if this.chapter_only() {
                         return;
                     }
+                    this.give_files(cx);
                     if let Some(r) = this.rtex.as_mut() {
                         r.export_pdf(&out);
                         this.export_started(&out, cx);

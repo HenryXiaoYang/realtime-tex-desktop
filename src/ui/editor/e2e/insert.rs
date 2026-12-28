@@ -48,7 +48,10 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     );
     // a cross-reference to it
     doc.update(cx, |d, cx| {
-        let l = d.labels().into_iter().find(|l| l.key == "fig:rtd-test-pic");
+        let l = d
+            .labels(cx)
+            .into_iter()
+            .find(|l| l.key == "fig:rtd-test-pic");
         let l = l.expect("its label");
         assert_eq!(l.kind, "Figure");
         // (graphicx went into the preamble, above it)

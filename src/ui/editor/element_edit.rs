@@ -106,8 +106,8 @@ impl Doc {
     }
 
     /// How many marked changes the document has in its title and in its other files.
-    fn changes_elsewhere(&self) -> usize {
-        let others = self.files().others();
+    fn changes_elsewhere(&self, cx: &App) -> usize {
+        let others = self.files(cx).others();
         document::review::count_in_title(&self.source)
             + others
                 .iter()
@@ -118,7 +118,7 @@ impl Doc {
     /// Every marked change accepted (or rejected), as one undo step; false when there are none.
     pub fn resolve_changes(&mut self, accept: bool, cx: &mut Context<Self>) -> bool {
         // the title's and the other files' are left, which is said
-        let left = match self.changes_elsewhere() {
+        let left = match self.changes_elsewhere(cx) {
             0 => String::new(),
             n => format!("; {n} in the title or the document’s other files left as they are"),
         };

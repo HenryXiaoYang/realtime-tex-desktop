@@ -126,7 +126,16 @@ pub enum Msg {
     },
     Spans(Vec<Span>),
     Status(String),
-    /// An edit (or the engine after it) went to the full compile instead of the live path.
+    /// The answer to an edit or to a file given: the source revision now, whether it went to the
+    /// full compile instead of the live path, and whether it is a file given that was different.
+    Taken {
+        revision: u64,
+        background: bool,
+        given: bool,
+    },
+    /// The same for one that could not be: nothing changed.
+    Refused(String),
+    /// The engine sent an edit to the full compile after all.
     Compiling,
     /// The full LaTeX run failed: the last good layout stays.
     Failed,
@@ -216,8 +225,16 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
     }
     match v["reply"].as_str()? {
         "spans" => Some(Msg::Spans(serde_json::from_value(v["spans"].take()).ok()?)),
-        "edit" if v["result"]["routed"] != "fast" => Some(Msg::Compiling),
-        "error" => Some(Msg::Status(format!(
+        reply @ ("edit" | "set_document") => {
+            let r = &v["result"];
+            let changed = r["reasons"][0] != "unchanged";
+            Some(Msg::Taken {
+                revision: r["source_revision"].as_u64()?,
+                background: changed && r["routed"] != "fast",
+                given: changed && reply == "set_document",
+            })
+        }
+        "error" => Some(Msg::Refused(format!(
             "rtex: {}",
             v["message"].as_str().unwrap_or("")
         ))),
@@ -263,6 +280,31 @@ mod tests {
         assert_eq!(pending(&event), Some(3));
         event["convergence"] = serde_json::json!({"state": "Converged"});
         assert_eq!(pending(&event), None);
+    }
+
+    #[test]
+    fn a_file_given_as_it_was_changes_nothing() {
+        let answer = |reply, reason: &str, routed| {
+            let v = serde_json::json!({"reply": reply, "result":
+                {"source_revision": 4, "routed": routed, "reasons": [reason]}});
+            match parse(&v.to_string()) {
+                Some(Msg::Taken {
+                    revision: 4,
+                    background,
+                    given,
+                }) => (background, given),
+                m => panic!("{m:?}"),
+            }
+        };
+        let same = answer("set_document", "unchanged", "background");
+        assert_eq!(same, (false, false));
+        assert_eq!(answer("set_document", "", "fast"), (false, true));
+        assert_eq!(
+            answer("set_document", "new file", "background"),
+            (true, true)
+        );
+        assert_eq!(answer("edit", "", "fast"), (false, false));
+        assert_eq!(answer("edit", "", "background"), (true, false));
     }
 
     #[test]

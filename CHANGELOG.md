@@ -21,6 +21,8 @@
 
 ### Long documents and academic writing
 
+- Show the latest text of every file of a document on its pages and in the exported PDF, typed in
+  any tab or changed on disk.
 - Preview an included chapter, adjust the page image budget and inspect performance.
   Reuse saved page images and unchanged search paragraphs between edits.
 - Use Layout, References and contextual ribbon tabs, drag sections in the outline,

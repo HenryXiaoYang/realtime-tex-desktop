@@ -12,7 +12,7 @@ impl Workspace {
         let Some(doc) = self.doc().cloned().filter(|_| self.visual(cx)) else {
             return;
         };
-        let (files, dir) = (doc.read(cx).files(), doc.read(cx).dir());
+        let (files, dir) = (doc.read(cx).files(cx), doc.read(cx).dir());
         let (root, path) = (self.root.clone(), doc.read(cx).path.clone());
         // what the rows are, for the one that is picked
         type Read = (Vec<(PathBuf, String)>, refer::Whole, Vec<refer::Target>);
@@ -87,7 +87,7 @@ impl Workspace {
                 return;
             }
             doc.update(cx, |d, cx| {
-                d.set_other_file(&change.path, &change.after);
+                d.give_files(cx);
                 d.insert_inline(&tex, &[], cx);
                 d.await_number(&key, &target.number, cx);
             });
