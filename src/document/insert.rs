@@ -183,14 +183,19 @@ fn in_comment(src: &str, at: usize) -> bool {
     super::preamble::commented(src, at)
 }
 
-/// The files `text` brings in with `\input`, `\include` and `\subfile`, by the names it gives.
-fn includes(text: &str) -> Vec<String> {
+/// The files `text` brings in with `\input`, `\include` and `\subfile`: where the command stands,
+/// and the name it gives.
+pub(super) fn includes(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut out = vec![];
+    let verbatim = super::scan::verbatim_regions(text);
     for cmd in ["\\input", "\\include", "\\subfile"] {
         for (i, _) in text.match_indices(cmd) {
             let open = i + cmd.len();
             // `\inputminted` is another command; a name in a comment is no file
-            if text[open..].starts_with(|c: char| c.is_ascii_alphabetic()) || in_comment(text, i) {
+            if text[open..].starts_with(|c: char| c.is_ascii_alphabetic())
+                || in_comment(text, i)
+                || verbatim.iter().any(|r| r.contains(&i))
+            {
                 continue;
             }
             let open = open + text[open..].len() - text[open..].trim_start_matches(' ').len();
@@ -199,20 +204,43 @@ fn includes(text: &str) -> Vec<String> {
             {
                 let name = text[open + 1..close].trim();
                 if !name.is_empty() && !name.contains(['\\', '#', '$']) {
-                    out.push((i, name.to_string()));
+                    out.push((i..close + 1, name.to_string()));
                 }
             }
         }
     }
-    out.sort();
-    out.into_iter().map(|(_, n)| n).collect()
+    out.sort_by_key(|(at, _)| at.start);
+    out
+}
+
+/// The file that `name` in a document whose names count from `dir` means, by the file itself and
+/// not the way it was named; none for one that is not there, or by an absolute name.
+pub(super) fn brought_in(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
+    let found = [format!("{name}.tex"), name.to_string()]
+        .into_iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file())?;
+    let found = Some(found).filter(|p| p.starts_with(dir))?;
+    Some(found.canonicalize().unwrap_or(found))
 }
 
 /// `text` (the file `path`) and every .tex file it brings in, and those bring in, in the order
 /// LaTeX reads them and each once: the path and the text. Names are relative to `dir`, the
 /// folder of the main document, as LaTeX takes them; a file that is not there is left out.
-pub fn tex_tree(path: &Path, text: &str, dir: &Path) -> Vec<(std::path::PathBuf, String)> {
-    fn walk(path: &Path, text: &str, dir: &Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+/// `read` gives the text of the others: the disk's, or what is open.
+pub fn tex_tree(
+    path: &Path,
+    text: &str,
+    dir: &Path,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> Vec<(std::path::PathBuf, String)> {
+    fn walk(
+        path: &Path,
+        text: &str,
+        dir: &Path,
+        read: &dyn Fn(&Path) -> Option<String>,
+        out: &mut Vec<(std::path::PathBuf, String)>,
+    ) {
         // by the file itself, not the way it was named (`./a`, `b/../a`); a cap against a very
         // large project, or names that go round in a loop
         let path = path.canonicalize().unwrap_or(path.to_path_buf());
@@ -220,23 +248,17 @@ pub fn tex_tree(path: &Path, text: &str, dir: &Path) -> Vec<(std::path::PathBuf,
             return;
         }
         out.push((path, text.to_string()));
-        for name in includes(text) {
-            // an absolute name is not one of the project's
-            let named = dir.join(&name);
-            let found = [format!("{name}.tex"), name]
-                .into_iter()
-                .map(|n| dir.join(n))
-                .find(|p| p.is_file());
-            let Some(p) = found.filter(|_| named.starts_with(dir)) else {
+        for (_, name) in includes(text) {
+            let Some(p) = brought_in(dir, &name) else {
                 continue;
             };
-            if let Ok(t) = std::fs::read_to_string(&p) {
-                walk(&p, &t, dir, out);
+            if let Some(t) = read(&p) {
+                walk(&p, &t, dir, read, out);
             }
         }
     }
     let mut out = vec![];
-    walk(path, text, dir, &mut out);
+    walk(path, text, dir, read, &mut out);
     out
 }
 
@@ -579,7 +601,8 @@ mod tests {
     #[test]
     fn includes_are_the_files_a_text_brings_in_in_order() {
         let t = "\\input{a} text \\include{b/c}\n% \\input{no}\n\\inputminted{x}{y}\n\\subfile{d.e} \\input {f}\n\\input{\\jobname}";
-        assert_eq!(includes(t), ["a", "b/c", "d.e", "f"]);
+        let names: Vec<_> = includes(t).into_iter().map(|(_, n)| n).collect();
+        assert_eq!(names, ["a", "b/c", "d.e", "f"]);
     }
 
     #[test]
@@ -596,7 +619,9 @@ mod tests {
         w("ch/two.tex", "two \\input{main}");
         w("ch/three.tex", "three");
         let main = std::fs::read_to_string(d.join("main.tex")).unwrap();
-        let tree = tex_tree(&d.join("main.tex"), &main, &d);
+        let tree = tex_tree(&d.join("main.tex"), &main, &d, &|p| {
+            std::fs::read_to_string(p).ok()
+        });
         let names: Vec<_> = tree
             .iter()
             .map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string())

@@ -518,7 +518,12 @@ impl Workspace {
                     self.open_file_row(i, false, window, cx)
                 }
             }
-            (Some(Step::Toggle), Side::Outline) | (None, _) => {}
+            (Some(Step::Toggle), Side::Outline) => {
+                if let Some(i) = self.headings.list.at(&self.headings.shown) {
+                    self.toggle_heading(i, cx)
+                }
+            }
+            (None, _) => {}
         }
     }
 
@@ -555,10 +560,17 @@ impl Workspace {
     }
 
     fn rename_row(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        if side == Side::Files
-            && let [rel] = &self.files.picked()[..]
-        {
-            self.start_rename(rel.clone(), window, cx)
+        match side {
+            Side::Files => {
+                if let [rel] = &self.files.picked()[..] {
+                    self.start_rename(rel.clone(), window, cx)
+                }
+            }
+            Side::Outline => {
+                if let Some(id) = self.headings.list.cursor.clone() {
+                    self.start_retitle(id, window, cx)
+                }
+            }
         }
     }
 
@@ -597,8 +609,9 @@ impl Workspace {
         self.filter_rows(side, cx);
         if let Some(id) = self.rows(side).cursor.clone() {
             // where it was found, among all the others now
-            if side == Side::Files {
-                self.reveal(&id, cx);
+            match side {
+                Side::Files => self.reveal(&id, cx),
+                Side::Outline => self.reveal_heading(&id, cx),
             }
             self.rows(side).show(id);
         }
@@ -611,7 +624,7 @@ impl Workspace {
     fn filter_rows(&mut self, side: Side, cx: &mut Context<Self>) {
         match side {
             Side::Files => self.filter_files(cx),
-            Side::Outline => {}
+            Side::Outline => self.filter_headings(cx),
         }
     }
 
@@ -731,7 +744,12 @@ fn row_keys(list: Stateful<Div>, side: Side, cx: &mut Context<Workspace>) -> Sta
         cx.listener(move |this, _: &FilterRows, window, cx| this.open_filter(side, window, cx)),
     )
     .on_action(cx.listener(move |this, _: &LeaveRows, window, cx| {
-        if cx.stop_active_drag(window) || side == Side::Files && this.let_go(cx) {
+        let done = match side {
+            _ if cx.stop_active_drag(window) => true,
+            Side::Files => this.let_go(cx),
+            Side::Outline => this.cancel_retitle(window, cx),
+        };
+        if done {
             return;
         }
         this.take_keys(window, cx)
@@ -915,6 +933,15 @@ pub(super) fn cut(
     };
     let (head, tail) = name.split_at(name.floor_char_boundary(at));
     let shown = start(head, room - wide(&format!("…{tail}")));
+    if shown.chars().count() < 3 {
+        // hardly any room: the extension alone after its start, or not even that
+        let end = name.rfind('.').map_or("", |i| &name[i..]);
+        let short = start(name, room - wide(&format!("…{end}")));
+        return Some(match short.chars().count() {
+            0..2 => format!("{}…", start(name, room - wide("…"))).into(),
+            _ => format!("{short}…{end}").into(),
+        });
+    }
     let own = differs(name, others);
     if own < shown.len() || own >= name.len() - tail.len() {
         return Some(format!("{shown}…{tail}").into());
@@ -949,14 +976,23 @@ pub(super) fn here(cx: &App) -> Div {
 }
 
 /// The field a row's name is typed in; why it cannot be is under it, over the rows there.
-pub(super) fn field(field: &Entity<TextField>, error: Option<String>, cx: &App) -> Div {
+pub(super) fn field(
+    field: &Entity<TextField>,
+    error: Option<String>,
+    label: &'static str,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     div()
         .relative()
         .w_full()
         // (the press is the field's: the list would take the keys)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(small_input(field).box_style(|b| b.h(px(24.0))))
+        .child(
+            small_input(field)
+                .aria_label(label)
+                .box_style(|b| b.h(px(24.0))),
+        )
         .children(error.map(|why| {
             deferred(
                 div()

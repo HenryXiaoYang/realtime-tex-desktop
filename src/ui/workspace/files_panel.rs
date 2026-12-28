@@ -361,7 +361,10 @@ impl Workspace {
                 let look = this.update_in(cx, |this, window, cx| {
                     let looked_at = tick == 0 || window.is_window_active();
                     let due = tick.is_multiple_of(3) && looked_at;
-                    due.then(|| this.look_at_git(cx))
+                    due.then(|| {
+                        this.look_at_headings(true, cx);
+                        this.look_at_git(cx)
+                    })
                 });
                 match look {
                     Ok(Some(look)) => look.await,
@@ -965,7 +968,7 @@ impl Workspace {
                     cx.stop_propagation();
                 }
             }))
-            .child(rows::field(field, error, cx))
+            .child(rows::field(field, error, "Name", cx))
     }
 }
 

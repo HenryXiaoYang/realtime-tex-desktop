@@ -5,6 +5,12 @@
 - Draw the app with [beui](https://github.com/HenryXiaoYang/beui-for-gpui): its light and dark
   themes, Inter, the document on a rounded card, and its motion. Drag a file's tab to move it.
   The other themes, theme files, accent and page colours are gone.
+- Work with files in the project panel as in a file manager: keys, several files selected, drag into
+  folders and from Finder or Explorer, cut, copy, paste, duplicate and undo. Moving or renaming a file
+  that the TeX names asks before it changes those names. Rows show unsaved edits, LaTeX errors and
+  the state in Git, and a filter finds files by name.
+- See the whole paper in the outline, also when it is in several files. Fold sections, filter them,
+  rename, promote, demote and move them, and list figures, tables and equations.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies

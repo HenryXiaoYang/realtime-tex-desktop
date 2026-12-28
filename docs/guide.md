@@ -316,10 +316,50 @@ Images and linked files still need to be available in the destination project.
 
 ## Manage files
 
-- Right-click a file or folder in the project panel: Open, Open in Default App, New File, New
-  Folder, Reveal in Finder, Copy Path, Copy Relative Path, Rename… (in place; Enter renames,
-  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one), and once a full run has finished it takes the numbers from the contents page LaTeX wrote, where that lists the heading. It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
-  Go to Section, Edit Heading, Show in Source, Copy Title.
+- The project panel (⌘\) has the project's files above the document's outline. Drag the line between
+  them, or click a title to fold its part.
+- The keys in both: ↑/↓, Home and End go through the rows, → and ← unfold, fold and go to what a row
+  is in, and typing the start of a name goes to it. Enter opens the row, Space opens it and leaves the
+  keys in the list, Escape goes back to the pages.
+- ⌘F in either, or the magnifier beside its title, finds a row by name, also in folders and sections
+  that are folded away. Enter opens the first one, Escape shows all rows again.
+
+### The files
+
+- Click a file to open it, double-click to go on typing in it. ⇧-click and ⌘-click (Ctrl-click on
+  Windows and Linux) select several, and the commands below act on all of them.
+- Drag files into a folder, which opens when you hold them over it. Files dropped from Finder or
+  Explorer are copied in. ⌘X, ⌘C, ⌘V and ⌘D cut, copy, paste and duplicate, F2 renames in place, and
+  ⌘⌫ (Delete on Windows and Linux) moves to the Trash. ⌘Z in the files takes back the last move,
+  rename or paste.
+- Nothing is written over: when a name is taken, the app asks whether to keep both. A file with edits
+  not saved is asked about before it goes to the Trash.
+- When a file that moves is named in the TeX (`\input`, `\include`, `\includegraphics`,
+  `\bibliography`, `\addbibresource`…), the app says how many names there are and in which files, and
+  asks before it changes them. A name it cannot be sure of is left as it is.
+- The signs on a row: a dot for edits not saved, a cross for LaTeX errors, a pencil for a file changed
+  since the last commit, a plus for one that is not in Git yet, two branches for a conflict. A folder
+  has the signs of what is in it, and a tooltip says each in words. The open book is the main file.
+- Right-click for these and Open in Default App, New File, New Folder, Reveal in Finder, Copy Path and
+  Copy Relative Path.
+
+### The outline
+
+- It shows the sections of the whole document in order, whichever of its files is open; those of other
+  files are fainter, and a click opens the right one. The section you are reading is marked, or the
+  one it is folded away in. Folds are kept for the next time.
+- Headings are numbered as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a
+  `[short title]` shown when a heading has one), and once a full run has finished they have the numbers
+  from the contents page LaTeX wrote.
+- F2 renames a heading in its row, as TeX. ⌥⇧← and ⌥⇧→ (Alt+Shift on Windows and Linux) take it a
+  level up or down with everything under it, ⌥⇧↑ and ⌥⇧↓ move its section past the one before or
+  after, and so does dragging it. Chapters in files of their own change places by their `\include`
+  lines. Each is one step for ⌘Z.
+- The picture button lists figures, tables and equations with a caption or a label too.
+- Right-click a heading for these and Go to Section, Edit Heading, Show in Source and Copy Title.
+
+### Tabs and typesetting
+
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
   open as source, PDFs and PNG/JPEG images open in a viewer (zoom, Fit Width and pinch work there too). Auto-save is on by default, so closing a tab or the window, or quitting, saves the edits without asking. Only with auto-save turned off in Settings → Saving does closing or quitting with edits not saved ask first: Save, Don’t Save (the files stay as they are on disk) or Cancel. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
 - A `.tex` file typeset before shows its last pages as soon as it opens, to read and scroll only, until the new ones are ready (which takes minutes for a long document). A label at the top says which they are: **Last typeset pages · updating…**, **Saved pages that don’t match the file · updating…** when the files have changed since, or hold unsaved changes you didn’t keep, (small edits are typeset a paragraph at a time, so about 20 seconds after you stop typing the app has the whole document typeset once more to bring the saved pages up to date; changes made just before closing may not be in them), or **Saved pages · couldn’t be updated** when LaTeX or rtex failed. Clearing the build cache (Settings) removes them.
@@ -420,6 +460,9 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌘L ⌘E ⌘R ⌘J | Align left, center, right, justify |
 | ⌘⇧E | Switch between Visual and Source |
 | ⌃⇧↑ / ⌃⇧↓ | Move the paragraph at the caret (or the selected blocks) up / down |
+| ⌘F / F2 | In the project panel: find a file or heading / rename it |
+| ⌘D / ⌘⌫ | In the project's files: duplicate / move to the Trash (Delete on Windows and Linux) |
+| ⌥⇧← ⌥⇧→ ⌥⇧↑ ⌥⇧↓ | In the outline: promote, demote, move the section up, down |
 
 Every shortcut above except the plain editing keys can be changed in Settings → Keyboard
 shortcuts: click a key and press the new one (Escape cancels); a key another command has asks

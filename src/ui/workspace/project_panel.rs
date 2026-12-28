@@ -27,8 +27,10 @@ impl Workspace {
             .flex_col()
             .child(self.panel_header(Side::Outline, cx))
             .when(outline_open, |d| {
+                let filter = self.filter_bar(Side::Outline, cx);
                 let list = self.render_headings(window, cx);
-                d.child(div().flex_1().min_h_0().child(list))
+                d.children(filter)
+                    .child(div().flex_1().min_h_0().child(list))
             });
         // files above, outline below, with a divider to drag between them; when one is folded
         // the other takes the room (its title alone stays)
@@ -125,68 +127,111 @@ impl Workspace {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.muted_foreground)
             .child(fold)
-            .when(open && side == Side::Files, |d| {
-                d.child(self.file_tools(cx))
+            .when(open, |d| {
+                d.child(match side {
+                    Side::Files => self.file_tools(cx),
+                    Side::Outline => self.outline_tools(cx),
+                })
             })
     }
 
-    /// The file tree's buttons; those that make files and fold go in a menu of their own where
-    /// there is no room for them beside the title.
-    fn file_tools(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let filtering = self.files.list.filtering;
-        let find = tool("find-file", "icons/search.svg", "Find a File")
-            .selected(filtering)
-            .on_click(cx.listener(move |this, _, w, cx| match filtering {
-                true => this.close_filter(Side::Files, true, w, cx),
-                false => this.open_filter(Side::Files, w, cx),
-            }));
-        let tools = div().flex().flex_none().gap_0p5().child(find);
-        type Act = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
-        let acts: [(&'static str, &'static str, &'static str, Act); 3] = [
-            (
+    fn file_tools(&mut self, cx: &mut Context<Self>) -> Div {
+        let acts = vec![
+            Tool(
                 "new-file",
                 "icons/file-plus.svg",
                 "New File",
                 |this, w, cx| this.new_entry(&this.target_folder(), false, w, cx),
             ),
-            (
+            Tool(
                 "new-folder",
                 "icons/folder-plus.svg",
                 "New Folder",
                 |this, w, cx| this.new_entry(&this.target_folder(), true, w, cx),
             ),
-            (
+            Tool(
                 "collapse",
                 "icons/list-collapse.svg",
                 "Collapse All",
                 |this, _, cx| this.collapse_tree(cx),
             ),
         ];
+        self.list_tools(Side::Files, ("find-file", "Find a File"), acts, cx)
+    }
+
+    fn outline_tools(&mut self, cx: &mut Context<Self>) -> Div {
+        let floats = match self.headings.floats {
+            true => "Hide Figures, Tables and Equations",
+            false => "Show Figures, Tables and Equations",
+        };
+        let fold = match self.headings.unfolded() {
+            true => ("icons/list-collapse.svg", "Collapse All"),
+            false => ("icons/list-tree.svg", "Expand All"),
+        };
+        let acts = vec![
+            Tool("floats", "icons/image.svg", floats, |this, _, cx| {
+                this.toggle_floats(cx)
+            }),
+            Tool("fold-headings", fold.0, fold.1, |this, _, cx| {
+                this.fold_headings(cx)
+            }),
+        ];
+        self.list_tools(Side::Outline, ("find-heading", "Find a Heading"), acts, cx)
+    }
+
+    /// The buttons beside a list's title: its filter, and others, which go in a menu of their own
+    /// where there is no room for them.
+    fn list_tools(
+        &mut self,
+        side: Side,
+        (find, tip): (&'static str, &'static str),
+        acts: Vec<Tool>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let filtering = self.rows(side).filtering;
+        let find = tool(find, "icons/search.svg", tip)
+            .selected(filtering)
+            .on_click(cx.listener(move |this, _, w, cx| match filtering {
+                true => this.close_filter(side, true, w, cx),
+                false => this.open_filter(side, w, cx),
+            }));
+        let tools = div().flex().flex_none().gap_0p5().child(find);
         // (0: not measured yet)
         if !(1.0..185.0).contains(&self.fit.left_w.get()) {
-            return tools.children(acts.map(|(id, icon, tip, act)| {
-                tool(id, icon, tip).on_click(cx.listener(move |this, _, w, cx| act(this, w, cx)))
+            let floats = self.headings.floats;
+            return tools.children(acts.into_iter().map(|Tool(id, icon, tip, act)| {
+                tool(id, icon, tip)
+                    .when(id == "floats", |b| b.selected(floats))
+                    .on_click(cx.listener(move |this, _, w, cx| act(this, w, cx)))
             }));
         }
         let weak = cx.entity().downgrade();
-        let more = tool(
-            "more-files",
-            "icons/ellipsis.svg",
-            "New File, New Folder, Collapse All",
-        );
+        let id = match side {
+            Side::Files => "more-files",
+            Side::Outline => "more-headings",
+        };
+        let more = tool(id, "icons/ellipsis.svg", "More");
         tools.child(crate::ui::controls::menu(more, move |_, _| {
-            let item = |(id, _, label, act): (&'static str, &str, &'static str, Act)| {
-                let weak = weak.clone();
-                let item = MenuItem::new(id).label(label);
+            let item = |Tool(id, _, label, act): &Tool| {
+                let (weak, act) = (weak.clone(), *act);
+                let item = MenuItem::new(*id).label(*label);
                 let item = item.on_select(move |w, cx| {
                     let _ = weak.update(cx, |this, cx| act(this, w, cx));
                 });
                 MenuEntry::from(item)
             };
-            Vec::from(acts.map(item))
+            acts.iter().map(item).collect()
         }))
     }
 }
+
+/// A button of a list, or an item of its menu: id, icon, words and what it does.
+struct Tool(
+    &'static str,
+    &'static str,
+    &'static str,
+    fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
+);
 
 fn tool(id: &'static str, icon: &'static str, tip: &'static str) -> Button {
     Button::new(id)
@@ -573,6 +618,34 @@ mod tests {
                 "{row:?}"
             );
         }
+        let cut = |name: &str, others: [&str; 2], room, cx: &mut VisualTestContext| {
+            let others = others.map(|o| Some(o.to_string().into()));
+            let cut = cx.update(|w, _| super::super::rows::cut(name, &others, room, false, w));
+            cut.unwrap().to_string()
+        };
+        // two that would read the same show where they differ
+        let pair = ["rod-after-ten-minutes.png", "rod-after-twenty-minutes.png"];
+        let (a, b) = (
+            cut(pair[0], [pair[1], "x"], 110.0, cx),
+            cut(pair[1], [pair[0], "x"], 110.0, cx),
+        );
+        assert!(
+            a.contains("ten") && b.contains("tw") && a.ends_with(".png"),
+            "{a} {b}"
+        );
+        // hardly any room at all
+        for room in [70.0, 50.0, 30.0] {
+            let name = cut(
+                "experiments.tex",
+                ["chapters", "introduction.tex"],
+                room,
+                cx,
+            );
+            assert!(
+                name.starts_with("ex") && name.matches('…').count() == 1,
+                "{name}"
+            );
+        }
         let name = cx.debug_bounds("name-2").unwrap();
         assert!(
             name.size.width > px(40.0) && name.right() <= list.right(),
@@ -710,6 +783,144 @@ mod tests {
         ws.update_in(cx, |ws, w, cx| ws.open_filter(Side::Files, w, cx));
         press("z z z", cx);
         assert!(rows(cx).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Tab goes from the filter to its list, past the outline's tools to the outline, and back.
+    #[gpui_kit::test]
+    fn tab_goes_from_the_filter_to_the_lists(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = tree("tree-stops", cx);
+        let stop = |cx: &mut VisualTestContext| {
+            let (files, outline) = cx.read(|cx| {
+                let ws = ws.read(cx);
+                (ws.files.list.focus.clone(), ws.headings.list.focus.clone())
+            });
+            cx.update(|window, _| {
+                let in_field = window.context_stack().iter().any(|c| c.contains("Input"));
+                match () {
+                    _ if files.is_focused(window) => "files",
+                    _ if outline.is_focused(window) => "outline",
+                    _ if in_field => "filter",
+                    _ => "tool",
+                }
+            })
+        };
+        press(&platform_key("cmd-f"), cx);
+        let mut stops = vec![stop(cx)];
+        for key in ["tab"; 5].into_iter().chain(["shift-tab"; 5]) {
+            press(key, cx);
+            stops.push(stop(cx));
+        }
+        let there = ["filter", "files", "tool", "tool", "tool", "outline"];
+        let back = there.iter().rev().skip(1);
+        assert_eq!(stops, there.iter().chain(back).copied().collect::<Vec<_>>());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// How long the panel takes in a project of 5,000 files and a thesis of 500 headings.
+    #[gpui_kit::test]
+    #[ignore = "a measurement: run it alone, with --nocapture"]
+    fn a_large_project_stays_quick(cx: &mut TestAppContext) {
+        use std::time::Instant;
+        let mut files: Vec<(String, String)> = (0..4_980)
+            .map(|i| {
+                (
+                    format!("figures/run {}/plot {i}.png", i / 100),
+                    String::new(),
+                )
+            })
+            .collect();
+        let mut main = "\\documentclass{report}\n\\begin{document}\n".to_string();
+        for c in 0..20 {
+            main += &format!("\\include{{ch/{c}}}\n");
+            let mut text = format!("\\chapter{{Chapter {c}}}\n");
+            for s in 0..24 {
+                text += &format!("\\section{{Part {s} of $\\lambda_{c}$}}\n");
+                text += &"A line of the thesis, as long as most of them are.\n".repeat(40);
+            }
+            files.push((format!("ch/{c}.tex"), text));
+        }
+        files.push(("main.tex".into(), main));
+        files.push(("a.txt".into(), "words".into()));
+        let files: Vec<_> = files
+            .iter()
+            .map(|(f, t)| (f.as_str(), t.as_bytes()))
+            .collect();
+        let dir = project("tree-large", &files);
+        let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
+        let time =
+            |what: &str, cx: &mut VisualTestContext, f: &mut dyn FnMut(&mut VisualTestContext)| {
+                let start = Instant::now();
+                for _ in 0..20 {
+                    f(cx);
+                }
+                eprintln!("{what}: {:.2} ms", start.elapsed().as_secs_f64() * 50.0);
+            };
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+        };
+        time("a frame, folded", cx, &mut |cx| draw(cx));
+        let before = Instant::now();
+        ws.update(cx, |ws, cx| {
+            for run in 0..50 {
+                ws.reveal(&format!("figures/run {run}/x"), cx);
+            }
+        });
+        eprintln!(
+            "50 folders opened, on the main thread: {:.2?}",
+            before.elapsed()
+        );
+        cx.run_until_parked();
+        assert!(cx.read(|cx| ws.read(cx).files.shown.len()) > 5_000);
+        assert_eq!(cx.read(|cx| ws.read(cx).headings.shown.len()), 500);
+        time("a frame, 5,000 rows", cx, &mut |cx| draw(cx));
+        let mut at = 0.0;
+        time("a frame, scrolled", cx, &mut |cx| {
+            at -= 900.0;
+            ws.update(cx, |ws, _| {
+                ws.files.list.scroll.set_offset(point(px(0.0), px(at)))
+            });
+            draw(cx)
+        });
+        ws.update_in(cx, |ws, w, cx| ws.files.list.focus.focus(w, cx));
+        time("the down key", cx, &mut |cx| cx.simulate_keystrokes("down"));
+        let before = Instant::now();
+        ws.update_in(cx, |ws, w, cx| ws.open_filter(Side::Files, w, cx));
+        cx.run_until_parked();
+        eprintln!(
+            "all names read for the filter, off the main thread: {:.2?}",
+            before.elapsed()
+        );
+        time("a letter in the filter", cx, &mut |cx| {
+            ws.update(cx, |ws, cx| {
+                let field = ws.files.list.filter.clone();
+                field.update(cx, |f, cx| f.set_text("9", cx));
+                ws.filter_files(cx);
+            });
+            draw(cx)
+        });
+        time(
+            "the outline of 500 headings, off the main thread",
+            cx,
+            &mut |_| {
+                let whole = super::super::headings::look(
+                    &dir,
+                    Some("main.tex"),
+                    &[],
+                    None,
+                    &Default::default(),
+                );
+                assert_eq!(whole.entries.len(), 500);
+            },
+        );
+        ws.update_in(cx, |ws, w, cx| ws.headings.list.focus.focus(w, cx));
+        time("an outline fold", cx, &mut |cx| {
+            ws.update(cx, |ws, cx| ws.toggle_heading(0, cx));
+            draw(cx)
+        });
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

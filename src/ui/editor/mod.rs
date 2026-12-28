@@ -501,6 +501,8 @@ pub struct Doc {
     pub outline: Vec<document::Heading>,
     /// The headings as the last full run numbered them, by its contents file (`.toc`).
     printed: Vec<document::Printed>,
+    /// The contents file of the last full run that had all the edits, and when LaTeX wrote it.
+    pub toc: Option<(std::time::SystemTime, Arc<str>)>,
     toc_task: Option<Task<()>>,
     outline_task: Option<Task<()>>,
     /// The words on the pages as of the last full run (counted when it arrives, not as typed),
@@ -777,6 +779,7 @@ impl Doc {
             blocks: vec![],
             outline: vec![],
             printed: vec![],
+            toc: None,
             toc_task: None,
             outline_task: None,
             words: 0,

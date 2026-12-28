@@ -48,7 +48,9 @@ impl Files {
             std::fs::read_to_string(&main_path).unwrap_or_default()
         };
         let dir = crate::document::main_dir(&self.root, &self.path);
-        let mut files = insert::tex_tree(&main_path, &main_text, &dir);
+        let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| {
+            std::fs::read_to_string(p).ok()
+        });
         if !files.iter().any(|(p, _)| *p == own) {
             files.push((own.clone(), self.source.clone()));
         }

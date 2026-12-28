@@ -31,6 +31,7 @@ const PAGES: &[Option<&str>] = &[Some("Caret")];
 /// The project panel's file tree and outline, and the file tree alone.
 const LISTS: &[Option<&str>] = &[Some(ROWS)];
 const TREE: &[Option<&str>] = &[Some(FILES)];
+const HEADINGS: &[Option<&str>] = &[Some(OUTLINE_ROWS)];
 const BOTH: &[Option<&str>] = &[Some("Caret"), Some("Pages")];
 
 macro_rules! cmd {
@@ -460,6 +461,39 @@ pub fn commands() -> Vec<Command> {
             LISTS,
             "f2",
             RenameRow
+        ),
+        cmd!(
+            "heading-promote",
+            "Project Panel",
+            "Promote Heading",
+            HEADINGS,
+            // as Word's outline
+            "alt-shift-left",
+            PromoteHeading
+        ),
+        cmd!(
+            "heading-demote",
+            "Project Panel",
+            "Demote Heading",
+            HEADINGS,
+            "alt-shift-right",
+            DemoteHeading
+        ),
+        cmd!(
+            "section-up",
+            "Project Panel",
+            "Move Section Up",
+            HEADINGS,
+            "alt-shift-up",
+            MoveSectionUp
+        ),
+        cmd!(
+            "section-down",
+            "Project Panel",
+            "Move Section Down",
+            HEADINGS,
+            "alt-shift-down",
+            MoveSectionDown
         ),
         cmd!(
             "files-duplicate",

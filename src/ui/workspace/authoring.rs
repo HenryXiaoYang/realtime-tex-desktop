@@ -34,19 +34,9 @@ impl Render for DragLabel {
     }
 }
 
-pub(super) struct Section(pub EntityId, pub usize, pub String);
-pub(super) fn section_drag(
-    s: &Section,
-    pointer: Point<Pixels>,
-    _: &mut Window,
-    cx: &mut App,
-) -> Entity<DragLabel> {
-    cx.new(|_| DragLabel::beside(s.2.clone(), pointer))
-}
-
 // Move the complete subtree before an earlier sibling or after a later one.
 // Never cross a parent boundary, the appendix or the document terminator.
-fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
+pub(super) fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
     let hs = document::outline(src);
     let a = hs.iter().position(|h| h.offset == from)?;
     let b = hs.iter().position(|h| h.offset == to)?;
@@ -105,38 +95,6 @@ fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
 pub(super) type Submit =
     Rc<dyn Fn(&mut Workspace, Vec<String>, &mut Window, &mut Context<Workspace>)>;
 impl Workspace {
-    pub(super) fn move_section(
-        &mut self,
-        drag: &Section,
-        to: usize,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(doc) = self.doc().cloned().filter(|d| d.entity_id() == drag.0) else {
-            return;
-        };
-        doc.update(cx, |d, cx| {
-            d.leave(w, cx);
-            if !d
-                .outline
-                .iter()
-                .any(|h| h.offset == drag.1 && h.title == drag.2)
-            {
-                return;
-            }
-            if let Some((new, at)) = reorder(&d.source, drag.1, to) {
-                let old = d.source.clone();
-                d.review_edit(&old, &new, w, cx);
-                if d.source == new {
-                    d.visit_offset(at, w, cx);
-                }
-            } else {
-                d.status = "Drop onto a different heading at the same level in this section".into();
-                cx.notify();
-            }
-        });
-    }
-
     /// Hand focus back before dispatch so a submit action can open a preview.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn form(

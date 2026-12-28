@@ -382,8 +382,9 @@ impl Doc {
                 .flatten()
                 .map(|e| e.path().join(name))
                 .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
-                .max_by_key(|(t, _)| *t);
-            Some((std::fs::read_to_string(newest?.1).ok()?, whole))
+                .max_by_key(|(t, _)| *t)?;
+            let toc: Arc<str> = std::fs::read_to_string(newest.1).ok()?.into();
+            Some((newest.0, toc, whole))
         });
         self.toc_task = Some(cx.spawn(async move |this, cx| {
             let toc = read.await;
@@ -397,8 +398,9 @@ impl Doc {
                     .iter()
                     .map(|h| (h.level, h.number.clone()))
                     .collect();
-                if let Some((toc, whole)) = toc {
+                if let Some((when, toc, whole)) = toc {
                     document::reconcile(&mut outline, &toc, whole);
+                    this.toc = Some((when, toc));
                 }
                 this.printed = was
                     .into_iter()

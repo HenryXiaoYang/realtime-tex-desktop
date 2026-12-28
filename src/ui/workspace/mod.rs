@@ -14,6 +14,7 @@ mod reader;
 mod rows;
 mod runtime;
 // it finds elements by `debug_selector`, which gpui records in debug builds only
+mod headings;
 #[cfg(all(test, debug_assertions))]
 mod insets;
 mod layout;
@@ -38,6 +39,9 @@ mod widgets;
 
 use files::*;
 pub use files_panel::{DuplicateFiles, FILES, TrashFiles};
+pub use outline_panel::{
+    DemoteHeading, HEADINGS as OUTLINE_ROWS, MoveSectionDown, MoveSectionUp, PromoteHeading,
+};
 pub use rows::{FilterRows, ROWS, RenameRow, bind_keys as bind_row_keys};
 
 use crate::render;

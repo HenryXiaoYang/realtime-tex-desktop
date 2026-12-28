@@ -17,7 +17,8 @@ src/
   document/            the document model, no UI
     preview.rs         pages from the background layout plus live paragraph overlays
     blocks.rs          editable blocks: spans, with display math split out
-    outline.rs         the section outline
+    outline.rs         the section outline, and renaming, promoting and moving headings
+    file_refs.rs       the names of files in the TeX, followed when the files move
     glyphmap.rs        click-to-source: glyph text aligned with the visible source
     scan.rs            reading TeX without typesetting it: verbatim, formulas, pictures,
                        comments, groups, environments; text escaped as TeX
@@ -66,8 +67,14 @@ src/
       mod.rs           title bar, project panel and status bar, laid out like Zed
       chrome.rs        the title bar (tabs, view switches, Export) and the status bar
       layout.rs        which panels step aside as the window narrows
-      project_panel.rs   the file tree and the section outline
-      files.rs         the project's files: the tree, opening in tabs, file commands
+      project_panel.rs   the panel of the file tree and the outline, with their titles and buttons
+      rows.rs          what both lists share: rows, keys, highlight, filter
+      files_panel.rs   the file tree: reading, selecting, dragging
+      file_ops.rs      moving, copying, renaming and trashing files, and undoing it
+      marks.rs         the signs on a file: Git, errors, unsaved edits, the main file
+      outline_panel.rs   the outline: going to headings, renaming and moving them
+      headings.rs      the headings of the whole document, and which can change places
+      files.rs         the project's files: opening in tabs, renaming
       search.rs        Search Project (⌘⇧F)
       ribbon.rs        the ribbon's Home tab
       insert_tab.rs    the ribbon's Insert tab
