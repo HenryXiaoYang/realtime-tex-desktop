@@ -196,6 +196,7 @@ impl Doc {
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
                 self.image_pending = None;
+                self.clear_broken_aux();
             }
             engine::Msg::Compiling => {
                 self.compiling = true;
@@ -332,6 +333,33 @@ impl Doc {
         })
     }
 
+    /// A `\label` half typed takes what follows it for its key, and LaTeX fails on the `.aux` that
+    /// has it. rtex starts every later run from that file, so each would fail, and after a restart
+    /// too: it is removed, and a run made without it, once for what the source is now.
+    fn clear_broken_aux(&mut self) {
+        let name = self.problems.iter().find_map(|p| {
+            let path = &p.message[..p.message.find(".aux:")? + 4];
+            let (_, path) = path.rsplit_once("/bg/pass-")?;
+            Some(path.split_once('/')?.1.to_string())
+        });
+        let Some(name) = name else { return };
+        for pass in ["bg/pass-0", "bg/pass-1"] {
+            let _ = std::fs::remove_file(self.build().join(pass).join(&name));
+        }
+        let now = Some(self.expected_revision());
+        if std::mem::replace(&mut self.aux_cleared, now) != now {
+            self.run_now();
+        }
+    }
+
+    /// rtex's folder for what it makes.
+    fn build(&self) -> PathBuf {
+        match &self.performance.chapter {
+            Some(dir) => dir.join("build"),
+            None => engine::build_dir(&self.root, &self.path),
+        }
+    }
+
     /// The files of the pages' fonts looked up before they are needed: a page drawn from the
     /// PDF needs none until a line is typed on it.
     fn find_fonts(&self, cx: &mut Context<Self>) {
@@ -442,11 +470,7 @@ impl Doc {
             return Some(p.clone());
         }
         let p = self
-            .performance
-            .chapter
-            .as_ref()
-            .map(|dir| dir.join("build"))
-            .unwrap_or_else(|| engine::build_dir(&self.root, &self.path))
+            .build()
             .join(format!("bg/layout-{}.pdf", self.layout_version));
         // only its end is read: this is on the UI thread, and a guide's PDF is tens of MB
         use std::io::{Read, Seek, SeekFrom};

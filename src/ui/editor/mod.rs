@@ -594,6 +594,8 @@ pub struct Doc {
     /// Text typed since the pages last caught up, drawn at the caret until they do.
     overlay: Option<Overlay>,
     awaited: Option<numbers::Awaited>,
+    /// The source revision a broken `.aux` was last cleared at.
+    aux_cleared: Option<u64>,
     /// The document's other files being read for rtex.
     look: Option<Task<()>>,
     /// The undo step typing is in.
@@ -846,6 +848,7 @@ impl Doc {
             caret: None,
             overlay: None,
             awaited: None,
+            aux_cleared: None,
             look: None,
             typing: None,
             maps: Default::default(),
@@ -958,6 +961,7 @@ impl Doc {
                 self.spans_pending = 0;
                 self.ask_spans();
                 self.kept_revision = None;
+                self.aux_cleared = None;
                 // it deletes the layout PDFs of the one before, and counts its own from the start
                 self.layout_version = 0;
                 self.cached_layout_pdf.take();
