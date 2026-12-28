@@ -19,6 +19,20 @@
   shut down `rtex` off the UI thread, and make settings/projects/theme saves atomic. Polish
   the right-side terminal, Reading Mode, Focus Mode, dialogs, and bottom panel controls.
 
+### Nothing fails without a word
+
+- Keep a dialog open, with what was typed and the reason at its field, when a BibTeX entry, a
+  command, a DOI, a label, a branch or a figure's setting cannot be used.
+- Rename a label together with its references from the side panel, on Enter or as the field is
+  left. A key in use, or one that references still need, is refused.
+- Link the .bib file a paper cites from, in the main file and as its class or biblatex asks.
+- Open the formula editor from Formula, Equation and ⌘M, and give Citation, Cross-reference,
+  Symbol, Link and Footnote a place in the text before they ask for anything.
+- Show and step sizes set in points, escape `%` and `&` in headers and footers, bring `float`
+  for `[H]`, and drop a numbered list's label when it becomes bullets.
+- Open the file a LaTeX error is in, refuse shortcuts that are editing keys, and open the one
+  Settings window on the page asked for.
+
 ### Long documents and academic writing
 
 - Preview an included chapter, adjust the page image budget and inspect performance.
