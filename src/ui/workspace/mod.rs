@@ -3,6 +3,8 @@
 mod academic;
 mod authoring;
 mod cells;
+#[cfg(test)]
+mod chapters;
 mod chrome;
 mod files;
 mod insert_tab;

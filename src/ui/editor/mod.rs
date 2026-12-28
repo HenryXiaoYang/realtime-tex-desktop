@@ -3,6 +3,8 @@
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
 mod authoring;
 mod autoscroll;
+#[cfg(test)]
+mod chapters;
 mod complete;
 mod disk;
 #[cfg(test)]
