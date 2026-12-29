@@ -41,9 +41,6 @@ impl Blank {
 /// What to do once the blocks are where the source has them.
 pub(super) type Held = Box<dyn FnOnce(&mut Doc, &mut Window, &mut Context<Doc>)>;
 
-/// Each page's block lines: the block and its box (sp).
-pub(super) type PageRows = RefCell<HashMap<u32, Rc<Vec<(usize, [f64; 4])>>>>;
-
 /// The room made on a page for a new block (sp).
 #[derive(Clone)]
 pub(super) struct Room {
@@ -155,28 +152,6 @@ impl Doc {
         blank.is_some_and(|b| b.front.is_some())
     }
 
-    /// The blocks are other ones, or elsewhere on the pages.
-    pub(super) fn blocks_changed(&self) {
-        self.page_text.borrow_mut().clear();
-        self.page_rows.borrow_mut().clear();
-    }
-
-    /// The lines of the blocks on `page`, found for all pages at once: the pointer asks at each
-    /// move, and a long document has thousands.
-    pub(super) fn rows_on(&self, page: u32) -> Rc<Vec<(usize, [f64; 4])>> {
-        let mut pages = self.page_rows.borrow_mut();
-        if pages.is_empty() {
-            let mut all: HashMap<u32, Vec<(usize, [f64; 4])>> = HashMap::new();
-            for (bi, b) in self.blocks.iter().enumerate() {
-                for r in &b.rows {
-                    all.entry(r.page).or_default().push((bi, r.bbox));
-                }
-            }
-            pages.extend(all.into_iter().map(|(n, rows)| (n, Rc::new(rows))));
-        }
-        pages.get(&page).cloned().unwrap_or_default()
-    }
-
     /// Where a new block at `spot` goes in the source, and whether that is over a block.
     pub(super) fn place(&self, spot: Spot) -> Option<(Place, bool)> {
         let (ix, above) = match spot {
@@ -279,7 +254,8 @@ impl Doc {
         } else {
             place.range.start
         };
-        (self.hover, self.room, self.overlay) = (None, None, None);
+        (self.hover, self.room) = (None, None);
+        self.burst.end();
         self.set_caret(at, cx);
         if let Some(c) = self.caret.as_mut() {
             c.blank = Some(Blank {
@@ -368,9 +344,7 @@ impl Doc {
             self.fit_width(window, cx);
         }
         self.bump([1].into());
-        self.blocks.clear();
-        self.maps.borrow_mut().clear();
-        self.blocks_changed();
+        self.blocks.forget();
         self.status.clear();
         (self.compiling, self.full_since) = (false, None);
         (self.typeset_failed, self.typeset_notice) = (false, None);
@@ -400,8 +374,7 @@ impl Doc {
             return;
         };
         let place = blank.filled();
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         self.replace(
             place.range.clone(),
             &format!("{}{}", place.before, place.after),
@@ -429,22 +402,14 @@ impl Doc {
         }
         let mut caret = Caret::at(c.off);
         caret.blank.clone_from(&c.blank);
-        let (source, dirty) = (self.source.clone(), self.dirty);
+        let dirty = self.dirty;
         // (its own step, from the empty block, is none)
-        let (undo, redo) = (
-            std::mem::take(&mut self.undo),
-            std::mem::take(&mut self.redo),
-        );
-        self.write_blank(cx);
-        let outcome = self.track_prose(Some(text), false, cx);
-        self.undo = undo;
-        if outcome == authoring::TrackOutcome::Blocked {
-            self.replace(0..self.source.len(), &source, cx);
-            (self.caret, self.dirty, self.redo) = (Some(caret), dirty, redo);
-        } else {
-            let now = std::mem::replace(&mut self.source, source);
-            self.checkpoint();
-            self.source = now;
+        let tracked = self.one_step_or_none(cx, |d, cx| {
+            d.write_blank(cx);
+            d.track_prose(Some(text), false, cx) != authoring::TrackOutcome::Blocked
+        });
+        if !tracked {
+            (self.caret, self.dirty) = (Some(caret), dirty);
         }
         true
     }
@@ -561,7 +526,7 @@ impl Doc {
             (true, prev, next) => next.or(prev)?,
             (false, prev, next) => prev.or(next)?,
         };
-        let rows = self.rows_on(page);
+        let rows = self.blocks.rows_on(page);
         let (cover, text) = column(&rows, of);
         let rows = rows.iter().map(|r| r.1);
         let rows = rows.filter(|r| r[2] > cover.0 && r[0] < cover.1);
@@ -686,7 +651,7 @@ impl Doc {
     /// Where the page has the block just typed: its first line's baseline, and its text's start if
     /// rtex has told what is where.
     pub(super) fn first_line_under(&self, room: &Room) -> Option<(f64, f64)> {
-        let o = self.overlay.as_ref()?;
+        let o = self.burst.overlay()?;
         let rows = self.blocks.iter().flat_map(|b| &b.rows);
         let base = |r: &document::PlacedRow| r.bbox[3] - r.row.dl.lines[r.row.line].d;
         let y = rows
@@ -768,7 +733,7 @@ impl Doc {
             return Some(Hover { on, ..h });
         }
         let (x, y, _) = self.hit(page, pos)?;
-        let rows = self.rows_on(page);
+        let rows = self.blocks.rows_on(page);
         let out = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
         // across first: a line of the other column may be level with a space in this one
         let nearest = rows.iter().min_by(|(_, a), (_, b)| {
@@ -1019,7 +984,7 @@ impl Doc {
         let top = zoomed(r.base) - (lh - ascent - descent) / 2.0 - ascent;
         // what stays in place at the page's foot does, and lines that would reach it wait
         let foot = self.preview.foot(n, r.cut, r.cover).max(r.cut);
-        let rows = self.rows_on(n);
+        let rows = self.blocks.rows_on(n);
         let over = rows.iter().map(|row| row.1).filter(|b| {
             b[1] >= r.cut && b[2] > r.cover.0 && b[0] < r.cover.1 && b[3] + r.gap > foot
         });

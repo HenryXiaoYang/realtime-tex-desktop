@@ -621,7 +621,6 @@ impl Doc {
         else {
             return false;
         };
-        self.typing = None;
         let back = self.caret.take();
         self.enter_blank(place, false, cx);
         self.open_menu(back, true, window, cx);
@@ -788,7 +787,7 @@ impl Doc {
             true => (b[1] - r.cut, b[3] - r.cut),
             false => (r.cut - b[3], r.cut - b[1]),
         };
-        let rows = self.rows_on(r.page);
+        let rows = self.blocks.rows_on(r.page);
         let lines = rows
             .iter()
             .filter(|(_, b)| b[2] > r.cover.0 && b[0] < r.cover.1)
@@ -843,7 +842,7 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AppSettings, Doc, FormatOp, Spot, document, e2e};
+    use super::super::{AppSettings, Doc, FormatOp, Spot, e2e};
     use super::{ITEMS, Item, Style, TEXT, What};
     use crate::engine::{ByteRange, Span};
     use crate::ui::dialog::window_root;
@@ -901,7 +900,7 @@ mod tests {
     fn spans(d: &mut Doc) {
         let body = HEAD.len()..d.source.find(TAIL).unwrap();
         let mut at = body.start;
-        d.spans = d.source[body]
+        let spans = d.source[body]
             .split("\n\n")
             .enumerate()
             .map(|(i, p)| {
@@ -917,7 +916,8 @@ mod tests {
                 }
             })
             .collect();
-        d.blocks = document::blocks(&d.spans, &d.source, &d.preview);
+        d.blocks.take_spans(spans);
+        d.blocks.rebuild(&d.source, &d.preview);
     }
 
     fn item(name: &str) -> &'static Item {
@@ -995,7 +995,7 @@ mod tests {
                         }
                         _ => {
                             assert_eq!(d.source, base, "{name}: nothing yet");
-                            assert!(d.undo.is_empty(), "{name}: nothing to undo yet");
+                            assert!(d.source.steps().is_empty(), "{name}: nothing to undo yet");
                         }
                     }
                 });
@@ -1019,12 +1019,12 @@ mod tests {
                     // (typing makes steps of its own words)
                     while d.source != base {
                         assert!(
-                            d.undo.len() == 1 || matches!(what.what, What::Text { .. }),
+                            d.source.steps().len() == 1 || matches!(what.what, What::Text { .. }),
                             "{name}: one step"
                         );
                         d.undo(window, cx);
                     }
-                    d.undo.clear();
+                    d.source.set_steps(vec![], vec![]);
                     spans(d);
                 });
             }
@@ -1118,20 +1118,20 @@ mod tests {
                 });
                 let (before, steps) = cx.read(|cx| {
                     let d = doc.read(cx);
-                    (d.source.clone(), d.undo.len())
+                    (d.source.clone(), d.source.steps().len())
                 });
                 doc.update_in(cx, *add);
                 cx.run_until_parked();
                 doc.update_in(cx, |d, window, cx| {
                     d.leave(window, cx);
                     assert_eq!(body(d), want, "{what}");
-                    assert_eq!(d.undo.len(), steps + 1, "{what}: one step");
+                    assert_eq!(d.source.steps().len(), steps + 1, "{what}: one step");
                     d.undo(window, cx);
                     assert_eq!(d.source, before, "{what}");
                     while d.source != base {
                         d.undo(window, cx);
                     }
-                    d.undo.clear();
+                    d.source.set_steps(vec![], vec![]);
                     spans(d);
                 });
             }
@@ -1186,10 +1186,10 @@ mod tests {
                     let mut want = base.clone();
                     want.insert_str(HEAD.len() + ends.len(), tex);
                     assert_eq!(d.source, want, "{at:?}");
-                    assert_eq!(d.undo.len(), 1, "{at:?}: one step");
+                    assert_eq!(d.source.steps().len(), 1, "{at:?}: one step");
                     d.undo(window, cx);
                     assert_eq!(d.source, base, "{at:?}");
-                    d.undo.clear();
+                    d.source.set_steps(vec![], vec![]);
                     spans(d);
                 });
             }
@@ -1219,23 +1219,26 @@ mod tests {
         let base = cx.read(|cx| doc.read(cx).source.clone());
         for (way, leave) in ways {
             doc.update_in(cx, |d, window, cx| {
-                d.undo.clear();
+                d.source.set_steps(vec![], vec![]);
                 d.insert_item(item("Bulleted List"), Spot::Below(0), window, cx);
                 assert!(d.in_blank(), "{way}: {:?} {}", d.blocks.len(), d.status);
                 leave(d, window, cx);
                 assert!(!d.in_blank(), "{way}");
                 assert_eq!(d.source, base, "{way}");
-                assert!(d.undo.iter().all(|u| *u == base), "{way}: nothing to undo");
+                assert!(
+                    d.source.steps().iter().all(|u| *u == base),
+                    "{way}: nothing to undo"
+                );
                 assert!(!d.dirty, "{way}");
             });
         }
         // a formula with nothing in it, too
         doc.update_in(cx, |d, window, cx| {
-            d.undo.clear();
+            d.source.set_steps(vec![], vec![]);
             d.insert_item(item("Equation"), Spot::Below(1), window, cx);
             d.finish_formula(window, cx);
             assert_eq!(d.source, base);
-            assert!(d.undo.is_empty());
+            assert!(d.source.steps().is_empty());
         });
     }
 
@@ -1468,41 +1471,44 @@ mod tests {
             // (200 are kept)
             for before in [1, 200] {
                 spans(d);
-                d.undo = (1..before).map(|i| format!("step {i}")).collect();
+                d.source
+                    .set_steps((1..before).map(|i| format!("step {i}")).collect(), vec![]);
                 let first = d.source.clone();
                 d.set_caret(HEAD.len(), cx);
                 d.type_text("x", false, cx);
                 let edited = d.source.clone();
                 assert_ne!(edited, first);
                 spans(d);
-                let steps = d.undo.clone();
+                let steps = d.source.steps().to_vec();
                 assert_eq!(steps.len(), before);
 
                 // refused: two paragraphs at once
-                d.redo = vec!["redone".into()];
+                d.source.set_steps(steps.clone(), vec!["redone".into()]);
                 d.insert_item(item("Section"), Spot::Below(0), window, cx);
                 d.type_text("a\n\nb", false, cx);
-                assert_eq!((&d.source, &d.undo), (&edited, &steps));
-                assert_eq!(d.redo, ["redone"]);
+                assert_eq!(d.source, edited);
+                assert_eq!(d.source.steps(), steps);
+                assert_eq!(d.source.undone(), ["redone"]);
                 assert!(d.in_blank(), "still there to type in");
                 // Backspace is about the empty block, not the text before it
                 d.delete(true, cx);
                 d.delete(true, cx);
                 assert!(!d.in_blank());
-                assert_eq!((&d.source, &d.undo), (&edited, &steps));
+                assert_eq!(d.source, edited);
+                assert_eq!(d.source.steps(), steps);
 
                 d.insert_item(item("Section"), Spot::Below(0), window, cx);
                 d.type_text("a", false, cx);
                 d.type_text("b", false, cx);
                 let section = "\n\n\\section{\\added[id=Alex]{ab}}";
                 assert_eq!(d.source, edited.replace(TAIL, &format!("{section}{TAIL}")));
-                assert_eq!(d.undo[d.undo.len().saturating_sub(before)..].len(), before);
+                assert!(d.source.steps().len() >= before);
                 d.undo(window, cx);
                 assert_eq!(d.source, edited, "one undo takes the block");
                 d.undo(window, cx);
                 assert_eq!(d.source, first, "the next the edit before it");
                 // the oldest step made room for the new one, as for any
-                assert_eq!(d.undo.len(), (before - 1).min(198));
+                assert_eq!(d.source.steps().len(), (before - 1).min(198));
             }
         });
     }

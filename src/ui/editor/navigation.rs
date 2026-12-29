@@ -26,7 +26,7 @@ impl Doc {
         // the nearest line, up and down first, then (beside each other in two columns) across
         let out = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
         let mut best: Option<((f64, f64), usize)> = None;
-        for &(bi, r) in self.rows_on(page).iter() {
+        for &(bi, r) in self.blocks.rows_on(page).iter() {
             let d = (out(y, r[1], r[3]), out(x, r[0], r[2]));
             if best.is_none_or(|(b, _)| d < b) {
                 best = Some((d, bi));
@@ -530,8 +530,7 @@ impl Doc {
         }
         self.reference = None;
         self.leave(w, cx);
-        self.caret = None;
-        self.selected = None;
+        self.drop_caret(cx);
         self.reveal = None;
         self.pending_page = Some(n);
         self.visit_pending(cx);

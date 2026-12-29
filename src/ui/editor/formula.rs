@@ -198,13 +198,9 @@ impl Doc {
         let Some(bi) = self.block_of(body.start) else {
             return false;
         };
-        self.selected = None;
-        self.caret = None;
-        self.typing = None;
-        self.overlay = None;
         let mut active = Active::new(self.blocks[bi].span, body.clone(), false, None);
         active.panel = Some(Panel::Formula);
-        self.active = Some(active);
+        self.open_panel(active, cx);
         let text = self.source[body.clone()].to_string();
         let len = text.len();
         self.edit_in_box(
@@ -241,9 +237,7 @@ impl Doc {
         if self.in_blank() || self.block_of(off).is_none() {
             return self.insert_formula(("$", "$"), window, cx);
         }
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         // beside another formula a space keeps the two apart: `$a$$ $` would read as `$$`
         let (before, after) = (
             self.source[..off].ends_with('$'),
@@ -335,13 +329,9 @@ impl Doc {
         }
         let text = text.to_string();
         self.checkpoint();
-        self.selected = None;
-        self.caret = None;
-        self.typing = None;
-        self.overlay = None;
         let mut active = Active::new(span, range, false, None);
         active.panel = Some(Panel::Source);
-        self.active = Some(active);
+        self.open_panel(active, cx);
         self.edit_in_box(text, 0, window, cx);
         true
     }

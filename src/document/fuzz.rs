@@ -1266,7 +1266,7 @@ fn fuzz_element_fields() {
                     continue;
                 }
                 for p in &ch.packages {
-                    if !super::preamble::is_package_name(p) {
+                    if !crate::engine::packages::is_package_name(p) {
                         f.note(format!("set {}: a bad package name {p:?}", fld.key), &src);
                     }
                 }
@@ -1435,7 +1435,7 @@ fn fuzz_parsers() {
                 );
             }
             for p in pk {
-                if !super::preamble::is_package_name(p) {
+                if !crate::engine::packages::is_package_name(p) {
                     f.note(format!("html_to_tex: a bad package name {p:?}"), &h);
                 }
             }

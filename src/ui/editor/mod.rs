@@ -4,6 +4,7 @@
 mod authoring;
 mod autoscroll;
 mod blank;
+mod blocks;
 mod chapters;
 mod complete;
 mod disk;
@@ -40,6 +41,7 @@ mod session;
 mod source_box;
 mod spell;
 mod table_handles;
+mod text;
 mod text_selection;
 mod tikz_points;
 mod typing;
@@ -52,6 +54,7 @@ use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 use beui::loader::Loader;
 use blank::{Blank, Hover, Room};
+use blocks::Blocks;
 pub(crate) use disk::read as read_text;
 pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
@@ -76,6 +79,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use text::Source;
 use typing::*;
 
 pub(super) const SP_PER_BP: f64 = 65781.76;
@@ -495,7 +499,7 @@ pub struct Doc {
     pub tex: bool,
     deferred: bool,
     pub tracking: Option<String>,
-    pub source: String,
+    pub source: Source,
     pub dirty: bool,
     recovery_due: Option<Instant>,
     /// The file as last read or written here, to tell a change someone else made.
@@ -534,11 +538,10 @@ pub struct Doc {
     engine_failed: bool,
     typeset_notice: Option<Task<()>>,
     rtex: Option<engine::Rtex>,
-    spans: Vec<engine::Span>,
     spans_pending: usize,
     pub(crate) performance: performance::Performance,
     preview: document::Preview,
-    blocks: Vec<document::Block>,
+    blocks: Blocks,
     pub outline: Vec<document::Heading>,
     /// The headings as the last full run numbered them, by its contents file (`.toc`).
     printed: Vec<document::Printed>,
@@ -593,16 +596,10 @@ pub struct Doc {
     room: Option<Room>,
     /// A block asked for before rtex had told where the last edit's blocks are.
     held: Option<blank::Held>,
-    /// The lines of each page's blocks, until the blocks change.
-    page_rows: blank::PageRows,
     /// The table grid line whose ⊕ is under the pointer: its block, page and line.
     table_insert: Option<(usize, u32, table_handles::Insert)>,
     /// The last single click's page, point (sp) and block: the first half of a double-click.
     first_click: Option<(u32, f64, f64, Option<usize>)>,
-    /// The source before each edit made on the pages (a source box, a menu action), for ⌘Z
-    /// outside the box; the box and Source mode have their own undo while focused.
-    undo: Vec<String>,
-    redo: Vec<String>,
     /// The pages', so actions reach the workspace while no editor is focused.
     focus: FocusHandle,
     /// What the last right-click was on, for its menu.
@@ -636,8 +633,8 @@ pub struct Doc {
     active: Option<Active>,
     /// Visual mode's text caret, while no source box is open.
     caret: Option<Caret>,
-    /// Text typed since the pages last caught up, drawn at the caret until they do.
-    overlay: Option<Overlay>,
+    /// What is being typed there.
+    burst: Burst,
     /// How much more than a line it takes in the room for a new block (sp).
     wrapped: f64,
     awaited: Option<numbers::Awaited>,
@@ -649,13 +646,6 @@ pub struct Doc {
     look: Option<Task<()>>,
     /// The packages that what was put into this file needs, which its main file is to load.
     pub wanted: Vec<String>,
-    /// The undo step typing is in.
-    typing: Option<Typing>,
-    /// Caret maps by (block start, page), until the blocks or the source change.
-    maps: RefCell<HashMap<(usize, u32), Rc<document::caret::CharMap>>>,
-    /// Each page's text, for VoiceOver (the page itself is an image), until the blocks or the
-    /// source change.
-    page_text: RefCell<HashMap<u32, SharedString>>,
     /// The caret's blink: shown now, and the timer that flips it.
     caret_on: bool,
     blink: Option<Task<()>>,
@@ -700,8 +690,6 @@ pub struct Doc {
     unanswered: u64,
     /// When the last edit was made.
     edited_at: Instant,
-    /// What the last edit made: the bytes it wrote.
-    last_edit: Range<usize>,
     _tasks: Vec<Task<()>>,
     _subs: [Subscription; 7],
 }
@@ -811,7 +799,7 @@ impl Doc {
             path,
             file,
             tex,
-            source: String::new(),
+            source: Source::default(),
             dirty: false,
             recovery_due: None,
             disk: Default::default(),
@@ -834,14 +822,13 @@ impl Doc {
             engine_failed: false,
             typeset_notice: None,
             rtex: None,
-            spans: vec![],
             spans_pending: 0,
             reading: None,
             deferred: false,
             tracking: None,
             performance: Default::default(),
             preview: Default::default(),
-            blocks: vec![],
+            blocks: Default::default(),
             outline: vec![],
             printed: vec![],
             toc: None,
@@ -877,7 +864,6 @@ impl Doc {
             insert_menu: None,
             room: None,
             held: None,
-            page_rows: Default::default(),
             table_insert: None,
             doc_fonts: Default::default(),
             box_fit: Default::default(),
@@ -888,8 +874,6 @@ impl Doc {
             edited_at: Instant::now(),
             menu: None,
             selected: None,
-            undo: vec![],
-            redo: vec![],
             focus,
             input,
             preamble,
@@ -905,16 +889,13 @@ impl Doc {
             autosave: None,
             active: None,
             caret: None,
-            overlay: None,
+            burst: Default::default(),
             wrapped: 0.0,
             awaited: None,
             numbers_due: false,
             aux_cleared: None,
             look: None,
             wanted: vec![],
-            typing: None,
-            maps: Default::default(),
-            page_text: Default::default(),
             caret_on: true,
             blink: None,
             caret_bounds: Default::default(),
@@ -935,7 +916,6 @@ impl Doc {
             pending_page: None,
             reference: None,
             elsewhere: None,
-            last_edit: 0..0,
             _tasks: vec![],
             _subs: [
                 sub,
@@ -962,7 +942,7 @@ impl Doc {
         }
         let crlf = match source {
             Ok((s, crlf)) => {
-                this.source = s;
+                this.source = Source::opened(s);
                 crlf
             }
             Err(e) => {

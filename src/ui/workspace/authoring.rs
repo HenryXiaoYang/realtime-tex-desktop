@@ -1,3 +1,5 @@
+// The dialog that asks for a few fields and keeps what was typed when a value cannot be used, the
+// ruler over the pages, and sections put in another order.
 use super::*;
 use crate::document::{
     self,

@@ -34,7 +34,8 @@ fn a_comment_typesets(cx: &mut TestAppContext) {
     cx.read(|cx| assert_eq!(doc.read(cx).source, DOC, "cancelled"));
     // one step with as many steps kept as are kept, too
     doc.update_in(cx, |d, window, cx| {
-        d.undo = (0..200).map(|i| format!("step {i}")).collect();
+        d.source
+            .set_steps((0..200).map(|i| format!("step {i}")).collect(), vec![]);
         d.set_caret(at, cx);
         d.insert_comment(window, cx);
     });
@@ -42,7 +43,7 @@ fn a_comment_typesets(cx: &mut TestAppContext) {
     doc.update_in(cx, |d, window, cx| {
         d.undo(window, cx);
         assert_eq!(d.source, DOC);
-        d.undo.clear();
+        d.source.set_steps(vec![], vec![]);
     });
     // with something typed it stays
     doc.update_in(cx, |d, window, cx| {

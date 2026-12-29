@@ -182,7 +182,7 @@ impl Doc {
         self.disk.text = text.clone();
         // what is typed in an open box is part of what is here
         self.leave(window, cx);
-        if text == self.source {
+        if self.source == text {
             self.dirty = false;
             self.clear_draft();
             self.conflict = None;
@@ -205,9 +205,7 @@ impl Doc {
 
     /// The pages made to show `text`: one undo step takes the old text back.
     fn take_disk(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         if self.code.read(cx).value().as_ref() != text {
             self.code
                 .update(cx, |s, cx| s.set_value(text.clone(), window, cx));
@@ -308,7 +306,7 @@ impl Doc {
         self.disk.stamp = now;
         self.disk.crlf = crlf;
         // only touched, or already what is here: nothing to lose
-        if text == self.disk.text || text == self.source {
+        if text == self.disk.text || self.source == text {
             self.disk.text = text;
             return false;
         }

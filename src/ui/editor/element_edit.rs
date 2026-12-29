@@ -91,9 +91,7 @@ impl Doc {
 
     /// `text` in place of each of `ranges`, in their order, as one undo step.
     pub fn replace_ranges(&mut self, ranges: &[Range<usize>], text: &str, cx: &mut Context<Self>) {
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         // from the last, so that those before it stay where they are
         for r in ranges.iter().rev() {
             self.replace(r.clone(), text, cx);
@@ -140,8 +138,7 @@ impl Doc {
         if checkpoint {
             self.checkpoint();
         }
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         // the selection and caret stay on the element (they follow the edit)
         self.replace(change.range.clone(), &change.text, cx);
         self.add_packages(&change.packages, cx);
@@ -206,9 +203,7 @@ impl Doc {
         let Some(change) = document::styles::define(&self.source, name, looks) else {
             return false;
         };
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         self.replace(change.range, &change.text, cx);
         cx.notify();
         true
@@ -221,7 +216,7 @@ impl Doc {
 
     /// Load package `name` (already loaded: nothing), as an undo step.
     pub fn add_package(&mut self, name: &str, cx: &mut Context<Self>) {
-        if preamble::is_package_name(name) {
+        if crate::engine::packages::is_package_name(name) {
             self.load_packages(&[name.to_string()], cx);
         }
     }
@@ -234,9 +229,7 @@ impl Doc {
         if new.is_empty() {
             return;
         }
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         self.add_packages(&new, cx);
         cx.notify();
     }
@@ -246,9 +239,7 @@ impl Doc {
         let Some(change) = preamble::remove_package(&self.source, name) else {
             return;
         };
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         self.replace(change.range, &change.text, cx);
         cx.notify();
     }
@@ -256,9 +247,7 @@ impl Doc {
 
 impl Doc {
     fn apply_review(&mut self, new: &str, cx: &mut Context<Self>) {
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         // only the span that differs is replaced, so the caret and the view stay where they are
         let old = self.source.clone();
         let mut lo = old
@@ -336,7 +325,7 @@ impl Doc {
 impl Doc {
     /// Nothing on the pages, as before rtex's first layout.
     pub fn forget_layout(&mut self) {
-        (self.spans, self.blocks) = (vec![], vec![]);
+        self.blocks = Default::default();
         self.caret = None;
     }
 
@@ -346,9 +335,9 @@ impl Doc {
             .map_or(0, |b| b + self.source[b..].find('\n').unwrap() + 1);
         let end = self.source.rfind("\\end{document}");
         let body = self.source[at..end.unwrap_or(self.source.len())].to_owned();
-        self.spans = vec![];
+        let mut spans = vec![];
         for (i, part) in body.split("\n\n").enumerate() {
-            self.spans.push(crate::engine::Span {
+            spans.push(crate::engine::Span {
                 id: i as u64 + 1,
                 range: crate::engine::ByteRange {
                     start: at,
@@ -358,7 +347,8 @@ impl Doc {
             });
             at += part.len() + 2;
         }
-        self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
+        self.blocks.take_spans(spans);
+        self.blocks.rebuild(&self.source, &self.preview);
     }
 
     /// What waited for them.

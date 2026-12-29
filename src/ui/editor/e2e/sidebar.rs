@@ -40,7 +40,7 @@ fn sidebar_everywhere(cx: &mut TestAppContext) {
     let mut els: Vec<Element> = cx.read(|cx| {
         let d = doc.read(cx);
         let mut v = vec![element::element_at(&d.source, None, 0)];
-        for b in &d.blocks {
+        for b in d.blocks.iter() {
             let r = b.range.clone();
             v.push(element::element_at(&d.source, Some(r.clone()), r.start));
             if let Some(i) = d.source[r.clone()].find("\\includegraphics") {

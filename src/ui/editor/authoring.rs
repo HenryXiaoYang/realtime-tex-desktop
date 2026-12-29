@@ -1,3 +1,5 @@
+// Track Changes as the writer types (text goes in as `\added`, `\deleted` or `\replaced`), the format
+// painter, and the page's settings changed from the ruler and the Layout tab.
 use super::*;
 use document::{
     element::{self, Kind},
@@ -77,9 +79,9 @@ impl Doc {
         };
         let src = &self.source;
         let added = format!("\\added{id}{{");
-        let last = src.get(self.last_edit.clone()).unwrap_or("");
+        let last = src.get(self.source.last_edit()).unwrap_or("");
         let continuation = range.is_empty()
-            && self.last_edit.end == at
+            && self.source.last_edit().end == at
             && last.starts_with(&added)
             && last.ends_with('}');
         let change = if continuation && (input.is_some() || back) {
@@ -99,7 +101,7 @@ impl Doc {
                 }
                 value.truncate(i);
             }
-            range = self.last_edit.clone();
+            range = self.source.last_edit();
             if value.is_empty() {
                 String::new()
             } else {
@@ -167,9 +169,9 @@ impl Doc {
         if !continuation || input.is_none() {
             self.checkpoint();
         }
-        self.overlay = None;
+        self.burst.end();
         self.replace(range.clone(), &change, cx);
-        self.last_edit = range.start..end;
+        self.source.wrote(range.start..end);
         self.set_caret(
             if back && !continuation {
                 range.start
@@ -212,35 +214,25 @@ impl Doc {
             return;
         }
         let old = self.ribbon_state();
-        let before = self.source.clone();
-        let saved_undo = std::mem::take(&mut self.undo);
-        for cmd in ["textbf", "textit", "underline", "sout", "textsc", "texttt"] {
-            if old.has(cmd) != style.has(cmd) {
-                self.format(FormatOp::Inline(cmd), w, cx);
-            }
-        }
-        if style.size != old.size {
-            self.format(FormatOp::Size(style.size), w, cx);
-        }
-        if let Some(font) = style.font.clone().filter(|_| style.font != old.font) {
-            self.format(FormatOp::Font(Font::Named(font)), w, cx);
-        }
-        if style.color != old.color {
-            self.format(
-                FormatOp::Color(style.color.clone().unwrap_or_default()),
-                w,
-                cx,
-            );
-        }
-        self.undo = saved_undo;
-        if self.source != before {
-            if self.undo.last() != Some(&before) {
-                self.undo.push(before);
-                if self.undo.len() > 200 {
-                    self.undo.remove(0);
+        self.one_step(|d| {
+            for cmd in ["textbf", "textit", "underline", "sout", "textsc", "texttt"] {
+                if old.has(cmd) != style.has(cmd) {
+                    d.format(FormatOp::Inline(cmd), w, cx);
                 }
             }
-            self.redo.clear();
-        }
+            if style.size != old.size {
+                d.format(FormatOp::Size(style.size), w, cx);
+            }
+            if let Some(font) = style.font.clone().filter(|_| style.font != old.font) {
+                d.format(FormatOp::Font(Font::Named(font)), w, cx);
+            }
+            if style.color != old.color {
+                d.format(
+                    FormatOp::Color(style.color.clone().unwrap_or_default()),
+                    w,
+                    cx,
+                );
+            }
+        });
     }
 }

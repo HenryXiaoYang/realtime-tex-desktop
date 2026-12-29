@@ -38,6 +38,8 @@
 - The status bar counts the words of a whole paper in several files, with what is typed in its other
   tabs, and with a chapter open those of the chapter. It says which. Parts of formulas, section
   numbers and the title no longer count as words.
+- Undo Enter or a paste of blocks over a selection in one step in a long session too, where it took
+  two and the first brought back the text without the selection.
 - Call the drawing tool Diagram everywhere, and the button with ready-made TikZ code TikZ Templates.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image

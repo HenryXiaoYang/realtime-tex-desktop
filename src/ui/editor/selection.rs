@@ -29,11 +29,16 @@ impl Doc {
         let (Some(a), Some(h)) = (self.blocks.get(anchor), self.blocks.get(head)) else {
             return;
         };
-        self.selected = Some((a.range.start, h.range.start));
-        self.caret = None;
-        let off = h.range.start;
+        let (first, off) = (a.range.start, h.range.start);
+        self.select_blocks(first, off);
         self.scroll_to(off, true, cx);
         cx.notify();
+    }
+
+    /// Whole blocks selected instead of a caret: from the one that starts at `anchor` to `head`'s.
+    pub(super) fn select_blocks(&mut self, anchor: usize, head: usize) {
+        self.selected = Some((anchor, head));
+        self.caret = None;
     }
 
     /// No caret and nothing selected on the pages: Return and Escape go to the window.
@@ -201,8 +206,7 @@ impl Doc {
             return;
         };
         self.checkpoint();
-        self.selected = None;
-        self.active = Some(Active::new(self.blocks[lo].span, r, false, None));
+        self.open_box(Active::new(self.blocks[lo].span, r, false, None));
         self.edit_in_box(text, 0, window, cx);
     }
 }

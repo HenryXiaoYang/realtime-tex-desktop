@@ -1,3 +1,4 @@
+// Small pictures of the document's pages in the project panel, drawn a few pages at a time.
 use super::*;
 
 const GROUP: u32 = 6;

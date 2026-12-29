@@ -237,8 +237,7 @@ impl Doc {
             Some(false) => self.checkpoint(),
             Some(true) => {}
         }
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
@@ -284,21 +283,17 @@ impl Doc {
         // (the place moves by what an empty block with the caret takes)
         let blank = self.caret.as_ref().and_then(|c| c.blank.as_ref());
         let after = blank.is_some_and(|b| at > b.place.range.start);
-        let before = self.source.len();
-        if !self.fill_blank(cx) {
-            self.checkpoint();
-        }
-        let at = if after {
-            at + self.source.len() - before
-        } else {
-            at
-        };
-        self.replace(at..at, label, cx);
-        let with_label = self.source.clone();
-        self.insert_reference(tex, cx);
-        if self.undo.last() == Some(&with_label) {
-            self.undo.pop();
-        }
+        self.one_step(|d| {
+            let before = d.source.len();
+            d.fill_blank(cx);
+            let at = if after {
+                at + d.source.len() - before
+            } else {
+                at
+            };
+            d.replace(at..at, label, cx);
+            d.insert_reference(tex, cx);
+        });
     }
 
     /// Whether `file` (its real path) is the one open here.
@@ -374,10 +369,7 @@ impl Doc {
             cx,
         );
         // (the box's own step would be one with the package alone)
-        let step = self.undo.len();
-        if step > 1 && self.undo[step - 1] == with_package && self.undo[step - 2] != with_package {
-            self.undo.pop();
-        }
+        self.source.join_last_step(&with_package);
         let text = self.input.read(cx).value().replace(complete::MARK, "");
         self.new_comment = self.active.is_some().then_some(text);
     }
@@ -431,16 +423,12 @@ impl Doc {
             after: format!("{close}{}", place.after),
             ..place
         };
-        self.typing = None;
-        self.overlay = None;
-        self.selected = None;
-        self.caret = None;
         let range = place.range.clone();
         let gap = Gap::new(page, y, &self.source, place);
         let mut active = Active::new(u64::MAX, range, false, Some(gap));
         active.panel = Some(Panel::Formula);
         active.pads = pads;
-        self.active = Some(active);
+        self.open_panel(active, cx);
         self.edit_in_box(String::new(), 0, window, cx);
     }
 
@@ -575,8 +563,7 @@ impl Doc {
         if !joined {
             self.checkpoint();
         }
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         for (at, text) in parts.iter().rev() {
             self.replace(*at..*at, text, cx);
         }

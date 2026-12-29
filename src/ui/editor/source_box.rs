@@ -247,12 +247,17 @@ impl Doc {
     ) -> AnyElement {
         let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx));
         let theme = cx.theme().clone();
-        let range = self.spans.iter().find(|s| s.kind == kind).map(|s| {
-            document::trim(
-                &self.source,
-                s.range.start..s.range.end.min(self.source.len()),
-            )
-        });
+        let range = self
+            .blocks
+            .spans()
+            .iter()
+            .find(|s| s.kind == kind)
+            .map(|s| {
+                document::trim(
+                    &self.source,
+                    s.range.start..s.range.end.min(self.source.len()),
+                )
+            });
         let editing = self
             .active
             .as_ref()

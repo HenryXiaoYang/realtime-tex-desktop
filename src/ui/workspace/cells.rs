@@ -1,3 +1,4 @@
+// Edit Cells: a table's cells in a dialog, merged and split, made wider and taller.
 use super::*;
 use crate::document::{format, scan, table};
 use crate::ui::dialog::WindowExt;

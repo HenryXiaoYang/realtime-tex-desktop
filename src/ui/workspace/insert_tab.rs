@@ -1232,7 +1232,7 @@ mod tests {
             cx.read(|cx| {
                 let d = ws.read(cx).doc().unwrap().read(cx);
                 assert_eq!(
-                    (d.status.as_str(), &*d.source),
+                    (d.status.as_str(), d.source.as_str()),
                     ("Click in the text first", SRC)
                 );
             });

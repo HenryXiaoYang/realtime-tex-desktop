@@ -115,9 +115,9 @@ fn blocks_row(
     row(label, move |d, window, cx| {
         let Some(ix) = d.clicked_block() else { return };
         // the paragraph the caret is in is selected, as its commands leave it
-        if d.caret.take().is_some() {
+        if d.caret.is_some() {
             let start = d.blocks[ix].range.start;
-            d.selected = Some((start, start));
+            d.select_blocks(start, start);
         }
         let (lo, hi) = d.selection_with(ix);
         act(d, lo, hi, window, cx)
@@ -550,7 +550,7 @@ impl Doc {
             Some(bi) => self.select_clicked(bi, n, (x, y), ev.modifiers.shift, cx),
             None => {
                 if !blank {
-                    (self.caret, self.selected) = (None, None);
+                    self.drop_caret(cx);
                 }
                 match there {
                     Some(line) => On::Elsewhere(self.printed_with(n, line), (n, line), None),
@@ -665,7 +665,7 @@ impl Doc {
             self.select_text(f, cx);
             return On::Formula { in_text: true };
         }
-        (self.caret, self.selected) = (None, None);
+        self.drop_caret(cx);
         // a picture is a thing, but its caption is text
         let on_line = self.map_of(bi, n).is_some_and(|m| {
             m.stop_near(x, y).is_some_and(|i| {
