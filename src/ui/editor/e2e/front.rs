@@ -56,6 +56,11 @@ const PAPERS: &[(&str, &str, &str)] = &[
         "\\maketitle\n",
     ),
     ("{mnras}", TITLE, "\\maketitle\n"),
+    (
+        "[man]{apa7}",
+        "",
+        "\\title{Copper Rods}\n\\shorttitle{Rods}\n\\authorsnames{Ada Lovelace}\n\\authorsaffiliations{UCL}\n\\maketitle\n",
+    ),
 ];
 
 /// Whether the caret stands right after the printed letter it is after in the source.

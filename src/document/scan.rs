@@ -284,6 +284,27 @@ pub fn comment_start(line: &str) -> Option<usize> {
     None
 }
 
+/// `tex` without its comments.
+pub(super) fn uncommented(tex: &str) -> String {
+    let lines = tex
+        .lines()
+        .map(|l| &l[..comment_start(l).unwrap_or(l.len())]);
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Where what `tex` prints ends: before the space and the comments at its end.
+pub(super) fn last(tex: &str) -> usize {
+    let (mut at, mut end) = (0, 0);
+    for line in tex.split_inclusive('\n') {
+        let shown = line[..comment_start(line).unwrap_or(line.len())].trim_end();
+        if !shown.is_empty() {
+            end = at + shown.len();
+        }
+        at += line.len();
+    }
+    end
+}
+
 /// The environments open at `off`, outermost first.
 pub fn envs_at(src: &str, off: usize) -> Vec<String> {
     let mut open: Vec<String> = vec![];

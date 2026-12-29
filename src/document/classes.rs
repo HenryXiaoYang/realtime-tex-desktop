@@ -14,14 +14,25 @@ pub enum Front {
     Unsure,
 }
 
+/// Where the keywords go beside an abstract.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Beside {
+    After,
+    /// In it, at its end.
+    Inside,
+    /// Before it: it prints those it has met.
+    Before,
+}
+
 /// The source around the keywords, what a comma typed between two of them is, and the class option
 /// without which they do not print.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keywords {
     pub around: (&'static str, &'static str),
     pub comma: &'static str,
-    /// They go inside the abstract, at its end.
-    pub inside: bool,
+    pub beside: Beside,
+    /// The abstract prints them: without one they are lost.
+    pub with_abstract: bool,
     pub option: Option<&'static str>,
 }
 
@@ -49,6 +60,8 @@ pub struct Class {
     /// The style of references its instructions name, and the one that goes with natbib.
     pub bib: Option<(&'static str, &'static str)>,
     pub front: Front,
+    /// The source around the abstract.
+    pub abstracts: (&'static str, &'static str),
     pub keywords: Keywords,
     pub tables: Tables,
 }
@@ -58,7 +71,8 @@ pub const BOOKTABS: [&str; 3] = ["\\toprule", "\\midrule", "\\bottomrule"];
 const LINE: Keywords = Keywords {
     around: ("\\noindent\\textbf{Keywords:} ", ""),
     comma: ",",
-    inside: false,
+    beside: Beside::After,
+    with_abstract: false,
     option: None,
 };
 const COMMAND: Keywords = Keywords {
@@ -74,6 +88,7 @@ const OTHER: Class = Class {
     columns: false,
     bib: None,
     front: Front::Unsure,
+    abstracts: ("\\begin{abstract}\n", "\n\\end{abstract}"),
     keywords: LINE,
     tables: Tables {
         rules: BOOKTABS,
@@ -241,7 +256,7 @@ const CLASSES: &[Class] = &[
         front: Front::After,
         keywords: Keywords {
             comma: " \\and",
-            inside: true,
+            beside: Beside::Inside,
             ..COMMAND
         },
         tables: ROOMY,
@@ -278,6 +293,27 @@ const CLASSES: &[Class] = &[
         names: &["quantumarticle"],
         columns: true,
         front: Front::After,
+        ..OTHER
+    },
+    Class {
+        names: &["apa6", "apa7"],
+        front: Front::Before,
+        // (the environment would take its first letter alone)
+        abstracts: ("\\abstract{", "}"),
+        keywords: Keywords {
+            with_abstract: true,
+            ..COMMAND
+        },
+        ..OTHER
+    },
+    Class {
+        names: &["asmejour"],
+        front: Front::Before,
+        keywords: Keywords {
+            beside: Beside::Before,
+            with_abstract: true,
+            ..COMMAND
+        },
         ..OTHER
     },
 ];

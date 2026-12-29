@@ -1,8 +1,10 @@
 // The abstract and the keywords of a paper: where they are, and where its class wants new ones.
-use super::classes::{self, Class, Front};
+use super::classes::{self, Beside, Class, Front};
 use super::element::{find_cmd, parse_opts};
 use super::insert::Place;
-use super::scan::{comment_start, find_live_token, group_close, verbatim_regions};
+use super::scan::{
+    find_live_token, group_close, last, math_regions, opts_close, uncommented, verbatim_regions,
+};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,7 +129,7 @@ pub fn find(src: &str, part: Part) -> Option<There> {
             },
             around: ("", ""),
             shown: h.all.end,
-            option: None,
+            option: option(part, classes::of(src)),
         }));
     }
     match part {
@@ -190,6 +192,11 @@ fn title_end(src: &str, body: usize) -> Option<usize> {
     TITLE.iter().filter_map(last).max()
 }
 
+/// The class option without which `part` does not print.
+fn option(part: Part, class: &Class) -> Option<&'static str> {
+    class.keywords.option.filter(|_| part == Part::Keywords)
+}
+
 /// Where `main`, a paper of `class`, takes a new one; else why it does not, in a few words.
 pub fn opening(main: &str, part: Part, class: &Class) -> Result<Opening, String> {
     let name = super::preamble::class(main).unwrap_or_default();
@@ -217,21 +224,31 @@ pub fn opening(main: &str, part: Part, class: &Class) -> Result<Opening, String>
         }
     };
     let mut place = Place::at(main, at, above);
-    // the keywords come after the abstract
+    let beside = class.keywords.beside;
     let around = match part {
         Part::Abstract => {
-            let after = has(Part::Keywords).filter(|k| !above || k.all.start < at);
+            let after = has(Part::Keywords)
+                .filter(|k| beside != Beside::Before && (!above || k.all.start < at));
             if let Some(keywords) = after {
                 place = Place::at(main, keywords.all.start, true);
             }
-            ("\\begin{abstract}\n", "\n\\end{abstract}")
+            class.abstracts
         }
         Part::Keywords => {
-            if let Some(text) = has(Part::Abstract).filter(|a| !above || a.all.end <= at) {
+            // (in the preamble too)
+            let whole = holder(main, Part::Abstract);
+            if class.keywords.with_abstract && whole.is_none() {
+                return Err(format!(
+                    "Add an abstract first: {name} prints {what} with it"
+                ));
+            }
+            if let Some(text) = whole.filter(|_| beside == Beside::Before) {
+                place = Place::at(main, text.all.start, true);
+            } else if let Some(text) = has(Part::Abstract).filter(|a| !above || a.all.end <= at) {
                 shown = front.map_or(text.all.end, |f| f.end);
                 place = Place::at(main, text.all.end, false);
                 let end = text.inner.end;
-                if class.keywords.inside && text.env {
+                if beside == Beside::Inside && text.env {
                     let line = if main[..end].ends_with('\n') {
                         ""
                     } else {
@@ -247,33 +264,84 @@ pub fn opening(main: &str, part: Part, class: &Class) -> Result<Opening, String>
             class.keywords.around
         }
     };
-    let option = class.keywords.option.filter(|_| part == Part::Keywords);
     Ok(Opening {
         place,
         around,
         shown,
-        option,
+        option: option(part, class),
     })
 }
 
 /// The row for a class not known by its name, from its own text `house`: that of the class it is
-/// made from, or of `article` when it has an abstract of its own.
+/// made from, or of `article` when it has an abstract of its own that prints where it is written.
 pub fn made_from(house: &str) -> &'static Class {
-    let code = |l: &str| l[..comment_start(l).unwrap_or(l.len())].to_string();
-    let house: Vec<String> = house.lines().map(code).collect();
-    let house = house.join("\n");
+    let house = uncommented(house);
     let loaded = house.match_indices("\\LoadClass").find_map(|(i, _)| {
         let open = i + house[i..].find('{')?;
         let class = classes::named(house[open + 1..group_close(&house, open)?].trim());
         (class.front != Front::Unsure).then_some(class)
     });
-    let own = ["nvironment{abstract}", "nvironment*{abstract}"];
-    let own = own.iter().any(|e| house.contains(e))
-        || house.contains("\\def\\abstract") && house.contains("\\def\\endabstract");
-    match loaded {
-        Some(class) => class,
-        None => classes::named(if own { "article" } else { "" }),
+    match (prints_in_place(&house), loaded) {
+        (None, Some(class)) => class,
+        (Some(true), Some(class)) if class.front == Front::After => class,
+        // (its own may still go to the title of the class it is made from)
+        (Some(true), Some(class)) if class.front == Front::Before => classes::named(""),
+        (Some(true), _) => classes::named("article"),
+        _ => classes::named(""),
     }
+}
+
+/// Whether the abstract that a class's text defines prints where it is written; None when it
+/// defines none. One that takes the text as an argument, or keeps it for later, may not.
+fn prints_in_place(house: &str) -> Option<bool> {
+    const KEEPS: [&str; 6] = [
+        "\\setbox",
+        "\\sbox",
+        "lrbox",
+        "\\savebox",
+        "ollect",
+        "offin",
+    ];
+    let tight: String = house.chars().filter(|c| !c.is_whitespace()).collect();
+    let ends = |s: &str, with: &[&str]| with.iter().any(|w| s.ends_with(w));
+    let own = tight.match_indices("abstract").filter_map(|(i, name)| {
+        let (before, after) = (&tight[..i], &tight[i + name.len()..]);
+        let mut rest = after.strip_prefix('}').unwrap_or(after);
+        if ends(
+            before,
+            &["def\\", "ommand\\", "ommand*\\", "ommand{\\", "ommand*{\\"],
+        ) {
+            if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                return None;
+            }
+            if !rest.starts_with('{') || !tight.contains("\\endabstract") {
+                return Some(false);
+            }
+        } else if ends(before, &["nvironment{", "nvironment*{"]) && after.starts_with('}') {
+            let asks = match ends(before, &["DocumentEnvironment{"]) {
+                true => rest[..group_close(rest, 0)? + 1].contains(['m', 'b', 'r', 'v']),
+                false => rest.starts_with('[') && !rest.starts_with("[1]["),
+            };
+            if asks {
+                return Some(false);
+            }
+        } else if ends(before, &["ewEnviron{", "ewEnviron*{"]) && after.starts_with('}') {
+            return Some(false);
+        } else {
+            return None;
+        }
+        let all = rest;
+        while let Some(end) = match rest.as_bytes().first() {
+            Some(b'[') => opts_close(rest, 0),
+            Some(b'{') => group_close(rest, 0),
+            _ => None,
+        } {
+            rest = &rest[end + 1..];
+        }
+        let does = &all[..all.len() - rest.len()];
+        Some(!KEEPS.iter().any(|k| does.contains(k)))
+    });
+    own.reduce(|a, b| a && b)
 }
 
 /// The edit that gives the class `option`, when it has it not.
@@ -282,13 +350,18 @@ pub fn with_option(src: &str, option: &str) -> Option<(Range<usize>, String)> {
     let Some(o) = c.opts else {
         return Some((c.after_name..c.after_name, format!("[{option}]")));
     };
-    let has = parse_opts(&src[o.clone()]).iter().any(|(k, _)| k == option);
-    let text = match src[o.clone()].trim() {
+    let opts = &src[o.clone()];
+    let has = parse_opts(&uncommented(opts))
+        .iter()
+        .any(|(k, _)| k == option);
+    // (a comment after the last one stays after it)
+    let end = last(opts);
+    let text = match opts[..end].trim_start() {
         "" => option.to_string(),
+        o if o.ends_with(',') => option.to_string(),
         _ => format!(",{option}"),
     };
-    let end = o.start + src[o].trim_end_matches([',', ' ', '\n']).len();
-    (!has).then_some((end..end, text))
+    (!has).then_some((o.start + end..o.start + end, text))
 }
 
 /// What a comma typed right before `at` became, with the space after it, where that is no comma.
@@ -302,16 +375,17 @@ pub fn comma_before(src: &str, at: usize) -> Option<Range<usize>> {
 }
 
 /// What the commas of `text` are when it is typed at `at`: between two keywords, what the paper's
-/// class has there.
+/// class has there. Those of a formula, a command or a group are its own.
 pub fn commas(src: &str, at: usize, text: &str) -> Option<String> {
     let comma = classes::of(src).keywords.comma;
     if comma == "," || !text.contains(',') {
         return None;
     }
     holder(src, Part::Keywords).filter(|h| h.inner.start <= at && at <= h.inner.end)?;
-    let mut parts = text.split(',');
-    let mut out = parts.next()?.trim_end_matches(' ').to_string();
-    for part in parts {
+    let mut own = own_commas(text).into_iter().peekable();
+    let mut out = text[..*own.peek()?].trim_end_matches(' ').to_string();
+    while let Some(at) = own.next() {
+        let part = &text[at + 1..own.peek().copied().unwrap_or(text.len())];
         out.push_str(comma);
         if !part.is_empty() && !part.starts_with(char::is_whitespace) {
             out.push(' ');
@@ -319,6 +393,39 @@ pub fn commas(src: &str, at: usize, text: &str) -> Option<String> {
         out.push_str(part);
     }
     Some(out)
+}
+
+/// The commas of `tex` in no formula, command or group.
+fn own_commas(tex: &str) -> Vec<usize> {
+    let formulas = math_regions(tex);
+    let (s, mut out, mut i) = (tex.as_bytes(), vec![], 0);
+    while i < s.len() {
+        if let Some(f) = formulas.iter().find(|f| f.start == i) {
+            i = f.end;
+            continue;
+        }
+        match s[i] {
+            b'\\' => {
+                let name = tex[i + 1..].bytes().take_while(u8::is_ascii_alphabetic);
+                let name = name.count();
+                i += 1 + name.max(1);
+                // (its star and its options; its arguments are groups)
+                i += usize::from(name > 0 && s.get(i) == Some(&b'*'));
+                while name > 0 && s.get(i) == Some(&b'[') {
+                    let Some(close) = opts_close(tex, i) else {
+                        break;
+                    };
+                    i = close + 1;
+                }
+                continue;
+            }
+            b'{' => i = group_close(tex, i).unwrap_or(i),
+            b',' => out.push(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -414,6 +521,16 @@ pub mod tests {
                 "\\email{a@b.uk}\n",
                 format!("\\email{{a@b.uk}}\n\n{before}\\keywords{{heat --- rods}}\n"),
             ),
+            (
+                "[man]{apa7}",
+                "\\maketitle\n",
+                "\\abstract{A.}\n\n\\keywords{heat, rods}\n\n\\maketitle\n".into(),
+            ),
+            (
+                "{asmejour}",
+                "\\maketitle\n",
+                format!("\\keywords{{heat, rods}}\n\n{before}\\maketitle\n"),
+            ),
         ];
         for (class, body, want) in cases {
             let src = format!(
@@ -426,7 +543,13 @@ pub mod tests {
             let a = |s: &str| added(s, Part::Abstract, "A.").unwrap();
             let k = |s: &str| added(s, Part::Keywords, "heat, rods").unwrap();
             assert_eq!(k(&a(&src)), want, "{class}");
-            assert_eq!(a(&k(&src)), want, "{class}, the keywords first");
+            match classes::of(&src).keywords.with_abstract {
+                true => {
+                    let why = added(&src, Part::Keywords, "heat").unwrap_err();
+                    assert!(why.starts_with("Add an abstract first: "), "{why}");
+                }
+                false => assert_eq!(a(&k(&src)), want, "{class}, the keywords first"),
+            }
             assert!(matches!(find(&want, Part::Abstract), Some(There::Text(_))));
             assert!(matches!(find(&want, Part::Keywords), Some(There::Text(_))));
         }
@@ -471,6 +594,35 @@ pub mod tests {
             assert_eq!(front(none), Front::Unsure, "{none}");
         }
         assert_eq!(front("\\LoadClass{book}"), Front::None);
+        // its own wins over that of the class it is made from: one that prints where it stands
+        let own = "\\renewenvironment{abstract}{\\small}{\\par}";
+        for (loads, wants) in [
+            ("article", Front::After),
+            ("IEEEtran", Front::After),
+            ("book", Front::After),
+            ("amsart", Front::Unsure),
+        ] {
+            let house = format!("\\LoadClass{{{loads}}}\n{own}");
+            assert_eq!(front(&house), wants, "{house}");
+        }
+        // and one that would lose the text there has no known place
+        for own in [
+            "\\long\\def\\abstract#1{\\long\\def\\@abstract{#1}}",
+            "\\renewcommand{\\abstract}[1]{\\gdef\\@abstract{#1}}",
+            "\\newcommand\\abstract [1]{\\gdef\\@abstract{#1}}",
+            "\\DeclareDocumentCommand {\\abstract} {+m} {\\gdef\\@abstract{#1}}",
+            "\\RenewDocumentEnvironment{abstract}{+b}\n{\\gdef\\tmp{#1}}{}",
+            "\\renewenvironment{abstract}[1]{#1}{}",
+            "\\RenewEnviron{abstract}{\\global\\let\\@abstract\\BODY}",
+            "\\renewenvironment{abstract}{\\global\\setbox\\absbox=\\vbox\\bgroup}{\\egroup}",
+        ] {
+            let house = format!("\\LoadClass{{article}}\n{own}");
+            assert_eq!(front(&house), Front::Unsure, "{house}");
+        }
+        assert_eq!(
+            front("\\LoadClass{article}\n\\def\\abstractname{A}"),
+            Front::After
+        );
     }
 
     /// The one a paper has is found, however it is written, and an empty one is filled in place.
@@ -527,7 +679,41 @@ pub mod tests {
             (Part::Keywords, "\\keywords{ }", "\\keywords{x}"),
         ] {
             assert_eq!(added(&doc(front), part, "x").unwrap(), doc(want));
+            // with the option its class prints it by
+            let aps = |front| doc(front).replace("{article}", "[aps]{revtex4-2}");
+            let shown = match part {
+                Part::Abstract => aps(want),
+                Part::Keywords => aps(want).replace("[aps]", "[aps,showkeys]"),
+            };
+            assert_eq!(added(&aps(front), part, "x").unwrap(), shown);
         }
+    }
+
+    #[test]
+    fn a_class_option_is_put_out_of_the_comments() {
+        for (opts, want) in [
+            (
+                "[aps,\n prl % journal\n]",
+                "[aps,\n prl,showkeys % journal\n]",
+            ),
+            ("[aps,\n % prl\n]", "[aps,showkeys\n % prl\n]"),
+            ("[% none\n]", "[showkeys% none\n]"),
+            (
+                "[aps, % showkeys\n prl]",
+                "[aps, % showkeys\n prl,showkeys]",
+            ),
+            ("[aps, ]", "[aps,showkeys ]"),
+            ("", "[showkeys]"),
+        ] {
+            let doc = |opts| format!("\\documentclass{opts}{{revtex4-2}}\n");
+            let (range, text) = with_option(&doc(opts), "showkeys").unwrap();
+            let mut out = doc(opts);
+            out.replace_range(range, &text);
+            assert_eq!(out, doc(want));
+            assert_eq!(with_option(&out, "showkeys"), None, "{out}");
+        }
+        let there = "\\documentclass[aps, % journal\n showkeys]{revtex4-2}";
+        assert_eq!(with_option(there, "showkeys"), None);
     }
 
     #[test]
@@ -538,6 +724,22 @@ pub mod tests {
         assert_eq!(typed(at, ",").as_deref(), Some(" \\sep"));
         assert_eq!(typed(at, "a,b, c").as_deref(), Some("a \\sep b \\sep c"));
         assert_eq!(typed(at, "a"), None);
+        for own in [
+            "$x_{1,2}$",
+            "\\(a,b\\)",
+            "\\cite{a,b}",
+            "\\cite[p. 3, 4]{a,b}",
+            "a\\,b",
+            "{a, b}",
+        ] {
+            assert_eq!(typed(at, own), None, "{own}");
+            let both = typed(at, &format!("{own}, c,d"));
+            assert_eq!(both, Some(format!("{own} \\sep c \\sep d")));
+        }
+        assert_eq!(
+            typed(at, "[a,b]\\%,").as_deref(),
+            Some("[a \\sep b]\\% \\sep")
+        );
         for with in ["heat \\sep", "heat \\sep "] {
             let src = src.replace("heat", with);
             let end = at + with.len() - 4;

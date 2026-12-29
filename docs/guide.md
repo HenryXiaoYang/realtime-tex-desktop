@@ -180,11 +180,13 @@ fonts and ticks. Check the typeset pages for the final result.
 - **Abstract** and **Keywords** are in the same menu, in **Add** on a right-click, on the Insert tab
   and in the Insert menu. Each opens under the title, whatever you clicked, and goes where the class
   of the paper wants it: after `\maketitle` in `article`, `report`, IEEE, MNRAS and Springer's
-  `llncs`, before it in REVTeX, ACM and AMS classes, inside `frontmatter` in Elsevier's. A paper that
+  `llncs`, before it in REVTeX, ACM, AMS, APA (`apa6`, `apa7`) and ASME
+  (`asmejour`) classes, inside `frontmatter` in Elsevier's. A paper that
   has one takes you to it, in whichever file it is; from a chapter a new one goes into the main file.
   Type keywords with commas between them: they become what the class has there (`\sep`, `\and`), and
   a class with no markup for them gets a line that begins **Keywords:**. In REVTeX the option
-  `showkeys` is added, without which it does not print them. A class with no place for one says so.
+  `showkeys` is added, without which it does not print them. A class with no place for one says so, and so does
+  one not known here whose own abstract may not print there.
 - In a paper split into files, the pages show all of it and you type in the file that is open. Click
   text that is in another one and a note beside it says which: “This text is in results.tex”.
   **Edit There**, or Return, opens that file with the caret at the same word, the page where it was.
