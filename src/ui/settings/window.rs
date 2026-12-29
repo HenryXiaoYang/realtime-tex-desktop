@@ -1,11 +1,12 @@
 // The Settings window: its title bar over the search, the pages' names and the page picked.
 use super::pages::pages;
 use super::rows::{Group, Page};
+use crate::ui::actions::CloseTab;
 use crate::ui::controls::{Button, small_input};
 use crate::ui::dialog::{layers, window_root};
 use crate::ui::palette;
 use crate::ui::tab::{self, TabExt as _};
-use crate::ui::workspace::{CARD_RADIUS, CloseTab, bare_split, round_corners};
+use crate::ui::workspace::{CARD_RADIUS, bare_split, round_corners};
 use beui::ActiveTheme as _;
 use beui::bounce_sidebar::{BounceSidebar, BounceSidebarItem};
 use beui::field::{Field as TextField, FieldEvent};

@@ -1,13 +1,14 @@
 // The welcome window, shown when no project is open: the projects opened before (searchable,
 // ↑ ↓ and Return to open one) and the way to start a new one or open a folder. ↓ takes the keys
 // from the search to the list, where VoiceOver hears the project at hand; typing goes back.
+use crate::ui::actions::CloseTab;
 use crate::ui::controls::{Button, focus, text_input};
 use crate::ui::dialog::{self, WindowExt as _};
 use crate::ui::palette::{backdrop, readable_on};
 use crate::ui::projects::{self, Projects, Recent, RtexDownload};
 use crate::ui::tab::in_sight;
 use crate::ui::tex_setup::{TexInstall, open_tex_setup};
-use crate::ui::workspace::{CloseTab, open_settings};
+use crate::ui::workspace::open_settings;
 use beui::alert::{Alert, AlertVariant};
 use beui::field::{Field as TextField, FieldEvent};
 use gpui_kit::component::{ActiveTheme, Icon, Theme, TitleBar};

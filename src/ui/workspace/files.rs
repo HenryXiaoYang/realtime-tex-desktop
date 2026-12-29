@@ -570,13 +570,13 @@ mod tests {
         let file = dir.join("a.txt");
         cx.update(|window, cx| {
             cx.set_global(projects::Projects::default());
-            cx.on_action(|_: &crate::ui::workspace::Quit, cx| projects::quit(cx));
+            cx.on_action(|_: &crate::ui::actions::Quit, cx| projects::quit(cx));
             projects::track(dir.clone(), window.window_handle(), ws.downgrade(), cx);
         });
         type_in(&ws, "more ", cx);
         // as the menu and ⌘Q send it
         let quit = |cx: &mut VisualTestContext| {
-            cx.dispatch_action(crate::ui::workspace::Quit);
+            cx.dispatch_action(crate::ui::actions::Quit);
             cx.run_until_parked();
         };
         quit(cx);
@@ -622,11 +622,11 @@ mod tests {
         let (dir, ws, cx) = window_on("quit-save", "a.txt", "words\n", asking(), cx);
         cx.update(|window, cx| {
             cx.set_global(projects::Projects::default());
-            cx.on_action(|_: &crate::ui::workspace::Quit, cx| projects::quit(cx));
+            cx.on_action(|_: &crate::ui::actions::Quit, cx| projects::quit(cx));
             projects::track(dir.clone(), window.window_handle(), ws.downgrade(), cx);
         });
         type_in(&ws, "more ", cx);
-        cx.dispatch_action(crate::ui::workspace::Quit);
+        cx.dispatch_action(crate::ui::actions::Quit);
         cx.run_until_parked();
         answer(&["enter"], cx);
         cx.run_until_parked();

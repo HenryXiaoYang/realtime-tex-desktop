@@ -4,17 +4,12 @@ use super::file_ops::{Clip, Done, is_in, outermost};
 use super::marks::{GitMarks, OpenMarks, git_marks};
 use super::rows::{self, Look, Row, Rows, Side};
 use super::*;
-use crate::ui::keymap;
+use crate::ui::keymap::{self, FILES};
 use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 pub(super) type FileRow = Row<()>;
-
-actions!(project_panel, [TrashFiles, DuplicateFiles]);
-
-/// Where the keys go to the files.
-pub const FILES: &str = "Files && !Input";
 
 pub(super) fn bind_keys(cx: &mut App) {
     let on = Some(FILES);

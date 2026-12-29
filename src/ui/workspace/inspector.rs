@@ -647,7 +647,7 @@ Autumn, Figure~\ref{fig:a} % \ref{fig:a}
         cx.update(|w, cx| {
             w.activate_window();
             cx.set_global(projects::Projects::default());
-            cx.on_action(|_: &crate::ui::workspace::Quit, cx| projects::quit(cx));
+            cx.on_action(|_: &crate::ui::actions::Quit, cx| projects::quit(cx));
             projects::track(dir.clone(), w.window_handle(), ws.downgrade(), cx);
         });
         let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
@@ -659,7 +659,7 @@ Autumn, Figure~\ref{fig:a} % \ref{fig:a}
             });
             cx.run_until_parked();
             label(cx, &ws, new);
-            cx.dispatch_action(crate::ui::workspace::Quit);
+            cx.dispatch_action(crate::ui::actions::Quit);
             cx.run_until_parked();
             assert_eq!(cx.read(projects::quitting), quits, "{new}");
             let source = cx.read(|cx| doc.read(cx).source.clone());

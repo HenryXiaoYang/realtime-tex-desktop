@@ -49,6 +49,7 @@ mod typing;
 use crate::document::{self, glyphmap, insert::Place};
 use crate::engine;
 use crate::render::{self, viewer};
+use crate::ui::actions::*;
 use crate::ui::controls::{Button, context_menu, tooltip};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
@@ -131,9 +132,6 @@ actions!(
     [
         EditBlock,
         DeleteBlock,
-        DuplicateBlock,
-        MoveBlockUp,
-        MoveBlockDown,
         SelectPrevBlock,
         SelectNextBlock,
         ExtendSelectionUp,
@@ -156,9 +154,6 @@ actions!(
         Indent,
         Outdent,
         SelectCaretBlock,
-        InsertMath,
-        MoveParagraphUp,
-        MoveParagraphDown,
         SelectLeft,
         SelectRight,
         SelectUp,
@@ -169,27 +164,7 @@ actions!(
         SelectLineEnd,
         SelectDocStart,
         SelectDocEnd,
-        FormatBold,
-        FormatItalic,
-        FormatUnderline,
-        FontBigger,
-        FontSmaller,
-        Heading1,
-        Heading2,
-        Heading3,
-        AlignLeft,
-        AlignCenter,
-        AlignRight,
-        AlignJustify,
-        PastePlain,
-        OpenFind,
-        OpenReplace,
-        FindNext,
-        FindPrev,
-        CloseFind,
-        NextMisspelling,
         ShowMenu,
-        AddBlock
     ]
 );
 

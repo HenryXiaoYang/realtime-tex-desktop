@@ -9,19 +9,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-actions!(
-    outline_panel,
-    [
-        PromoteHeading,
-        DemoteHeading,
-        MoveSectionUp,
-        MoveSectionDown
-    ]
-);
-
-/// Where the keys go to the headings, for the commands only they have.
-pub const HEADINGS: &str = "Outline && !Input";
-
 /// How long the edits rest before the headings are looked at again.
 const SETTLE: Duration = Duration::from_millis(100);
 

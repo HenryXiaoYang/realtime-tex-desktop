@@ -672,7 +672,7 @@ impl Workspace {
                                 .ghost()
                                 .small()
                                 .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(crate::ui::projects::CloseProject), cx)
+                                    window.dispatch_action(Box::new(crate::ui::actions::CloseProject), cx)
                                 }),
                         )
                         .child(

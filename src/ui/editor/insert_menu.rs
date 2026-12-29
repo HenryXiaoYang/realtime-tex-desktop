@@ -113,7 +113,7 @@ pub(super) const ITEMS: &[Item] = &[
         name: "Picture",
         icon: "icons/image.svg",
         words: "figure image photo includegraphics",
-        what: What::Ask(|| Box::new(workspace::InsertPicture)),
+        what: What::Ask(|| Box::new(InsertPicture)),
     },
     Item {
         name: "Table",
@@ -138,11 +138,11 @@ pub(super) const ITEMS: &[Item] = &[
         (0.0, 1.2),
     ),
     Item {
-        what: What::Ask(|| Box::new(workspace::InsertAbstract)),
+        what: What::Ask(|| Box::new(InsertAbstract)),
         ..ABSTRACT
     },
     Item {
-        what: What::Ask(|| Box::new(workspace::InsertKeywords)),
+        what: What::Ask(|| Box::new(InsertKeywords)),
         ..KEYWORDS
     },
     text(
@@ -179,13 +179,13 @@ pub(super) const ITEMS: &[Item] = &[
         name: "Graph",
         icon: "icons/chart-line.svg",
         words: "plot chart pgfplots",
-        what: What::Ask(|| Box::new(workspace::InsertGraph)),
+        what: What::Ask(|| Box::new(InsertGraph)),
     },
     Item {
         name: "Diagram",
         icon: "icons/shapes.svg",
         words: "tikz drawing flowchart",
-        what: What::Ask(|| Box::new(workspace::InsertDiagram)),
+        what: What::Ask(|| Box::new(InsertDiagram)),
     },
     Item {
         name: "Page Break",

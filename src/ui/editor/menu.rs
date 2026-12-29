@@ -2,7 +2,7 @@
 // is special to it comes first, then Cut, Copy and Paste, and the rare commands under More.
 use super::elsewhere::{Line, Look};
 use super::*;
-use crate::ui::workspace::{EditCells, InsertLink, REVEAL, ShowSettings};
+use crate::ui::workspace::REVEAL;
 use beui::context_menu::{MenuEntry, MenuItem, MenuSeparator, MenuSub, MenuTone};
 use document::element::{Kind, element_at};
 use document::insert::IMAGE_TYPES;

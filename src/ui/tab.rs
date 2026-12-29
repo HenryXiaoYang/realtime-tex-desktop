@@ -19,8 +19,6 @@ const ASIDE: &str = "BeuiInert";
 const START: &str = "TabStart";
 const MAIN: &str = "MainButton";
 
-actions!(realtime_tex, [NextRegion, PreviousRegion]);
-
 fn context(key: &'static str, value: impl Into<SharedString>) -> KeyContext {
     let mut context = KeyContext::default();
     context.set(key, value);

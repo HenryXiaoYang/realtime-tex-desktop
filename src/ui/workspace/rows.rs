@@ -3,6 +3,7 @@
 // glides to the row under the pointer or the keys; the arrow keys and typing to find a row; and
 // the field that filters the list.
 use super::*;
+use crate::ui::keymap::ROWS;
 use crate::ui::tab::in_sight;
 use beui::interaction::focus_visible;
 use beui::motion::{self, Ease, Transition, animated, animated_from, presence, reduced_motion};
@@ -45,13 +46,8 @@ actions!(
         OpenRow,
         PreviewRow,
         LeaveRows,
-        RenameRow,
-        FilterRows,
     ]
 );
-
-/// Where the keys go to rows: a field among them (a name being typed) keeps its own.
-pub const ROWS: &str = "Rows && !Input";
 
 /// The fixed keys of both lists; the ones you can change are in ui::keymap.
 pub fn bind_keys(cx: &mut App) {

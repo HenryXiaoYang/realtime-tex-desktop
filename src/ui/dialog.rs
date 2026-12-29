@@ -1,5 +1,6 @@
 // What lies over a window: the dialogs, on beui's modal, and its notifications. A dialog is built
 // again at each redraw from the closure it was opened with, as the views under it are.
+use super::actions::{NextRegion, PreviousRegion};
 use super::controls::{Button, focus};
 use super::tab::{self, TabExt as _};
 use beui::ActiveTheme as _;
@@ -430,12 +431,12 @@ pub fn window_root(cx: &App) -> Div {
         .text_color(theme.foreground)
         .on_key_down(tab::on_key)
         // (a dialog keeps the keys)
-        .on_action(|_: &tab::NextRegion, window, cx| {
+        .on_action(|_: &NextRegion, window, cx| {
             if !window.has_active_dialog(cx) {
                 tab::step_region(false, window, cx)
             }
         })
-        .on_action(|_: &tab::PreviousRegion, window, cx| {
+        .on_action(|_: &PreviousRegion, window, cx| {
             if !window.has_active_dialog(cx) {
                 tab::step_region(true, window, cx)
             }

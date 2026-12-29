@@ -1,6 +1,7 @@
 // The projects (folders) opened before, newest first, kept in projects.json beside the
 // settings; each is marked open while its window is, and stays so when the app quits. At launch
 // the app opens again those still open; with none, the welcome window lists them all.
+use crate::ui::actions::*;
 use crate::ui::dialog::WindowExt as _;
 use crate::ui::settings::{AppSettings, OnLaunch, support_dir};
 use crate::ui::unsaved;
@@ -11,11 +12,6 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-actions!(
-    realtime_tex,
-    [NewProject, OpenProject, CloseProject, ShowTour]
-);
 
 /// A project opened before.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

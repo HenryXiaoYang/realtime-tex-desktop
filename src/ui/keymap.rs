@@ -2,11 +2,8 @@
 // works, the overrides from the settings applied over them, and recording a new key from the
 // Settings window. Plain editing keys (arrows, Enter, Backspace, Delete, Tab, Escape, ⌘C ⌘X
 // ⌘V ⌘A) stay fixed; they are bound with the editor, and with the project panel's lists.
-use crate::ui::editor::*;
-use crate::ui::projects::{NewProject, OpenProject};
+use crate::ui::actions::*;
 use crate::ui::settings::AppSettings;
-use crate::ui::tab::{NextRegion, PreviousRegion};
-use crate::ui::workspace::*;
 use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
 
@@ -29,10 +26,13 @@ pub const WINDOW: &str = "Workspace";
 /// Anywhere too, but a text field's own use of the key comes first (⌘[ and ⌘] indent there).
 const UNDER_FIELDS: &[Option<&str>] = &[Some(WINDOW)];
 const PAGES: &[Option<&str>] = &[Some("Caret")];
-/// The project panel's file tree and outline, and the file tree alone.
+/// Among the rows of the project panel's lists, and of its file tree alone: a field there (a name
+/// being typed) keeps its own keys.
+pub const ROWS: &str = "Rows && !Input";
+pub const FILES: &str = "Files && !Input";
 const LISTS: &[Option<&str>] = &[Some(ROWS)];
 const TREE: &[Option<&str>] = &[Some(FILES)];
-const HEADINGS: &[Option<&str>] = &[Some(OUTLINE_ROWS)];
+const HEADINGS: &[Option<&str>] = &[Some("Outline && !Input")];
 const BOTH: &[Option<&str>] = &[Some("Caret"), Some("Pages")];
 
 macro_rules! cmd {
@@ -987,9 +987,8 @@ mod default_tests {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::{bind_all, display, reset_all, set_key};
-    use crate::ui::editor::FormatBold;
+    use crate::ui::actions::{FormatBold, InsertLink};
     use crate::ui::settings::AppSettings;
-    use crate::ui::workspace::InsertLink;
     use gpui_kit::{Action, App, KeyContext, Keystroke, TestAppContext};
 
     /// What `key` does in the caret's context: the action's name, if any.
@@ -1004,7 +1003,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn command_h_hides_the_app_in_every_context(cx: &mut TestAppContext) {
-        use crate::ui::workspace::HideApp;
+        use crate::ui::actions::HideApp;
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());

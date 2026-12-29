@@ -1,15 +1,13 @@
 // The About window: the app's icon, name and version, what it is, and what it stands on (the rtex
 // engine, which version of it, and where to read more). Opened from the app menu and Help.
+use crate::ui::actions::CloseTab;
 use crate::ui::controls::Button;
 use crate::ui::dialog;
 use crate::ui::palette::backdrop;
-use crate::ui::workspace::CloseTab;
 use beui::card::{Card, CardContent, CardSize};
 use gpui_kit::component::{ActiveTheme, TitleBar};
 use gpui_kit::*;
 use std::sync::Arc;
-
-actions!(realtime_tex, [ShowAbout]);
 
 /// What the app is, in a line.
 const BLURB: &str = "Write LaTeX right on the typeset pages, and see every change as you type.";
