@@ -3,12 +3,12 @@
 // sidebar shows them (common first, then Advanced), their values read from the source, and the
 // edit that sets one. Edits touch only the part of the source a field lives in (an
 // \includegraphics option, the \caption, a [placement]), never the rest of what the user wrote.
-use super::caret::item_at;
+use super::caret::{self, item_at};
 use super::classes::{self, Class};
 use super::format::{add_package, heading_levels};
-use super::pagelayout;
-use super::scan::group_close;
-use super::table;
+use super::insert::ROOM;
+use super::scan::{self, group_close};
+use super::{academic, pagelayout, preamble, table};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,7 +77,7 @@ pub(super) fn change(range: Range<usize>, text: impl Into<String>) -> Option<Cha
     })
 }
 
-const HEADINGS: &[(&str, &str)] = &[
+pub(super) const HEADINGS: &[(&str, &str)] = &[
     ("part", "Part"),
     ("chapter", "Chapter"),
     ("section", "Section"),
@@ -158,7 +158,7 @@ pub fn element_at(src: &str, block: Option<Range<usize>>, at: usize) -> Element 
 /// The figure, table or display formula `at` is in when it sits inside a list.
 fn inner_element(src: &str, at: usize) -> Option<Element> {
     let it = item_at(src, at)?;
-    let envs = super::scan::envs_at(src, at);
+    let envs = scan::envs_at(src, at);
     let env = envs.last()?;
     // a table's cells: the float around them, which has the caption
     let float = envs
@@ -219,7 +219,7 @@ type Opts = Vec<(String, Option<String>)>;
 /// The `[options]` inside `opts` (the brackets' inside; None: there are none yet, and they
 /// would go at `at`) rewritten by `f`, needing `packages`: the change, the brackets gone when
 /// no option is left.
-fn edit_opts(
+pub(super) fn edit_opts(
     src: &str,
     opts: Option<Range<usize>>,
     at: usize,
@@ -247,7 +247,7 @@ fn edit_opts(
     })
 }
 
-fn render_opts(opts: &[(String, Option<String>)]) -> String {
+pub(super) fn render_opts(opts: &[(String, Option<String>)]) -> String {
     opts.iter()
         .map(|(k, v)| match v {
             Some(v) => format!("{k}={v}"),
@@ -277,7 +277,7 @@ pub(super) fn find_cmd(src: &str, r: Range<usize>, name: &str) -> Option<Cmd> {
         let after = i + pat.len();
         // a longer name, or one in a comment (`%\\documentclass[12pt]{report}` toggled off)
         if src[after..].starts_with(|c: char| c.is_ascii_alphabetic())
-            || super::preamble::commented(src, i)
+            || preamble::commented(src, i)
         {
             from = after;
             continue;
@@ -287,7 +287,7 @@ pub(super) fn find_cmd(src: &str, r: Range<usize>, name: &str) -> Option<Cmd> {
 }
 
 /// The command at `start`, whose name ends at `after`, with its options and its argument.
-fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
+pub(super) fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
     let mut j = after;
     if src[j..].starts_with('*') {
         j += 1;
@@ -311,7 +311,7 @@ fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
     };
     let k = ws(j);
     if src[k..].starts_with('[') {
-        let close = super::scan::opts_close(src, k)?;
+        let close = scan::opts_close(src, k)?;
         opts = Some(k + 1..close);
         j = close + 1;
     }
@@ -333,7 +333,7 @@ fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
 }
 
 /// A figure's or table's `\begin{env}` line: its end, and its [placement].
-fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, usize)> {
+pub(super) fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, usize)> {
     let t = src.get(el.range.clone())?;
     let rest = t.strip_prefix("\\begin{")?;
     let name = rest.split_once('}')?.0.to_string();
@@ -388,7 +388,7 @@ fn of_head(s: &str) -> bool {
 }
 
 /// Past the spaces, comments and one line end at the start of `within`.
-fn blanks(src: &str, within: Range<usize>) -> usize {
+pub(super) fn blanks(src: &str, within: Range<usize>) -> usize {
     let s = src.as_bytes();
     let (mut at, mut line_ends) = (within.start, 0);
     while at < within.end {
@@ -407,7 +407,7 @@ fn blanks(src: &str, within: Range<usize>) -> usize {
 
 /// Which side of the text a figure sits on: "none" for a plain `figure`, else the side its
 /// `wrapfigure` takes (`r`, `R`, `o`, `O` the right, `l`, `L`, `i`, `I` the left).
-fn wrap_side(src: &str, el: &Element) -> &'static str {
+pub(super) fn wrap_side(src: &str, el: &Element) -> &'static str {
     match wrap_head(src, el) {
         Some((side, _)) => match src.as_bytes()[side].to_ascii_lowercase() {
             b'l' | b'i' => "left",
@@ -443,7 +443,7 @@ const FIT: &str = "\\adjustbox{max width=\\linewidth}{";
 
 /// What a wrapped figure's note says it was.
 #[derive(Clone, Copy)]
-struct Note<'a> {
+pub(super) struct Note<'a> {
     /// `[tbp]`, or "" for none.
     placement: &'a str,
     /// The width of its picture, when it was too wide to keep, or FITTED.
@@ -453,7 +453,7 @@ struct Note<'a> {
 }
 
 /// The note at the start of `s`; None when none is there (a comment of the user's is not one).
-fn wrapped(s: &str) -> Option<Note<'_>> {
+pub(super) fn wrapped(s: &str) -> Option<Note<'_>> {
     let was = s.split('\n').next()?.strip_prefix(WRAPPED)?;
     let (was, went_on) = match was.strip_suffix('%') {
         Some(w) => (w, true),
@@ -479,7 +479,7 @@ const WRAP_MOST_MM: f32 = 70.0;
 
 /// Where the value of option `key` is in the options `opts` of `src`, the comments between them
 /// looked past.
-fn opt_value(src: &str, opts: Range<usize>, key: &str) -> Option<Range<usize>> {
+pub(super) fn opt_value(src: &str, opts: Range<usize>, key: &str) -> Option<Range<usize>> {
     let (mut depth, mut start) = (0, opts.start);
     let ends = src[opts.clone()].char_indices().filter_map(|(i, c)| {
         match c {
@@ -505,7 +505,7 @@ fn opt_value(src: &str, opts: Range<usize>, key: &str) -> Option<Range<usize>> {
         {
             let from = end - v.trim_start().len();
             let value = v.trim_start();
-            let value = &value[..super::scan::comment_start(value).unwrap_or(value.len())];
+            let value = &value[..scan::comment_start(value).unwrap_or(value.len())];
             return Some(from..from + value.trim_end().len());
         }
         start = end + 1;
@@ -536,13 +536,13 @@ fn times(v: &str, by: f64) -> Option<String> {
 }
 
 /// `0.3` for 0.3 and 0.30000000000000004.
-fn trim_zeros(f: f64) -> String {
+pub(super) fn trim_zeros(f: f64) -> String {
     let f = format!("{f:.4}");
     f.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// Whether text can go around figure `el`: it has no more than one picture, and not in parts.
-fn wrappable(src: &str, el: &Element) -> bool {
+pub(super) fn wrappable(src: &str, el: &Element) -> bool {
     let body = &src[el.range.clone()];
     let pictures = body.matches("includegraphics").count();
     let parts = [
@@ -559,7 +559,7 @@ fn wrappable(src: &str, el: &Element) -> bool {
 /// it is where that leaves the text room: a share of the line becomes the wrap's width, which it
 /// then fills; what is wider, or not known, is kept inside the wrap. It is given back its size,
 /// and the rest of its command is the user's.
-fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
+pub(super) fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
     let letter = match v {
         "right" => "r",
         "left" => "l",
@@ -637,7 +637,7 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
             edits.push((at, "\\linewidth".to_string()));
             format!("{}{unit}", trim_zeros(n.min(WRAP_MOST)))
         }
-        (_, _, Some(w)) if super::preamble::length_mm(&w).is_some_and(|l| l <= WRAP_MOST_MM) => w,
+        (_, _, Some(w)) if preamble::length_mm(&w).is_some_and(|l| l <= WRAP_MOST_MM) => w,
         (_, _, w) => {
             if let Some(g) = g {
                 edits.push((g.start..g.start, FIT.to_string()));
@@ -663,7 +663,7 @@ fn set_wrap(src: &str, el: &Element, v: &str) -> Option<Change> {
     })
 }
 
-fn graphics(src: &str, el: &Element) -> Option<Cmd> {
+pub(super) fn graphics(src: &str, el: &Element) -> Option<Cmd> {
     graphics_in(src, el.range.clone())
 }
 
@@ -837,7 +837,7 @@ fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
 
 /// Whether the paper is set in two columns, by its class and options.
 pub fn two_columns(src: &str) -> bool {
-    let head = super::preamble::begin_document(src).map_or("", |b| &src[..b]);
+    let head = preamble::begin_document(src).map_or("", |b| &src[..b]);
     let Some(c) = find_cmd(head, 0..head.len(), "documentclass") else {
         return false;
     };
@@ -861,7 +861,7 @@ pub fn two_columns(src: &str) -> bool {
 }
 
 /// A figure's or a table's environment, when it can go over one column or both.
-fn spans(src: &str, el: &Element) -> Option<&'static str> {
+pub(super) fn spans(src: &str, el: &Element) -> Option<&'static str> {
     match env_head(src, el)?.0.as_str() {
         "figure" | "table" => Some("one"),
         "figure*" | "table*" => Some("both"),
@@ -869,9 +869,9 @@ fn spans(src: &str, el: &Element) -> Option<&'static str> {
     }
 }
 
-const SPANS: &[(&str, &str)] = &[("one", "One column"), ("both", "Both columns")];
+pub(super) const SPANS: &[(&str, &str)] = &[("one", "One column"), ("both", "Both columns")];
 
-const CAPTIONS: &[(&str, &str)] = &[("above", "Above"), ("below", "Below")];
+pub(super) const CAPTIONS: &[(&str, &str)] = &[("above", "Above"), ("below", "Below")];
 
 /// The class that a table's lines go by: the document's, or in a chapter, which does not name it,
 /// what the table shows of it.
@@ -891,7 +891,7 @@ fn lines_now(src: &str, t: &table::Table) -> &'static str {
         ("none", Some(true)) => "journal",
         // booktabs is a journal's in any class, and so is \hline where the class is not named
         ("", _) | ("journal", Some(false)) => {
-            let chapter = super::preamble::class(src).is_none();
+            let chapter = preamble::class(src).is_none();
             let hline = chapter.then_some(&["\\hline"; 3]);
             let mut others = [&classes::BOOKTABS].into_iter().chain(hline);
             match others.any(|rules| t.lines(src, rules) == "journal") {
@@ -905,15 +905,15 @@ fn lines_now(src: &str, t: &table::Table) -> &'static str {
 
 /// A table's caption, with the label right after it: where they are, the head they go under when
 /// over the table, and where that ends.
-struct CaptionPlace {
+pub(super) struct CaptionPlace {
     range: Range<usize>,
-    above: bool,
+    pub(super) above: bool,
     top: usize,
     bottom: usize,
 }
 
 /// None where they cannot change sides: in a box of their own, or with no table to go by.
-fn caption_place(src: &str, el: &Element) -> Option<CaptionPlace> {
+pub(super) fn caption_place(src: &str, el: &Element) -> Option<CaptionPlace> {
     let (_, _, head) = env_head(src, el)?;
     let c = find_cmd(src, el.range.clone(), "caption")?;
     let label = find_cmd(src, c.end..el.range.end, "label");
@@ -921,7 +921,7 @@ fn caption_place(src: &str, el: &Element) -> Option<CaptionPlace> {
     let range = c.start..label.map_or(c.end, |l| l.end);
     let t = table::find(src, el.range.clone())?;
     let above = range.end <= t.spec.start;
-    if !super::scan::balanced(src.get(head..range.start)?) {
+    if !scan::balanced(src.get(head..range.start)?) {
         return None;
     }
     let gap = src[head..].len() - src[head..].trim_start().len();
@@ -942,8 +942,7 @@ fn caption_place(src: &str, el: &Element) -> Option<CaptionPlace> {
     })
 }
 
-fn move_caption(src: &str, el: &Element, above: bool) -> Option<Change> {
-    use super::insert::ROOM;
+pub(super) fn move_caption(src: &str, el: &Element, above: bool) -> Option<Change> {
     let c = caption_place(src, el).filter(|c| c.above != above)?;
     let text = &src[c.range.clone()];
     // the lines they are on, and the room under them
@@ -953,7 +952,7 @@ fn move_caption(src: &str, el: &Element, above: bool) -> Option<Change> {
         cut.end = src.len() - rest.len() + ROOM.len();
     }
     // (a comment before them keeps its line end, or it would go on over what comes next)
-    if super::preamble::commented(src, cut.start)
+    if preamble::commented(src, cut.start)
         && !src[cut.end..]
             .trim_start_matches([' ', '\t'])
             .starts_with(['\n', '\r'])
@@ -1034,7 +1033,7 @@ pub const BULLETS: &[(&str, &str)] = &[
     ("$\\ast$", "∗"),
 ];
 
-fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> {
+pub(super) fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> {
     let opts = parse_opts(&src[cmd.opts.clone()?]);
     opts.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
@@ -1103,7 +1102,7 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
     }
 }
 
-fn picture_fields(src: &str, el: &Element) -> Vec<Field> {
+pub(super) fn picture_fields(src: &str, el: &Element) -> Vec<Field> {
     let g = graphics(src, el);
     let opt = |k: &str| {
         g.as_ref()
@@ -1254,7 +1253,7 @@ fn picture_fields(src: &str, el: &Element) -> Vec<Field> {
     out
 }
 
-fn table_fields(src: &str, el: &Element) -> Vec<Field> {
+pub(super) fn table_fields(src: &str, el: &Element) -> Vec<Field> {
     let mut out = vec![];
     if is_float(src, el) {
         out.push(field(
@@ -1318,7 +1317,7 @@ fn table_fields(src: &str, el: &Element) -> Vec<Field> {
     out
 }
 
-fn heading_fields(src: &str, el: &Element) -> Vec<Field> {
+pub(super) fn heading_fields(src: &str, el: &Element) -> Vec<Field> {
     let t = &src[el.range.clone()];
     let level = heading_level(src, el).unwrap_or("section");
     let cmd = find_cmd(src, el.range.clone(), level);
@@ -1374,7 +1373,7 @@ fn heading_fields(src: &str, el: &Element) -> Vec<Field> {
     out
 }
 
-fn equation_fields(src: &str, el: &Element) -> Vec<Field> {
+pub(super) fn equation_fields(src: &str, el: &Element) -> Vec<Field> {
     let (env, starred) = equation_env(src, el);
     vec![
         field(
@@ -1401,7 +1400,7 @@ fn equation_fields(src: &str, el: &Element) -> Vec<Field> {
     ]
 }
 
-fn list_fields(src: &str, el: &Element) -> Vec<Field> {
+pub(super) fn list_fields(src: &str, el: &Element) -> Vec<Field> {
     let (env, opts, _) = env_head(src, el).unwrap_or(("itemize".into(), None, 0));
     let opts = opts.map(|o| parse_opts(&src[o])).unwrap_or_default();
     let get = |k: &str| {
@@ -1432,13 +1431,13 @@ fn list_fields(src: &str, el: &Element) -> Vec<Field> {
     out
 }
 
-fn document_fields(src: &str) -> Vec<Field> {
+pub(super) fn document_fields(src: &str) -> Vec<Field> {
     let class = src
         .find("\\documentclass")
         .and_then(|_| find_cmd(src, 0..src.len(), "documentclass"));
     let hf = pagelayout::head_foot(src);
     // (what a journal sets by itself is not known here, and not the document's to change)
-    let journal = super::preamble::journal(src).is_some();
+    let journal = preamble::journal(src).is_some();
     let by_class = |mut choices: Vec<(&'static str, &'static str)>| {
         if journal {
             choices.insert(0, ("", "Set by the class"));
@@ -1467,7 +1466,7 @@ fn document_fields(src: &str) -> Vec<Field> {
         .unwrap_or_default();
     // LaTeX's own place for it says nothing of a journal's
     let number = match hf.number {
-        "center" if journal && !super::preamble::loads(src, "fancyhdr") => "",
+        "center" if journal && !preamble::loads(src, "fancyhdr") => "",
         n => n,
     };
     const NUMBERS: [(&str, &str); 4] = [
@@ -1617,9 +1616,9 @@ fn document_fields(src: &str) -> Vec<Field> {
             has("twocolumn").to_string(),
         ),
     ];
-    let margins = super::preamble::sets_margins(src).is_none();
+    let margins = preamble::sets_margins(src).is_none();
     // (a template's own class has no use for LaTeX's options, unless one is there already)
-    let options = !journal || super::preamble::takes_options(src);
+    let options = !journal || preamble::takes_options(src);
     out.retain(|f| match f.key {
         "margin" | "top" | "bottom" | "left" | "right" => margins,
         "fontsize" => options || !size.is_empty(),
@@ -1652,7 +1651,7 @@ fn field(
 }
 
 /// The argument of `\name{…}` in `el`, "" when there is none.
-fn text_of(src: &str, el: &Element, name: &str) -> String {
+pub(super) fn text_of(src: &str, el: &Element, name: &str) -> String {
     find_cmd(src, el.range.clone(), name)
         .and_then(|c| c.arg)
         .map(|a| src[a].to_string())
@@ -1719,13 +1718,16 @@ fn label_after(src: &str, el: &Element) -> Option<(Range<usize>, String)> {
 }
 
 /// A heading's label, and where one would go.
-pub(super) fn heading_label(src: &str, el: &Element) -> (Option<String>, Option<usize>) {
+pub(in crate::document) fn heading_label(
+    src: &str,
+    el: &Element,
+) -> (Option<String>, Option<usize>) {
     (label_after(src, el).map(|l| l.1), heading_end(src, el))
 }
 
 /// The value of option `key` of the `geometry` package, when the preamble loads it with one.
-fn geometry_opt(src: &str, key: &str) -> Option<String> {
-    let begin = super::preamble::begin_document(src).unwrap_or(src.len());
+pub(super) fn geometry_opt(src: &str, key: &str) -> Option<String> {
+    let begin = preamble::begin_document(src).unwrap_or(src.len());
     let mut from = 0;
     while let Some(c) = find_cmd(src, from..begin, "usepackage") {
         if c.arg
@@ -1745,7 +1747,6 @@ fn geometry_opt(src: &str, key: &str) -> Option<String> {
 
 // --- setting a field ---
 
-/// A TeX length: `2cm`, `.5in`, `0.8\linewidth`, `\textwidth`.
 /// The fields that take a length.
 const LENGTHS: [&str; 7] = [
     "height", "margin", "top", "bottom", "left", "right", "parskip",
@@ -1753,7 +1754,7 @@ const LENGTHS: [&str; 7] = [
 
 /// `v` with the unit in use when it is a number for a field that takes a length: that of the
 /// field, of another margin, or the paper's.
-fn with_unit(src: &str, el: &Element, key: &str, v: &str) -> String {
+pub(super) fn with_unit(src: &str, el: &Element, key: &str, v: &str) -> String {
     if !LENGTHS.contains(&key) || v.parse::<f64>().is_err() {
         return v.into();
     }
@@ -1816,6 +1817,7 @@ pub fn step(key: &str, v: &str, steps: f64) -> Option<String> {
     checked(key, &next).filter(|_| next != v)
 }
 
+/// A TeX length: `2cm`, `.5in`, `0.8\linewidth`, `\textwidth`.
 fn is_length(s: &str) -> bool {
     let s = s.trim();
     let num_end = s
@@ -1841,7 +1843,7 @@ fn is_length(s: &str) -> bool {
 pub fn tex_text(v: &str) -> Option<String> {
     // a backslash at the end would escape the brace that closes the argument
     let trailing = v.chars().rev().take_while(|&c| c == '\\').count();
-    if !super::scan::balanced(v) || trailing % 2 == 1 {
+    if !scan::balanced(v) || trailing % 2 == 1 {
         return None;
     }
     let chars: Vec<char> = v.chars().collect();
@@ -1872,7 +1874,7 @@ pub fn tex_text(v: &str) -> Option<String> {
 }
 
 /// What field `key` may be set to from what was typed (`v`, trimmed); None: it cannot.
-fn checked(key: &str, v: &str) -> Option<String> {
+pub(super) fn checked(key: &str, v: &str) -> Option<String> {
     if v.is_empty() {
         return Some(String::new());
     }
@@ -1892,7 +1894,7 @@ fn checked(key: &str, v: &str) -> Option<String> {
         }
         // (H is no hint to LaTeX like the others: it stands alone)
         "placement" => v == "H" || v.chars().all(|c| "htbp!".contains(c)),
-        "label" => super::academic::valid_key(v),
+        "label" => academic::valid_key(v),
         "file" => !v.contains(['{', '}', '%', '#', '\\']),
         "caption" | "short" | "label-format" | "header" | "footer" | "title" | "author"
         | "date" => {
@@ -1948,7 +1950,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
     }
 }
 
-fn set_picture(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+pub(super) fn set_picture(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     // a float whose head is not finished is left alone
     if el.kind == Kind::Figure {
         env_head(src, el)?;
@@ -2003,7 +2005,7 @@ fn set_picture(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     }
 }
 
-fn set_table(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+pub(super) fn set_table(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     // a float whose head is not finished is left alone, and cells alone have but their lines
     if key != "lines" || is_float(src, el) {
         env_head(src, el).filter(|_| is_float(src, el))?;
@@ -2056,7 +2058,7 @@ fn set_table(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     }
 }
 
-fn set_heading(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+pub(super) fn set_heading(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     match key {
         "level" => {
             let old = heading_level(src, el)?;
@@ -2106,7 +2108,7 @@ fn set_heading(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     }
 }
 
-fn set_equation(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+pub(super) fn set_equation(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     match key {
         "numbered" => {
             let (env, starred) = equation_env(src, el);
@@ -2121,7 +2123,7 @@ fn set_equation(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     }
 }
 
-fn set_list(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+pub(super) fn set_list(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     match key {
         "env" => change(el.range.clone(), list_as(src, el, v)?),
         "label" | "start" | "nosep" => {
@@ -2140,7 +2142,7 @@ fn set_list(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     }
 }
 
-fn set_document(src: &str, key: &str, v: &str) -> Option<Change> {
+pub(super) fn set_document(src: &str, key: &str, v: &str) -> Option<Change> {
     match key {
         "class" => {
             let c = find_cmd(src, 0..src.len(), "documentclass")?;
@@ -2168,7 +2170,7 @@ fn set_document(src: &str, key: &str, v: &str) -> Option<Change> {
             })
         }
         "margin" | "top" | "bottom" | "left" | "right" => {
-            if super::preamble::sets_margins(src).is_some() {
+            if preamble::sets_margins(src).is_some() {
                 return None;
             }
             set_geometry(src, key, v)
@@ -2183,7 +2185,7 @@ fn set_document(src: &str, key: &str, v: &str) -> Option<Change> {
 }
 
 /// A float over one column (`one`) or both.
-fn set_span(src: &str, el: &Element, v: &str) -> Option<Change> {
+pub(super) fn set_span(src: &str, el: &Element, v: &str) -> Option<Change> {
     let (env, opts, end) = env_head(src, el)?;
     let now = spans(src, el)?;
     if now == v || !SPANS.iter().any(|(s, _)| *s == v) {
@@ -2207,7 +2209,7 @@ fn set_span(src: &str, el: &Element, v: &str) -> Option<Change> {
 }
 
 /// Where LaTeX may put a float: its `[placement]`.
-fn set_placement(src: &str, el: &Element, v: &str) -> Option<Change> {
+pub(super) fn set_placement(src: &str, el: &Element, v: &str) -> Option<Change> {
     let (_, opts, end) = env_head(src, el)?;
     match (opts, v.is_empty()) {
         (Some(o), true) => change(o.start - 1..o.end + 1, ""),
@@ -2220,7 +2222,7 @@ fn set_placement(src: &str, el: &Element, v: &str) -> Option<Change> {
     }
     .map(|c| Change {
         // floatrow has an H of its own, and does not go with float
-        packages: match v == "H" && !super::preamble::loads(src, "floatrow") {
+        packages: match v == "H" && !preamble::loads(src, "floatrow") {
             true => vec!["float"],
             false => vec![],
         },
@@ -2229,7 +2231,7 @@ fn set_placement(src: &str, el: &Element, v: &str) -> Option<Change> {
 }
 
 /// The list `el` as one of kind `v`.
-pub(super) fn list_as(src: &str, el: &Element, v: &str) -> Option<String> {
+pub(in crate::document) fn list_as(src: &str, el: &Element, v: &str) -> Option<String> {
     let (env, opts, _) = env_head(src, el)?;
     let t = &src[el.range.clone()];
     let body_start = "\\begin{".len() + env.len() + 1;
@@ -2264,7 +2266,7 @@ pub(super) fn list_as(src: &str, el: &Element, v: &str) -> Option<String> {
 
 /// `\name{…}` in `el` made to hold `v`: inserted after the figure's graphics (or the
 /// environment's first line) when missing; removed when `v` is empty.
-fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
+pub(super) fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
     match (find_cmd(src, el.range.clone(), name), v.is_empty()) {
         (Some(c), true) => {
             // the whole line it is on, when it is alone there
@@ -2291,7 +2293,7 @@ fn set_cmd_arg(src: &str, el: &Element, name: &str, v: &str) -> Option<Change> {
                     return change(put, "");
                 }
             }
-            let apart = super::caret::apart(&src[..c.start], &src[c.end..]);
+            let apart = caret::apart(&src[..c.start], &src[c.end..]);
             change(c.start..c.end, apart)
         }
         (Some(c), false) => change(c.arg?, v),
@@ -2439,7 +2441,7 @@ fn shown_end(src: &str, within: Range<usize>) -> Option<usize> {
                 let name = &rest[..name];
                 i += name.len().max(usize::from(!rest.is_empty()));
                 if at >= literal_from {
-                    match super::preamble::literal_end(src, at) {
+                    match preamble::literal_end(src, at) {
                         Some(Some(to)) => i = to,
                         Some(None) => {
                             literal_from = src[at..].find('\n').map_or(src.len(), |n| at + n)
@@ -2590,7 +2592,7 @@ fn set_equation_env(src: &str, el: &Element, env: &str, starred: bool) -> Option
 /// Option `key` (a margin, or one side's) of the `geometry` package made `v`: changing its option,
 /// or adding the package when `v` is not empty.
 fn set_geometry(src: &str, key: &str, v: &str) -> Option<Change> {
-    let begin = super::preamble::begin_document(src)?;
+    let begin = preamble::begin_document(src)?;
     let mut from = 0;
     while let Some(c) = find_cmd(src, from..begin, "usepackage") {
         if c.arg
@@ -2619,13 +2621,13 @@ fn set_geometry(src: &str, key: &str, v: &str) -> Option<Change> {
 mod tests {
     use super::*;
 
-    fn apply(src: &str, c: Change) -> String {
+    pub(super) fn apply(src: &str, c: Change) -> String {
         let mut s = src.to_string();
         s.replace_range(c.range, &c.text);
         s
     }
 
-    fn value(src: &str, el: &Element, key: &str) -> String {
+    pub(super) fn value(src: &str, el: &Element, key: &str) -> String {
         fields(src, el)
             .into_iter()
             .find(|f| f.key == key)
@@ -2633,7 +2635,7 @@ mod tests {
             .value
     }
 
-    const FIG: &str = "\\begin{figure}[h]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{cat.png}\n  \\caption{A cat}\n\\end{figure}";
+    pub(super) const FIG: &str = "\\begin{figure}[h]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{cat.png}\n  \\caption{A cat}\n\\end{figure}";
 
     #[test]
     fn a_journal_sets_its_page_by_itself() {
@@ -3666,7 +3668,7 @@ mod tests {
             "\\path (a%b)",
         ] {
             let s = format!("{before} \\caption{{X}}");
-            assert!(super::super::preamble::commented(&s, s.len() - 11), "{s}");
+            assert!(preamble::commented(&s, s.len() - 11), "{s}");
         }
     }
 
