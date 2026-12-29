@@ -657,7 +657,7 @@ impl Doc {
         }
     }
 
-    fn page_size(&self, page: u32) -> (f32, f32) {
+    pub(super) fn page_size(&self, page: u32) -> (f32, f32) {
         let dl = self.preview.pages.get(&page);
         (
             page_px(

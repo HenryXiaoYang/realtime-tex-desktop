@@ -71,7 +71,7 @@ impl Workspace {
                 this.remember(cx);
                 this.open(ev.file.clone(), w, cx);
                 if let Some(d) = this.doc().filter(|d| d.read(cx).path == ev.file) {
-                    d.update(cx, |d, cx| d.visit_offset(ev.at, w, cx));
+                    d.update(cx, |d, cx| d.follow(ev, w, cx));
                 }
             },
         ));

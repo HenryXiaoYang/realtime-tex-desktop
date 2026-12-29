@@ -1,5 +1,6 @@
 // The right-click menu on the pages: what the click was on, found once, and the rows for it. What
 // is special to it comes first, then Cut, Copy and Paste, and the rare commands under More.
+use super::elsewhere::{Line, Look};
 use super::*;
 use crate::ui::workspace::{EditCells, InsertLink, REVEAL, ShowSettings};
 use beui::context_menu::{MenuEntry, MenuItem, MenuSeparator, MenuSub, MenuTone};
@@ -27,6 +28,8 @@ pub(super) enum On {
     Blocks,
     /// The empty space at this height (sp) of a page.
     Space(u32, f64),
+    /// Text of another file, as printed: where, and what the look for its file found, once it has.
+    Elsewhere(String, (u32, Line), Option<Look>),
 }
 
 /// A right-click: found out once, as the menu's rows are made again at each redraw.
@@ -48,6 +51,8 @@ pub(super) struct Clicked {
     /// How far under the pointer the menu opens, to leave what was clicked in sight.
     down: Pixels,
     open: bool,
+    /// The look for the file of the text clicked.
+    _look: Option<Task<()>>,
 }
 
 type Act = Rc<dyn Fn(&mut Doc, &mut Window, &mut Context<Doc>)>;
@@ -158,6 +163,25 @@ fn name(kind: Kind) -> &'static str {
 impl Clicked {
     fn rows(&self) -> Vec<Row> {
         use Row::{Line, Sub};
+        if let On::Elsewhere(text, place, found) = &self.on {
+            let edit = match found {
+                // (the first row, chosen by Return: its name comes in a moment)
+                None => Some(row("Edit in …", |_, _, _| {})),
+                Some(Look::There(there)) => {
+                    let (to, place) = (there.clone(), *place);
+                    let label = format!("Edit in {}", there.name);
+                    Some(row(label, move |d, _, cx| {
+                        d.go_there(to.clone(), place, cx)
+                    }))
+                }
+                Some(_) => None,
+            };
+            let text = text.clone();
+            let copy = row("Copy", move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+            });
+            return edit.into_iter().chain([copy]).collect();
+        }
         let noun = self.noun;
         let settings = || {
             let what = self.settings?;
@@ -243,7 +267,7 @@ impl Clicked {
                 rows.extend(settings());
             }
             On::Space(..) => rows.push(Sub("Add", adds())),
-            On::Text | On::Block | On::Blocks => {}
+            On::Text | On::Block | On::Blocks | On::Elsewhere(..) => {}
         }
         if !rows.is_empty() {
             rows.push(Line);
@@ -341,7 +365,7 @@ impl Clicked {
             ),
             On::Table(Some(_)) => last = None,
             On::Formula { .. } | On::Picture(_) | On::Table(None) => rows.extend(last.take()),
-            On::Word(..) | On::Space(..) => {}
+            On::Word(..) | On::Space(..) | On::Elsewhere(..) => {}
         }
 
         let mut more = vec![];
@@ -516,6 +540,9 @@ impl Doc {
         self.focus.focus(window, cx);
         // (the text of a box just closed may have made other blocks)
         let bi = bi.filter(|&i| i < self.blocks.len());
+        self.elsewhere = None;
+        let there = self.line_elsewhere(n, x, y);
+        let bi = bi.filter(|_| there.is_none());
         // (the empty block with the caret stays, and takes what is pasted)
         let blank = self.in_blank() && self.in_room(n, ev.position);
         let bi = bi.filter(|_| !blank);
@@ -525,7 +552,10 @@ impl Doc {
                 if !blank {
                     (self.caret, self.selected) = (None, None);
                 }
-                On::Space(n, y)
+                match there {
+                    Some(line) => On::Elsewhere(self.printed_with(n, line), (n, line), None),
+                    None => On::Space(n, y),
+                }
             }
         };
         let kind = self.element().kind;
@@ -546,8 +576,22 @@ impl Doc {
                 })
             }),
             adds: vec![],
-            down: bi.map_or(px(0.0), |bi| self.clear_of(bi, n, y)),
+            down: match there {
+                Some(line) => px(page_px(line.bbox[3] - y, self.zoom) + 4.0),
+                None => bi.map_or(px(0.0), |bi| self.clear_of(bi, n, y)),
+            },
             open: true,
+            _look: there.map(|line| {
+                self.look_elsewhere((n, line), (x, y), cx, move |d, found| {
+                    if let Some(m) = d.menu.as_mut() {
+                        match (found, &mut m.on) {
+                            (Look::Here, on) => *on = On::Space(n, y),
+                            (found, On::Elsewhere(.., look)) => *look = Some(found),
+                            _ => {}
+                        }
+                    }
+                })
+            }),
             on,
         };
         let below = |bi| Spot::Below(self.selection_with(bi).1);
@@ -816,7 +860,7 @@ mod tests {
 
     impl Doc {
         /// The first level of the menu of the last right-click.
-        pub(in crate::ui::editor) fn menu_names(&self) -> String {
+        pub(in crate::ui) fn menu_names(&self) -> String {
             level(&self.menu.as_ref().expect("a menu").rows()).join(" | ")
         }
 
@@ -853,6 +897,7 @@ mod tests {
             adds: ITEMS.iter().collect(),
             down: px(0.0),
             open: true,
+            _look: None,
         }
     }
 

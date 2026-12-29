@@ -3,9 +3,13 @@
 use super::*;
 use document::insert;
 
+/// To go to a place in a file of the project.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Follow {
     pub file: String,
     pub at: usize,
+    /// How far down the view it stays, in px.
+    pub down: Option<f32>,
 }
 impl EventEmitter<Follow> for Doc {}
 
@@ -152,6 +156,7 @@ impl Doc {
             cx.emit(Follow {
                 file: t.file.clone(),
                 at: t.at,
+                down: None,
             });
             self.reference = None;
             cx.notify();

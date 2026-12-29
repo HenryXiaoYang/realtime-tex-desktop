@@ -63,7 +63,7 @@ impl Doc {
         self.leave(window, cx);
         self.take_focus(window, cx);
         self.select_match(r.clone(), cx);
-        self.reveal = Some(r.start);
+        self.reveal = Some((r.start, None));
         self.reveal_waiting(cx);
     }
 
@@ -89,14 +89,24 @@ impl Doc {
 
     /// Scroll to the place waiting to be shown, if its page is there now.
     pub(super) fn reveal_waiting(&mut self, cx: &mut Context<Self>) {
-        let Some(at) = self.reveal else { return };
+        let Some((at, down)) = self.reveal else {
+            return;
+        };
         let there = self
             .blocks
             .iter()
-            .any(|b| b.range.contains(&at) && !b.rows.is_empty());
+            .any(|b| (b.range.start..=b.range.end).contains(&at) && !b.rows.is_empty());
         if there {
             self.reveal = None;
             self.scroll_to(at, false, cx);
+            // (from there, as the caret's line may be far into its block)
+            if let Some(down) = down
+                && let Some((page, _, base, size)) = self.caret_at()
+            {
+                let line = self.page_y(page) + page_px(base - 0.7 * size, self.zoom);
+                let x = self.scroll.offset().x;
+                self.scroll.set_offset(point(x, px((down - line).min(0.0))));
+            }
         }
     }
 

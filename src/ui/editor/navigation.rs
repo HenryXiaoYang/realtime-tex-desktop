@@ -67,6 +67,8 @@ impl Doc {
         if self.in_blank() && self.in_room(page, pos) {
             return self.focus.focus(window, cx);
         }
+        let there = self.line_elsewhere(page, x, y);
+        let bi = bi.filter(|_| there.is_none());
         if clicks < 2 {
             self.first_click = Some((page, x, y, bi));
         }
@@ -104,6 +106,13 @@ impl Doc {
             let free = self.active.is_none();
             self.leave(window, cx);
             self.caret = None;
+            self.elsewhere = None;
+            if let Some(line) = there {
+                self.dragging = false;
+                self.focus.focus(window, cx);
+                self.note_elsewhere(page, line, (x, y), window, cx);
+                return cx.notify();
+            }
             // in the empty space under the text: a new last paragraph
             if let Some(spot) = self.spot_under(page, y).filter(|_| free && bi.is_none()) {
                 self.dragging = false;
@@ -187,32 +196,6 @@ impl Doc {
             .sum()
     }
 
-    /// The files this one \input's or \include's, when its own body typesets nothing (a main
-    /// file that only gathers others): its text is edited there.
-    pub fn text_elsewhere(&self) -> Vec<String> {
-        if !self.tex
-            || self.blocks.is_empty()
-            || (0..self.blocks.len()).any(|b| self.is_text_block(b))
-        {
-            return vec![];
-        }
-        // LaTeX reads them from the main file's folder
-        let dir = self.path.rfind('/').map_or("", |i| &self.path[..=i]);
-        let mut files = vec![];
-        for cmd in ["\\input{", "\\include{"] {
-            for (at, _) in self.source.match_indices(cmd) {
-                let rest = &self.source[at + cmd.len()..];
-                let name = rest[..rest.find('}').unwrap_or(0)].trim();
-                let ext = if name.ends_with(".tex") { "" } else { ".tex" };
-                let file = format!("{dir}{name}{ext}");
-                if !name.is_empty() && self.root.join(&file).is_file() && !files.contains(&file) {
-                    files.push(file);
-                }
-            }
-        }
-        files
-    }
-
     /// A source box is open on the page.
     pub fn box_open(&self) -> bool {
         self.active.is_some()
@@ -236,7 +219,7 @@ impl Doc {
         } else if self.blocks.iter().any(|b| !b.rows.is_empty()) {
             self.jump_to(offset, cx);
         } else {
-            self.reveal = Some(offset);
+            self.reveal = Some((offset, None));
         }
     }
 
@@ -572,6 +555,15 @@ impl Doc {
         cx.notify();
     }
     pub fn visit_offset(&mut self, at: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.visit(at, None, w, cx)
+    }
+
+    /// The caret at the place `to`, as far down the view as it says.
+    pub fn follow(&mut self, to: &Follow, w: &mut Window, cx: &mut Context<Self>) {
+        self.visit(to.at, to.down, w, cx)
+    }
+
+    fn visit(&mut self, at: usize, down: Option<f32>, w: &mut Window, cx: &mut Context<Self>) {
         let at = self.source.floor_char_boundary(at.min(self.source.len()));
         self.pending_page = None;
         if !self.tex || self.source_mode {
@@ -579,7 +571,7 @@ impl Doc {
         }
         self.leave(w, cx);
         self.set_caret(at, cx);
-        self.reveal = Some(at);
+        self.reveal = Some((at, down));
         self.reveal_waiting(cx);
         self.take_focus(w, cx);
     }

@@ -56,7 +56,7 @@ impl Files {
         } else {
             return vec![(self.file.clone(), self.source.clone())];
         };
-        let dir = crate::document::main_dir(&self.root, &self.path);
+        let dir = self.dir();
         let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| self.text(p));
         if !files.iter().any(|(p, _)| *p == self.file) {
             files.push((self.file.clone(), self.source.clone()));
@@ -103,6 +103,19 @@ impl Files {
             .collect()
     }
 
+    /// The same files with their texts.
+    pub(super) fn bibs(&self) -> Vec<(PathBuf, String)> {
+        let files = self.bib_files().into_iter();
+        files
+            .filter_map(|p| Some((p.canonicalize().ok()?, self.text(&p)?)))
+            .collect()
+    }
+
+    /// The folder LaTeX runs in, from which the names in the document count.
+    pub(super) fn dir(&self) -> PathBuf {
+        crate::document::main_dir(&self.root, &self.path)
+    }
+
     /// The .bib files the document names, else those beside its main file.
     pub fn bib_files(&self) -> Vec<PathBuf> {
         // a chapter has its bibliography named in the document it is part of
@@ -113,7 +126,7 @@ impl Files {
             let text = self.text(&self.root.join(&main)).unwrap_or_default();
             format!("{text}\n{}", self.source)
         };
-        insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
+        insert::bib_files(&named, &self.dir())
     }
 }
 

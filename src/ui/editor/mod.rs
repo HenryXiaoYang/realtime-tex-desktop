@@ -11,6 +11,7 @@ mod disk;
 mod e2e;
 mod editing;
 mod element_edit;
+mod elsewhere;
 mod export_progress;
 mod file_view;
 #[cfg(test)]
@@ -684,11 +685,14 @@ pub struct Doc {
     tikz_ui: tikz_points::Ui,
     /// The Find and Replace bar, while open.
     find: Option<find_bar::Find>,
-    /// A place to scroll to once its page is there (a project search's match).
-    reveal: Option<usize>,
+    /// A place to scroll to once its page is there (a project search's match), and how far down the
+    /// view its line goes, in px, if not to the top.
+    reveal: Option<(usize, Option<f32>)>,
     /// A history jump to a reopened file may precede the first layout.
     pending_page: Option<u32>,
     reference: Option<references::Preview>,
+    /// The note beside text clicked that is in another file.
+    elsewhere: Option<elsewhere::Note>,
     /// Edits sent to rtex.
     edits_sent: u64,
     /// The source revision rtex last answered with, and the edits and files it has yet to answer.
@@ -930,6 +934,7 @@ impl Doc {
             reveal: None,
             pending_page: None,
             reference: None,
+            elsewhere: None,
             last_edit: 0..0,
             _tasks: vec![],
             _subs: [
@@ -1377,6 +1382,7 @@ impl Doc {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
         self.fit_saved(window, cx);
+        self.check_note();
         self.visit_pending(cx);
         self.ensure_images(window, cx);
         let was = self.room.as_ref().and_then(|r| r.was.clone());
@@ -1564,7 +1570,11 @@ impl Doc {
             }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.activate_range(lo, hi, w, cx));
-                move |this, _: &EditBlock, w, cx| f(this, w, cx)
+                move |this, _: &EditBlock, w, cx| {
+                    if !this.edit_there(cx) {
+                        f(this, w, cx)
+                    }
+                }
             }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.delete_blocks(lo, hi, w, cx));
@@ -1604,7 +1614,11 @@ impl Doc {
             }))
             .on_action(cx.listener({
                 let f = on_sel(|d, _, _, _, cx| d.clear_selection(cx));
-                move |this, _: &ClearSelection, w, cx| f(this, w, cx)
+                move |this, _: &ClearSelection, w, cx| {
+                    if !this.close_note(cx) {
+                        f(this, w, cx)
+                    }
+                }
             }))
             // ⌘A on the pages: every block (in a box, the box's text)
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
@@ -1730,6 +1744,7 @@ impl Doc {
             .children(self.render_find_bar(cx))
             .children(self.render_saved_label(cx))
             .children(self.reference_card(cx))
+            .children(self.render_note(cx))
             .into_any_element()
     }
 }

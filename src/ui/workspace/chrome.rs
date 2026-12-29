@@ -592,7 +592,6 @@ impl Workspace {
                             .child(self.problems_button(cx))
                             .children(self.tour_mark("problems")),
                     )
-                    .children(self.text_elsewhere(cx))
                     .children(export.map(|part| {
                         div().flex_none().map(|d| match part {
                             Some(part) => d.w(px(96.0)).child(progress(
@@ -687,30 +686,6 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, w, cx| this.toggle_right(w, cx)))
                     }),
             )
-    }
-
-    /// For a main file that only \input's others: they are named, each a link that opens it,
-    /// since its own pages have nothing to edit.
-    fn text_elsewhere(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let files = self.doc()?.read(cx).text_elsewhere();
-        (!files.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .child("To edit, open")
-                .children(files.into_iter().enumerate().map(|(i, f)| {
-                    Button::new(("text-elsewhere", i))
-                        .label(f.clone())
-                        .link()
-                        .xsmall()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.remember(cx);
-                            this.open(f.clone(), window, cx)
-                        }))
-                }))
-        })
     }
 
     /// A notice over the pages when the open file changed on disk while it has unsaved edits
