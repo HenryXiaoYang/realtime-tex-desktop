@@ -1,3 +1,5 @@
+// The tabs opened again with the project, rtex stopped in those not used for a while, and the dialogs
+// of View → Performance: run times, engine settings, packages.
 use super::*;
 use crate::engine::project::{self, Profile};
 use beui::animated_badge::{AnimatedBadge, AnimatedBadgeSize, AnimatedBadgeStatus};

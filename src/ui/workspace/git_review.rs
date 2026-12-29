@@ -1,3 +1,4 @@
+// Git from the Review tab: changes, history, conflicts, staging and branches.
 use super::{discussions::decision, insert_tab::MatchMode, navigate::row, *};
 use crate::ui::dialog::WindowExt;
 use std::ops::Range;

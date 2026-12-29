@@ -1,3 +1,5 @@
+// What a tab costs, and what keeps that down: page images drawn within a budget and kept on disk, the
+// times runs took, one chapter typeset alone, and rtex stopped in a tab not used.
 use super::*;
 use std::{
     fs,

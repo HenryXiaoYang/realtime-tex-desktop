@@ -1,3 +1,5 @@
+// A project's TeX packages: installed for it alone, looked for in TeX, and how long each takes to
+// load.
 use super::{find_lualatex, kpsewhich_all, project::directory, tex_path};
 use crate::document::preamble::is_package_name;
 use std::{

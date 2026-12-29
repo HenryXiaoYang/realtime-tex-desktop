@@ -1,3 +1,5 @@
+// Track Changes as the writer types (text goes in as `\added`, `\deleted` or `\replaced`), the format
+// painter, and the page's settings changed from the ruler and the Layout tab.
 use super::*;
 use document::{
     element::{self, Kind},

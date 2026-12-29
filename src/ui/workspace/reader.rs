@@ -1,3 +1,4 @@
+// Reading Mode: the pages with the outline beside them, and no editing.
 use super::*;
 
 impl Workspace {

@@ -1,3 +1,5 @@
+// The file's older versions, kept beside the settings and not in the project: automatic ones, named
+// ones, and the draft that is recovered after a crash.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::{fs, io};
