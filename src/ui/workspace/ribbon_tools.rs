@@ -75,6 +75,21 @@ impl Workspace {
         .into_any_element()
     }
 
+    /// What a paper opens with; in the narrowest window there is room for it in the menus alone.
+    pub(super) fn front_tools(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let level = self.label_level(ribbon::RibbonTab::Insert, true);
+        let t = Tools {
+            compact: level > 0,
+            small_icons: false,
+            cx,
+        };
+        let (icon, name) = ("icons/text-initial.svg", "Abstract");
+        let first = t.small("ins-abstract", icon, name, Self::add_abstract);
+        let (icon, name) = ("icons/tags.svg", "Keywords");
+        let second = t.small("ins-keywords", icon, name, Self::add_keywords);
+        (level < 2).then(|| pair(first, second).into_any_element())
+    }
+
     pub(super) fn review_body(&self, doc: &Doc, cx: &Context<Self>) -> Vec<AnyElement> {
         let level = self.label_level(ribbon::RibbonTab::Review, self.visual(cx));
         let compact = level > 0;

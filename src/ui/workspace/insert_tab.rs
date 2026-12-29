@@ -469,6 +469,7 @@ impl Workspace {
             ))
             .child(self.space_menu(enabled, cx))
             .child(self.contents_menu(enabled, cx))
+            .children(self.front_tools(cx))
             .into_any_element();
         let tables = div()
             .flex()

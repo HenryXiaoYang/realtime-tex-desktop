@@ -255,6 +255,8 @@ impl Doc {
         let Some(b) = self
             .blocks
             .iter()
+            // (what prints nothing is nowhere)
+            .filter(|b| !b.rows.is_empty())
             .find(|b| b.range.contains(&offset) || b.range.start >= offset)
             // (the end of the last one)
             .or(self.blocks.last())

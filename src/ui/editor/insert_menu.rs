@@ -76,6 +76,24 @@ pub(super) const TEXT: Item = text(
 /// A numbered equation's source around it.
 pub(super) const EQUATION: (&str, &str) = ("\\begin{equation}\n  ", "\n\\end{equation}");
 
+/// The paper's abstract and its keywords, once their place is found.
+pub(super) static ABSTRACT: Item = text(
+    "Abstract",
+    "icons/text-initial.svg",
+    "summary",
+    ("", ""),
+    ("", "Abstract"),
+    (0.0, 1.0),
+);
+pub(super) static KEYWORDS: Item = text(
+    "Keywords",
+    "icons/tags.svg",
+    "index terms",
+    ("", ""),
+    ("", "Keywords, with commas between them"),
+    (0.0, 1.0),
+);
+
 /// Everything that can be added, as often as a paper needs it.
 pub(super) const ITEMS: &[Item] = &[
     TEXT,
@@ -119,6 +137,14 @@ pub(super) const ITEMS: &[Item] = &[
         ("", "Subsection title"),
         (0.0, 1.2),
     ),
+    Item {
+        what: What::Ask(|| Box::new(workspace::InsertAbstract)),
+        ..ABSTRACT
+    },
+    Item {
+        what: What::Ask(|| Box::new(workspace::InsertKeywords)),
+        ..KEYWORDS
+    },
     text(
         "Bulleted List",
         "icons/list.svg",
@@ -560,6 +586,9 @@ impl Doc {
     /// The menu for a new block after the caret's, or the selected ones; with neither, in the
     /// middle of what is on screen.
     pub(super) fn add_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_front() {
+            self.drop_blank(cx);
+        }
         if self.in_blank() {
             return self.open_menu_here(false, window, cx);
         }
@@ -659,7 +688,7 @@ impl Doc {
     /// A formatting command in an empty block: a style or a list makes it one of those (a list's
     /// again, a paragraph); the rest is for text.
     pub(super) fn format_blank(&mut self, op: &FormatOp, cx: &mut Context<Self>) {
-        let item = Item::formatted(op);
+        let item = Item::formatted(op).filter(|_| !self.in_front());
         if let Some(b) = self.caret.as_mut().and_then(|c| c.blank.as_mut())
             && let Some(item) = item.filter(|i| i.fits(&self.source, &b.place))
         {
@@ -923,7 +952,8 @@ mod tests {
             ("Graph", "\\begin{tikzpicture}\\end{tikzpicture}"),
             ("Diagram", "\\begin{tikzpicture}\\end{tikzpicture}"),
         ];
-        assert_eq!(written.len(), ITEMS.len());
+        // (the abstract and the keywords have places of their own: workspace/paper.rs)
+        assert_eq!(written.len() + 2, ITEMS.len());
         let (doc, cx) = doc("each", "One.\n\nTwo.", cx);
         let base = cx.read(|cx| doc.read(cx).source.clone());
         for (name, tex) in written {
@@ -1413,6 +1443,8 @@ mod tests {
             ("math", "Equation"),
             ("display math", "Unnumbered Equation"),
             ("text", "Paragraph"),
+            ("summary", "Abstract"),
+            ("index", "Keywords"),
         ] {
             let found = menu.update(cx, |m, cx| {
                 m.search.update(cx, |f, cx| f.set_text(typed, cx));

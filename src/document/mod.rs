@@ -8,6 +8,7 @@ pub mod element;
 pub mod file_refs;
 pub mod find;
 pub mod format;
+pub mod front;
 #[cfg(test)]
 mod fuzz;
 pub mod glyphmap;

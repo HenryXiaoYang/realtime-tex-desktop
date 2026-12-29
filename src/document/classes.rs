@@ -1,6 +1,30 @@
 // What the app knows of the classes papers are written in, one row for each: whose the page is, how
 // the references print, where the abstract and the keywords go, and how a table looks.
 
+/// Where a class wants the abstract and the keywords.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Front {
+    /// After `\maketitle`.
+    After,
+    /// Before `\maketitle` (or the end of `frontmatter`), which prints them.
+    Before,
+    /// It has no place for them.
+    None,
+    /// Not known here.
+    Unsure,
+}
+
+/// The source around the keywords, what a comma typed between two of them is, and the class option
+/// without which they do not print.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keywords {
+    pub around: (&'static str, &'static str),
+    pub comma: &'static str,
+    /// They go inside the abstract, at its end.
+    pub inside: bool,
+    pub option: Option<&'static str>,
+}
+
 /// How the journal's own tables are set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tables {
@@ -24,10 +48,23 @@ pub struct Class {
     pub columns: bool,
     /// The style of references its instructions name, and the one that goes with natbib.
     pub bib: Option<(&'static str, &'static str)>,
+    pub front: Front,
+    pub keywords: Keywords,
     pub tables: Tables,
 }
 
 pub const BOOKTABS: [&str; 3] = ["\\toprule", "\\midrule", "\\bottomrule"];
+
+const LINE: Keywords = Keywords {
+    around: ("\\noindent\\textbf{Keywords:} ", ""),
+    comma: ",",
+    inside: false,
+    option: None,
+};
+const COMMAND: Keywords = Keywords {
+    around: ("\\keywords{", "}"),
+    ..LINE
+};
 
 /// A class not known here.
 const OTHER: Class = Class {
@@ -36,6 +73,8 @@ const OTHER: Class = Class {
     sizes: false,
     columns: false,
     bib: None,
+    front: Front::Unsure,
+    keywords: LINE,
     tables: Tables {
         rules: BOOKTABS,
         within: None,
@@ -54,19 +93,33 @@ const HLINES: Tables = Tables {
 
 const PLAIN: Class = Class {
     plain: true,
+    front: Front::After,
     ..OTHER
 };
 const AMS: Class = Class {
     bib: Some(("amsplain", "plainnat")),
+    front: Front::Before,
+    keywords: COMMAND,
     tables: ROOMY,
     ..PLAIN
 };
 const CAS: Class = Class {
     names: &["cas-sc"],
+    front: Front::Before,
+    keywords: Keywords {
+        around: ("\\begin{keywords}\n", "\n\\end{keywords}"),
+        comma: " \\sep",
+        ..LINE
+    },
     tables: ROOMY,
     ..OTHER
 };
 const AASTEX: Class = Class {
+    front: Front::After,
+    keywords: Keywords {
+        comma: " ---",
+        ..COMMAND
+    },
     tables: ROOMY,
     ..OTHER
 };
@@ -98,6 +151,7 @@ const CLASSES: &[Class] = &[
     },
     Class {
         names: &["amsbook"],
+        front: Front::None,
         ..AMS
     },
     Class {
@@ -114,6 +168,7 @@ const CLASSES: &[Class] = &[
             "standalone",
             "subfiles",
         ],
+        front: Front::None,
         ..PLAIN
     },
     Class {
@@ -121,6 +176,11 @@ const CLASSES: &[Class] = &[
         sizes: true,
         columns: true,
         bib: Some(("IEEEtran", "IEEEtranN")),
+        front: Front::After,
+        keywords: Keywords {
+            around: ("\\begin{IEEEkeywords}\n", "\n\\end{IEEEkeywords}"),
+            ..LINE
+        },
         tables: Tables {
             place: "!t",
             ..HLINES
@@ -138,6 +198,12 @@ const CLASSES: &[Class] = &[
         names: &["elsarticle"],
         sizes: true,
         bib: Some(("elsarticle-num", "elsarticle-num")),
+        front: Front::Before,
+        keywords: Keywords {
+            around: ("\\begin{keyword}\n", "\n\\end{keyword}"),
+            comma: " \\sep",
+            ..LINE
+        },
         ..OTHER
     },
     CAS,
@@ -149,6 +215,11 @@ const CLASSES: &[Class] = &[
     Class {
         names: &["revtex4-1", "revtex4-2"],
         sizes: true,
+        front: Front::Before,
+        keywords: Keywords {
+            option: Some("showkeys"),
+            ..COMMAND
+        },
         tables: Tables {
             rules: ["", "\\hline", ""],
             within: Some("ruledtabular"),
@@ -159,12 +230,20 @@ const CLASSES: &[Class] = &[
     Class {
         names: &["acmart"],
         bib: Some(("ACM-Reference-Format", "ACM-Reference-Format")),
+        front: Front::Before,
+        keywords: COMMAND,
         tables: ROOMY,
         ..OTHER
     },
     Class {
         names: &["llncs"],
         bib: Some(("splncs04", "plainnat")),
+        front: Front::After,
+        keywords: Keywords {
+            comma: " \\and",
+            inside: true,
+            ..COMMAND
+        },
         tables: ROOMY,
         ..OTHER
     },
@@ -172,6 +251,12 @@ const CLASSES: &[Class] = &[
         names: &["mnras"],
         columns: true,
         bib: Some(("plain", "mnras")),
+        front: Front::After,
+        keywords: Keywords {
+            around: ("\\begin{keywords}\n", "\n\\end{keywords}"),
+            comma: " --",
+            ..LINE
+        },
         // (it prints the letters of a placement)
         tables: Tables {
             place: "",
@@ -192,6 +277,7 @@ const CLASSES: &[Class] = &[
     Class {
         names: &["quantumarticle"],
         columns: true,
+        front: Front::After,
         ..OTHER
     },
 ];

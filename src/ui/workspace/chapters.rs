@@ -387,6 +387,73 @@ fn what_is_added_in_a_chapter_splits_nothing(cx: &mut TestAppContext) {
     t.end();
 }
 
+/// From a chapter, the abstract and the keywords are typed on the main file's page, the tab opened for
+/// them; a table in the chapter has its lines there and in the main file.
+#[gpui_kit::test]
+#[ignore]
+fn the_abstract_is_added_from_a_chapter(cx: &mut TestAppContext) {
+    const MAIN: &str = "\\documentclass[conference]{IEEEtran}\n\\title{Heat in Rods}\n\\author{Ada}\n\\begin{document}\n\\maketitle\n\\input{ch/one}\n\\end{document}\n";
+    const ONE: &str = "\\section{Heat}\n\nIt spreads.\n";
+    let files = [("main.tex", MAIN), ("ch/one.tex", ONE)];
+    let mut t = Thesis::new("ch-front", &files, cx);
+    t.p.cx.update(|w, _| w.activate_window());
+    t.show("ch/one.tex");
+    // (the main file has no tab: one is opened for it)
+    t.p.ws.update_in(t.p.cx, |s, w, cx| s.close(0, w, cx));
+    t.prints("Heat in Rods", "opened");
+    let mut want = MAIN.to_string();
+    for (menu, typed, tex) in [
+        (
+            "InsertAbstract",
+            "Warmed",
+            "\\maketitle\n\n\\begin{abstract}\n@\n\\end{abstract}\n\n",
+        ),
+        (
+            "InsertKeywords",
+            "heat",
+            "\\end{abstract}\n\n\\begin{IEEEkeywords}\n@\n\\end{IEEEkeywords}\n\n",
+        ),
+    ] {
+        t.show("ch/one.tex");
+        match menu {
+            "InsertAbstract" => t.p.cx.dispatch_action(super::InsertAbstract),
+            _ => t.p.cx.dispatch_action(super::InsertKeywords),
+        }
+        assert!(t.run(Duration::from_secs(20), |d| d.in_blank()), "{menu}");
+        t.p.type_text(typed);
+        let before = want.clone();
+        let place = tex.split('@').next().unwrap().split("\n\n").next().unwrap();
+        want = want
+            .replacen(&format!("{place}\n"), &tex.replace('@', typed), 1)
+            .replace("\n\n\n", "\n\n");
+        assert_eq!(t.p.text_of("main.tex").1, want);
+        t.prints(typed, "typed");
+        t.calm();
+        t.p.undoes_to(&before);
+        let doc = t.doc();
+        doc.update_in(t.p.cx, |d, w, cx| d.redo(w, cx));
+        t.p.settle();
+        assert_eq!(t.p.source(), want);
+        t.calm();
+        t.prints(typed, "again");
+    }
+    let doc = t.show("ch/one.tex");
+    t.p.caret("It spreads");
+    doc.update(t.p.cx, |d, cx| d.insert_table(2, 2, cx));
+    t.p.settle();
+    assert!(
+        t.p.source()
+            .contains("\\begin{table}[!t]\n  \\centering\n  \\caption{Table}")
+    );
+    t.prints("Column 2", "a table");
+    let errors = doc.read_with(t.p.cx, |d, _| {
+        d.problems.iter().filter(|p| p.severity == "error").count()
+    });
+    assert_eq!(errors, 0);
+    assert_eq!(t.p.text_of("main.tex").1, want);
+    t.end();
+}
+
 /// The words of the whole document with its main file open, as its tabs have them, and a chapter's
 /// own with that open.
 #[gpui_kit::test]

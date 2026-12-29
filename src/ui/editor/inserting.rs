@@ -5,6 +5,7 @@
 use super::*;
 use document::caret::{self, Edit, MARK};
 use document::classes::{self, Class};
+use document::front;
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label, Place};
 use document::scan;
 
@@ -141,7 +142,7 @@ impl Doc {
     /// Where a new block goes: in the empty block at the caret, beside the caret's paragraph, after
     /// the selected blocks, or (a picture dropped beside the text) at the document's end.
     fn new_place(&mut self) -> Place {
-        if let Some(blank) = self.take_blank() {
+        if let Some(blank) = self.take_blank().filter(|b| b.front.is_none()) {
             return blank.place;
         }
         let src = &self.source;
@@ -241,6 +242,7 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
+        let tex = &front::commas(&self.source, off, tex).unwrap_or(tex.into());
         if self.replace(off..off, tex, cx)
             && let Some(c) = self.caret.as_mut()
         {
