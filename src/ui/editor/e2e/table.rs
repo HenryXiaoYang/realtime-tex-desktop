@@ -999,7 +999,7 @@ fn word_like_insert_controls(cx: &mut TestAppContext) {
 fn tab_goes_cell_to_cell(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, point, px};
     let (doc, cx) = open(cx, scratch("table-tab", DEMO), "main.tex", 2);
-    cx.update(|_, cx| crate::ui::editor::bind_keys(cx));
+    cx.update(|_, cx| crate::ui::bind_keys(cx));
     doc.update(cx, |d, cx| {
         d.zoom = 1.75;
         cx.notify();

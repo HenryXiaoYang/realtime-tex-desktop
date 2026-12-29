@@ -11,8 +11,8 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::*;
 use std::path::PathBuf;
 use ui::actions::*;
+use ui::settings;
 use ui::workspace::*;
-use ui::{editor, settings};
 
 fn main() {
     // `realtime-tex-desktop [folder or .tex file]`; with nothing, what was open last
@@ -27,7 +27,7 @@ fn main() {
         cx.on_action(|_: &ShowAbout, cx| ui::about::open_about(cx));
         // the fixed editing keys first, then every command's key (the settings may have
         // changed some): later bindings win
-        editor::bind_keys(cx);
+        ui::bind_keys(cx);
         ui::keymap::bind_all(cx);
         #[cfg(target_os = "macos")]
         cx.on_action(|_: &HideApp, cx| cx.hide());

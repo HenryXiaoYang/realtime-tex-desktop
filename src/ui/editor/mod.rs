@@ -170,8 +170,6 @@ actions!(
 /// for the selected blocks ("Pages"); commands' keys are in ui::keymap, which you can change. Inside a box the editor's own bindings win, so ⌘A, ⇧↑ and the rest act on
 /// its text.
 pub fn bind_keys(cx: &mut App) {
-    crate::ui::terminal::bind_keys(cx);
-    crate::ui::workspace::bind_row_keys(cx);
     let caret = Some("Caret");
     cx.bind_keys([
         KeyBinding::new(crate::ui::keymap::fixed_key("left"), CaretLeft, caret),

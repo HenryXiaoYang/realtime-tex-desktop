@@ -1007,7 +1007,7 @@ mod tests {
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             bind_all(cx);
             let key = Keystroke::parse("cmd-h").unwrap();
             for context in [None, Some("Caret"), Some("Pages"), Some("Input")] {
@@ -1046,7 +1046,7 @@ mod tests {
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             bind_all(cx);
             let bold = FormatBold.name().to_string();
             assert_eq!(does("cmd-b", cx), Some(bold.clone()));

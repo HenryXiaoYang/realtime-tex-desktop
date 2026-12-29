@@ -45,8 +45,6 @@ mod search;
 mod thumbnails;
 pub mod tour;
 mod widgets;
-pub(in crate::ui) use library::saved_blocks;
-pub(in crate::ui) use widgets::{table_size, table_size_of};
 
 use files::*;
 pub use rows::bind_keys as bind_row_keys;

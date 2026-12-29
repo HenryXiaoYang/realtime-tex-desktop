@@ -9,8 +9,10 @@ pub mod editor;
 pub mod keymap;
 pub mod palette;
 pub mod projects;
+pub mod saved_blocks;
 pub mod settings;
 pub mod tab;
+pub mod table_size;
 pub mod terminal;
 pub mod tex_setup;
 pub mod themes;
@@ -31,6 +33,14 @@ pub fn init(cx: &mut App) {
     // a test's clock stands still: what moves is drawn where it ends
     #[cfg(test)]
     cx.set_reduce_motion(true);
+}
+
+/// The keys that stay as they are, of the terminal, the project panel's lists and the pages. Before
+/// `keymap::bind_all`: of two bindings the later one wins.
+pub fn bind_keys(cx: &mut App) {
+    terminal::bind_keys(cx);
+    workspace::bind_row_keys(cx);
+    editor::bind_keys(cx);
 }
 
 /// A path in the project written with `/`, as TeX writes it and as tab and file-tree ids are kept,

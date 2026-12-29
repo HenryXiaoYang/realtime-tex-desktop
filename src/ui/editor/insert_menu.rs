@@ -4,7 +4,8 @@
 // (beui's Command Palette is a window over everything, and finds the starts of words only.)
 use super::*;
 use crate::ui::controls::text_input;
-use crate::ui::workspace::{self, saved_blocks, table_size};
+use crate::ui::saved_blocks::saved_blocks;
+use crate::ui::table_size::{table_size, table_size_of};
 use beui::field::{Field as TextField, FieldEvent};
 use beui::motion::{Ease, Transition, animated, reduced_motion};
 use beui::overlay::Align;
@@ -387,7 +388,7 @@ impl InsertMenu {
                 cx.subscribe_in(f, window, |m, _, ev: &FieldEvent, window, cx| {
                     if matches!(ev, FieldEvent::Submit)
                         && let Some([rows, cols]) = &m.table
-                        && let Some(size) = workspace::table_size_of(rows, cols, cx)
+                        && let Some(size) = table_size_of(rows, cols, cx)
                     {
                         let doc = m.doc.clone();
                         window.defer(cx, move |window, cx| {
@@ -1302,7 +1303,7 @@ mod tests {
     ) -> (Entity<Doc>, &'a mut VisualTestContext) {
         let (doc, cx) = doc(name, "", cx);
         cx.update(|window, cx| {
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             window.activate_window();
         });
         doc.update_in(cx, |d, window, cx| {

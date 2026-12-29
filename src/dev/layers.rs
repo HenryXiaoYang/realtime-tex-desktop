@@ -15,13 +15,12 @@ const LAYERS: &[&[&str]] = &[
 ];
 
 /// The uses there still are of a layer above: the file, and how the path it uses starts. An entry
-/// goes once its use is gone; none is to be added.
+/// goes once its use is gone; none is to be added. These are true circles, which a callback would
+/// only hide: the app opens these windows, and they ask it for all the projects that are open.
 const KNOWN: &[(&str, &str)] = &[
-    ("ui/editor/insert_menu.rs", "ui::workspace::saved_blocks"),
-    ("ui/editor/insert_menu.rs", "ui::workspace::self"),
-    ("ui/editor/insert_menu.rs", "ui::workspace::table_size"),
-    ("ui/editor/mod.rs", "ui::workspace::bind_row_keys"),
+    // the cache is cleared but for theirs
     ("ui/settings/fields.rs", "ui::projects::open_build_dirs"),
+    // another rtex, or a LaTeX just installed, is for each of them
     ("ui/settings/model.rs", "ui::projects::restart_engines"),
     ("ui/tex_setup.rs", "ui::projects"),
 ];

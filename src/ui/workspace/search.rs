@@ -626,7 +626,7 @@ pub(super) mod tests {
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             crate::ui::keymap::bind_all(cx);
         });
         let mut made = None;

@@ -77,6 +77,7 @@ What these stand on:
 | `actions.rs`, `keymap.rs` | every command by name; its shortcut |
 | `settings/` | the settings (`model.rs`) and their window |
 | `projects.rs`, `welcome.rs`, `about.rs`, `unsaved.rs` | the windows open, the welcome and About windows, closing with edits not saved |
+| `table_size.rs`, `saved_blocks.rs` | what the ribbon and the + menu both have: the grid that sizes a table; the blocks saved by name |
 | `terminal.rs`, `tex_setup.rs`, `app_icon.rs` | the terminal, setting up LaTeX, the app's icon |
 
 | In `src/` | |
