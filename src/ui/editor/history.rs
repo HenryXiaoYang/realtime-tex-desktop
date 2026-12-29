@@ -190,9 +190,7 @@ impl Doc {
             if let Err(e) = snapshot(&self.history_dir(), "Before restore", self.source.as_str()) {
                 self.history_error(e);
             } else {
-                self.checkpoint();
-                self.typing = None;
-                self.overlay = None;
+                self.new_step();
                 self.code
                     .update(cx, |s, cx| s.set_value(text.to_string(), w, cx));
                 self.replace(0..self.source.len(), text, cx);

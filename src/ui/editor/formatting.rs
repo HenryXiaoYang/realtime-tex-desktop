@@ -218,9 +218,7 @@ impl Doc {
                 return;
             }
         }
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         self.replace(fmt.range.clone(), &fmt.text, cx);
         // the selection over what was formatted (the caret inside an empty group)
         if let Some(c) = self.caret.as_mut() {

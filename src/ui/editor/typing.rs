@@ -64,8 +64,30 @@ impl Overlay {
     }
 }
 
+/// What is being typed. An edit that is not typing ends all of it (`Doc::new_step`).
+#[derive(Default)]
+pub(super) struct Burst {
+    step: Option<Typing>,
+    overlay: Option<Overlay>,
+}
+
+impl Burst {
+    /// What is typed next is another undo step. The text drawn stays until the pages have it.
+    pub(super) fn end_step(&mut self) {
+        self.step = None;
+    }
+
+    pub(super) fn end(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn overlay(&self) -> Option<&Overlay> {
+        self.overlay.as_ref()
+    }
+}
+
 /// The undo step typing is in.
-pub(super) struct Typing {
+struct Typing {
     at: Instant,
     /// Where it ended: typing elsewhere starts another step.
     end: usize,
@@ -304,7 +326,7 @@ impl Doc {
         let off = self.source.floor_char_boundary(off.min(self.source.len()));
         self.selected = None;
         self.caret = Some(Caret::at(off));
-        self.typing = None;
+        self.burst.end_step();
         self.reveal = None;
         self.restart_blink(cx);
         self.scroll_to(off, true, cx);
@@ -832,7 +854,8 @@ impl Doc {
     fn step(&mut self, text: &str, delete: bool, force: bool) {
         let off = self.caret.as_ref().map_or(0, |c| c.off);
         let goes_on = self
-            .typing
+            .burst
+            .step
             .as_ref()
             .filter(|t| t.end == off && t.delete == delete && t.at.elapsed() < STEP_PAUSE);
         let new = match goes_on {
@@ -845,9 +868,9 @@ impl Doc {
         let before = if new {
             String::new()
         } else {
-            self.typing.take().map(|t| t.text).unwrap_or_default()
+            self.burst.step.take().map(|t| t.text).unwrap_or_default()
         };
-        self.typing = Some(Typing {
+        self.burst.step = Some(Typing {
             at: Instant::now(),
             end: off,
             text: before + text,
@@ -888,7 +911,7 @@ impl Doc {
             None => (self.caret_at(), self.caret_font()),
         };
         if replaced {
-            self.typing = Some(Typing {
+            self.burst.step = Some(Typing {
                 at: Instant::now(),
                 end: off,
                 text: text.to_string(),
@@ -905,14 +928,14 @@ impl Doc {
             c.off = end;
             c.goal_x = None;
         }
-        if let Some(t) = self.typing.as_mut() {
+        if let Some(t) = self.burst.step.as_mut() {
             t.end = end;
         }
         let need = self.expected_revision();
         if let Some(r) = room {
             self.room = Some(Room { need, ..r });
         }
-        match self.overlay.as_mut().filter(|o| o.end == off) {
+        match self.burst.overlay.as_mut().filter(|o| o.end == off) {
             Some(o) => {
                 o.units.push((text.to_string(), esc.len(), need));
                 o.end = end;
@@ -920,7 +943,7 @@ impl Doc {
                 o.need = need;
             }
             None => {
-                self.overlay = at.map(|(page, x, y, size)| {
+                self.burst.overlay = at.map(|(page, x, y, size)| {
                     let (margin_left, margin_right, line_step) = match &self.room {
                         Some(r) if r.need == need && r.base == y => (r.x, r.right, 1.2 * size),
                         _ => self.overlay_column(off, page, x, size),
@@ -947,9 +970,7 @@ impl Doc {
 
     /// Apply `e`, the caret where it says, as an undo step of its own.
     pub(super) fn apply(&mut self, e: Edit, cx: &mut Context<Self>) {
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         self.replace(e.range.clone(), &e.text, cx);
         if let Some(c) = self.caret.as_mut() {
             c.off = e.caret.min(self.source.len());
@@ -988,7 +1009,7 @@ impl Doc {
         }
         // text typed but not typeset yet: its last char
         if back
-            && let Some(o) = self.overlay.as_mut().filter(|o| o.end == off)
+            && let Some(o) = self.burst.overlay.as_mut().filter(|o| o.end == off)
             && let Some((_, n, _)) = o.units.pop()
         {
             o.end -= n;
@@ -996,13 +1017,13 @@ impl Doc {
             self.step("", true, false);
             self.replace(off - n..off, "", cx);
             let need = self.expected_revision();
-            if let Some(o) = self.overlay.as_mut() {
+            if let Some(o) = self.burst.overlay.as_mut() {
                 o.need = need;
             }
             if let Some(c) = self.caret.as_mut() {
                 c.off = off - n;
             }
-            if let Some(t) = self.typing.as_mut() {
+            if let Some(t) = self.burst.step.as_mut() {
                 t.end = off - n;
             }
             return;
@@ -1079,7 +1100,7 @@ impl Doc {
                         acked_rev: 0,
                     }
                 });
-                self.overlay = None;
+                self.burst.overlay = None;
                 self.step("", true, false);
                 self.replace(r.clone(), "", cx);
                 let mut at = r.start;
@@ -1089,12 +1110,12 @@ impl Doc {
                     at = g.start;
                 }
                 let need = self.expected_revision();
-                self.overlay = held.filter(|o| o.end == at).map(|o| Overlay { need, ..o });
+                self.burst.overlay = held.filter(|o| o.end == at).map(|o| Overlay { need, ..o });
                 if let Some(c) = self.caret.as_mut() {
                     c.off = at;
                     c.goal_x = None;
                 }
-                if let Some(t) = self.typing.as_mut() {
+                if let Some(t) = self.burst.step.as_mut() {
                     t.end = at;
                 }
                 return;
@@ -1194,11 +1215,8 @@ impl Doc {
                 self.set_caret(off, cx);
             }
         } else {
-            self.caret = None;
-            self.selected = Some((
-                self.blocks[other].range.start,
-                self.blocks[other].range.start,
-            ));
+            let start = self.blocks[other].range.start;
+            self.select_blocks(start, start);
             cx.notify();
         }
     }
@@ -1310,8 +1328,7 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         let room = self.blank_room().map(|r| (r.page, r.cut));
         let blank = self.take_blank();
         if blank.is_none()
@@ -1384,6 +1401,7 @@ impl Doc {
             let line = self.first_line_under(r);
             self.room = None;
             if let Some(o) = self
+                .burst
                 .overlay
                 .as_mut()
                 .filter(|o| o.page == page && o.y > cut)
@@ -1392,14 +1410,15 @@ impl Doc {
                 (o.x, o.y) = (x, y);
             }
         }
-        let Some(o) = (self.overlay.as_ref()).filter(|o| self.room.is_none() && fresh(o.page))
+        let Some(o) =
+            (self.burst.overlay.as_ref()).filter(|o| self.room.is_none() && fresh(o.page))
         else {
             return;
         };
         // the page shows the typed text once its paragraph is typeset, even while a full run
         // (a heading's, for the contents) is still going
         if (o.seen || late) && self.spans_pending == 0 {
-            self.overlay = None;
+            self.burst.overlay = None;
             return;
         }
         if o.acked_rev > 0 {
@@ -1411,7 +1430,7 @@ impl Doc {
                 if let Some((page, x, y, size)) = self.spot_at(anchor_off) {
                     let (margin_left, margin_right, line_step) =
                         self.overlay_column(anchor_off, page, x, size);
-                    if let Some(o) = self.overlay.as_mut() {
+                    if let Some(o) = self.burst.overlay.as_mut() {
                         o.units.drain(..drop_count);
                         o.page = page;
                         o.x = x;
@@ -1429,7 +1448,7 @@ impl Doc {
     /// A typeset update at source revision `rev` came in: the overlay's text is in it once it has
     /// the revision of the edit that typed it (an older reply, still on its way, does not).
     pub(super) fn overlay_seen(&mut self, rev: u64) {
-        if let Some(o) = self.overlay.as_mut() {
+        if let Some(o) = self.burst.overlay.as_mut() {
             o.acked_rev = o.acked_rev.max(rev);
             o.seen |= rev >= o.need;
         }
@@ -1466,7 +1485,7 @@ impl Doc {
             return Some((r.page, r.x, r.base, r.size, r.font));
         }
         let off = self.caret.as_ref()?.off;
-        match self.overlay.as_ref().filter(|o| o.end == off) {
+        match self.burst.overlay.as_ref().filter(|o| o.end == off) {
             Some(o) => Some((o.page, o.x, o.y, o.size, o.font.clone())),
             None => {
                 let (p, x, y, s) = self.caret_at()?;
@@ -1517,7 +1536,7 @@ impl Doc {
     /// method's text being composed after it, as they go over the lines.
     pub(super) fn typed_text(&self, spot: &CaretSpot, cx: &App) -> Option<Typed> {
         let c = self.caret.as_ref()?;
-        let overlay = self.overlay.as_ref().filter(|o| o.end == c.off);
+        let overlay = self.burst.overlay.as_ref().filter(|o| o.end == c.off);
         let &(page, x, _, size, ref desc) = spot;
         let fs = page_px(size, self.zoom);
         let face = self
@@ -2272,8 +2291,8 @@ mod tests {
                         d.active.as_ref().is_some_and(|a| a.panel.is_some()),
                         "panel",
                     ),
-                    (d.typing.is_some(), "step"),
-                    (d.overlay.is_some(), "typed"),
+                    (d.burst.step.is_some(), "step"),
+                    (d.burst.overlay.is_some(), "typed"),
                 ];
                 let there = there.iter().filter(|t| t.0).map(|t| t.1);
                 assert_eq!(there.collect::<Vec<_>>().join(" "), left, "{way}");
@@ -2334,7 +2353,7 @@ mod tests {
             d.versions.insert(1, 0);
             d.compiling = true;
             let end = d.source.find("new").unwrap() + 3;
-            d.overlay = Some(Overlay {
+            d.burst.overlay = Some(Overlay {
                 page: 1,
                 x: 102.0 * PT,
                 y: 100.0 * PT,
@@ -2351,13 +2370,14 @@ mod tests {
             });
             d.settle_overlay();
             assert_eq!(
-                d.overlay.as_ref().unwrap().units.len(),
+                d.burst.overlay.as_ref().unwrap().units.len(),
                 3,
                 "none on the page"
             );
             d.overlay_seen(2);
             d.settle_overlay();
             let o = d
+                .burst
                 .overlay
                 .as_ref()
                 .expect("the last letter is not on the page yet");
@@ -2365,7 +2385,7 @@ mod tests {
             assert_eq!((o.x, o.y, o.end), (112.0 * PT, 100.0 * PT, end));
             d.overlay_seen(3);
             d.settle_overlay();
-            assert!(d.overlay.is_none(), "all on the page");
+            assert!(d.burst.overlay.is_none(), "all on the page");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

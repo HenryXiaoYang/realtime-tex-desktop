@@ -592,7 +592,6 @@ impl Doc {
         else {
             return false;
         };
-        self.typing = None;
         let back = self.caret.take();
         self.enter_blank(place, false, cx);
         self.open_menu(back, true, window, cx);

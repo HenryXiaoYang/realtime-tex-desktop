@@ -235,8 +235,7 @@ impl Doc {
             Some(false) => self.checkpoint(),
             Some(true) => {}
         }
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
@@ -421,16 +420,12 @@ impl Doc {
             after: format!("{close}{}", place.after),
             ..place
         };
-        self.typing = None;
-        self.overlay = None;
-        self.selected = None;
-        self.caret = None;
         let range = place.range.clone();
         let gap = Gap::new(page, y, &self.source, place);
         let mut active = Active::new(u64::MAX, range, false, Some(gap));
         active.panel = Some(Panel::Formula);
         active.pads = pads;
-        self.active = Some(active);
+        self.open_panel(active, cx);
         self.edit_in_box(String::new(), 0, window, cx);
     }
 
@@ -559,8 +554,7 @@ impl Doc {
         if !joined {
             self.checkpoint();
         }
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         for (at, text) in parts.iter().rev() {
             self.replace(*at..*at, text, cx);
         }

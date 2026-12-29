@@ -528,8 +528,7 @@ impl Doc {
         }
         self.reference = None;
         self.leave(w, cx);
-        self.caret = None;
-        self.selected = None;
+        self.drop_caret(cx);
         self.reveal = None;
         self.pending_page = Some(n);
         self.visit_pending(cx);

@@ -99,8 +99,14 @@ impl Doc {
         self.source.step_to(self.source.text.clone());
     }
 
-    /// The edits `f` makes as one undo step, whatever steps it makes itself; none when the text ends
-    /// as it was.
+    /// A new undo step for an edit that is not typing.
+    pub(super) fn new_step(&mut self) {
+        self.checkpoint();
+        self.burst.end();
+    }
+
+    /// The edits `f` makes as one undo step, whatever steps it makes itself; none when the text
+    /// ends as it was.
     pub(super) fn one_step<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let before = self.source.text.clone();
         let undo = std::mem::take(&mut self.source.undo);
@@ -112,8 +118,8 @@ impl Doc {
         done
     }
 
-    /// The same, but when `f` says that its edits are refused, the text, the undo steps and what can
-    /// be redone are as before.
+    /// The same, but when `f` says that its edits are refused, the text, the undo steps and what
+    /// can be redone are as before.
     pub(super) fn one_step_or_none(
         &mut self,
         cx: &mut Context<Self>,
@@ -314,8 +320,7 @@ impl Doc {
 
     /// After undo or redo: the caret at the end of what changed, a new typing step.
     fn after_history(&mut self) {
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         let end = self.source.last_edit.end.min(self.source.len());
         if let Some(c) = self.caret.as_mut() {
             c.off = end;

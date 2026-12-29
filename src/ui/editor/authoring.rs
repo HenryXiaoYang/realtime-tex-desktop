@@ -169,7 +169,7 @@ impl Doc {
         if !continuation || input.is_none() {
             self.checkpoint();
         }
-        self.overlay = None;
+        self.burst.end();
         self.replace(range.clone(), &change, cx);
         self.source.wrote(range.start..end);
         self.set_caret(

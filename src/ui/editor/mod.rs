@@ -634,8 +634,8 @@ pub struct Doc {
     active: Option<Active>,
     /// Visual mode's text caret, while no source box is open.
     caret: Option<Caret>,
-    /// Text typed since the pages last caught up, drawn at the caret until they do.
-    overlay: Option<Overlay>,
+    /// What is being typed there.
+    burst: Burst,
     /// How much more than a line it takes in the room for a new block (sp).
     wrapped: f64,
     awaited: Option<numbers::Awaited>,
@@ -647,8 +647,6 @@ pub struct Doc {
     look: Option<Task<()>>,
     /// The packages that what was put into this file needs, which its main file is to load.
     pub wanted: Vec<String>,
-    /// The undo step typing is in.
-    typing: Option<Typing>,
     /// Caret maps by (block start, page), until the blocks or the source change.
     maps: RefCell<HashMap<(usize, u32), Rc<document::caret::CharMap>>>,
     /// Each page's text, for VoiceOver (the page itself is an image), until the blocks or the
@@ -899,14 +897,13 @@ impl Doc {
             autosave: None,
             active: None,
             caret: None,
-            overlay: None,
+            burst: Default::default(),
             wrapped: 0.0,
             awaited: None,
             numbers_due: false,
             aux_cleared: None,
             look: None,
             wanted: vec![],
-            typing: None,
             maps: Default::default(),
             page_text: Default::default(),
             caret_on: true,

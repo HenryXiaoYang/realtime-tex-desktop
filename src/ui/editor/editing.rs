@@ -120,9 +120,8 @@ impl Doc {
         };
         let text = text.to_string();
         self.checkpoint();
-        self.selected = None;
         let b = &self.blocks[ix];
-        self.active = Some(Active::new(b.span, b.range.clone(), false, None));
+        self.open_box(Active::new(b.span, b.range.clone(), false, None));
         self.edit_in_box(text, caret, window, cx);
     }
 
@@ -150,6 +149,19 @@ impl Doc {
         let text = self.source[range.clone()].to_string();
         self.active = Some(Active::new(sp.id, range, true, None));
         self.edit_in_box(text, caret, window, cx);
+    }
+
+    /// The box `active` over its lines. The caret stays for when it closes.
+    pub(super) fn open_box(&mut self, active: Active) {
+        self.selected = None;
+        self.active = Some(active);
+    }
+
+    /// The panel `active` under the page. It says itself where the caret goes when it closes.
+    pub(super) fn open_panel(&mut self, active: Active, cx: &mut Context<Self>) {
+        self.drop_caret(cx);
+        self.burst.end();
+        self.active = Some(active);
     }
 
     pub(super) fn edit_in_box(

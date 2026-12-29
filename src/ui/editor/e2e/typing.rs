@@ -63,7 +63,9 @@ fn type_on_pages(cx: &mut TestAppContext) {
         d.spans_pending == 0 && typed(d, bi).contains("Quick 50% ")
     });
     println!("typed → typeset in {:?}", t0.elapsed());
-    wait(cx, &doc, "the overlay to go", |d| d.overlay.is_none());
+    wait(cx, &doc, "the overlay to go", |d| {
+        d.burst.overlay().is_none()
+    });
     // the caret is drawn on its page, at its line
     doc.update(cx, |d, cx| {
         d.caret_bounds.set(None);

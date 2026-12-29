@@ -263,7 +263,8 @@ impl Doc {
         } else {
             place.range.start
         };
-        (self.hover, self.room, self.overlay) = (None, None, None);
+        (self.hover, self.room) = (None, None);
+        self.burst.end();
         self.set_caret(at, cx);
         if let Some(c) = self.caret.as_mut() {
             c.blank = Some(Blank {
@@ -328,8 +329,7 @@ impl Doc {
             return;
         };
         let place = blank.filled();
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         self.replace(
             place.range.clone(),
             &format!("{}{}", place.before, place.after),
@@ -595,7 +595,7 @@ impl Doc {
     /// Where the page has the block just typed: its first line's baseline, and its text's start if
     /// rtex has told what is where.
     pub(super) fn first_line_under(&self, room: &Room) -> Option<(f64, f64)> {
-        let o = self.overlay.as_ref()?;
+        let o = self.burst.overlay()?;
         let rows = self.blocks.iter().flat_map(|b| &b.rows);
         let base = |r: &document::PlacedRow| r.bbox[3] - r.row.dl.lines[r.row.line].d;
         let y = rows
