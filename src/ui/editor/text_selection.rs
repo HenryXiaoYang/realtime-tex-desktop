@@ -411,11 +411,11 @@ impl Doc {
         let Some(replaced) = self.delete_selection_checked(cx) else {
             return;
         };
-        let steps = self.undo.len();
-        self.insert_block(&ins, &packages, cx);
         // one undo step with the selection it replaces
-        if replaced {
-            self.undo.truncate(steps);
+        let steps = replaced.then(|| std::mem::take(&mut self.undo));
+        self.insert_block(&ins, &packages, cx);
+        if let Some(steps) = steps {
+            self.undo = steps;
         }
     }
 }
