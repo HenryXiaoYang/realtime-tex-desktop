@@ -199,28 +199,11 @@ impl Doc {
             self.ask_spans();
             self.refresh_saved_later(cx);
         }
-        // the spans and the caret follow the edit until rtex's spans come back: the blocks stay
-        // on their text, and new text at a block's start or end joins that block
-        let shifted = document::shift_blocks(
-            &mut self.blocks,
-            &self.spans,
-            &self.source,
-            start..end,
-            text,
-        );
+        let shifted = self.blocks.follow(&self.source, start..end, text);
         let defer_outline = self.source.len() >= 128 * 1024
             && !self.source[start..end].contains(['\\', '{', '}', '%', '\n'])
             && !text.contains(['\\', '{', '}', '%', '\n']);
         let mv = |o: usize| o + text.len() - (end - start);
-        let to_next = start == end && self.spans.iter().any(|s| s.range.start == start);
-        for sp in &mut self.spans {
-            let r = &mut sp.range;
-            if r.start > end || (r.start == end && start < end) {
-                (r.start, r.end) = (mv(r.start), mv(r.end));
-            } else if r.end > start || (r.end == start && !to_next) {
-                (r.start, r.end) = (r.start.min(start), mv(r.end.max(end)));
-            }
-        }
         let follow = |o: usize| {
             if o <= start {
                 o
@@ -241,10 +224,8 @@ impl Doc {
             self.run_after_edits(cx);
         }
         if !shifted {
-            self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
-            self.blocks_changed();
+            self.blocks.rebuild(&self.source, &self.preview);
         }
-        self.maps.borrow_mut().clear();
         self.restart_blink(cx);
         if self.find.is_some() {
             self.refind(cx);

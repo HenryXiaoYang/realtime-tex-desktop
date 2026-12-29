@@ -101,29 +101,20 @@ const STEP_PAUSE: Duration = Duration::from_secs(1);
 impl Doc {
     /// The caret map of block `bi` on `page`, cached until the blocks or the source change.
     pub(super) fn map_of(&self, bi: usize, page: u32) -> Option<Rc<CharMap>> {
-        let b = self.blocks.get(bi)?;
-        let key = (b.range.start, page);
-        if let Some(m) = self.maps.borrow().get(&key) {
-            return Some(m.clone());
-        }
-        let rows: Vec<&render::Row> = b
-            .rows
-            .iter()
-            .filter(|r| r.page == page)
-            .map(|r| &r.row)
-            .collect();
-        if rows.is_empty() {
-            return None;
-        }
-        let src = self.source.get(b.range.clone())?;
-        let gt = glyphmap::glyph_text_of(&rows);
-        let mut m = caret::char_map(&gt, src, b.range.start);
-        self.add_empty_items(bi, page, &mut m);
-        self.add_empty_heading(bi, page, &mut m);
-        self.add_empty_cells(bi, page, &mut m);
-        let m = Rc::new(m);
-        self.maps.borrow_mut().insert(key, m.clone());
-        Some(m)
+        self.blocks.map(bi, page, |b| {
+            let on_page = b.rows.iter().filter(|r| r.page == page);
+            let rows: Vec<&render::Row> = on_page.map(|r| &r.row).collect();
+            if rows.is_empty() {
+                return None;
+            }
+            let src = self.source.get(b.range.clone())?;
+            let gt = glyphmap::glyph_text_of(&rows);
+            let mut m = caret::char_map(&gt, src, b.range.start);
+            self.add_empty_items(bi, page, &mut m);
+            self.add_empty_heading(bi, page, &mut m);
+            self.add_empty_cells(bi, page, &mut m);
+            Some(m)
+        })
     }
 
     /// A block the caret goes into: running text with somewhere to stand, not a formula.
@@ -1517,7 +1508,7 @@ impl Doc {
         let (left, right) = match own.filter(|b| b[2] - b[0] >= 12.0 * size) {
             Some(b) => (b[0], b[2]),
             None => {
-                let text = blank::column(&self.rows_on(page), [x, 0.0, x, 0.0]).1;
+                let text = blank::column(&self.blocks.rows_on(page), [x, 0.0, x, 0.0]).1;
                 (own.map_or(text.0, |b| b[0]), text.1)
             }
         };
@@ -2066,7 +2057,6 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 #[cfg(test)]
 mod tests {
     use super::{Doc, Overlay};
-    use crate::document;
     use crate::engine::{ByteRange, Fragment, Placement, Span};
     use crate::ui::editor::{page_px, text_selection::BLOCKS_TAG};
     use crate::ui::settings::AppSettings;
@@ -2107,30 +2097,45 @@ mod tests {
     /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
     /// each glyph 5pt wide.
     fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
+        let line = |(text, y): &(&str, f64)| {
+            let glyphs = text.char_indices().filter(|(_, c)| *c != ' ');
+            let items = glyphs.map(|(i, c)| {
+                let x = (72.0 + 5.0 * i as f64) * PT;
+                serde_json::json!(["g", 1, c as u32, 1, x, y * PT, 5.0 * PT, 0])
+            });
+            ([72.0, *y, 200.0], items.collect())
+        };
+        let blocks = blocks.iter();
+        lay(
+            d,
+            blocks.map(|(b, lines)| (*b, lines.iter().map(line).collect())),
+        );
+    }
+
+    /// Page 1 with each block's lines: x, baseline and width (pt), and what is on it.
+    fn lay<'a>(
+        d: &mut Doc,
+        blocks: impl Iterator<Item = (&'a str, Vec<([f64; 3], Vec<serde_json::Value>)>)>,
+    ) {
         let (mut json, mut placements, mut spans) = (vec![], vec![], vec![]);
         for (id, (block, lines)) in (1..).zip(blocks) {
-            json.extend(lines.iter().map(|(text, y)| {
-                let items: Vec<_> = text
-                    .char_indices()
-                    .filter(|(_, c)| *c != ' ')
-                    .map(|(i, c)| {
-                        let x = (72.0 + 5.0 * i as f64) * PT;
-                        serde_json::json!(["g", 1, c as u32, 1, x, y * PT, 5.0 * PT, 0])
-                    })
-                    .collect();
-                serde_json::json!({"unit": id, "x": 72.0 * PT, "y": y * PT, "w": 200.0 * PT,
-                    "h": 7.0 * PT, "d": 2.0 * PT, "items": items})
-            }));
+            let columns = lines.chunk_by(|a, b| a.0[0] == b.0[0]);
             placements.push(Placement {
                 par_id: id,
-                fragments: vec![Fragment {
-                    page: 1,
-                    first_line: 1,
-                    x: 72.0 * PT,
-                    xs: vec![],
-                    baselines: lines.iter().map(|l| l.1 * PT).collect(),
-                }],
+                fragments: columns
+                    .map(|lines| Fragment {
+                        page: 1,
+                        first_line: 1,
+                        x: lines[0].0[0] * PT,
+                        xs: vec![],
+                        baselines: lines.iter().map(|l| l.0[1] * PT).collect(),
+                    })
+                    .collect(),
             });
+            json.extend(lines.into_iter().map(|([x, y, w], items)| {
+                serde_json::json!({"unit": id, "x": x * PT, "y": y * PT, "w": w * PT,
+                    "h": 7.0 * PT, "d": 2.0 * PT, "items": items})
+            }));
             let start = d.source.find(block).unwrap();
             let end = start + block.len();
             spans.push(Span {
@@ -2143,10 +2148,8 @@ mod tests {
             "fonts": {"1": {"id": 1, "size": 10.0 * PT}}, "lines": json}});
         let page = serde_json::from_value(page).unwrap();
         d.preview.apply_layout(vec![page], 1, placements, None);
-        d.blocks = document::blocks(&spans, &d.source, &d.preview);
-        d.spans = spans;
-        d.maps.borrow_mut().clear();
-        d.blocks_changed();
+        d.blocks.take_spans(spans);
+        d.blocks.rebuild(&d.source, &d.preview);
     }
 
     /// What one act does to a selection is one undo step, with a few steps kept and with as many as
@@ -2396,38 +2399,24 @@ mod tests {
         let (doc, cx) = doc_of(&dir, "Title\n\nfirst second\n\nother", cx);
         doc.update(cx, |d, _| {
             // a title over two columns, and a paragraph that goes on in the second
-            let line = |x: f64, y: f64, w: f64| {
-                serde_json::json!({"unit": 1, "x": x * PT, "y": y * PT, "w": w * PT,
-                    "h": 7.0 * PT, "d": 2.0 * PT, "items": []})
-            };
-            let lines = [
-                line(72.0, 90.0, 460.0),
-                line(72.0, 688.0, 220.0),
-                line(72.0, 700.0, 220.0),
-                line(312.0, 112.0, 220.0),
-                line(312.0, 124.0, 220.0),
-                line(312.0, 136.0, 220.0),
-                line(72.0, 124.0, 220.0),
+            let line = |x: f64, y: f64, w: f64| ([x, y, w], vec![]);
+            let blocks = [
+                ("Title", vec![line(72.0, 90.0, 460.0)]),
+                (
+                    "first second",
+                    vec![
+                        line(72.0, 688.0, 220.0),
+                        line(72.0, 700.0, 220.0),
+                        line(312.0, 112.0, 220.0),
+                        line(312.0, 124.0, 220.0),
+                    ],
+                ),
+                (
+                    "other",
+                    vec![line(312.0, 136.0, 220.0), line(72.0, 124.0, 220.0)],
+                ),
             ];
-            let page = serde_json::json!({"page": 1, "dl": {"lines": lines}});
-            let page = serde_json::from_value(page).unwrap();
-            d.preview.apply_layout(vec![page], 1, vec![], None);
-            let mut rows = d.preview.unplaced_rows();
-            let mut block = |text: &str, n: usize| {
-                let start = d.source.find(text).unwrap();
-                document::Block {
-                    span: 1,
-                    range: start..start + text.len(),
-                    rows: rows.drain(..n).collect(),
-                }
-            };
-            d.blocks = vec![
-                block("Title", 1),
-                block("first second", 4),
-                block("other", 2),
-            ];
-            d.maps.borrow_mut().clear();
-            d.blocks_changed();
+            lay(d, blocks.into_iter());
             let off = |text: &str| d.source.find(text).unwrap() + 1;
             let column = |off: usize, x: f64| {
                 let (left, right, step) = d.overlay_column(off, 1, x * PT, 10.0 * PT);

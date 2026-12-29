@@ -325,7 +325,7 @@ impl Doc {
 impl Doc {
     /// Nothing on the pages, as before rtex's first layout.
     pub fn forget_layout(&mut self) {
-        (self.spans, self.blocks) = (vec![], vec![]);
+        self.blocks = Default::default();
         self.caret = None;
     }
 
@@ -335,9 +335,9 @@ impl Doc {
             .map_or(0, |b| b + self.source[b..].find('\n').unwrap() + 1);
         let end = self.source.rfind("\\end{document}");
         let body = self.source[at..end.unwrap_or(self.source.len())].to_owned();
-        self.spans = vec![];
+        let mut spans = vec![];
         for (i, part) in body.split("\n\n").enumerate() {
-            self.spans.push(crate::engine::Span {
+            spans.push(crate::engine::Span {
                 id: i as u64 + 1,
                 range: crate::engine::ByteRange {
                     start: at,
@@ -347,7 +347,8 @@ impl Doc {
             });
             at += part.len() + 2;
         }
-        self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
+        self.blocks.take_spans(spans);
+        self.blocks.rebuild(&self.source, &self.preview);
     }
 
     /// Block `i` selected, as by a click beside its text.

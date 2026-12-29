@@ -9,7 +9,7 @@ impl Doc {
     /// The preamble in the source: its range, from `\documentclass` to the line before
     /// `\begin{document}`, which is not the editor's to delete.
     pub(super) fn preamble_range(&self) -> Option<Range<usize>> {
-        let sp = self.spans.iter().find(|s| s.kind == "Preamble")?;
+        let sp = self.blocks.spans().iter().find(|s| s.kind == "Preamble")?;
         let len = self.source.len();
         let start = self.source.floor_char_boundary(sp.range.start.min(len));
         let end = self.source.floor_char_boundary(sp.range.end.min(len));

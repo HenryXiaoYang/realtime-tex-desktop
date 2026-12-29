@@ -50,6 +50,7 @@ What these stand on:
 |---|---|
 | `mod.rs` | `Doc`, one open file: its state, opening and saving, starting rtex, drawing |
 | `text.rs` | `Source`, the text and its undo steps; `Doc::replace`, the one way the text changes |
+| `blocks.rs` | `Blocks`, the blocks of the pages, with what is worked out from them: caret maps, lines, text |
 | `session.rs` | what rtex answers: layouts, live paragraphs, page images |
 | `saved_pages.rs` | the last typeset pages, shown while a document reopens |
 | `e2e/` | tests with a real rtex, run by hand |

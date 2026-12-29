@@ -758,7 +758,7 @@ impl Doc {
             true => (b[1] - r.cut, b[3] - r.cut),
             false => (r.cut - b[3], r.cut - b[1]),
         };
-        let rows = self.rows_on(r.page);
+        let rows = self.blocks.rows_on(r.page);
         let lines = rows
             .iter()
             .filter(|(_, b)| b[2] > r.cover.0 && b[0] < r.cover.1)
@@ -813,7 +813,7 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AppSettings, Doc, FormatOp, Spot, document, e2e};
+    use super::super::{AppSettings, Doc, FormatOp, Spot, e2e};
     use super::{ITEMS, Item, Style, TEXT, What};
     use crate::engine::{ByteRange, Span};
     use crate::ui::dialog::window_root;
@@ -871,7 +871,7 @@ mod tests {
     fn spans(d: &mut Doc) {
         let body = HEAD.len()..d.source.find(TAIL).unwrap();
         let mut at = body.start;
-        d.spans = d.source[body]
+        let spans = d.source[body]
             .split("\n\n")
             .enumerate()
             .map(|(i, p)| {
@@ -887,7 +887,8 @@ mod tests {
                 }
             })
             .collect();
-        d.blocks = document::blocks(&d.spans, &d.source, &d.preview);
+        d.blocks.take_spans(spans);
+        d.blocks.rebuild(&d.source, &d.preview);
     }
 
     fn item(name: &str) -> &'static Item {

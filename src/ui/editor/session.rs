@@ -151,10 +151,7 @@ impl Doc {
                 }
                 let moved = self.preview.set_order(spans.iter().map(|s| s.id).collect());
                 self.bump(moved);
-                rebuild = self.spans != spans;
-                if rebuild {
-                    self.spans = spans;
-                }
+                rebuild = self.blocks.take_spans(spans);
             }
             engine::Msg::Status(s) => self.status = s,
             // no text, no pages: not an error, but a sheet to start on
@@ -301,9 +298,7 @@ impl Doc {
             }
         }
         if rebuild {
-            self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
-            self.maps.borrow_mut().clear();
-            self.blocks_changed();
+            self.blocks.rebuild(&self.source, &self.preview);
         }
         if self.spans_pending == 0
             && let Some(held) = self.held.take()

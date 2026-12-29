@@ -80,7 +80,7 @@ fn sound(d: &Doc) -> Result<(), String> {
         return Err("\\begin{document} / \\end{document} are not one each".into());
     }
     let mut end = 0;
-    for b in &d.blocks {
+    for b in d.blocks.iter() {
         let r = &b.range;
         if r.start > r.end
             || r.end > s.len()

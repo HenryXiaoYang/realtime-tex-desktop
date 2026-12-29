@@ -135,11 +135,11 @@ impl Doc {
         cx: &mut Context<Self>,
     ) {
         self.sync_box(true, cx);
-        if !self.spans.iter().any(|s| s.kind == kind) {
+        if !self.blocks.spans().iter().any(|s| s.kind == kind) {
             return;
         }
         self.checkpoint();
-        let Some(sp) = self.spans.iter().find(|s| s.kind == kind) else {
+        let Some(sp) = self.blocks.spans().iter().find(|s| s.kind == kind) else {
             return;
         };
         let range = document::trim(
