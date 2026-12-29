@@ -51,8 +51,8 @@ use crate::engine;
 use crate::render::{self, viewer};
 use crate::ui::actions::*;
 use crate::ui::controls::{Button, context_menu, tooltip};
-use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+use crate::ui::{MONO, palette};
 use beui::loader::Loader;
 use blank::{Blank, Hover, Room};
 use blocks::Blocks;
@@ -71,7 +71,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use source_box::*;
-pub use spell::AVAILABLE as SPELL_AVAILABLE;
 use spell::Spelling;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -89,7 +88,6 @@ const PAGE_GAP: f32 = 24.0;
 /// Above the first page: the desk's padding.
 const PAGES_TOP: f32 = 32.0;
 const FRAME_H: f32 = 26.0;
-pub const MONO: &str = "Menlo";
 
 /// Something not to miss (the status bar shows it too, where it is easily missed): the
 /// workspace shows each as a notification in the window's corner.

@@ -49,7 +49,6 @@ pub(in crate::ui) use library::saved_blocks;
 pub(in crate::ui) use widgets::{table_size, table_size_of};
 
 use files::*;
-pub(in crate::ui) use files_panel::REVEAL;
 pub use rows::bind_keys as bind_row_keys;
 
 use crate::render;
@@ -60,7 +59,7 @@ use crate::ui::controls::{Button, small_input, text_input};
 use crate::ui::dialog::{self, WindowExt};
 use crate::ui::editor::{Doc, ZOOMS};
 use crate::ui::tab::{self, TabExt as _};
-use crate::ui::{count, settings};
+use crate::ui::{MONO, REVEAL, count, settings};
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
 use beui::field::{Field as TextField, FieldEvent};
 use gpui_kit::component::input::{Redo, Undo};

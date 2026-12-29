@@ -3,7 +3,7 @@
 // Settings window. Plain editing keys (arrows, Enter, Backspace, Delete, Tab, Escape, ⌘C ⌘X
 // ⌘V ⌘A) stay fixed; they are bound with the editor, and with the project panel's lists.
 use crate::ui::actions::*;
-use crate::ui::settings::AppSettings;
+use crate::ui::settings::{AppSettings, SPELL_AVAILABLE};
 use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
 
@@ -543,7 +543,7 @@ pub fn commands() -> Vec<Command> {
         ),
     ];
     // (the spelling command is for where there is a checker to ask)
-    all.retain(|c| c.id != "next-misspelling" || crate::ui::editor::SPELL_AVAILABLE);
+    all.retain(|c| c.id != "next-misspelling" || SPELL_AVAILABLE);
     all
 }
 

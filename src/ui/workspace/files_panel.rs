@@ -980,15 +980,6 @@ fn file_icon(rel: &str) -> &'static str {
     }
 }
 
-/// What the file manager is called here.
-pub(in crate::ui) const REVEAL: &str = if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else if cfg!(windows) {
-    "Show in Explorer"
-} else {
-    "Show in File Manager"
-};
-
 /// A file command of the menu, on the files it is about.
 type FileAction = fn(&mut Workspace, Vec<String>, &mut Window, &mut Context<Workspace>);
 

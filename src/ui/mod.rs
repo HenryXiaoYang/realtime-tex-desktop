@@ -42,6 +42,9 @@ pub fn slashed(rel: &std::path::Path) -> String {
         .join("/")
 }
 
+/// The font of code, and of source where the settings name no other.
+pub const MONO: &str = "Menlo";
+
 /// The installed font families, sorted, for the font menus. Listing them costs CoreText some 55 ms
 /// and showing each in its face loads it (about 140 ms for all, the first time): done once, off
 /// the main thread, at launch, so the menu opens at once.
@@ -109,6 +112,15 @@ pub fn clip(text: &str, max: usize) -> String {
         None => text.to_string(),
     }
 }
+
+/// What the file manager is called here.
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in File Manager"
+};
 
 /// `text` with its Mac shortcuts (⌘⇧R) as Windows and Linux write them (Ctrl+Shift+R).
 pub fn keys_in(text: &str) -> String {

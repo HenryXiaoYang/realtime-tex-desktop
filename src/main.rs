@@ -98,7 +98,7 @@ fn main() {
                         ]
                         .into_iter()
                         .chain(
-                            ui::editor::SPELL_AVAILABLE
+                            settings::SPELL_AVAILABLE
                                 .then(|| MenuItem::action("Next Misspelled Word", NextMisspelling)),
                         )
                         .collect(),

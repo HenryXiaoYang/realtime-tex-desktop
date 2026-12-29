@@ -701,7 +701,7 @@ mod tests {
         let font = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| AppSettings::get(cx).source_font.clone())
         };
-        for (typed, want) in [(crate::ui::editor::MONO, ""), ("nothing like it", "")] {
+        for (typed, want) in [(crate::ui::MONO, ""), ("nothing like it", "")] {
             type_in("Source font", typed, cx);
             press("enter", cx);
             assert_eq!(font(cx), want);

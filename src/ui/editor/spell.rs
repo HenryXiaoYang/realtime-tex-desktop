@@ -4,9 +4,6 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-/// Whether this system has a checker the app can ask.
-pub const AVAILABLE: bool = cfg!(target_os = "macos");
-
 /// Whether the system's checker knows `word`, remembered (it is asked about each word once).
 #[cfg(target_os = "macos")]
 fn known(word: &str, cache: &mut HashMap<String, bool>) -> bool {

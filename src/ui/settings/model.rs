@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+/// Whether this system has a spelling checker the app can ask.
+pub const SPELL_AVAILABLE: bool = cfg!(target_os = "macos");
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct AppSettings {
@@ -317,7 +320,7 @@ impl AppSettings {
     /// The family Source mode and the preamble editor show source in.
     pub fn source_family(&self) -> SharedString {
         match self.source_font.trim() {
-            "" => crate::ui::editor::MONO.into(),
+            "" => crate::ui::MONO.into(),
             f => f.to_string().into(),
         }
     }
