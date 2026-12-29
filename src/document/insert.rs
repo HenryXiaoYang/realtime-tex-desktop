@@ -2,6 +2,7 @@
 // citation, a link; and what it offers to point at — the labels in the document and the
 // entries of its .bib files.
 use super::caret::{Edit, GAP, MARK};
+use super::classes;
 use super::scan::{Tok, envs_at, group_close, tokens};
 use std::ops::Range;
 use std::path::Path;
@@ -712,20 +713,6 @@ fn is_live(src: &str, token: &str) -> bool {
     .is_some()
 }
 
-/// The style a class' own instructions name, and the one that goes with natbib.
-const BIB_STYLES: &[(&str, &str, &str)] = &[
-    ("IEEEtran", "IEEEtran", "IEEEtranN"),
-    ("acmart", "ACM-Reference-Format", "ACM-Reference-Format"),
-    ("amsart", "amsplain", "plainnat"),
-    ("amsbook", "amsplain", "plainnat"),
-    ("amsproc", "amsplain", "plainnat"),
-    ("elsarticle", "elsarticle-num", "elsarticle-num"),
-    ("llncs", "splncs04", "plainnat"),
-    ("mnras", "plain", "mnras"),
-    ("aastex631", "aasjournal", "aasjournal"),
-    ("aastex701", "aasjournalv7", "aasjournalv7"),
-];
-
 /// What makes a document whose main file is `main` (`others`: its other files) print what it
 /// cites from `bibs` (their paths from its folder), in the way it is set up for: the text put in
 /// at each place of `main`, and its commands. `house` is the text of its class and of its own
@@ -784,11 +771,13 @@ pub fn link_bibliography(
             let natbib = super::preamble::loads(main, "natbib")
                 // (mnras loads it only when asked)
                 || house.contains("{natbib}") && (class != "mnras" || options.contains("natbib"));
-            let own = BIB_STYLES.iter().find(|(name, ..)| *name == class);
+            let own = classes::named(class).bib;
             let style = match own {
-                Some(("elsarticle", ..)) if options.contains("authoryear") => "elsarticle-harv",
-                Some((_, _, style)) if natbib => style,
-                Some((_, style, _)) => style,
+                Some(_) if class == "elsarticle" && options.contains("authoryear") => {
+                    "elsarticle-harv"
+                }
+                Some((_, style)) if natbib => style,
+                Some((style, _)) => style,
                 // (plain stops natbib, whose citations are by author and year)
                 None if natbib => "plainnat",
                 None => "plain",

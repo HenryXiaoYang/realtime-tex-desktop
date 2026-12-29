@@ -4,6 +4,7 @@
 // edit that sets one. Edits touch only the part of the source a field lives in (an
 // \includegraphics option, the \caption, a [placement]), never the rest of what the user wrote.
 use super::caret::item_at;
+use super::classes;
 use super::format::{add_package, heading_levels};
 use super::pagelayout;
 use super::scan::group_close;
@@ -856,10 +857,7 @@ pub fn two_columns(src: &str) -> bool {
         "acmtog",
         "sigchi-a",
     ];
-    let by_class = ["IEEEtran", "ieeeconf", "mnras", "cas-dc", "quantumarticle"];
-    has(&by_option)
-        || super::preamble::class(src).is_some_and(|c| by_class.contains(&c))
-        || head.contains("\\twocolumn")
+    has(&by_option) || classes::of(src).columns || head.contains("\\twocolumn")
 }
 
 /// A figure's or a table's environment, when it can go over one column or both.

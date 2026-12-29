@@ -1,6 +1,7 @@
 // The preamble as the page-setup sidebar shows it: the packages it loads, and the paper with its
 // margins to scale. Custom macros (`\newcommand` and the like) are not part of it: they stay in
 // the preamble's source.
+use super::classes;
 use super::element::{Change, Field, change, find_cmd};
 
 /// What a margin is drawn as when the preamble sets none (or one that is not a plain length):
@@ -115,49 +116,14 @@ pub fn class(src: &str) -> Option<&str> {
     Some(src[class.arg?].trim())
 }
 
-/// The classes that leave the page to the document: LaTeX's own, and those made like them.
-const PLAIN: [&str; 24] = [
-    "article",
-    "report",
-    "book",
-    "letter",
-    "beamer",
-    "memoir",
-    "minimal",
-    "slides",
-    "proc",
-    "extarticle",
-    "extreport",
-    "extbook",
-    "amsart",
-    "amsbook",
-    "amsproc",
-    "scrartcl",
-    "scrreprt",
-    "scrbook",
-    "scrlttr2",
-    "ctexart",
-    "ctexrep",
-    "ctexbook",
-    "standalone",
-    "subfiles",
-];
-
 /// The class that sets the page itself, as a journal's does.
 pub fn journal(src: &str) -> Option<&str> {
-    class(src).filter(|c| !PLAIN.contains(c))
+    class(src).filter(|c| !classes::named(c).plain)
 }
 
 /// Whether the journal's class takes LaTeX's own font sizes and papers as options.
 pub fn takes_options(src: &str) -> bool {
-    const TAKE: [&str; 5] = [
-        "IEEEtran",
-        "ieeeconf",
-        "elsarticle",
-        "revtex4-1",
-        "revtex4-2",
-    ];
-    class(src).is_some_and(|c| TAKE.contains(&c))
+    classes::of(src).sizes
 }
 
 /// The class whose margins the document has: a journal's, unless the document loads geometry.
