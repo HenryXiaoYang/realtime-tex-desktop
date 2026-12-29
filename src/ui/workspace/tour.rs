@@ -681,7 +681,9 @@ impl Workspace {
                                 .main()
                                 .primary()
                                 .small()
-                                .on_click(|_, _, cx| crate::ui::projects::new_project(cx)),
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(crate::ui::actions::NewProject), cx)
+                                }),
                         ),
                 )));
         };

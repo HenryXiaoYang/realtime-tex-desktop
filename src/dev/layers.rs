@@ -24,7 +24,6 @@ const KNOWN: &[(&str, &str)] = &[
     ("ui/settings/fields.rs", "ui::projects::open_build_dirs"),
     ("ui/settings/model.rs", "ui::projects::restart_engines"),
     ("ui/tex_setup.rs", "ui::projects"),
-    ("ui/workspace/tour.rs", "ui::projects::new_project"),
 ];
 
 /// Files that are tests as a whole.
