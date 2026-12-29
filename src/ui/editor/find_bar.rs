@@ -44,15 +44,6 @@ impl Doc {
         self.view.is_none()
     }
 
-    /// The keys go to this file again.
-    pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tex || self.source_mode {
-            self.code.update(cx, |s, cx| s.focus(window, cx));
-        } else {
-            self.focus.focus(window, cx);
-        }
-    }
-
     /// Select `r` of the source and show it: in the source editor, or on the pages, where the
     /// view moves to it once its page is there.
     pub fn show_match(&mut self, r: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -85,29 +76,6 @@ impl Doc {
             self.reveal.is_none() && top > 0.0 && at >= top && at < top + height
         });
         Some((self.source[r].to_string(), in_view))
-    }
-
-    /// Scroll to the place waiting to be shown, if its page is there now.
-    pub(super) fn reveal_waiting(&mut self, cx: &mut Context<Self>) {
-        let Some((at, down)) = self.reveal else {
-            return;
-        };
-        let there = self
-            .blocks
-            .iter()
-            .any(|b| (b.range.start..=b.range.end).contains(&at) && !b.rows.is_empty());
-        if there {
-            self.reveal = None;
-            self.scroll_to(at, false, cx);
-            // (from there, as the caret's line may be far into its block)
-            if let Some(down) = down
-                && let Some((page, _, base, size)) = self.caret_at()
-            {
-                let line = self.page_y(page) + page_px(base - 0.7 * size, self.zoom);
-                let x = self.scroll.offset().x;
-                self.scroll.set_offset(point(x, px((down - line).min(0.0))));
-            }
-        }
     }
 
     /// ⌘F (with `replace`, ⌘⌥F): the bar opens, its query on the selection's text if any.
