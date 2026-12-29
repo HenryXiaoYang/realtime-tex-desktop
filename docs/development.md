@@ -18,15 +18,16 @@ window around it. The first comment of a file says more.
 | selects, copies, pastes | `html.rs` | `text_selection.rs`, `selection.rs` | |
 | edits TeX in a box or as source | | `source_box.rs`, `editing.rs`, `complete.rs`, `gutter.rs` | |
 | adds a block (+, `/`, the Insert tab) | `insert.rs` | `blank.rs`, `insert_menu.rs`, `inserting.rs` | `insert_tab.rs`, `library.rs` |
-| changes the element selected, in the sidebar | `element/mod.rs` | `element_edit.rs` | `inspector.rs`, `figure_fields.rs` |
-| tables | `table.rs`, `table_lines.rs` | `table_handles.rs` | `cells.rs` |
-| pictures | `element/mod.rs` | `image_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
+| changes the element selected, in the sidebar | `element/mod.rs`, `element/value.rs` | `element_edit.rs` | `inspector.rs`, `figure_fields.rs` |
+| tables | `table.rs`, `table_lines.rs`, `element/table.rs` | `table_handles.rs` | `cells.rs` |
+| pictures | `element/picture.rs`, `element/wrap.rs` | `image_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
+| captions, labels and where a figure or table goes | `element/caption.rs`, `element/float.rs` | `element_edit.rs` | `figure_fields.rs` |
 | diagrams and graphs | `tikz.rs` | `tikz_points.rs` | `designer.rs`, `designer/` |
-| formulas | `math.rs` | `formula.rs` | `insert_tab.rs` |
+| formulas | `math.rs`, `element/equation.rs` | `formula.rs` | `insert_tab.rs` |
 | cites and refers | `refer.rs`, `academic.rs` | `references.rs`, `numbers.rs` | `insert_tab/`, `academic.rs` |
 | writes the abstract and keywords, in what the journal's class has for them | `front.rs`, `classes.rs` | `blank.rs` | `academic.rs` |
-| formats text | `format.rs`, `styles.rs` | `formatting.rs`, `authoring.rs` | `ribbon.rs`, `widgets.rs` |
-| sets up the page | `preamble.rs`, `pagelayout.rs` | `preamble_panel.rs` | `page_setup.rs`, `layout_edit.rs`, `authoring.rs` |
+| formats text, makes headings and lists | `format.rs`, `styles.rs`, `element/heading.rs`, `element/list.rs` | `formatting.rs`, `authoring.rs` | `ribbon.rs`, `widgets.rs` |
+| sets up the page | `preamble.rs`, `pagelayout.rs`, `element/document.rs` | `preamble_panel.rs` | `page_setup.rs`, `layout_edit.rs`, `authoring.rs` |
 | writes in several files | `main_file.rs`, `whose.rs` | `chapters.rs`, `elsewhere.rs`, `performance.rs` | `main_file.rs` |
 | goes by the outline | `outline.rs` | `session.rs` | `outline_panel.rs`, `headings.rs`, `rows.rs` |
 | finds and replaces | `find.rs`, `search.rs` | `find_bar.rs` | `search.rs`, `academic.rs` |
