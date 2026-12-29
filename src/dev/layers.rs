@@ -28,9 +28,6 @@ const KNOWN: &[(&str, &str)] = &[
     ("ui/settings/model.rs", "ui::projects::restart_engines"),
     ("ui/settings/pages.rs", "ui::editor::MONO"),
     ("ui/settings/pages.rs", "ui::editor::SPELL_AVAILABLE"),
-    ("ui/settings/window.rs", "ui::workspace::CARD_RADIUS"),
-    ("ui/settings/window.rs", "ui::workspace::bare_split"),
-    ("ui/settings/window.rs", "ui::workspace::round_corners"),
     ("ui/tex_setup.rs", "ui::projects"),
     ("ui/workspace/tour.rs", "ui::projects::new_project"),
 ];

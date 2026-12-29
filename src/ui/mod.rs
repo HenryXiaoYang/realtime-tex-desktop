@@ -2,6 +2,7 @@
 pub mod about;
 pub mod actions;
 pub mod app_icon;
+pub mod card;
 pub mod controls;
 pub mod dialog;
 pub mod editor;

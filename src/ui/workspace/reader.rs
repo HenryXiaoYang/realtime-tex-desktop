@@ -251,7 +251,7 @@ impl Workspace {
                             .rounded(px(CARD_RADIUS))
                             .shadow_xs()
                             .child(doc.clone())
-                            .child(layout::round_corners(backdrop, theme.border)),
+                            .child(round_corners(backdrop, theme.border)),
                     ),
             )
     }

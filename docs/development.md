@@ -73,7 +73,7 @@ What these stand on:
 | In `src/ui/` | |
 |---|---|
 | `mod.rs`, `themes.rs`, `palette.rs` | the start of the UI, its colours, and the marks on the pages |
-| `controls.rs`, `dialog.rs`, `tab.rs` | buttons, menus and fields; dialogs; the Tab key |
+| `controls.rs`, `card.rs`, `dialog.rs`, `tab.rs` | buttons, menus and fields; the card and the split in a window; dialogs; the Tab key |
 | `actions.rs`, `keymap.rs` | every command by name; its shortcut |
 | `settings/` | the settings (`model.rs`) and their window |
 | `projects.rs`, `welcome.rs`, `about.rs`, `unsaved.rs` | the windows open, the welcome and About windows, closing with edits not saved |

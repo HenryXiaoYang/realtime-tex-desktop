@@ -30,7 +30,7 @@ mod tab_walk;
 // (it finds elements by `debug_selector`, which gpui records in debug builds only)
 #[cfg(all(test, debug_assertions))]
 mod paper;
-pub use layout::{MIN_WINDOW, bare_split, round_corners};
+pub use layout::MIN_WINDOW;
 mod designer;
 mod discussions;
 mod git_review;
@@ -55,6 +55,7 @@ pub use rows::bind_keys as bind_row_keys;
 use crate::render;
 use crate::render::viewer;
 use crate::ui::actions::*;
+use crate::ui::card::{CARD_RADIUS, bare_split, round_corners};
 use crate::ui::controls::{Button, small_input, text_input};
 use crate::ui::dialog::{self, WindowExt};
 use crate::ui::editor::{Doc, ZOOMS};
@@ -77,8 +78,7 @@ use std::sync::{Arc, Mutex};
 pub const TITLE_BAR_H: f32 = 40.0;
 /// The bar under the document's card.
 const STATUS_BAR_H: f32 = 32.0;
-/// The corners of the document's card, and the backdrop beside and under it.
-pub const CARD_RADIUS: f32 = 16.0;
+/// The backdrop beside the document's card and under it.
 const CARD_GAP: f32 = 8.0;
 
 /// The sidebar on the right, for the Tab key.
@@ -483,7 +483,7 @@ impl Render for Workspace {
                             .child(bottom),
                     ),
             )
-            .child(layout::round_corners(backdrop, theme.border));
+            .child(round_corners(backdrop, theme.border));
         let main = div()
             .relative()
             .key_context(crate::ui::keymap::WINDOW)
@@ -626,7 +626,7 @@ impl Render for Workspace {
                     // status bar under it
                     .child(
                         div().flex_1().min_h_0().child(
-                            layout::bare_split("workspace")
+                            bare_split("workspace")
                                 .child(
                                     resizable_panel()
                                         .size(px(260.0))
