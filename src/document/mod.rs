@@ -4,6 +4,7 @@ pub mod academic;
 mod blocks;
 pub mod caret;
 pub mod classes;
+pub mod command;
 pub mod element;
 pub mod file_refs;
 pub mod find;

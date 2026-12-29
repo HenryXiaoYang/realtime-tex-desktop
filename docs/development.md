@@ -45,6 +45,7 @@ What these stand on:
 | `blocks.rs` | the pages as blocks to edit, made from rtex's spans |
 | `glyphmap.rs` | which source a glyph on the page comes from |
 | `scan.rs` | reading TeX without typesetting it: verbatim, formulas, comments, groups |
+| `command.rs` | a command in the source with its `[options]`: found, read and changed |
 | `fuzz.rs` | randomised tests of the edits |
 
 | In `src/ui/editor/` | |

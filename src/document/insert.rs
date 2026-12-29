@@ -761,7 +761,7 @@ pub fn link_bibliography(
     let verbatim = super::scan::verbatim_regions(main);
     let end = "\\end{document}";
     let end = super::scan::find_live_token(main, begin..main.len(), end, &verbatim)?;
-    let class = super::element::find_cmd(main, 0..begin, "documentclass")?;
+    let class = super::command::find_cmd(main, 0..begin, "documentclass")?;
     let options = class.opts.map_or("", |o| &main[o]);
     let class = main[class.arg?].trim();
     let uses = super::preamble::uses(main);
