@@ -27,6 +27,7 @@ pub mod styles;
 pub mod table;
 pub mod table_lines;
 pub mod tikz;
+pub mod whose;
 
 pub use blocks::*;
 pub use main_file::*;
