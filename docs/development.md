@@ -18,9 +18,9 @@ window around it. The first comment of a file says more.
 | selects, copies, pastes | `html.rs` | `text_selection.rs`, `selection.rs` | |
 | edits TeX in a box or as source | | `source_box.rs`, `editing.rs`, `complete.rs`, `gutter.rs` | |
 | adds a block (+, `/`, the Insert tab) | `insert.rs` | `blank.rs`, `insert_menu.rs`, `inserting.rs` | `insert_tab.rs`, `library.rs` |
-| changes the element selected, in the sidebar | `element.rs` | `element_edit.rs` | `inspector.rs`, `figure_fields.rs` |
+| changes the element selected, in the sidebar | `element/mod.rs` | `element_edit.rs` | `inspector.rs`, `figure_fields.rs` |
 | tables | `table.rs`, `table_lines.rs` | `table_handles.rs` | `cells.rs` |
-| pictures | `element.rs` | `image_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
+| pictures | `element/mod.rs` | `image_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
 | diagrams and graphs | `tikz.rs` | `tikz_points.rs` | `designer.rs`, `designer/` |
 | formulas | `math.rs` | `formula.rs` | `insert_tab.rs` |
 | cites and refers | `refer.rs`, `academic.rs` | `references.rs`, `numbers.rs` | `insert_tab/`, `academic.rs` |
