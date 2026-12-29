@@ -952,6 +952,14 @@ fn move_caption(src: &str, el: &Element, above: bool) -> Option<Change> {
     if c.above && rest.starts_with(ROOM) {
         cut.end = src.len() - rest.len() + ROOM.len();
     }
+    // (a comment before them keeps its line end, or it would go on over what comes next)
+    if super::preamble::commented(src, cut.start)
+        && !src[cut.end..]
+            .trim_start_matches([' ', '\t'])
+            .starts_with(['\n', '\r'])
+    {
+        cut.start += src[cut.start..].find('\n')? + 1;
+    }
     match above {
         true => {
             let room = match classes::of(src).tables.tight {
@@ -2624,6 +2632,31 @@ mod tests {
             let s = format!("{head}{table}");
             let el = element_at(&s, Some(head.len()..s.len()), head.len());
             assert_eq!(value(&s, &el, "lines"), now, "{s}");
+        }
+        // a comment beside it takes nothing of the table with it
+        let cells = "\\begin{tabular}{l}a\\end{tabular}";
+        for (v, from, to) in [
+            (
+                "below",
+                format!("% note\n\\caption{{A}}{cells}\n"),
+                format!("% note\n{cells}\n  \\caption{{A}}\n"),
+            ),
+            (
+                "below",
+                format!("% note\n\\caption{{A}}\n{cells}\n"),
+                format!("% note\n{cells}\n  \\caption{{A}}\n"),
+            ),
+            (
+                "above",
+                format!("{cells} % note\n\\caption{{A}}"),
+                format!("  \\caption{{A}}\n  \\medskip\n{cells} % note\n"),
+            ),
+        ] {
+            let table = |body: &str| format!("\\begin{{table}}\n{body}\\end{{table}}");
+            let s = table(&from);
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let moved = apply(&s, set(&s, &el, "caption_at", v).unwrap());
+            assert_eq!(moved, table(&to));
         }
         // one in a box of its own, or with no table to go by, has no side to choose
         for body in [
