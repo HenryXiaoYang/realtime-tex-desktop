@@ -179,8 +179,8 @@ fonts and ticks. Check the typeset pages for the final result.
   styles and lists choose what it is, and Backspace makes a list or a heading a paragraph again.
 - **Abstract** and **Keywords** are in the same menu, in **Add** on a right-click, on the Insert tab
   and in the Insert menu. Each opens under the title, whatever you clicked, and goes where the class
-  of the paper wants it: after `\maketitle` in `article`, `report`, IEEE, MNRAS and Springer's
-  `llncs`, before it in REVTeX, ACM, AMS, APA (`apa6`, `apa7`) and ASME
+  of the paper wants it: after `\maketitle` in `article`, `report`, the Japanese classes (`jsarticle`,
+  `ltjsarticle`, `jlreq`, `bxjsarticle`), IEEE, MNRAS and Springer's `llncs`, before it in REVTeX, ACM, AMS, APA (`apa6`, `apa7`) and ASME
   (`asmejour`) classes, inside `frontmatter` in Elsevier's. A paper that
   has one takes you to it, in whichever file it is; from a chapter a new one goes into the main file.
   Type keywords with commas between them: they become what the class has there (`\sep`, `\and`), and

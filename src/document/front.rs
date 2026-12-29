@@ -311,7 +311,8 @@ fn prints_in_place(house: &str) -> Option<bool> {
             before,
             &["def\\", "ommand\\", "ommand*\\", "ommand{\\", "ommand*{\\"],
         ) {
-            if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            // (`\abstract@error`)
+            if rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '@') {
                 return None;
             }
             if !rest.starts_with('{') || !tight.contains("\\endabstract") {
@@ -473,6 +474,11 @@ pub mod tests {
                 format!("{after}\\noindent\\textbf{{Keywords:}} heat, rods\n"),
             ),
             (
+                "[twocolumn]{ltjsarticle}",
+                "\\maketitle\n",
+                format!("{after}\\noindent\\textbf{{Keywords:}} heat, rods\n"),
+            ),
+            (
                 "[twocolumn]{report}",
                 "\\maketitle\n",
                 format!("{after}\\noindent\\textbf{{Keywords:}} heat, rods\n"),
@@ -623,6 +629,17 @@ pub mod tests {
             front("\\LoadClass{article}\n\\def\\abstractname{A}"),
             Front::After
         );
+        // as active-conf and ltjspf have theirs, and a journal's class made from jsarticle
+        let error = "\\def\\abstract@error{\\ClassError{active-conf}{Not allowed}{}}";
+        let prints =
+            "\\renewenvironment{abstract}\n  {\\centering ABSTRACT\\par\\noindent}\n  {\\par}";
+        assert_eq!(
+            front(&format!("\\LoadClass{{article}}\n{error}\n{prints}")),
+            Front::After
+        );
+        let loses = "\\newenvironment{abstract}{%\n  \\global\\setbox\\@abstractbox\\hbox\\bgroup\n  \\begin{minipage}[b]{157mm}}%\n  {\\end{minipage}\\egroup}";
+        assert_eq!(front(loses), Front::Unsure);
+        assert_eq!(front("\\LoadClass[twocolumn]{jsarticle}"), Front::After);
     }
 
     /// The one a paper has is found, however it is written, and an empty one is filled in place.

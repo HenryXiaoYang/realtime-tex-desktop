@@ -295,6 +295,30 @@ const CLASSES: &[Class] = &[
         front: Front::After,
         ..OTHER
     },
+    // They keep the abstract or take it as an argument, as those do that lose it after the title, yet
+    // print it there: typeset in one column and in two
+    Class {
+        names: &[
+            "jsarticle",
+            "jsreport",
+            "kiyou",
+            "ltjsarticle",
+            "ltjsreport",
+            "ltjskiyou",
+            "bxjsarticle",
+            "bxjsreport",
+            "bxjsslide",
+            "jlreq",
+            "asmeconf",
+            "imsproc",
+            "iscram",
+            "mitthesis",
+            "tudapub",
+            "ua-thesis",
+        ],
+        front: Front::After,
+        ..OTHER
+    },
     Class {
         names: &["apa6", "apa7"],
         front: Front::Before,

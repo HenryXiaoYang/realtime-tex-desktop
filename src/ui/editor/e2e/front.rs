@@ -56,6 +56,7 @@ const PAPERS: &[(&str, &str, &str)] = &[
         "\\maketitle\n",
     ),
     ("{mnras}", TITLE, "\\maketitle\n"),
+    ("[twocolumn]{ltjsarticle}", TITLE, "\\maketitle\n"),
     (
         "[man]{apa7}",
         "",
