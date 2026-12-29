@@ -451,27 +451,30 @@ impl Workspace {
     }
     pub(super) fn profile_packages(&mut self, w: &mut Window, c: &mut Context<Self>) {
         let names = self.declared(c);
-        self.academic_job(
-            w,
-            c,
-            move || packages::profile(&names),
-            |_, report, w, c| {
-                widgets::open_dialog(w, c, move |d, _, c| {
-                    let list = div()
-                        .id("slow-packages")
-                        .max_h(px(330.))
-                        .overflow_y_scroll()
-                        .children(report.iter().map(|r| entry(r, "    ", c)));
-                    d.title("Package startup · CPU time")
-                        .w(px(540.))
-                        .description(
-                            "Isolated LuaLaTeX article, default options, in declaration order. \
-                             Includes dependencies first loaded by each package. Loads over 100 ms are marked.",
-                        )
-                        .child(list)
-                });
-            },
-        );
+        self.academic_job(w, c, move || packages::profile(&names), Self::show_profile);
+    }
+
+    /// What `packages::profile` found.
+    pub(super) fn show_profile(
+        &mut self,
+        report: Vec<String>,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        widgets::open_dialog(w, c, move |d, _, c| {
+            let list = div()
+                .id("slow-packages")
+                .max_h(px(330.))
+                .overflow_y_scroll()
+                .children(report.iter().map(|r| entry(r, "    ", c)));
+            d.title("Package startup · CPU time")
+                .w(px(540.))
+                .description(
+                    "Isolated LuaLaTeX article, default options, in declaration order. \
+                     Includes dependencies first loaded by each package. Loads over 100 ms are marked.",
+                )
+                .child(list)
+        });
     }
 
     pub(super) fn dependencies(&mut self, w: &mut Window, c: &mut Context<Self>) {

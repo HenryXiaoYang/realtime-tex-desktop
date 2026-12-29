@@ -719,18 +719,18 @@ mod tests {
             cx.update(|_, cx| AppSettings::get(cx).shortcuts.get(id).cloned())
         };
         click("sc-bold", cx);
-        // a plain key is not one, nor typed in the search
+        // a plain key is not one, nor typed in the search (⌃⌥K is no command's on any platform)
         press("x", cx);
-        press("ctrl-alt-b", cx);
-        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-b"));
+        press("ctrl-alt-k", cx);
+        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-k"));
         click("sc-bold", cx);
         press("escape", cx);
         press("ctrl-alt-x", cx);
-        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-b"));
+        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-k"));
         let italic = keymap::platform_key("cmd-i");
         click("sc-bold", cx);
         press(&italic, cx);
-        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-b"));
+        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-k"));
         click("sc-replace-bold", cx);
         assert_eq!(key("bold", cx), Some(italic));
         assert_eq!(key("italic", cx).as_deref(), Some(""));
@@ -745,9 +745,9 @@ mod tests {
             assert_eq!(key("bold", cx), None, "{fixed}");
             assert!(cx.debug_bounds("sc-refused").is_some(), "{fixed}");
         }
-        press("ctrl-alt-b", cx);
+        press("ctrl-alt-k", cx);
         assert!(cx.debug_bounds("sc-refused").is_none());
-        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-b"));
+        assert_eq!(key("bold", cx).as_deref(), Some("ctrl-alt-k"));
         click("sc-bold", cx);
         press("backspace", cx);
         assert_eq!(key("bold", cx).as_deref(), Some(""));
@@ -815,7 +815,11 @@ mod tests {
                 show(&view, page, cx);
                 let stops = walk(cx).unwrap();
                 assert_eq!(stops[..2], ["Search settings", "General"]);
-                assert_eq!(stops[2..], *controls);
+                // (only the Mac has a checker)
+                let spelling = |c: &&str| *c != "Underline misspelled words";
+                let controls = controls.iter().copied();
+                let controls = controls.filter(|c| cfg!(target_os = "macos") || spelling(c));
+                assert_eq!(stops[2..], controls.collect::<Vec<_>>());
             }
         }
         show(&view, 5, cx);

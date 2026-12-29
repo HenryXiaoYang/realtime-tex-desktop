@@ -13,7 +13,7 @@ use beui::animated_toast_stack::Toast;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Context, TestAppContext, VisualTestContext, Window, px, size};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
 
@@ -63,7 +63,12 @@ const DIALOGS: &[(&str, Open, &[&str])] = &[
             "Cancel",
         ],
     ),
-    ("Profile packages", Workspace::profile_packages, &[]),
+    // (its report without the run, which needs LuaLaTeX)
+    (
+        "Profile packages",
+        |ws, w, c| ws.show_profile(vec!["amsmath    12 ms".into()], w, c),
+        &[],
+    ),
     (
         "Offline packages",
         Workspace::dependencies,
@@ -611,7 +616,16 @@ fn what_has_its_own_tab_keeps_it(cx: &mut TestAppContext) {
     }
     press("f6", cx);
     assert_ne!(part(cx), "terminal");
-    std::fs::remove_dir_all(dir).unwrap();
+    // the shell ends with the window: until then Windows keeps the folder that it runs in
+    cx.update(|window, _| window.remove_window());
+    drop(ws);
+    // (what nothing holds goes at the app's next update)
+    cx.cx.update(|_| ());
+    let until = Instant::now() + Duration::from_secs(20);
+    while let Err(e) = std::fs::remove_dir_all(&dir) {
+        assert!(Instant::now() < until, "{e}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The graph dialog opens in its first field, the first of the points or the function, and Tab goes
