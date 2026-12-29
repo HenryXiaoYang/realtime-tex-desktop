@@ -1238,10 +1238,10 @@ impl Doc {
         };
         if let Some(e) = e {
             // over a selection, one undo step with its deletion (as typing over it is)
-            let steps = self.undo.len();
+            let steps = replaced.then(|| std::mem::take(&mut self.undo));
             self.apply(e, cx);
-            if replaced {
-                self.undo.truncate(steps);
+            if let Some(steps) = steps {
+                self.undo = steps;
             }
         }
     }
@@ -2048,8 +2048,11 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 mod tests {
     use super::{Doc, Overlay};
     use crate::document;
+    use crate::ui::editor::text_selection::BLOCKS_TAG;
     use crate::ui::settings::AppSettings;
-    use gpui_kit::{Entity, Focusable, TestAppContext, VisualTestContext};
+    use gpui_kit::{
+        ClipboardItem, Context, Entity, Focusable, TestAppContext, VisualTestContext, Window,
+    };
     use std::path::Path;
     use std::time::Duration;
 
@@ -2107,6 +2110,53 @@ mod tests {
             rows: d.preview.unplaced_rows(),
         }];
         d.maps.borrow_mut().clear();
+    }
+
+    /// What one act does to a selection is one undo step, with a few steps kept and with as many as
+    /// are kept (200).
+    #[gpui_kit::test]
+    fn an_act_over_a_selection_is_one_undo_step(cx: &mut TestAppContext) {
+        type Act = fn(&mut Doc, &mut Window, &mut Context<Doc>);
+        let acts: [(&str, Act); 5] = [
+            ("Enter", |d, _, cx| d.enter(false, cx)),
+            ("a paste of blocks", |d, _, cx| {
+                let blocks = format!("{BLOCKS_TAG}New.");
+                let item = ClipboardItem::new_string_with_metadata("New.".into(), blocks);
+                cx.write_to_clipboard(item);
+                d.paste(false, true, cx);
+            }),
+            ("the format painter", |d, window, cx| {
+                let mut style = d.ribbon_state();
+                style.formats = vec!["textbf".into(), "textit".into()];
+                d.paint_text(&style, window, cx);
+            }),
+            ("a reference and its label", |d, _, cx| {
+                let (text, end) = (d.source.clone(), d.blocks[0].range.end);
+                d.insert_labelled((&text, end, "\\label{a}"), "\\ref{a}", cx);
+            }),
+            ("a comment", |d, window, cx| d.insert_comment(window, cx)),
+        ];
+        let dir = std::env::temp_dir().join(format!("rtd-one-step-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "first second third.\n\nother.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            for (name, act) in acts {
+                for kept in [3, 200] {
+                    d.undo = (0..kept).map(|i| format!("step {i}")).collect();
+                    d.lay_paragraphs();
+                    let word = base.find("second").unwrap();
+                    d.set_caret(word, cx);
+                    d.extending(cx, |d, cx| d.set_caret(word + "second".len(), cx));
+                    act(d, window, cx);
+                    assert_ne!(d.source, base, "{name}");
+                    d.undo(window, cx);
+                    assert_eq!(d.source, base, "{name}, {kept} steps kept");
+                    let before = d.undo.last().map(String::as_str);
+                    assert_eq!(before, Some(&*format!("step {}", kept - 1)), "{name}");
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui_kit::test]
