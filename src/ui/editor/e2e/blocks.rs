@@ -128,6 +128,92 @@ fn the_plus_is_reached_and_steals_no_click(cx: &mut TestAppContext) {
     typesets_and_undoes(cx, &doc, &base, "a last paragraph");
 }
 
+/// The + is at one place across for all blocks of a column and all spaces between them, narrow or wide,
+/// whatever the zoom and whatever stands in the other column; and on the way to it from the middle of
+/// a space, straight or a little up or down, it stays.
+#[gpui_kit::test]
+#[ignore]
+fn the_plus_keeps_to_one_side(cx: &mut TestAppContext) {
+    const BODY: &str = "One long paragraph, with enough words in it that it goes on over the end of its line and has a second one, or even a third.
+
+\\section{Wide over it, narrow under it}
+A line under a heading.
+
+A line of its own.
+
+\\begin{equation}
+  a = b
+\\end{equation}
+
+\\subsection{Another}
+\\begin{itemize}
+  \\item One
+  \\item Two
+\\end{itemize}
+
+The last line.
+";
+    let two = format!("{BODY}\\newpage\nMore of it.\n\n{BODY}");
+    for (class, body, blocks) in [
+        ("{article}", BODY, 7),
+        ("[twocolumn]{article}", &two, 14),
+        ("{article}\\usepackage[margin=0.5in]{geometry}", BODY, 7),
+    ] {
+        let tex = format!("\\documentclass{class}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+        let (doc, cx) = open(cx, scratch("one-side", &tex), "main.tex", blocks);
+        cx.simulate_resize(gpui_kit::size(px(1500.0), px(1700.0)));
+        for zoom in [0.5, 1.0, 2.0] {
+            doc.update_in(cx, |d, window, cx| {
+                d.set_zoom(zoom, None, window, cx);
+                d.scroll.set_offset(Default::default());
+            });
+            cx.run_until_parked();
+            let (rows, origin) = cx.read(|cx| {
+                let d = doc.read(cx);
+                let pages = d.page_bounds.take();
+                d.page_bounds.set(pages.clone());
+                (
+                    d.rows_on(1),
+                    pages.iter().find(|p| p.0 == 1).unwrap().1.origin,
+                )
+            });
+            let place = |x: f64, y: f64| {
+                let zoomed = |sp: f64| px((sp / SP_PER_BP) as f32 * zoom);
+                origin + point(zoomed(x), zoomed(y))
+            };
+            let middle = 306.0 * SP_PER_BP;
+            for right in [false, true] {
+                let mut lines: Vec<_> = rows.iter().collect();
+                lines.retain(|(_, r)| (class.starts_with('[') && r[0] > middle) == right);
+                lines.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+                let mut side = None;
+                for w in lines.windows(2) {
+                    let ((a, over), (b, under)) = (w[0], w[1]);
+                    let what = format!("{class} at {zoom}, blocks {a} and {b}, right {right}");
+                    let beside = place((under[0] + under[2]) / 2.0, (under[1] + under[3]) / 2.0);
+                    let plus = hover(cx, &doc, beside).expect(&what);
+                    assert_eq!(*side.get_or_insert(plus.x), plus.x, "{what}: beside {b}");
+                    // (or between two lines of one block)
+                    let from = place((over[0] + over[2]) / 2.0, (over[3] + under[1]) / 2.0);
+                    let plus = hover(cx, &doc, from).expect(&what);
+                    assert_eq!(side, Some(plus.x), "{what}: between them");
+                    if a == b {
+                        continue;
+                    }
+                    for slant in [0.0, -6.0, 6.0] {
+                        let way = plus + point(px(0.0), px(slant * zoom)) - from;
+                        for i in 0..=40 {
+                            let at = from + way * (i as f32 / 40.0);
+                            let now = hover(cx, &doc, at);
+                            assert_eq!(now, Some(plus), "{what}: {slant}, {i} of 40 on the way");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A new block asked for while an edit is on its way to the page waits, and goes where it was
 /// asked for. A picture put in it lands selected, with its handles.
 #[gpui_kit::test]

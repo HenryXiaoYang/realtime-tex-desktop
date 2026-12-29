@@ -1,4 +1,4 @@
-// Adding a block on the pages: the + beside the block under the pointer (or on the line between two)
+// Adding a block on the pages: the + beside the block under the pointer (or the line between two)
 // and the empty block it opens, typed into where it goes. The empty block is not in the source: it
 // belongs to the caret, and its first letter writes it. The page makes room for it by drawing what is
 // under it lower down, until rtex has typeset it there.
@@ -67,8 +67,8 @@ pub(super) struct Hover {
     pub(super) spot: Spot,
     /// The middle of the block's first line on the page, or of the line between two blocks.
     y: f64,
-    /// Between two blocks, and how far apart they are.
-    between: Option<f64>,
+    /// Between two blocks.
+    between: bool,
     /// The block's bottom on the page: the + of one that began out of view stays in view.
     bottom: f64,
     /// Where the line for a new block under it is, and over it, unless on another page.
@@ -89,12 +89,8 @@ const PLUS_LEFT: f32 = 52.0;
 const DESK: f32 = navigation::COLUMN_PAD / 2.0;
 /// How far under the last block, and over the first, its line shows, in sp.
 const END_BAND: f64 = 24.0 * 65536.0;
-/// How far into the text beside it the space between two blocks reaches, in px: to show the line,
-/// and to keep it.
+/// How far into the text beside it the space between two blocks reaches, in px.
 const REACH: f32 = 4.0;
-const REACH_KEPT: f32 = 10.0;
-/// From how far apart (px) the + stands on the line itself.
-const WIDE: f64 = 30.0;
 /// How high a line is with the space over it, and its baseline under its top, in its font's size.
 const LINE: f64 = 1.25;
 const BASE: f64 = 1.0;
@@ -120,28 +116,21 @@ pub(super) fn column(rows: &[(usize, [f64; 4])], of: [f64; 4]) -> ((f64, f64), (
 }
 
 /// The line for a new block with the pointer at `y`, among blocks `(index, top, bottom)`: between
-/// two, reaching `reach` into them, or just under the last one. Where it is drawn, how far apart
-/// the two are, and where the block goes. (All in sp.)
-pub(super) fn gap_in(
-    mut spans: Vec<(usize, f64, f64)>,
-    y: f64,
-    reach: f64,
-) -> Option<(f64, f64, Spot)> {
+/// two, reaching `reach` into them, or just under the last one. Where it is drawn, and where the block
+/// goes. (All in sp.)
+pub(super) fn gap_in(mut spans: Vec<(usize, f64, f64)>, y: f64, reach: f64) -> Option<(f64, Spot)> {
     spans.sort_by(|a, b| a.1.total_cmp(&b.1));
     // (a line of text stays mostly text, however small)
     let into = |(_, top, bottom): (usize, f64, f64)| reach.min(0.3 * (bottom - top));
     for w in spans.windows(2) {
         let (a, b) = (w[0], w[1]);
         if y > a.2.min(b.1) - into(a) && y < b.1.max(a.2) + into(b) {
-            return Some(((a.2 + b.1) / 2.0, b.1 - a.2, Spot::Below(a.0)));
+            return Some(((a.2 + b.1) / 2.0, Spot::Below(a.0)));
         }
     }
     let last = *spans.last()?;
-    (y > last.2 - into(last) && y < last.2 + END_BAND).then_some((
-        last.2 + 6.0 * 65536.0,
-        0.0,
-        Spot::Below(last.0),
-    ))
+    (y > last.2 - into(last) && y < last.2 + END_BAND)
+        .then_some((last.2 + 6.0 * 65536.0, Spot::Below(last.0)))
 }
 
 impl Doc {
@@ -695,19 +684,21 @@ impl Doc {
                 && (y..=y + PLUS).contains(&f32::from(at.y));
             return Some(Hover { on, ..h });
         }
-        let (x, y, bi) = self.hit(page, pos)?;
+        let (x, y, _) = self.hit(page, pos)?;
         let rows = self.rows_on(page);
         let out = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+        // across first: a line of the other column may be level with a space in this one
         let nearest = rows.iter().min_by(|(_, a), (_, b)| {
-            let d = |r: &[f64; 4]| (out(y, r[1], r[3]), out(x, r[0], r[2]));
+            let d = |r: &[f64; 4]| (out(x, r[0], r[2]), out(y, r[1], r[3]));
             d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
         })?;
         let (cover, text) = column(&rows, nearest.1);
         let mut spans: Vec<(usize, f64, f64)> = vec![];
-        for (i, r) in rows
-            .iter()
-            .filter(|(_, r)| r[2] > cover.0 && r[0] < cover.1)
-        {
+        let own = || {
+            rows.iter()
+                .filter(|(_, r)| r[2] > cover.0 && r[0] < cover.1)
+        };
+        for (i, r) in own() {
             match spans.last_mut().filter(|s| s.0 == *i) {
                 Some(s) => (s.1, s.2) = (s.1.min(r[1]), s.2.max(r[3])),
                 None => spans.push((*i, r[1], r[3])),
@@ -724,18 +715,14 @@ impl Doc {
             text,
             second: cover.0 > 0.0,
         };
-        let kept = self
-            .hover
-            .is_some_and(|h| h.page == page && h.between.is_some());
-        let reach = if kept { REACH_KEPT } else { REACH };
-        let reach = f64::from(reach / self.zoom) * SP_PER_BP;
+        let sp = |v: f32| f64::from(v / self.zoom) * SP_PER_BP;
         // over the document's first block
         let first = spans
             .iter()
             .find(|s| s.0 == 0 && self.blocks[0].rows[0].page == page);
-        let line = gap_in(spans.clone(), y, reach).or_else(|| {
+        let line = gap_in(spans.clone(), y, sp(REACH)).or_else(|| {
             let top = first?.1;
-            (y < top && y > top - END_BAND).then_some((top - 6.0 * 65536.0, 0.0, Spot::Above(0)))
+            (y < top && y > top - END_BAND).then_some((top - 6.0 * 65536.0, Spot::Above(0)))
         });
         // under the page's last block only if it ends here: one that goes on over the page break
         // would take the new block after its rest, not where the line is
@@ -743,11 +730,22 @@ impl Doc {
             Spot::Below(i) => self.blocks[*i].rows.iter().all(|r| r.page <= page),
             _ => true,
         };
-        if let Some((y, apart, spot)) = line.filter(|l| !table && ends(&l.2)) {
-            return Some(hover(spot, y, Some(apart), y, [Some(y); 2]));
+        if let Some((y, spot)) = line.filter(|l| !table && ends(&l.1)) {
+            return Some(hover(spot, y, true, y, [Some(y); 2]));
         }
-        let bi = bi?;
+        // as far from the line as the + is high, the pointer may be on its way there
+        let kept = |h: &Hover| {
+            h.between && (h.page, h.text) == (page, text) && (y - h.y).abs() <= sp(PLUS / 2.0)
+        };
+        if let Some(h) = self.hover.filter(|h| !table && kept(h)) {
+            return Some(Hover { on: false, ..h });
+        }
+        let far = |r: &[f64; 4]| out(y, r[1], r[3]);
+        let bi = own().min_by(|a, b| far(&a.1).total_cmp(&far(&b.1)))?.0;
         let (_, top, bottom) = *spans.iter().find(|s| s.0 == bi)?;
+        if out(y, top, bottom) >= 4.0 * SP_PER_BP {
+            return None;
+        }
         let line = rows.iter().find(|(i, r)| *i == bi && r[1] == top)?.1;
         // (halfway to the next block, or just past the last)
         let past = 6.0 * 65536.0;
@@ -763,19 +761,16 @@ impl Doc {
         let below = Spot::Below(bi);
         let lines = [ends(&below).then_some(under), starts.then_some(over)];
         let middle = (line[1] + line[3]) / 2.0;
-        Some(hover(below, middle, None, bottom, lines))
+        Some(hover(below, middle, false, bottom, lines))
     }
 
-    /// The top left corner of the + on its page, in px: in the margin beside the text, on the desk
-    /// where the margin is too narrow, or on the line itself where there is room.
+    /// The top left corner of the + on its page, in px: in the margin beside the text, or on the
+    /// desk where the margin is too narrow.
     pub(super) fn plus_at(&self, h: &Hover) -> (f32, f32) {
         let px = |v: f64| page_px(v, self.zoom);
         let (left, right) = (px(h.text.0), px(h.text.1));
         let width = self.page_size(h.page).0;
-        let wide = h.between.is_some_and(|sp| f64::from(px(sp)) >= WIDE);
-        let x = if wide {
-            (left + right - PLUS) / 2.0
-        } else if h.second {
+        let x = if h.second {
             // (the other column is on its left)
             match right + NEAR {
                 x if x + PLUS > width => width + (DESK - PLUS) / 2.0,
@@ -790,13 +785,13 @@ impl Doc {
             // only where the pointer is between two blocks
             let view = self.on_page(h.page, self.scroll.bounds().origin);
             let seen = x.max(view.map_or(x, |v| f32::from(v.x) + 4.0));
-            match h.between.is_some() || seen + PLUS <= left {
+            match h.between || seen + PLUS <= left {
                 true => seen,
                 false => x,
             }
         };
         let mut y = px(h.y) - PLUS / 2.0;
-        if h.between.is_none() {
+        if !h.between {
             // a long block's top may be out of view
             let view = -f32::from(self.scroll.offset().y) - self.page_y(h.page) + NEAR;
             y = y.max(view.min(px(h.bottom) - PLUS));
@@ -848,7 +843,7 @@ impl Doc {
         let (x, y) = self.plus_at(&h);
         // on the + of a block, whose end may be far from it, the line says where a click adds one
         let above = usize::from(window.modifiers().alt);
-        if let Some(y) = h.lines[above].filter(|_| h.on || h.between.is_some()) {
+        if let Some(y) = h.lines[above].filter(|_| h.on || h.between) {
             let (left, right) = (page_px(h.text.0, self.zoom), page_px(h.text.1, self.zoom));
             out.push(
                 div()
@@ -891,8 +886,8 @@ impl Doc {
                 this.add_at(spot, window, cx);
             }));
         let tip = match h.between {
-            Some(_) => "Add here".into(),
-            None => crate::ui::keys_in("Add below (⌥-click: above)"),
+            true => "Add here".into(),
+            false => crate::ui::keys_in("Add below (⌥-click: above)"),
         };
         out.push(
             Faded {
@@ -1060,7 +1055,7 @@ mod tests {
     fn the_line_shows_between_blocks_and_just_into_them() {
         // two blocks: 0 from 10 to 20pt, 1 from 30 to 40pt
         let spans = || vec![(1, 30.0 * PT, 40.0 * PT), (0, 10.0 * PT, 20.0 * PT)];
-        let at = |y: f64| gap_in(spans(), y * PT, 2.0 * PT).map(|(y, _, s)| (y / PT, s));
+        let at = |y: f64| gap_in(spans(), y * PT, 2.0 * PT).map(|(y, s)| (y / PT, s));
         assert_eq!(at(25.0), Some((25.0, Spot::Below(0))));
         assert_eq!(at(19.0), Some((25.0, Spot::Below(0))));
         assert_eq!(at(31.0), Some((25.0, Spot::Below(0))));

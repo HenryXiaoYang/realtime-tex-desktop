@@ -166,9 +166,9 @@ fonts and ticks. Check the typeset pages for the final result.
   underline, links (adding hyperref), headings, paragraphs, line breaks, lists, code and super-
   and subscripts as TeX, the rest as plain text; ⌘⇧V pastes plain text.
 - Adding a block: point at a block and a + appears beside it. Click it to add something below, or
-  ⌥-click to add it above; a line shows where it will go. The + also appears on the line between
-  two blocks, above the first and below the last. ⌘↩ (Insert → Add Below…) does the same from the
-  keyboard, and so does `/` in an empty paragraph.
+  ⌥-click to add it above; a line shows where it will go. Between two blocks, above the first and
+  below the last, the + is at the same place beside the text. ⌘↩ (Insert → Add Below…) does the
+  same from the keyboard, and so does `/` in an empty paragraph.
 - The menu that opens has the keys: Enter adds a paragraph at once; or type part of a name
   (equation, picture, table, section, list, quote, code…) or a LaTeX word (`itemize`), move with
   ↑ and ↓, and take it with Enter or Tab. Your saved content blocks are at its end. Escape goes back.
