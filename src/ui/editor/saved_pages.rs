@@ -261,7 +261,7 @@ impl Doc {
         let read = cx.background_executor().spawn(async move {
             let loaded = load(&engine::build_dir(&root, &path).join(DIR))?;
             let matches = loaded.record.matches(&record(&root, &path, &source));
-            let fingerprint = performance::fingerprint(&loaded.pdf)?;
+            let fingerprint = images::fingerprint(&loaded.pdf)?;
             Some((loaded, matches.then_some(source), fingerprint))
         });
         cx.spawn_in(window, async move |this, cx| {

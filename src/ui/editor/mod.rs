@@ -24,6 +24,7 @@ mod gutter;
 pub(crate) mod history;
 mod image_move;
 mod image_resize;
+mod images;
 mod insert_menu;
 mod inserting;
 mod menu;
@@ -70,6 +71,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use images::PageImage;
 use source_box::*;
 use spell::Spelling;
 use std::cell::{Cell, RefCell};
@@ -118,11 +120,6 @@ pub enum Notice {
         what: String,
         why: String,
     },
-}
-
-struct PageImage {
-    img: Arc<RenderImage>,
-    key: (u64, (u32, Option<render::DarkPaper>)),
 }
 
 actions!(
@@ -1005,19 +1002,6 @@ impl Doc {
         // a tab restored in the background was opened without them
         if first_start {
             self.load_saved(window, cx);
-        }
-    }
-
-    /// Free the page images in the window's texture atlas (when the tab closes).
-    pub fn release_images(&mut self, window: &mut Window) {
-        for (_, im) in self.images.drain() {
-            let _ = window.drop_image(im.img);
-        }
-        for (_, (_, img)) in self.view_images.drain() {
-            let _ = window.drop_image(img);
-        }
-        if let Some((img, ..)) = self.live.take() {
-            let _ = window.drop_image(img);
         }
     }
 
