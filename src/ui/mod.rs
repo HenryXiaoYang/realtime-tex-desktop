@@ -134,6 +134,11 @@ fn keys_off_mac(text: &str) -> String {
                 out.push_str(name);
             }
         }
+        // (⌥-click is Alt+click)
+        let mut ahead = chars.clone();
+        if ahead.next() == Some('-') && ahead.next().is_some_and(char::is_alphabetic) {
+            chars.next();
+        }
         match chars.next() {
             Some('⌫') => out.push_str("Backspace"),
             Some('↩') => out.push_str("Enter"),
@@ -156,6 +161,10 @@ mod tests {
         assert_eq!(
             super::keys_off_mac("Recompile (⌘⇧R), then ⌥⌘\\ or ⌘⌫"),
             "Recompile (Ctrl+Shift+R), then Ctrl+Alt+\\ or Ctrl+Backspace"
+        );
+        assert_eq!(
+            super::keys_off_mac("Smaller (⌘-), above (⌥-click)"),
+            "Smaller (Ctrl+-), above (Alt+click)"
         );
     }
 
