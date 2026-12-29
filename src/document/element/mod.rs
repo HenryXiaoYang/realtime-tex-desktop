@@ -1093,510 +1093,570 @@ pub fn image_angle(src: &str, el: &Element) -> f64 {
 
 /// The fields of `el`, with their values now.
 pub fn fields(src: &str, el: &Element) -> Vec<Field> {
-    let f = |key, label, input, advanced, value: String| Field {
+    match el.kind {
+        Kind::Figure | Kind::Image => picture_fields(src, el),
+        Kind::Table => table_fields(src, el),
+        Kind::Heading => heading_fields(src, el),
+        Kind::Equation => equation_fields(src, el),
+        Kind::List => list_fields(src, el),
+        Kind::Document => document_fields(src),
+    }
+}
+
+fn picture_fields(src: &str, el: &Element) -> Vec<Field> {
+    let g = graphics(src, el);
+    let opt = |k: &str| {
+        g.as_ref()
+            .and_then(|g| opt_of(src, g, k))
+            .map(|v| v.unwrap_or_else(|| "true".into()))
+            .unwrap_or_default()
+    };
+    let width = opt("width");
+    let width = width_percent(&width).unwrap_or(width);
+    let file = g
+        .as_ref()
+        .and_then(|g| g.arg.clone())
+        .map(|a| src[a].to_string())
+        .unwrap_or_default();
+    let align = if src[el.range.clone()].contains("\\raggedleft") {
+        "right"
+    } else if src[el.range.clone()].contains("\\raggedright") {
+        "left"
+    } else if src[el.range.clone()].contains("\\centering") {
+        "center"
+    } else {
+        "left"
+    };
+    let mut out = vec![];
+    if g.is_some() {
+        out.push(field("file", "File", Input::Text, false, file));
+        out.push(field(
+            "width",
+            "Width (% of line)",
+            Input::Number,
+            false,
+            width,
+        ));
+    }
+    let span = spans(src, el).filter(|s| *s == "both" || two_columns(src));
+    if el.kind == Kind::Figure {
+        if let Some(span) = span {
+            let input = Input::Choice(SPANS.to_vec());
+            out.push(field("span", "Across", input, false, span.into()));
+        }
+        out.push(field(
+            "align",
+            "Alignment",
+            Input::Choice(vec![
+                ("left", "Left"),
+                ("center", "Center"),
+                ("right", "Right"),
+            ]),
+            false,
+            align.into(),
+        ));
+        out.push(field(
+            "wrap",
+            "Text around it",
+            Input::Choice(if wrappable(src, el) || wrap_side(src, el) != "none" {
+                vec![
+                    ("none", "Above and below"),
+                    ("right", "Wraps, picture on the right"),
+                    ("left", "Wraps, picture on the left"),
+                ]
+            } else {
+                vec![("none", "Above and below")]
+            }),
+            false,
+            wrap_side(src, el).into(),
+        ));
+        out.push(field(
+            "caption",
+            "Caption",
+            Input::Text,
+            false,
+            text_of(src, el, "caption"),
+        ));
+        out.push(field(
+            "label",
+            "Label",
+            Input::Text,
+            false,
+            text_of(src, el, "label"),
+        ));
+    }
+    out.extend([
+        field("height", "Height", Input::Text, true, opt("height")),
+        field("scale", "Scale", Input::Number, true, opt("scale")),
+        field(
+            "angle",
+            "Rotation (degrees)",
+            Input::Number,
+            true,
+            opt("angle"),
+        ),
+        field(
+            "keepaspectratio",
+            "Keep aspect ratio",
+            Input::Toggle,
+            true,
+            opt("keepaspectratio"),
+        ),
+        field(
+            "crop_l",
+            "Crop left (% of the picture)",
+            Input::Number,
+            true,
+            crop_value(src, el, 0),
+        ),
+        field(
+            "crop_b",
+            "Crop bottom (%)",
+            Input::Number,
+            true,
+            crop_value(src, el, 1),
+        ),
+        field(
+            "crop_r",
+            "Crop right (%)",
+            Input::Number,
+            true,
+            crop_value(src, el, 2),
+        ),
+        field(
+            "crop_t",
+            "Crop top (%)",
+            Input::Number,
+            true,
+            crop_value(src, el, 3),
+        ),
+        field(
+            "trim",
+            "Trim (left bottom right top)",
+            Input::Text,
+            true,
+            opt("trim"),
+        ),
+        field("clip", "Clip to the trim", Input::Toggle, true, opt("clip")),
+        field("page", "PDF page", Input::Number, true, opt("page")),
+    ]);
+    if el.kind == Kind::Figure && !src[el.range.clone()].starts_with("\\begin{wrap") {
+        let placement = env_head(src, el)
+            .and_then(|(_, o, _)| o)
+            .map(|o| src[o].to_string())
+            .unwrap_or_default();
+        let at = out.iter().position(|f| f.advanced).unwrap_or(out.len());
+        out.insert(
+            at,
+            field("placement", "Placement", Input::Text, false, placement),
+        );
+    }
+    out
+}
+
+fn table_fields(src: &str, el: &Element) -> Vec<Field> {
+    let mut out = vec![];
+    if is_float(src, el) {
+        out.push(field(
+            "caption",
+            "Caption",
+            Input::Text,
+            false,
+            text_of(src, el, "caption"),
+        ));
+        if let Some(c) = caption_place(src, el) {
+            let input = Input::Choice(CAPTIONS.to_vec());
+            let now = if c.above { "above" } else { "below" };
+            out.push(field(
+                "caption_at",
+                "Caption position",
+                input,
+                false,
+                now.into(),
+            ));
+        }
+        out.push(field(
+            "label",
+            "Label",
+            Input::Text,
+            false,
+            text_of(src, el, "label"),
+        ));
+    }
+    if let Some(t) = table::find(src, el.range.clone())
+        && t.set_lines(src, "none", &classes::BOOKTABS).is_some()
+    {
+        let mut lines = table::LINES.to_vec();
+        let now = lines_now(src, &t);
+        if now.is_empty() {
+            lines.insert(0, ("", "Its own"));
+        }
+        out.push(field(
+            "lines",
+            "Lines",
+            Input::Choice(lines),
+            false,
+            now.into(),
+        ));
+    }
+    if is_float(src, el) {
+        let head = env_head(src, el);
+        if let Some(span) = spans(src, el).filter(|s| *s == "both" || two_columns(src)) {
+            let input = Input::Choice(SPANS.to_vec());
+            out.push(field("span", "Across", input, false, span.into()));
+        }
+        let placement = head.and_then(|(_, o, _)| o);
+        let placement = placement.map(|o| src[o].to_string()).unwrap_or_default();
+        out.push(field(
+            "placement",
+            "Placement",
+            Input::Text,
+            false,
+            placement,
+        ));
+    }
+    out
+}
+
+fn heading_fields(src: &str, el: &Element) -> Vec<Field> {
+    let t = &src[el.range.clone()];
+    let level = heading_level(src, el).unwrap_or("section");
+    let cmd = find_cmd(src, el.range.clone(), level);
+    let starred = t[1 + level.len()..].starts_with('*');
+    let short = cmd
+        .as_ref()
+        .and_then(|c| c.opts.clone())
+        .map(|o| src[o].to_string())
+        .unwrap_or_default();
+    let mut out = vec![
+        field(
+            "level",
+            "Level",
+            Input::Choice({
+                let levels = heading_levels(src);
+                HEADINGS
+                    .iter()
+                    .filter(|(h, _)| *h == level || levels.contains(h))
+                    .copied()
+                    .collect()
+            }),
+            false,
+            level.into(),
+        ),
+        field(
+            "numbered",
+            "Numbered",
+            Input::Toggle,
+            false,
+            (!starred).to_string(),
+        ),
+        field(
+            "label",
+            "Label",
+            Input::Text,
+            true,
+            label_after(src, el).map(|(_, l)| l).unwrap_or_default(),
+        ),
+    ];
+    // an unnumbered heading is not in the contents: no short title for them
+    if !starred {
+        out.insert(
+            2,
+            field(
+                "short",
+                "Short title (for the contents)",
+                Input::Text,
+                true,
+                short,
+            ),
+        );
+    }
+    out
+}
+
+fn equation_fields(src: &str, el: &Element) -> Vec<Field> {
+    let (env, starred) = equation_env(src, el);
+    vec![
+        field(
+            "numbered",
+            "Numbered",
+            Input::Toggle,
+            false,
+            (!starred).to_string(),
+        ),
+        field(
+            "label",
+            "Label",
+            Input::Text,
+            false,
+            text_of(src, el, "label"),
+        ),
+        field(
+            "env",
+            "Environment",
+            Input::Choice(equation_choices(src, el, &env)),
+            true,
+            env,
+        ),
+    ]
+}
+
+fn list_fields(src: &str, el: &Element) -> Vec<Field> {
+    let (env, opts, _) = env_head(src, el).unwrap_or(("itemize".into(), None, 0));
+    let opts = opts.map(|o| parse_opts(&src[o])).unwrap_or_default();
+    let get = |k: &str| {
+        opts.iter()
+            .find(|(o, _)| o == k)
+            .map(|(_, v)| v.clone().unwrap_or_else(|| "true".into()))
+            .unwrap_or_default()
+    };
+    let described = env == "description";
+    let mut out = vec![
+        field(
+            "env",
+            "Kind",
+            Input::Choice(vec![
+                ("itemize", "Bullets"),
+                ("enumerate", "Numbers"),
+                ("description", "Descriptions"),
+            ]),
+            false,
+            env,
+        ),
+        field("label", "Item label", Input::Text, false, get("label")),
+        field("start", "Start at", Input::Number, true, get("start")),
+        field("nosep", "Compact", Input::Toggle, true, get("nosep")),
+    ];
+    // (its items have their own words for labels)
+    out.retain(|f| !described || f.key != "label");
+    out
+}
+
+fn document_fields(src: &str) -> Vec<Field> {
+    let class = src
+        .find("\\documentclass")
+        .and_then(|_| find_cmd(src, 0..src.len(), "documentclass"));
+    let hf = pagelayout::head_foot(src);
+    // (what a journal sets by itself is not known here, and not the document's to change)
+    let journal = super::preamble::journal(src).is_some();
+    let by_class = |mut choices: Vec<(&'static str, &'static str)>| {
+        if journal {
+            choices.insert(0, ("", "Set by the class"));
+        }
+        Input::Choice(choices)
+    };
+    let or_class = |default: &'static str| if journal { "" } else { default };
+    let opts = class
+        .as_ref()
+        .and_then(|c| c.opts.clone())
+        .map(|o| parse_opts(&src[o]))
+        .unwrap_or_default();
+    let has = |k: &str| opts.iter().any(|(o, _)| o == k);
+    let size = ["10pt", "11pt", "12pt"]
+        .into_iter()
+        .find(|s| has(s))
+        .unwrap_or(or_class("10pt"));
+    let paper = ["a4paper", "letterpaper", "a5paper", "legalpaper"]
+        .into_iter()
+        .find(|s| has(s))
+        .unwrap_or(or_class("letterpaper"));
+    let side = |k: &str| geometry_opt(src, k).unwrap_or_default();
+    let name = class
+        .and_then(|c| c.arg)
+        .map(|a| src[a].to_string())
+        .unwrap_or_default();
+    // LaTeX's own place for it says nothing of a journal's
+    let number = match hf.number {
+        "center" if journal && !super::preamble::loads(src, "fancyhdr") => "",
+        n => n,
+    };
+    const NUMBERS: [(&str, &str); 4] = [
+        ("center", "Bottom center"),
+        ("right", "Bottom right"),
+        ("headright", "Top right"),
+        ("none", "None"),
+    ];
+    let mut out = vec![
+        field(
+            "class",
+            "Class",
+            Input::Choice(vec![
+                ("article", "Article"),
+                ("report", "Report"),
+                ("book", "Book"),
+                ("letter", "Letter"),
+                ("beamer", "Slides (beamer)"),
+            ]),
+            false,
+            name,
+        ),
+        field(
+            "fontsize",
+            "Font size",
+            by_class(vec![
+                ("10pt", "10 pt"),
+                ("11pt", "11 pt"),
+                ("12pt", "12 pt"),
+            ]),
+            false,
+            size.into(),
+        ),
+        field(
+            "paper",
+            "Paper",
+            by_class(vec![
+                ("a4paper", "A4"),
+                ("letterpaper", "Letter"),
+                ("a5paper", "A5"),
+                ("legalpaper", "Legal"),
+            ]),
+            false,
+            paper.into(),
+        ),
+        field(
+            "landscape",
+            "Landscape",
+            Input::Toggle,
+            false,
+            has("landscape").to_string(),
+        ),
+        field(
+            "spacing",
+            "Line spacing",
+            Input::Choice(vec![
+                (
+                    "",
+                    if journal {
+                        "Set by the class"
+                    } else {
+                        "Single"
+                    },
+                ),
+                ("onehalf", "1.5 lines"),
+                ("double", "Double"),
+            ]),
+            false,
+            pagelayout::spacing(src),
+        ),
+        field(
+            "title",
+            "Title",
+            Input::Text,
+            false,
+            pagelayout::meta(src, "title"),
+        ),
+        field(
+            "author",
+            "Author",
+            Input::Text,
+            false,
+            pagelayout::meta(src, "author"),
+        ),
+        field(
+            "date",
+            "Date (none for no date)",
+            Input::Text,
+            false,
+            pagelayout::meta(src, "date"),
+        ),
+        field(
+            "headings",
+            "Headings",
+            Input::Choice(vec![
+                ("", "As the class sets them"),
+                ("sans", "Sans-serif"),
+                ("smallcaps", "Small capitals"),
+                ("centered", "Centered"),
+                ("sans-centered", "Sans-serif, centered"),
+            ]),
+            false,
+            pagelayout::headings(src),
+        ),
+        field(
+            "parskip",
+            "Between paragraphs",
+            Input::Text,
+            false,
+            pagelayout::parskip(src),
+        ),
+        field(
+            "pagenumber",
+            "Page number",
+            match number {
+                "" => by_class(NUMBERS.to_vec()),
+                _ => Input::Choice(NUMBERS.to_vec()),
+            },
+            false,
+            number.into(),
+        ),
+        field("header", "Header", Input::Text, false, hf.header),
+        field("footer", "Footer", Input::Text, false, hf.footer),
+        field(
+            "margin",
+            "All sides",
+            Input::Text,
+            false,
+            geometry_opt(src, "margin").unwrap_or_default(),
+        ),
+        field("top", "Top", Input::Text, false, side("top")),
+        field("bottom", "Bottom", Input::Text, false, side("bottom")),
+        field("left", "Left", Input::Text, false, side("left")),
+        field("right", "Right", Input::Text, false, side("right")),
+        field(
+            "twoside",
+            "Two-sided",
+            Input::Toggle,
+            true,
+            has("twoside").to_string(),
+        ),
+        field(
+            "twocolumn",
+            "Two columns",
+            Input::Toggle,
+            true,
+            has("twocolumn").to_string(),
+        ),
+    ];
+    let margins = super::preamble::sets_margins(src).is_none();
+    // (a template's own class has no use for LaTeX's options, unless one is there already)
+    let options = !journal || super::preamble::takes_options(src);
+    out.retain(|f| match f.key {
+        "margin" | "top" | "bottom" | "left" | "right" => margins,
+        "fontsize" => options || !size.is_empty(),
+        "paper" => options || !paper.is_empty(),
+        "landscape" => !journal || has("landscape"),
+        "twoside" => !journal || has("twoside") || has("oneside"),
+        "twocolumn" => !journal || has("twocolumn") || has("onecolumn"),
+        // (one field for several would change the last alone)
+        "author" => pagelayout::authors(src) < 2,
+        _ => true,
+    });
+    out
+}
+
+/// Field `key`, with its value now.
+fn field(
+    key: &'static str,
+    label: &'static str,
+    input: Input,
+    advanced: bool,
+    value: String,
+) -> Field {
+    Field {
         key,
         label,
         input,
         advanced,
         value,
-    };
-    let text_of = |name: &str| {
-        find_cmd(src, el.range.clone(), name)
-            .and_then(|c| c.arg)
-            .map(|a| src[a].to_string())
-            .unwrap_or_default()
-    };
-    match el.kind {
-        Kind::Figure | Kind::Image => {
-            let g = graphics(src, el);
-            let opt = |k: &str| {
-                g.as_ref()
-                    .and_then(|g| opt_of(src, g, k))
-                    .map(|v| v.unwrap_or_else(|| "true".into()))
-                    .unwrap_or_default()
-            };
-            let width = opt("width");
-            let width = width_percent(&width).unwrap_or(width);
-            let file = g
-                .as_ref()
-                .and_then(|g| g.arg.clone())
-                .map(|a| src[a].to_string())
-                .unwrap_or_default();
-            let align = if src[el.range.clone()].contains("\\raggedleft") {
-                "right"
-            } else if src[el.range.clone()].contains("\\raggedright") {
-                "left"
-            } else if src[el.range.clone()].contains("\\centering") {
-                "center"
-            } else {
-                "left"
-            };
-            let mut out = vec![];
-            if g.is_some() {
-                out.push(f("file", "File", Input::Text, false, file));
-                out.push(f("width", "Width (% of line)", Input::Number, false, width));
-            }
-            let span = spans(src, el).filter(|s| *s == "both" || two_columns(src));
-            if el.kind == Kind::Figure {
-                if let Some(span) = span {
-                    let input = Input::Choice(SPANS.to_vec());
-                    out.push(f("span", "Across", input, false, span.into()));
-                }
-                out.push(f(
-                    "align",
-                    "Alignment",
-                    Input::Choice(vec![
-                        ("left", "Left"),
-                        ("center", "Center"),
-                        ("right", "Right"),
-                    ]),
-                    false,
-                    align.into(),
-                ));
-                out.push(f(
-                    "wrap",
-                    "Text around it",
-                    Input::Choice(if wrappable(src, el) || wrap_side(src, el) != "none" {
-                        vec![
-                            ("none", "Above and below"),
-                            ("right", "Wraps, picture on the right"),
-                            ("left", "Wraps, picture on the left"),
-                        ]
-                    } else {
-                        vec![("none", "Above and below")]
-                    }),
-                    false,
-                    wrap_side(src, el).into(),
-                ));
-                out.push(f(
-                    "caption",
-                    "Caption",
-                    Input::Text,
-                    false,
-                    text_of("caption"),
-                ));
-                out.push(f("label", "Label", Input::Text, false, text_of("label")));
-            }
-            out.extend([
-                f("height", "Height", Input::Text, true, opt("height")),
-                f("scale", "Scale", Input::Number, true, opt("scale")),
-                f(
-                    "angle",
-                    "Rotation (degrees)",
-                    Input::Number,
-                    true,
-                    opt("angle"),
-                ),
-                f(
-                    "keepaspectratio",
-                    "Keep aspect ratio",
-                    Input::Toggle,
-                    true,
-                    opt("keepaspectratio"),
-                ),
-                f(
-                    "crop_l",
-                    "Crop left (% of the picture)",
-                    Input::Number,
-                    true,
-                    crop_value(src, el, 0),
-                ),
-                f(
-                    "crop_b",
-                    "Crop bottom (%)",
-                    Input::Number,
-                    true,
-                    crop_value(src, el, 1),
-                ),
-                f(
-                    "crop_r",
-                    "Crop right (%)",
-                    Input::Number,
-                    true,
-                    crop_value(src, el, 2),
-                ),
-                f(
-                    "crop_t",
-                    "Crop top (%)",
-                    Input::Number,
-                    true,
-                    crop_value(src, el, 3),
-                ),
-                f(
-                    "trim",
-                    "Trim (left bottom right top)",
-                    Input::Text,
-                    true,
-                    opt("trim"),
-                ),
-                f("clip", "Clip to the trim", Input::Toggle, true, opt("clip")),
-                f("page", "PDF page", Input::Number, true, opt("page")),
-            ]);
-            if el.kind == Kind::Figure && !src[el.range.clone()].starts_with("\\begin{wrap") {
-                let placement = env_head(src, el)
-                    .and_then(|(_, o, _)| o)
-                    .map(|o| src[o].to_string())
-                    .unwrap_or_default();
-                let at = out.iter().position(|f| f.advanced).unwrap_or(out.len());
-                out.insert(
-                    at,
-                    f("placement", "Placement", Input::Text, false, placement),
-                );
-            }
-            out
-        }
-        Kind::Table => {
-            let mut out = vec![];
-            if is_float(src, el) {
-                out.push(f(
-                    "caption",
-                    "Caption",
-                    Input::Text,
-                    false,
-                    text_of("caption"),
-                ));
-                if let Some(c) = caption_place(src, el) {
-                    let input = Input::Choice(CAPTIONS.to_vec());
-                    let now = if c.above { "above" } else { "below" };
-                    out.push(f(
-                        "caption_at",
-                        "Caption position",
-                        input,
-                        false,
-                        now.into(),
-                    ));
-                }
-                out.push(f("label", "Label", Input::Text, false, text_of("label")));
-            }
-            if let Some(t) = table::find(src, el.range.clone())
-                && t.set_lines(src, "none", &classes::BOOKTABS).is_some()
-            {
-                let mut lines = table::LINES.to_vec();
-                let now = lines_now(src, &t);
-                if now.is_empty() {
-                    lines.insert(0, ("", "Its own"));
-                }
-                out.push(f("lines", "Lines", Input::Choice(lines), false, now.into()));
-            }
-            if is_float(src, el) {
-                let head = env_head(src, el);
-                if let Some(span) = spans(src, el).filter(|s| *s == "both" || two_columns(src)) {
-                    let input = Input::Choice(SPANS.to_vec());
-                    out.push(f("span", "Across", input, false, span.into()));
-                }
-                let placement = head.and_then(|(_, o, _)| o);
-                let placement = placement.map(|o| src[o].to_string()).unwrap_or_default();
-                out.push(f("placement", "Placement", Input::Text, false, placement));
-            }
-            out
-        }
-        Kind::Heading => {
-            let t = &src[el.range.clone()];
-            let level = heading_level(src, el).unwrap_or("section");
-            let cmd = find_cmd(src, el.range.clone(), level);
-            let starred = t[1 + level.len()..].starts_with('*');
-            let short = cmd
-                .as_ref()
-                .and_then(|c| c.opts.clone())
-                .map(|o| src[o].to_string())
-                .unwrap_or_default();
-            let mut out = vec![
-                f(
-                    "level",
-                    "Level",
-                    Input::Choice({
-                        let levels = heading_levels(src);
-                        HEADINGS
-                            .iter()
-                            .filter(|(h, _)| *h == level || levels.contains(h))
-                            .copied()
-                            .collect()
-                    }),
-                    false,
-                    level.into(),
-                ),
-                f(
-                    "numbered",
-                    "Numbered",
-                    Input::Toggle,
-                    false,
-                    (!starred).to_string(),
-                ),
-                f(
-                    "label",
-                    "Label",
-                    Input::Text,
-                    true,
-                    label_after(src, el).map(|(_, l)| l).unwrap_or_default(),
-                ),
-            ];
-            // an unnumbered heading is not in the contents: no short title for them
-            if !starred {
-                out.insert(
-                    2,
-                    f(
-                        "short",
-                        "Short title (for the contents)",
-                        Input::Text,
-                        true,
-                        short,
-                    ),
-                );
-            }
-            out
-        }
-        Kind::Equation => {
-            let (env, starred) = equation_env(src, el);
-            vec![
-                f(
-                    "numbered",
-                    "Numbered",
-                    Input::Toggle,
-                    false,
-                    (!starred).to_string(),
-                ),
-                f("label", "Label", Input::Text, false, text_of("label")),
-                f(
-                    "env",
-                    "Environment",
-                    Input::Choice(equation_choices(src, el, &env)),
-                    true,
-                    env,
-                ),
-            ]
-        }
-        Kind::List => {
-            let (env, opts, _) = env_head(src, el).unwrap_or(("itemize".into(), None, 0));
-            let opts = opts.map(|o| parse_opts(&src[o])).unwrap_or_default();
-            let get = |k: &str| {
-                opts.iter()
-                    .find(|(o, _)| o == k)
-                    .map(|(_, v)| v.clone().unwrap_or_else(|| "true".into()))
-                    .unwrap_or_default()
-            };
-            let described = env == "description";
-            let mut out = vec![
-                f(
-                    "env",
-                    "Kind",
-                    Input::Choice(vec![
-                        ("itemize", "Bullets"),
-                        ("enumerate", "Numbers"),
-                        ("description", "Descriptions"),
-                    ]),
-                    false,
-                    env,
-                ),
-                f("label", "Item label", Input::Text, false, get("label")),
-                f("start", "Start at", Input::Number, true, get("start")),
-                f("nosep", "Compact", Input::Toggle, true, get("nosep")),
-            ];
-            // (its items have their own words for labels)
-            out.retain(|f| !described || f.key != "label");
-            out
-        }
-        Kind::Document => {
-            let class = src
-                .find("\\documentclass")
-                .and_then(|_| find_cmd(src, 0..src.len(), "documentclass"));
-            let hf = pagelayout::head_foot(src);
-            // (what a journal sets by itself is not known here, and not the document's to change)
-            let journal = super::preamble::journal(src).is_some();
-            let by_class = |mut choices: Vec<(&'static str, &'static str)>| {
-                if journal {
-                    choices.insert(0, ("", "Set by the class"));
-                }
-                Input::Choice(choices)
-            };
-            let or_class = |default: &'static str| if journal { "" } else { default };
-            let opts = class
-                .as_ref()
-                .and_then(|c| c.opts.clone())
-                .map(|o| parse_opts(&src[o]))
-                .unwrap_or_default();
-            let has = |k: &str| opts.iter().any(|(o, _)| o == k);
-            let size = ["10pt", "11pt", "12pt"]
-                .into_iter()
-                .find(|s| has(s))
-                .unwrap_or(or_class("10pt"));
-            let paper = ["a4paper", "letterpaper", "a5paper", "legalpaper"]
-                .into_iter()
-                .find(|s| has(s))
-                .unwrap_or(or_class("letterpaper"));
-            let side = |k: &str| geometry_opt(src, k).unwrap_or_default();
-            let name = class
-                .and_then(|c| c.arg)
-                .map(|a| src[a].to_string())
-                .unwrap_or_default();
-            // LaTeX's own place for it says nothing of a journal's
-            let number = match hf.number {
-                "center" if journal && !super::preamble::loads(src, "fancyhdr") => "",
-                n => n,
-            };
-            const NUMBERS: [(&str, &str); 4] = [
-                ("center", "Bottom center"),
-                ("right", "Bottom right"),
-                ("headright", "Top right"),
-                ("none", "None"),
-            ];
-            let mut out = vec![
-                f(
-                    "class",
-                    "Class",
-                    Input::Choice(vec![
-                        ("article", "Article"),
-                        ("report", "Report"),
-                        ("book", "Book"),
-                        ("letter", "Letter"),
-                        ("beamer", "Slides (beamer)"),
-                    ]),
-                    false,
-                    name,
-                ),
-                f(
-                    "fontsize",
-                    "Font size",
-                    by_class(vec![
-                        ("10pt", "10 pt"),
-                        ("11pt", "11 pt"),
-                        ("12pt", "12 pt"),
-                    ]),
-                    false,
-                    size.into(),
-                ),
-                f(
-                    "paper",
-                    "Paper",
-                    by_class(vec![
-                        ("a4paper", "A4"),
-                        ("letterpaper", "Letter"),
-                        ("a5paper", "A5"),
-                        ("legalpaper", "Legal"),
-                    ]),
-                    false,
-                    paper.into(),
-                ),
-                f(
-                    "landscape",
-                    "Landscape",
-                    Input::Toggle,
-                    false,
-                    has("landscape").to_string(),
-                ),
-                f(
-                    "spacing",
-                    "Line spacing",
-                    Input::Choice(vec![
-                        (
-                            "",
-                            if journal {
-                                "Set by the class"
-                            } else {
-                                "Single"
-                            },
-                        ),
-                        ("onehalf", "1.5 lines"),
-                        ("double", "Double"),
-                    ]),
-                    false,
-                    pagelayout::spacing(src),
-                ),
-                f(
-                    "title",
-                    "Title",
-                    Input::Text,
-                    false,
-                    pagelayout::meta(src, "title"),
-                ),
-                f(
-                    "author",
-                    "Author",
-                    Input::Text,
-                    false,
-                    pagelayout::meta(src, "author"),
-                ),
-                f(
-                    "date",
-                    "Date (none for no date)",
-                    Input::Text,
-                    false,
-                    pagelayout::meta(src, "date"),
-                ),
-                f(
-                    "headings",
-                    "Headings",
-                    Input::Choice(vec![
-                        ("", "As the class sets them"),
-                        ("sans", "Sans-serif"),
-                        ("smallcaps", "Small capitals"),
-                        ("centered", "Centered"),
-                        ("sans-centered", "Sans-serif, centered"),
-                    ]),
-                    false,
-                    pagelayout::headings(src),
-                ),
-                f(
-                    "parskip",
-                    "Between paragraphs",
-                    Input::Text,
-                    false,
-                    pagelayout::parskip(src),
-                ),
-                f(
-                    "pagenumber",
-                    "Page number",
-                    match number {
-                        "" => by_class(NUMBERS.to_vec()),
-                        _ => Input::Choice(NUMBERS.to_vec()),
-                    },
-                    false,
-                    number.into(),
-                ),
-                f("header", "Header", Input::Text, false, hf.header),
-                f("footer", "Footer", Input::Text, false, hf.footer),
-                f(
-                    "margin",
-                    "All sides",
-                    Input::Text,
-                    false,
-                    geometry_opt(src, "margin").unwrap_or_default(),
-                ),
-                f("top", "Top", Input::Text, false, side("top")),
-                f("bottom", "Bottom", Input::Text, false, side("bottom")),
-                f("left", "Left", Input::Text, false, side("left")),
-                f("right", "Right", Input::Text, false, side("right")),
-                f(
-                    "twoside",
-                    "Two-sided",
-                    Input::Toggle,
-                    true,
-                    has("twoside").to_string(),
-                ),
-                f(
-                    "twocolumn",
-                    "Two columns",
-                    Input::Toggle,
-                    true,
-                    has("twocolumn").to_string(),
-                ),
-            ];
-            let margins = super::preamble::sets_margins(src).is_none();
-            // (a template's own class has no use for LaTeX's options, unless one is there already)
-            let options = !journal || super::preamble::takes_options(src);
-            out.retain(|f| match f.key {
-                "margin" | "top" | "bottom" | "left" | "right" => margins,
-                "fontsize" => options || !size.is_empty(),
-                "paper" => options || !paper.is_empty(),
-                "landscape" => !journal || has("landscape"),
-                "twoside" => !journal || has("twoside") || has("oneside"),
-                "twocolumn" => !journal || has("twocolumn") || has("onecolumn"),
-                // (one field for several would change the last alone)
-                "author" => pagelayout::authors(src) < 2,
-                _ => true,
-            });
-            out
-        }
     }
+}
+
+/// The argument of `\name{…}` in `el`, "" when there is none.
+fn text_of(src: &str, el: &Element, name: &str) -> String {
+    find_cmd(src, el.range.clone(), name)
+        .and_then(|c| c.arg)
+        .map(|a| src[a].to_string())
+        .unwrap_or_default()
 }
 
 fn equation_env(src: &str, el: &Element) -> (String, bool) {
@@ -1878,16 +1938,27 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
     let v = &checked(checked_key, value.trim())?;
     let v = &with_unit(src, el, key, v);
     let v = v.as_str();
-    // a float whose head is not finished is left alone
-    if matches!(el.kind, Kind::Figure | Kind::Table) && (key != "lines" || is_float(src, el)) {
-        env_head(src, el).filter(|_| el.kind == Kind::Figure || is_float(src, el))?;
+    match el.kind {
+        Kind::Figure | Kind::Image => set_picture(src, el, key, v),
+        Kind::Table => set_table(src, el, key, v),
+        Kind::Heading => set_heading(src, el, key, v),
+        Kind::Equation => set_equation(src, el, key, v),
+        Kind::List => set_list(src, el, key, v),
+        Kind::Document => set_document(src, key, v),
     }
-    match (el.kind, key) {
-        (Kind::Figure | Kind::Image, "file") => {
+}
+
+fn set_picture(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+    // a float whose head is not finished is left alone
+    if el.kind == Kind::Figure {
+        env_head(src, el)?;
+    }
+    match key {
+        "file" => {
             let g = graphics(src, el)?;
             change(g.arg?, v)
         }
-        (Kind::Figure | Kind::Image, "width") => {
+        "width" => {
             let val = if v.is_empty() {
                 None
             } else if let Ok(p) = v.trim_end_matches('%').trim().parse::<f64>() {
@@ -1899,17 +1970,17 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             };
             set_graphics_opt(src, el, "width", val)
         }
-        (Kind::Figure | Kind::Image, "crop_l" | "crop_b" | "crop_r" | "crop_t") => {
-            set_crop(src, el, key, v)
-        }
-        (Kind::Figure | Kind::Image, "keepaspectratio" | "clip") => {
+        "crop_l" | "crop_b" | "crop_r" | "crop_t" => set_crop(src, el, key, v),
+        "keepaspectratio" | "clip" => {
             set_graphics_opt(src, el, key, (v == "true").then(String::new))
         }
-        (Kind::Figure | Kind::Image, "height" | "scale" | "angle" | "trim" | "page") => {
+        "height" | "scale" | "angle" | "trim" | "page" => {
             set_graphics_opt(src, el, key, (!v.is_empty()).then(|| v.to_string()))
         }
-        (Kind::Figure, "wrap") => set_wrap(src, el, v),
-        (Kind::Figure, "align") => {
+        // the rest is of the figure it is in
+        _ if el.kind == Kind::Image => None,
+        "wrap" => set_wrap(src, el, v),
+        "align" => {
             let decl = match v {
                 "center" => "\\centering",
                 "right" => "\\raggedleft",
@@ -1925,29 +1996,20 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             let (_, _, end) = env_head(src, el)?;
             change(end..end, format!("\n  {decl}"))
         }
-        (Kind::Figure | Kind::Table, "span") => {
-            let (env, opts, end) = env_head(src, el)?;
-            let now = spans(src, el)?;
-            if now == v || !SPANS.iter().any(|(s, _)| *s == v) {
-                return None;
-            }
-            let name = env.trim_end_matches('*');
-            let star = if v == "both" { "*" } else { "" };
-            // (one over both columns cannot go where it is in the text)
-            let place = opts.map(|o| match v {
-                "both" => src[o].replace(['h', 'H'], ""),
-                _ => src[o].to_string(),
-            });
-            let place = place.filter(|p| !p.trim_matches('!').is_empty());
-            let place = place.map_or(String::new(), |p| format!("[{p}]"));
-            let t = &src[el.range.clone()];
-            let close = t.rfind(&format!("\\end{{{env}}}"))?;
-            let body = &src[end..el.range.start + close];
-            let rest = &t[close + "\\end{}".len() + env.len()..];
-            let text = format!("\\begin{{{name}{star}}}{place}{body}\\end{{{name}{star}}}{rest}");
-            change(el.range.clone(), text)
-        }
-        (Kind::Table, "lines") => {
+        "span" => set_span(src, el, v),
+        "caption" | "label" => set_cmd_arg(src, el, key, v),
+        "placement" => set_placement(src, el, v),
+        _ => None,
+    }
+}
+
+fn set_table(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+    // a float whose head is not finished is left alone, and cells alone have but their lines
+    if key != "lines" || is_float(src, el) {
+        env_head(src, el).filter(|_| is_float(src, el))?;
+    }
+    match key {
+        "lines" => {
             let t = table::find(src, el.range.clone())?;
             let class = lines_class(src, &t);
             if lines_now(src, &t) == v || !table::LINES.iter().any(|(l, _)| *l == v) {
@@ -1986,35 +2048,22 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 },
             })
         }
-        (Kind::Table, "caption_at") => move_caption(src, el, v == "above"),
-        (Kind::Figure | Kind::Table, "caption") => set_cmd_arg(src, el, "caption", v),
-        (Kind::Figure | Kind::Table | Kind::Equation, "label") => set_cmd_arg(src, el, "label", v),
-        (Kind::Figure | Kind::Table, "placement") => {
-            let (_, opts, end) = env_head(src, el)?;
-            match (opts, v.is_empty()) {
-                (Some(o), true) => change(o.start - 1..o.end + 1, ""),
-                (Some(o), false) => change(o, v),
-                (None, false) => {
-                    let name_end = end;
-                    change(name_end..name_end, format!("[{v}]"))
-                }
-                (None, true) => None,
-            }
-            .map(|c| Change {
-                // floatrow has an H of its own, and does not go with float
-                packages: match v == "H" && !super::preamble::loads(src, "floatrow") {
-                    true => vec!["float"],
-                    false => vec![],
-                },
-                ..c
-            })
-        }
-        (Kind::Heading, "level") => {
+        "caption_at" => move_caption(src, el, v == "above"),
+        "span" => set_span(src, el, v),
+        "caption" | "label" => set_cmd_arg(src, el, key, v),
+        "placement" => set_placement(src, el, v),
+        _ => None,
+    }
+}
+
+fn set_heading(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+    match key {
+        "level" => {
             let old = heading_level(src, el)?;
             let at = el.range.start + 1;
             change(at..at + old.len(), v)
         }
-        (Kind::Heading, "numbered") => {
+        "numbered" => {
             let h = heading_level(src, el)?;
             let at = el.range.start + 1 + h.len();
             let starred = src[at..].starts_with('*');
@@ -2028,7 +2077,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 _ => None,
             }
         }
-        (Kind::Heading, "short") => {
+        "short" => {
             let h = heading_level(src, el)?;
             if src[el.range.start + 1 + h.len()..].starts_with('*') {
                 return None;
@@ -2041,7 +2090,7 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 (None, true) => None,
             }
         }
-        (Kind::Heading, "label") => match (label_after(src, el), v.is_empty()) {
+        "label" => match (label_after(src, el), v.is_empty()) {
             (Some((r, _)), true) => {
                 let start = src[..r.start].trim_end().len();
                 change(start..r.end, "")
@@ -2053,16 +2102,29 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             }
             (None, true) => None,
         },
-        (Kind::Equation, "numbered") => {
+        _ => None,
+    }
+}
+
+fn set_equation(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+    match key {
+        "numbered" => {
             let (env, starred) = equation_env(src, el);
             set_equation_env(src, el, &env, v != "true" || (v.is_empty() && starred))
         }
-        (Kind::Equation, "env") => {
+        "env" => {
             let (_, starred) = equation_env(src, el);
             set_equation_env(src, el, v, starred)
         }
-        (Kind::List, "env") => change(el.range.clone(), list_as(src, el, v)?),
-        (Kind::List, "label" | "start" | "nosep") => {
+        "label" => set_cmd_arg(src, el, key, v),
+        _ => None,
+    }
+}
+
+fn set_list(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
+    match key {
+        "env" => change(el.range.clone(), list_as(src, el, v)?),
+        "label" | "start" | "nosep" => {
             let (_, opts, end) = env_head(src, el)?;
             edit_opts(src, opts, end, vec!["enumitem"], |list| {
                 list.retain(|(k, _)| k != key);
@@ -2074,11 +2136,17 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 }
             })
         }
-        (Kind::Document, "class") => {
+        _ => None,
+    }
+}
+
+fn set_document(src: &str, key: &str, v: &str) -> Option<Change> {
+    match key {
+        "class" => {
             let c = find_cmd(src, 0..src.len(), "documentclass")?;
             change(c.arg?, v)
         }
-        (Kind::Document, "fontsize" | "paper" | "landscape" | "twoside" | "twocolumn") => {
+        "fontsize" | "paper" | "landscape" | "twoside" | "twocolumn" => {
             let c = find_cmd(src, 0..src.len(), "documentclass")?;
             let group: &[&str] = match key {
                 "fontsize" => &["10pt", "11pt", "12pt"],
@@ -2099,21 +2167,65 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
                 }
             })
         }
-        (Kind::Document, "margin" | "top" | "bottom" | "left" | "right") => {
+        "margin" | "top" | "bottom" | "left" | "right" => {
             if super::preamble::sets_margins(src).is_some() {
                 return None;
             }
             set_geometry(src, key, v)
         }
-        (Kind::Document, "spacing") => pagelayout::set_spacing(src, v),
-        (Kind::Document, "headings") => pagelayout::set_headings(src, v),
-        (Kind::Document, "title" | "author" | "date") => pagelayout::set_meta(src, key, v),
-        (Kind::Document, "parskip") => pagelayout::set_parskip(src, v),
-        (Kind::Document, "pagenumber" | "header" | "footer") => {
-            pagelayout::set_head_foot(src, key, v)
-        }
+        "spacing" => pagelayout::set_spacing(src, v),
+        "headings" => pagelayout::set_headings(src, v),
+        "title" | "author" | "date" => pagelayout::set_meta(src, key, v),
+        "parskip" => pagelayout::set_parskip(src, v),
+        "pagenumber" | "header" | "footer" => pagelayout::set_head_foot(src, key, v),
         _ => None,
     }
+}
+
+/// A float over one column (`one`) or both.
+fn set_span(src: &str, el: &Element, v: &str) -> Option<Change> {
+    let (env, opts, end) = env_head(src, el)?;
+    let now = spans(src, el)?;
+    if now == v || !SPANS.iter().any(|(s, _)| *s == v) {
+        return None;
+    }
+    let name = env.trim_end_matches('*');
+    let star = if v == "both" { "*" } else { "" };
+    // (one over both columns cannot go where it is in the text)
+    let place = opts.map(|o| match v {
+        "both" => src[o].replace(['h', 'H'], ""),
+        _ => src[o].to_string(),
+    });
+    let place = place.filter(|p| !p.trim_matches('!').is_empty());
+    let place = place.map_or(String::new(), |p| format!("[{p}]"));
+    let t = &src[el.range.clone()];
+    let close = t.rfind(&format!("\\end{{{env}}}"))?;
+    let body = &src[end..el.range.start + close];
+    let rest = &t[close + "\\end{}".len() + env.len()..];
+    let text = format!("\\begin{{{name}{star}}}{place}{body}\\end{{{name}{star}}}{rest}");
+    change(el.range.clone(), text)
+}
+
+/// Where LaTeX may put a float: its `[placement]`.
+fn set_placement(src: &str, el: &Element, v: &str) -> Option<Change> {
+    let (_, opts, end) = env_head(src, el)?;
+    match (opts, v.is_empty()) {
+        (Some(o), true) => change(o.start - 1..o.end + 1, ""),
+        (Some(o), false) => change(o, v),
+        (None, false) => {
+            let name_end = end;
+            change(name_end..name_end, format!("[{v}]"))
+        }
+        (None, true) => None,
+    }
+    .map(|c| Change {
+        // floatrow has an H of its own, and does not go with float
+        packages: match v == "H" && !super::preamble::loads(src, "floatrow") {
+            true => vec!["float"],
+            false => vec![],
+        },
+        ..c
+    })
 }
 
 /// The list `el` as one of kind `v`.
