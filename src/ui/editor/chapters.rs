@@ -5,16 +5,9 @@ use super::*;
 
 /// The files open in a tab, of any window.
 #[derive(Default)]
-struct Open(Vec<WeakEntity<Doc>>);
+struct Open(Vec<(PathBuf, WeakEntity<Doc>)>);
 
 impl Global for Open {}
-
-pub(super) fn now_open(cx: &mut Context<Doc>) {
-    let this = cx.weak_entity();
-    let open = &mut cx.default_global::<Open>().0;
-    open.retain(|d| d.upgrade().is_some());
-    open.push(this);
-}
 
 /// Chapter Only's document: the preamble of `main`, and the chapter.
 pub(super) fn wrapper(main: &str) -> Option<String> {
@@ -25,29 +18,26 @@ pub(super) fn wrapper(main: &str) -> Option<String> {
 }
 
 impl Doc {
-    /// The document's files, those in other tabs with the text they have there, saved or not.
-    fn files_now(&self, cx: &Context<Self>) -> inserting::Files {
-        let this = cx.entity_id();
-        let open = cx.try_global::<Open>().into_iter().flat_map(|o| &o.0);
-        let others = open
-            .filter_map(|d| d.upgrade())
-            // (this one cannot be read while it is being updated)
-            .filter(|d| d.entity_id() != this);
-        let open = others.filter_map(|d| {
-            let d = d.read(cx);
-            let file = d.root.join(&d.path).canonicalize().ok()?;
-            Some((file, d.source.clone()))
-        });
-        inserting::Files {
-            open: open.collect(),
-            ..self.files()
-        }
+    pub(super) fn now_open(&self, cx: &mut Context<Self>) {
+        let this = (self.file.clone(), cx.weak_entity());
+        let open = &mut cx.default_global::<Open>().0;
+        open.retain(|(_, d)| d.upgrade().is_some());
+        open.push(this);
     }
 
-    /// The document's other files given to rtex as they are now.
-    pub(super) fn give_files(&mut self, cx: &Context<Self>) {
+    /// The other open files, as they are in their tabs.
+    pub(super) fn open_elsewhere(&self, cx: &App) -> HashMap<PathBuf, String> {
+        let open = cx.try_global::<Open>().into_iter().flat_map(|o| &o.0);
+        // (its own cannot be read while it is being updated)
+        open.filter(|(file, _)| *file != self.file)
+            .filter_map(|(file, d)| Some((file.clone(), d.upgrade()?.read(cx).source.clone())))
+            .collect()
+    }
+
+    /// The document's other files given to rtex as they are now, saved or not.
+    pub fn give_files(&mut self, cx: &App) {
         if self.rtex.is_some() {
-            self.give(self.files_now(cx).tree());
+            self.give(self.files(cx).tree());
         }
     }
 
@@ -56,7 +46,7 @@ impl Doc {
         if self.rtex.is_none() || self.look.is_some() {
             return;
         }
-        let files = self.files_now(cx);
+        let files = self.files(cx);
         let read = cx.background_executor().spawn(async move { files.tree() });
         self.look = Some(cx.spawn(async move |this, cx| {
             let tree = read.await;
@@ -68,18 +58,16 @@ impl Doc {
         // (one still reading may have older text)
         self.look = None;
         let chapter = self.chapter_only();
-        let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
-        let own = real(self.root.join(&self.path));
-        // Chapter Only has the files as LaTeX names them, from the main file's folder
-        let dir = real(if chapter {
+        let dir = if chapter {
             self.dir()
         } else {
             self.root.clone()
-        });
+        };
+        let dir = dir.canonicalize().unwrap_or(dir);
         let Some(r) = self.rtex.as_mut() else { return };
         for (i, (path, text)) in tree.into_iter().enumerate() {
             let file = match path.strip_prefix(&dir) {
-                _ if path == own => None,
+                _ if path == self.file => None,
                 _ if chapter && i == 0 => wrapper(&text).map(|t| ("preview.tex".into(), t)),
                 Ok(path) => Some((crate::ui::slashed(path), text)),
                 Err(_) => None,
@@ -92,16 +80,6 @@ impl Doc {
 }
 
 /// What the tests of a document in several files look at.
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Marks {
-    caret: Option<usize>,
-    scroll: Point<Pixels>,
-    undo: usize,
-    /// Full LaTeX runs that came back.
-    pub(crate) runs: u64,
-}
-
 #[cfg(test)]
 impl Doc {
     /// The text on every page, from whichever file it is.
@@ -116,6 +94,37 @@ impl Doc {
         text
     }
 
+    /// The middle of the printed `text`, in the window.
+    pub(crate) fn spot(&self, text: &str) -> Point<Pixels> {
+        let at = self.source.find(text).expect(text);
+        let over = |page| self.boxes_over(page, at..at + text.len(), true);
+        let mut pages = self.preview.pages.keys();
+        let (page, [l, t, r, b]) = pages
+            .find_map(|&p| Some((p, *over(p).first()?)))
+            .expect(text);
+        let sp = |v: f64| px(page_px(v, self.zoom));
+        self.page_origin(page) + point(sp((l + r) / 2.0), sp((t + b) / 2.0))
+    }
+
+    /// The middle of the + beside what the pointer is over.
+    pub(crate) fn plus(&self) -> Point<Pixels> {
+        let over = self.hover.as_ref().expect("a + shows");
+        let (x, y) = self.plus_at(over);
+        self.page_origin(over.page) + point(px(x + 12.0), px(y + 12.0))
+    }
+
+    /// Where the caret was drawn, in the window.
+    pub(crate) fn caret_drawn(&self) -> Option<Bounds<Pixels>> {
+        self.caret_bounds.get()
+    }
+
+    fn page_origin(&self, page: u32) -> Point<Pixels> {
+        let bounds = self.page_bounds.take();
+        self.page_bounds.set(bounds.clone());
+        let page = bounds.iter().find(|p| p.0 == page);
+        page.expect("the page is in view").1.origin
+    }
+
     /// One undo step: `from` made `to`.
     pub(crate) fn swap(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         let at = self.source.find(from).expect(from);
@@ -123,17 +132,49 @@ impl Doc {
         self.replace(at..at + from.len(), to, cx);
     }
 
-    pub(crate) fn idle(&self) -> bool {
-        self.spans_pending == 0 && !self.compiling
+    pub(crate) fn typeset(&self) -> bool {
+        self.rtex.is_some() && self.spans_pending == 0 && !self.compiling
     }
 
-    pub(crate) fn marks(&self) -> Marks {
-        Marks {
-            caret: self.caret.as_ref().map(|c| c.off),
-            scroll: self.scroll.offset(),
-            undo: self.undo.len(),
-            runs: self.layout_version,
+    /// The caret, the scroll and the undo steps.
+    pub(crate) fn marks(&self) -> (Option<usize>, Point<Pixels>, usize) {
+        let caret = self.caret.as_ref().map(|c| c.off);
+        (caret, self.scroll.offset(), self.undo.len())
+    }
+
+    /// The LaTeX box, or Source mode, with the caret at `at` of the source.
+    pub(crate) fn type_in(
+        &mut self,
+        at: usize,
+        source_mode: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if source_mode {
+            self.set_source_mode(true, window, cx);
+            return self
+                .code
+                .update(cx, |s, cx| s.set_selected_range(at..at, cx));
         }
+        let block = self
+            .blocks
+            .iter()
+            .rposition(|b| b.range.start <= at)
+            .unwrap();
+        let from = self.blocks[block].range.start;
+        self.activate(block, at - from, window, cx);
+    }
+
+    /// The LaTeX box open at the end of the file, with text that is not in the source yet.
+    pub(crate) fn box_past_the_end(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.source.len();
+        self.active = Some(Active::new(0, end..end, false, None));
+        self.edit_in_box(text.into(), text.len(), window, cx);
     }
 }
 
@@ -158,6 +199,7 @@ mod tests {
             root: root.clone(),
             path: "ch/one.tex".into(),
             source: "typed here".into(),
+            file: root.join("ch/one.tex"),
             open: [(root.join(open), "typed there \\input{ch/new}".into())].into(),
         };
         let texts = |f: Files| f.tree().into_iter().map(|(_, t)| t).collect::<Vec<_>>();

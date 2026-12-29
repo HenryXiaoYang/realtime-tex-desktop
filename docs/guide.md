@@ -13,7 +13,7 @@ This page lists what the app does and how to reach each feature. To build and ru
 
 - The window is laid out like Zed: the project name and **Export PDF** in the title bar, a
   project panel (files and outline) you can resize or hide, tabs for open files, and a status bar
-  with the engine state, the page number and the number of words on the pages (each Chinese character or kana counts as one, as in a word processor). While a PDF exports, the status bar shows a bar and about how long is left, estimated from the document's last export (else its last full LaTeX run): rtex does not report its progress.
+  with the engine state, the page number and the number of words of the text (each Chinese character or kana counts as one, as in a word processor; formulas, code and the numbers LaTeX prints are none). With the main file of a paper in several files open it counts them all, “words in all”; with a chapter open, that chapter, “words in this chapter”. While a PDF exports, the status bar shows a bar and about how long is left, estimated from the document's last export (else its last full LaTeX run): rtex does not report its progress.
 - The window adapts to its width (down to 720 × 480): below 1100 px the project panel steps
   aside for the pages, below 940 px the sidebar too (⌘\\ or ⌘⌥\\ brings one back while the window
   stays narrow); the ribbon scrolls sideways when it does not fit (the styles sit in two rows, none hidden);
@@ -27,9 +27,9 @@ This page lists what the app does and how to reach each feature. To build and ru
   BibTeX files also have a References tab.
   PDFs and images show View. Double-click a tab to fold or expand the ribbon.
 - The menu bar holds common commands (Edit → Find, Insert, Format, View, Window), each with its
-  shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), the
-  ribbon, the sidebar and the pickers work from the keyboard (↑/↓ in the cross-reference and
-  citation lists, a typed size for a table), and each page exposes its text to VoiceOver.
+  shortcut. Every control has a name VoiceOver reads (icon buttons, swatches, styles), and each
+  page exposes its text to VoiceOver. Everything but the pages, the source and the terminal works
+  with Tab: see [Moving with the keyboard](#moving-with-the-keyboard).
 - Zoom: pinch on the trackpad, ⌘= / ⌘- / ⌘0, or the controls at the right of the tab bar. A pinch
   keeps the spot under the pointer where it is, and a page wider than the window scrolls
   sideways to both of its edges.
@@ -61,11 +61,10 @@ take until the next full compile to appear.
 - Use **Layout** on the main file to change margins, orientation, paper size, columns,
   page numbers or line spacing. Turn on **Ruler** and drag a margin or the paragraph
   indent to a tick. Ticks are 5 mm apart. These settings affect the whole document.
-- In the outline, drag a heading onto a sibling to move the section with its subsections.
-  Drag up to insert before the target or down to insert after it. Moves stay within a file.
+- In the outline, drag a heading to move its section: see [The outline](#the-outline).
 - On **Home**, use **Copy Format**, select destination text and choose **Apply Format**.
-  This copies common inline styles and explicit size, font and colour settings.
-  Select a table, figure, image or display formula to reveal its contextual tab.
+  This copies common inline styles and explicit size, font and color settings.
+  Select a table, a picture or a formula to show its own tab.
 - **Review → Track Changes** marks ordinary visual typing, deletion and replacement
   within a paragraph. It uses the changes package. For an included file, set up the
   package and reviewer in the main file first. Use manual review tools for structured
@@ -74,9 +73,20 @@ take until the next full compile to appear.
 
 ## Work with references and project text
 
+- **Citation** finds a source by any of its authors, its year or words of its title; accents
+  need not be typed. Enter puts in the one found. To cite several, press ↓ and tick them with
+  Space (or click them), search again for the next, and Enter puts them all in one `\cite`.
+  When natbib or biblatex is loaded, by the document or by its class, choose between
+  “(Author, year)” and “Author (year)”. **New Entry** and **Import DOI** are in the same window.
+- **Cross-reference** lists every numbered heading, figure, table and equation, with its number
+  and its caption or formula. One without a label is given one as the reference to it goes in.
+  Its number shows at once; a full LaTeX run, started by itself, then prints it.
+  With the caret inside a word, a citation, a cross-reference or a footnote goes to its end.
 - **References → Bibliography** searches project BibTeX records and edits the complete
-  entry. **New Entry** can create a project-relative file. Link a new file from your
-  main document. **Print Bibliography** uses biblatex.
+  entry. **New Entry** can create a project-relative file. A document with no bibliography
+  gets one with its first entry or citation, or from **Print Bibliography**: at the end of the
+  main file, `\bibliography` and the style its class is used with (none where the class or the
+  document sets one), or with biblatex `\addbibresource` and `\printbibliography`.
 - **Import DOI** runs curl when you choose **Look Up**. It sends the DOI to doi.org
   and follows HTTPS redirects to retrieve BibTeX. Review the returned TeX and the
   destination file before adding the entry. Imported metadata can contain TeX commands.
@@ -85,7 +95,9 @@ take until the next full compile to appear.
   the position within the source file when a printed number is unavailable.
 - **Symbols** shows glyphs and their TeX. **Commands** edits common command definitions
   such as \newcommand and \renewcommand. Create new commands from the main file.
-- **Rename Label** updates a unique label and standard references across the project.
+- **Rename Label** updates a unique label and standard references across the project. So does
+  changing a **Label** in the side panel, on Enter or as you leave the field: at once in the same
+  file, with a preview when other files refer to it.
   Custom reference commands and dynamically built keys may need manual edits.
   **View → Replace Project** finds case-sensitive printed text. Both show a preview
   with up to 18 changed lines per file. Review the file list before applying. Changed
@@ -103,16 +115,17 @@ to editing.
 
 ## Design graphs and diagrams
 
-**Insert → Graph** opens a PGFPlots preview. Choose Line, Scatter or Bars. Drag
-points or click to append them. Enter pairs such as `0,1; 1,3; 2,2` and choose
-**Apply**. Points connect in entry order. X and Y label the axes. Use up to 250 points.
+**Insert → Graph** opens a PGFPlots preview. **Points** has a table of x and y beside it: type in
+a cell, press Enter for the one below, or paste two columns copied from a spreadsheet. Drag a
+point on the graph, or click to add one. Choose Line, Scatter or Bars. Points connect in the
+order of the table, 250 at most.
 
-Choose **Function** and try `y=sin(x); -6; 6` or `y=x^2-1; -2; 2`. Apply turns
-the formula into 81 editable points. Use explicit multiplication, parentheses,
-pi, sin and cos in radians, exp, sqrt, ln or abs. Choose a continuous domain with
-finite coordinates within ±10000. Lines join adjacent samples across discontinuities.
+**Function** draws a formula as you type it: `sin(x)`, `x^2 - 1`, `3x exp(-x/2)`, and the ends of
+x beside it (`-2pi` will do). It knows sin, cos, tan, their inverses and hyperbolics (in radians),
+exp, ln, log10, log2, sqrt, abs, pi and e. What is wrong is said under the field that has it. The
+TeX has the formula itself, for pgfplots to draw.
 
-**Insert → TikZ Canvas** offers rectangles, rounded boxes and circles. Type a label,
+**Insert → Diagram** opens a canvas with rectangles, rounded boxes and circles. Type a label,
 choose a shape and click to place it. Drag to move it or select it and use **Apply**
 to relabel it. Choose **Connect** and click two shapes in order for an arrow.
 Continue to another shape or click empty space to end the chain. Removing a node
@@ -137,7 +150,7 @@ fonts and ticks. Check the typeset pages for the final result.
   line break (`\\`); Tab and Shift-Tab nest and un-nest list items; Backspace and Delete remove a character,
   a whole `\ref`/`\cite` or formula, or join two paragraphs or items. Undo takes back a word at a
   time (in Chinese, Japanese, Thai…, one input-method commit). ⌘M opens a formula in the
-  paragraph's source box, and typing `\` opens that box with the command begun (with its
+  formula editor, and typing `\` opens the paragraph's source box with the command begun (with its
   completions), so `\title{…}` goes in as TeX. A command still being typed (`\ti`, an open
   `{`) waits in the box and reaches the source once it is whole or the box closes, so LaTeX never
   typesets half of it. An empty heading (just its number) takes the caret after the number, and
@@ -152,9 +165,28 @@ fonts and ticks. Check the typeset pages for the final result.
   cuts. ⌘V of rich text from another app (a web page, Word, Pages) keeps its bold, italic,
   underline, links (adding hyperref), headings, paragraphs, line breaks, lists, code and super-
   and subscripts as TeX, the rest as plain text; ⌘⇧V pastes plain text.
-- Adding a block: hover between two blocks, or above the first or below the last, and an insert
-  line with a + appears; click the + for an empty box there. What you type becomes a new
-  paragraph at that point.
+- Adding a block: point at a block and a + appears beside it. Click it to add something below, or
+  ⌥-click to add it above; a line shows where it will go. Between two blocks, above the first and
+  below the last, the + is at the same place beside the text. ⌘↩ (Insert → Add Below…) does the
+  same from the keyboard, and so does `/` in an empty paragraph.
+- The menu that opens has the keys: Enter adds a paragraph at once; or type part of a name
+  (equation, picture, table, section, list, quote, code…) or a LaTeX word (`itemize`), move with
+  ↑ and ↓, and take it with Enter or Tab. Your saved content blocks are at its end. Escape goes back.
+  The menu covers neither the new line nor the paragraph beside it.
+- What you add is an empty block on the page to type in, with a pale hint. It goes into the source
+  with its first letter: leave it empty and the document stays as it was. An equation opens the
+  formula editor, a table asks for its size, a picture for its file. In an empty block the ribbon's
+  styles and lists choose what it is, and Backspace makes a list or a heading a paragraph again.
+- In a paper split into files, the pages show all of it and you type in the file that is open. Click
+  text that is in another one and a note beside it says which: “This text is in results.tex”.
+  **Edit There**, or Return, opens that file with the caret at the same word, the page where it was.
+  It works from the main file, from any chapter and with edits not saved, on headings, captions,
+  tables, formulas and footnotes too; a source in the list of references leads to its entry in the
+  .bib file. Escape or a click elsewhere closes the note, and Go Back (⌘[) returns. A right-click on
+  such text has **Edit in** that file, and **Copy** for the paragraph as printed. There is no note
+  where the app cannot tell the file, as for words that a class or a macro prints on their own.
+- A click in the empty space under the last block starts a new last paragraph. A document with no
+  text yet shows an empty page to type on.
 - The preamble (`\documentclass` … `\begin{document}`) prints nothing: it is edited as text at
   the bottom of the sidebar's Document panel (nothing selected), where the controls above it
   (class, size, paper, margins, packages) change the same text. `\end{document}` prints nothing
@@ -166,8 +198,9 @@ fonts and ticks. Check the typeset pages for the final result.
   paste/cut/copy/undo/redo; the font (Serif, Sans, Mono or any installed font through fontspec, each shown in its own face,
   which also names LuaLaTeX for the file), the size (LaTeX's named sizes or points, ⌘⇧. / ⌘⇧,
   a step), bold ⌘B, italic ⌘I, underline ⌘U, strikethrough, sub- and superscript, small caps,
-  colour (a palette of xcolor's named colours, shades, or any hex code; the button shows the
-  colour at the caret); bullets, numbering, indent; alignment (⌘L, ⌘E, ⌘R, ⌘J); and styles (Normal, Title,
+  color (a palette of xcolor's named colors, those the document has or you picked before, and any
+  other by eye or by its hex code, put on with **Apply** or Enter; the button shows the
+  color at the caret); bullets, numbering, indent; alignment (⌘L, ⌘E, ⌘R, ⌘J); and styles (Normal, Title,
   Part/Chapter when the class has them, Section, Subsection, Subsubsection, Paragraph, ⌘⌥1–3, Quote). The
   buttons light up for the text at the caret and turn off what is on. They act on the
   selection (or the caret's word, or its paragraphs); a package an edit needs (xcolor, ulem,
@@ -186,27 +219,39 @@ fonts and ticks. Check the typeset pages for the final result.
 - The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), a table (sized on a grid, as in
   Word), a picture, a formula
   (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
-  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (the document's labels by kind, searchable, from every file it `\\input`s, `\\include`s or `\\subfile`s too; it goes in as "Figure~\\ref{…}"),
+  symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (to any heading, figure, table or equation, in the document's other files too; it goes in as "Figure~\\ref{…}"),
   a text style (Styles lists the one-argument macros the preamble defines, such as `\newcommand{\keyterm}[1]{\textbf{\textit{#1}}}`, and applies one to the selected text; New Style… writes one from a name and looks like bold, italic or small capitals; change the macro in the preamble editor to change every use),
   a footnote, a comment (a note to yourself or a co-author, shown as a box in the text by `todonotes`; delete it when done), and a citation (the entries of the .bib files the document names, or of those
-  beside it, searchable). Blocks go in at the caret, splitting the paragraph there. A picture
+  beside it, searchable). A block (a table, a picture, an equation, a page break…) never splits
+  your text: it goes after the caret's paragraph, before it when the caret is at its start, or in
+  the place of an empty one. To put one inside a paragraph, press Enter there first. In a list item
+  it is a paragraph of that item, but a picture or a table with a caption goes after the list; from
+  a heading, a caption or a table's cell it goes after them. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
   beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, BMP, WebP and, on a Mac, HEIC converted to PNG) and goes in as a figure with
-  its caption and label, graphicx added. Right-click on a figure, table, heading, equation or
-  list offers its settings in the sidebar.
+  its caption and label, graphicx added. Right-click a picture or a table for its settings, which the sidebar shows
+  (in the terminal's place when that is open).
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
-  of what the caret is in or what is selected — a figure (width, whether text wraps around it, placement, caption, label), an
-  image, a table, a heading (level, numbered, short title, label), an equation (numbered,
+  of what the caret is in or what is selected — a figure (its file from the project's
+  pictures, with a warning when it is not there; its width as a number, or the width of a column or
+  of the full text; whether text wraps around it, caption, label, and where it goes: near here,
+  exactly here, at the top or bottom of a page or on its own page), an image, a table (its columns'
+  alignment, and its lines: all, journal style with booktabs, or none), a heading (level, numbered, short title, label), an equation (numbered,
   environment, label), a list, or the document (class, font size, paper, orientation, columns, margins) — common ones
   first, the rest under Advanced. Changes apply as they are made, adding any package they need;
   a value that cannot go into the TeX (a width that is not a number, a label with a `#`) is
   kept out, with a note under the field saying what it takes.
 - With nothing selected the sidebar is the document's page setup: the paper drawn to scale with
   its text area, a margin field for all sides and one per side (written as `geometry` options,
-  which are added when missing), landscape, and the packages the preamble loads — × stops
-  loading one, the field below adds one on Enter. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centred; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
+  which are added when missing; a number alone takes the unit in use, and ↑ and ↓ change it),
+  landscape, and the packages the preamble loads — × stops
+  loading one, and the list below adds one, from those often used or any other typed by name; one
+  that the TeX installation does not have says so. A journal's class sets its own page, so there
+  the margins say **Set by** it, and nothing is put over them. With a chapter open these are the
+  main file's settings, and a change goes there, in its tab; so do the packages that a table or a
+  picture put into the chapter needs. The Layout tab's menus set the same, the choice in use checked. Above the margins are how headings are set (the class's own, sans-serif, small capitals, centered; by `sectsty`), the title, author and date of the title page (`none` for no date), the line spacing (single,
   1.5 lines or double, by `setspace`), the space between paragraphs, where the page number goes
-  (bottom centre, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
+  (bottom center, bottom right, top right or none) and a header and footer text (by `fancyhdr`). Each change is one undo step. Custom macros
   are not listed: they stay in the preamble's source, the editor under the controls, which
   holds everything before `\begin{document}` as text. What is typed there goes into the source
   as it is typed (one undo step for a visit), except a command still being typed (`\ti`), which
@@ -227,24 +272,29 @@ Images and linked files still need to be available in the destination project.
   line breaks inside quoted cells to spaces. Undo reverses the paste in one step.
 
 - Formulas have their own editor: double-click one (`$…$`, `\(…\)`, `$$…$$`, `\[…\]` or an
-  equation environment), or type `$` at the caret, and a panel opens under it with the formula's
+  equation environment), type `$` or press ⌘M at the caret, or choose Formula or Equation on the
+  Insert tab, and a panel opens under it with the formula's
   TeX and buttons for structures, Greek letters, operators, relations and arrows. The page keeps
   the formula typeset in place and redraws it with each keystroke; the paragraph around it is
   not turned into source. A second `$` or Escape closes the panel with the caret after the
   formula (a formula left blank goes). `\$` in the source box still prints a dollar sign.
-- In the main file, choose **Layout → Header & Footer** to edit the centred header,
-  left footer and page number position. Enter LaTeX text and escape special characters.
+- In the main file, choose **Layout → Header & Footer** to edit the centered header,
+  left footer and page number position. `%`, `&`, `#` and `_` are escaped; commands such as
+  `\leftmark` go in as they are.
   **Layout → Section Breaks** toggles a page break, an odd-page break or landscape
   pages for a heading. Landscape includes its subsections up to the next peer or
   higher heading. Use headings on their own lines. For a separate chapter file,
   load `pdflscape` in the main preamble.
 - In the formula editor, choose **Templates** to insert a fraction, nested fraction,
   matrix, vector or integral. Type at the insertion point and replace the example entries.
-- Select a figure and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
+- Select a picture and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
   picture between paragraphs or to the other side of the page. **No Wrap** returns
   it to normal figure placement. LaTeX determines the final page position.
+- The other tools of the **Picture** and **Table** tabs put the keys into their field in the
+  sidebar. In a paper of two columns, **Across** sets a picture or a table over both (`figure*`,
+  `table*`).
 - Select a standard `tabular` and open **Table → Edit Cells**. Select a cell in
-  the grid. **Merge →** combines it with its right neighbour and **Split** undoes
+  the grid. **Merge →** combines it with its right neighbor and **Split** undoes
   that span. **Wider** and **Narrower** affect the column. **Taller** and **Shorter**
   adjust spacing under the row. Choose **Apply** to write the changes.
 - A selected table has a handle on each column's right line and each row's bottom line, on the
@@ -263,14 +313,14 @@ Images and linked files still need to be available in the destination project.
   has a grip (⋮⋮) in the left margin by its first line: drag it to move that block among the others (no alignment
   change). While you drag a figure, a block or a text selection, the pages scroll by themselves when the pointer
   is near the top or bottom edge of the view.
-- TikZ pictures: Insert → TikZ starts one from a template (shapes, axes and a curve, a flowchart,
-  a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
+- TikZ pictures: Insert → TikZ Templates puts in ready-made code to change (shapes, axes and a curve,
+  a flowchart, a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
   (TikZ is not on the millisecond path, so after a moment). Escape closes it. Under the code, a
   canvas shows each point as a draggable dot. Choose a line, rectangle, circle, text label,
   arrow or Bézier curve and click to place it. Snap sets the grid spacing. Turn on **Align points**
   to match the horizontal or vertical coordinate of a nearby point as you drag. You can edit
-  labels in place, drag a circle's radius and set a shape's colour, line width, dashes and arrow. Before a change from the canvas is made,
+  labels in place, drag a circle's radius and set a shape's color, line width, dashes and arrow. Before a change from the canvas is made,
   the picture's TeX is checked (brackets that do not match, a path without its `;`, a path that
   ends on `--`, an empty coordinate, a `\node` without its text): a change that would add a
   problem is not made, and the panel says which line and why. The panel also says when the
@@ -280,8 +330,9 @@ Images and linked files still need to be available in the destination project.
 
 - Macros' text, references and citations are edited as source: double-click one to edit its
   block's source, with the caret at the clicked character; Up on the first line or Down on the
-  last moves to the neighbouring block; Escape leaves it. Escape on the caret selects its block
-  instead. Right-click → Edit Source opens any block this way.
+  last moves to the neighboring block; Escape leaves it. Escape on the caret selects its block
+  instead. The button over a selected block, or right-click → More → Edit LaTeX, opens any
+  block this way.
 - The source box shows the source in the font the document sets that text in (Latin Modern,
   Times, whatever fontspec loaded), at its size and the zoom; Settings → Source box font can name
   another family. TFM-based Latin Modern and Computer Modern fonts (`ec-lmr12`, `cmbx10`) show
@@ -302,30 +353,88 @@ Images and linked files still need to be available in the destination project.
 
 ## Work with whole blocks
 
-- Right-click a block for Edit Source, Show in Source, Cut, Copy, Paste Below, Duplicate, Delete,
-  Insert Paragraph Above/Below and Insert Below (section, equation, list, figure, table…).
-  Right-click empty space to insert a paragraph, a template or the clipboard there. A misspelled word is underlined in red
-  (the system's spell checker, so its language and your own dictionary; Settings → Underline misspelled words turns it off);
-  right-click it for the checker's guesses, Ignore Spelling and Add to Dictionary. ⌘; (Edit → Find → Next Misspelled Word) selects the next misspelled word.
-  The language follows the system's spelling settings.
+- Right-click anything on the pages for a short menu about it, which it outlines. Cut, Copy and
+  Paste are in every one, and **More** has the rest: duplicating and moving, adding a paragraph above,
+  **Edit LaTeX** and **Show in Source**.
+  - Selected text stays selected: Bold, Italic, Add Link… (⌘K) and Add Comment act on it, and
+    Cut, Copy and Paste on the text alone.
+  - A paragraph, a heading or a list gets the caret where you click, so Paste goes in there. Cut
+    Paragraph, Copy Paragraph and Delete Paragraph take all of it. **Add Below** puts a paragraph, section,
+    equation, list, picture or table under it.
+  - A table: Edit Cells…, **Add** and **Delete** for the row or column you clicked (or the whole
+    table), and Table Settings.
+  - A picture: Picture Settings, Replace Picture… (its caption, label and size stay) and, under More,
+    Reveal in Finder (Show in Explorer on Windows). A formula: Edit Formula opens the formula
+    panel, as a double-click does.
+  - Several selected blocks are duplicated, moved and deleted together. In empty space the menu adds
+    or pastes there.
+  - A misspelled word is underlined in red (the system's spell checker, so its language and your own
+    dictionary; Settings → Underline misspelled words turns it off). Its menu has the checker's
+    guesses, Add to Dictionary and, under More, Ignore Spelling. ⌘; (Edit → Find → Next Misspelled
+    Word) selects the next one. The language follows the system's spelling settings.
+  - The menu works by keyboard too: ⌃↩ on the Mac, ⇧F10 or the menu key elsewhere, opens it for the caret or
+    what is selected. Then use the arrows, a row's first letter, Enter and Escape.
+- Paste puts plain text in as text (`50% & more` prints as written), rich text with its formatting
+  and a picture as a figure. With a block selected, or in empty space, it goes in as a block of
+  its own. LaTeX copied from the pages stays LaTeX.
 - Selecting blocks, while no source box is open: a click or right-click selects one (outlined in blue),
   Shift-click or Shift-right-click extends to another, ⇧↑/⇧↓ extend by a block, ⌘A selects all.
-  On the selection: Enter (or Edit Source) edits all of it in one box, Show in Source selects it there, ↑/↓ select the previous/next block, ⌃⇧↑/⌃⇧↓ move
+  On the selection: Enter (or Edit LaTeX) edits all of it in one box, Show in Source selects it there, ↑/↓ select the previous/next block, ⌃⇧↑/⌃⇧↓ move
   them, ⌫ deletes them, ⌘D duplicates them, ⌘C/⌘X copy or cut their source, ⌘V pastes below,
   Escape clears. With a box open, all these keys edit the box's text instead.
 
 ## Manage files
 
-- Right-click a file or folder in the project panel: Open, Open in Default App, New File, New
-  Folder, Reveal in Finder, Copy Path, Copy Relative Path, Rename… (in place; Enter renames,
-  Escape cancels; open tabs follow), Duplicate and Move to Trash. The outline numbers headings as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a `[short title]` shown when a heading has one), and once a full run has finished it takes the numbers from the contents page LaTeX wrote, where that lists the heading. It marks the heading the pages are under and scrolls to it as you scroll or move. Right-click an outline heading:
-  Go to Section, Edit Heading, Show in Source, Copy Title.
+- The project panel (⌘\) has the project's files above the document's outline. Drag the line between
+  them, or click a title to fold its part.
+- The keys in both: ↑/↓, Home and End go through the rows, → and ← unfold, fold and go to what a row
+  is in, and typing the start of a name goes to it. Enter opens the row, Space opens it and leaves the
+  keys in the list, Escape goes back to the pages.
+- ⌘F in either, or the magnifier beside its title, finds a row by name, also in folders and sections
+  that are folded away. Enter opens the first one, Escape shows all rows again.
+
+### The files
+
+- Click a file to open it, double-click to go on typing in it. ⇧-click and ⌘-click (Ctrl-click on
+  Windows and Linux) select several, and the commands below act on all of them.
+- Drag files into a folder, which opens when you hold them over it. Files dropped from Finder or
+  Explorer are copied in. ⌘X, ⌘C, ⌘V and ⌘D cut, copy, paste and duplicate, F2 renames in place, and
+  ⌘⌫ (Delete on Windows and Linux) moves to the Trash. ⌘Z in the files takes back the last move,
+  rename or paste.
+- Nothing is written over: when a name is taken, the app asks whether to keep both. A file with edits
+  not saved is asked about before it goes to the Trash.
+- When a file that moves is named in the TeX (`\input`, `\include`, `\includegraphics`,
+  `\bibliography`, `\addbibresource`…), the app says how many names there are and in which files, and
+  asks before it changes them. A name it cannot be sure of is left as it is.
+- The signs on a row: a dot for edits not saved, a cross for LaTeX errors, a pencil for a file changed
+  since the last commit, a plus for one that is not in Git yet, two branches for a conflict. A folder
+  has the signs of what is in it, and a tooltip says each in words. The open book is the main file.
+- Right-click for these and Open in Default App, New File, New Folder, Reveal in Finder, Copy Path and
+  Copy Relative Path. In the empty space under the files the menu is about the project's folder.
+
+### The outline
+
+- It shows the sections of the whole document in order, whichever of its files is open; those of other
+  files are fainter, and a click opens the right one. The section you are reading is marked, or the
+  one it is folded away in. Folds are kept for the next time.
+- Headings are numbered as LaTeX prints them (letters after `\appendix`, `\setcounter` followed, a
+  `[short title]` shown when a heading has one), and once a full run has finished they have the numbers
+  from the contents page LaTeX wrote.
+- F2 renames a heading in its row, as TeX. ⌥⇧← and ⌥⇧→ (Alt+Shift on Windows and Linux) take it a
+  level up or down with everything under it, ⌥⇧↑ and ⌥⇧↓ move its section past the one before or
+  after, and so does dragging it. Chapters in files of their own change places by their `\include`
+  lines. Each is one step for ⌘Z.
+- The picture button lists pictures, tables and equations with a caption or a label too.
+- Right-click a heading for these and Go to Section, Edit Heading, Show in Source and Copy Title.
+
+### Tabs and typesetting
+
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
   open as source, PDFs and PNG/JPEG images open in a viewer (zoom, Fit Width and pinch work there too). Auto-save is on by default, so closing a tab or the window, or quitting, saves the edits without asking. Only with auto-save turned off in Settings → Saving does closing or quitting with edits not saved ask first: Save, Don’t Save (the files stay as they are on disk) or Cancel. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
 - A `.tex` file typeset before shows its last pages as soon as it opens, to read and scroll only, until the new ones are ready (which takes minutes for a long document). A label at the top says which they are: **Last typeset pages · updating…**, **Saved pages that don’t match the file · updating…** when the files have changed since, or hold unsaved changes you didn’t keep, (small edits are typeset a paragraph at a time, so about 20 seconds after you stop typing the app has the whole document typeset once more to bring the saved pages up to date; changes made just before closing may not be in them), or **Saved pages · couldn’t be updated** when LaTeX or rtex failed. Clearing the build cache (Settings) removes them.
 - A `.tex` file with Windows line endings (`\r\n`) is rewritten with Unix ones (`\n`) when it opens, and the status bar says so: paragraphs are told apart by a blank line, and the editor and rtex have to count the same bytes. Other files keep their endings.
 - A `.tex` file that is not a document itself (a chapter brought in with `\input`) is typeset through the document that brings it in. Name that document with the usual magic comment in the chapter's first lines, `% !TEX root = ../main.tex` (relative to the chapter's folder), or leave it out and the main file of the chapter's folder, or the project's, is used.
-- A document in several files is typeset with the latest text of each: what is typed in another tab, saved or not, and what another program or Git writes to disk. The tab in view takes it in when you switch to it and within about a second after that. Tabs not in view wait. **Recompile**, **Export PDF** and the runs when quitting take it in first. Only saving writes your files. This is for `.tex` files brought in with `\input`, `\include` or `\subfile`.
+- A document in several files is typeset with the latest text of each: what is typed in another tab, saved or not, and what another program or Git writes to disk. The tab in view takes it in when you switch to it and within about a second after that, with one full run however much changed; the tabs not in view wait. **Recompile**, **Export PDF** and the runs when quitting take it in first. Only saving writes your files. A `.bib` or `.sty` file is read from disk at the next full run, so save it and use Recompile.
 - Chinese, Japanese and Korean need a document class or package that brings a font, as in any LaTeX document: `\documentclass[fontset=fandol]{ctexart}` typesets Chinese with the fonts TeX Live ships (`ctexart` alone asks for system fonts such as STSong and STKaiti, which current macOS no longer has, and fails with a fontspec error). Without one the characters are typed and kept in the source but LaTeX prints nothing for them.
 
 ## Review changes and check the document
@@ -394,7 +503,7 @@ Green lines are additions and red lines are deletions. **File History** lists up
 
 **Resolve Conflicts** lists textual conflict blocks in the open file. Choose the current
 (top) text, incoming (bottom) text or both, then review the result. For a custom resolution,
-edit the source directly. The editor recognises standard and diff3 markers. Once all conflicts
+edit the source directly. The editor recognizes standard and diff3 markers. Once all conflicts
 are resolved, save the file and choose **Mark Resolved**. Confirming stages the entire
 saved file, including other edits in that file. Git commits and pushes remain manual.
 
@@ -405,6 +514,7 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌘⇧P / ⌘P | Command Palette / Quick Open |
 | ⌘⌥G | Go to Page |
 | ⌘[ / ⌘] | Go Back / Go Forward; in the source box and Source mode, outdent / indent |
+| F6 / ⇧F6 | Next / previous part of the window (fn F6 where the top row has other uses) |
 | ⌘⌥B / ⌘⌥⇧B | Toggle Bookmark / Show Bookmarks |
 | ⌘S | Save |
 | ⌘Z / ⌘⇧Z | Undo / redo: in the source box or Source mode, its own edits; on the pages, a whole edit (a box's changes, a menu action) at a time |
@@ -416,16 +526,38 @@ saved file, including other edits in that file. Git commits and pushes remain ma
 | ⌘H | Hide Realtime Tex Desktop on macOS, keeping documents open |
 | ⌘\ | Toggle the project panel |
 | ⌘B ⌘I ⌘U | Bold, italic, underline (on the pages) |
+| ⌘↩ | Add a block below |
 | ⌘⇧. / ⌘⇧, | Bigger / smaller text |
 | ⌘⌥1 ⌘⌥2 ⌘⌥3 | Section, subsection, subsubsection |
 | ⌘L ⌘E ⌘R ⌘J | Align left, center, right, justify |
 | ⌘⇧E | Switch between Visual and Source |
 | ⌃⇧↑ / ⌃⇧↓ | Move the paragraph at the caret (or the selected blocks) up / down |
+| ⌘F / F2 | In the project panel: find a file or heading / rename it |
+| ⌘D / ⌘⌫ | In the project's files: duplicate / move to the Trash (Delete on Windows and Linux) |
+| ⌥⇧← ⌥⇧→ ⌥⇧↑ ⌥⇧↓ | In the outline: promote, demote, move the section up, down |
 
 Every shortcut above except the plain editing keys can be changed in Settings → Keyboard
-shortcuts: click a key and press the new one (Escape cancels); a key another command has asks
+shortcuts: click a key and press the new one (⌫ removes it, Escape cancels); a key another command has asks
 whether to take it from that one; each row and the whole list reset to the defaults. Only the
 changes are saved, under `shortcuts` in the settings file.
+
+### Moving with the keyboard
+
+- **Tab** goes to the next thing to fill in, and its text is selected, so typing replaces it. What
+  you typed is kept and applied. After the last one comes the main button (Insert, Save, Apply),
+  then the others, then the first again. **⇧Tab** goes back.
+- **Return** in a one-line field presses the main button. In a field of several lines it starts a
+  new line; **⌘Return** presses the main button from anywhere in a dialog.
+- In an open list, ↑ and ↓ choose and Tab takes what is highlighted and moves on.
+- A row of tools, a group of the ribbon, a grid of colors is one stop: the arrow keys go
+  through it, and Space or Return presses. Buttons that only help, such as − and + beside a number,
+  are not stops.
+- A dialog, and each part of the window, keeps Tab to itself. **F6** goes to the next part: the
+  pages, the side panel, the preamble, the terminal, the status bar, the title bar, the project
+  panel and the ribbon. **Escape** closes a dialog, and from any other part but the terminal it goes
+  back to the page, with the caret where it was.
+- The pages, the source and the terminal use Tab for themselves: the next table cell, a list level,
+  an indent, a completion. F6 leaves them.
 
 ## Settings
 
@@ -434,13 +566,7 @@ Settings (⌘, or the gear in the status bar) has six pages:
 - General: what opens at launch, recent projects kept, auto-save and its delay, compiling when
   quitting and how many full runs, exporting each document's PDF beside its file when quitting
   (⌘Q again quits without waiting), opening an exported PDF.
-- Appearance: light, dark or system, the theme for each mode, the themes folder, the accent
-  color, font size, dark pages, blinking caret, ribbon and sidebar. Under it, a group named
-  after the theme on screen holds every color of that theme, the source editor's and its syntax
-  colors too, each changeable and kept per theme. Export theme writes the theme with those
-  changes as a file in the themes folder, ready to share. A translucent sidebar color, the
-  default themes' or an imported theme's, makes the project panel glass over the blurred desktop
-  on macOS and Windows; on Linux the panel stays solid.
+- Appearance: light, dark or system, font size, dark pages, blinking caret, ribbon and sidebar.
 - Editor: the zoom files open at, Visual or Source, live formula preview, the `\` key, pinch to
   zoom, source fonts, line numbers, soft wrap, autocomplete, Find's match case.
 - Files: hidden files, names to hide, outline depth.
@@ -449,13 +575,8 @@ Settings (⌘, or the gear in the status bar) has six pages:
 - Keyboard shortcuts: see [Keyboard shortcuts](#keyboard-shortcuts).
 
 A change to the engine settings restarts the open documents' rtex. Settings are saved in
-`~/Library/Application Support/Realtime Tex Desktop/settings.json`. Besides its own light and
-dark themes the app has Solarized, Nord, Gruvbox and High Contrast, and from VS Code One Dark
-Pro, Dracula, GitHub (Dark, Light), Night Owl and Light Owl, Tokyo Night (and Light) and
-Catppuccin (Latte, Frappé, Macchiato, Mocha); a theme file (gpui-component's format) put in
-`themes` next to the settings file is in the theme lists at once.
-`python3 scripts/themes/vscode_to_app.py` makes the VS Code ones again from their sources in
-`scripts/themes/sources/` (each with its license), raising any colour that reads too faintly.
+`~/Library/Application Support/Realtime Tex Desktop/settings.json`. The themes, accent and
+colors that earlier versions kept there are no longer used.
 
 ## Reopening large documents
 

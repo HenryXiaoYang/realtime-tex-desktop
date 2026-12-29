@@ -1,7 +1,10 @@
 // The About window: the app's icon, name and version, what it is, and what it stands on (the rtex
 // engine, which version of it, and where to read more). Opened from the app menu and Help.
+use crate::ui::controls::Button;
+use crate::ui::dialog;
+use crate::ui::palette::backdrop;
 use crate::ui::workspace::CloseTab;
-use gpui_kit::component::button::Button;
+use beui::card::{Card, CardContent, CardSize};
 use gpui_kit::component::{ActiveTheme, TitleBar};
 use gpui_kit::*;
 use std::sync::Arc;
@@ -27,7 +30,7 @@ pub fn open_about(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(420.0), px(520.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(420.0), px(520.0)), cx)),
         is_resizable: false,
         ..TitleBar::window_options()
     };
@@ -39,9 +42,12 @@ pub fn open_about(cx: &mut App) {
         });
         cx.new(|_| About::new())
     });
-    if let Ok((h, _)) = opened {
-        cx.set_global(AboutWindow(Some(h)));
-    }
+    cx.spawn(async move |cx| {
+        if let Ok((h, _)) = opened.await {
+            cx.update(|cx| cx.set_global(AboutWindow(Some(h))));
+        }
+    })
+    .detach();
 }
 
 /// The pinned engine release without its leading v.
@@ -65,7 +71,7 @@ impl About {
 }
 
 impl Render for About {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let fact = |label: &'static str, value: String| {
             div()
@@ -76,12 +82,10 @@ impl Render for About {
                 .child(div().text_color(theme.muted_foreground).child(label))
                 .child(value)
         };
-        div()
-            .size_full()
+        dialog::window_root(cx)
             .flex()
             .flex_col()
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(backdrop(&theme))
             // ⌘W closes this window as it closes any
             .on_action(cx.listener(|_, _: &CloseTab, window, cx| {
                 cx.set_global(AboutWindow(None));
@@ -103,8 +107,8 @@ impl Render for About {
                             },
                         ),
                     )
-                    .bg(theme.title_bar)
-                    .border_color(theme.title_bar_border),
+                    .border_b_0()
+                    .bg(transparent_black()),
             )
             .child(
                 div()
@@ -152,18 +156,21 @@ impl Render for About {
                             ),
                     )
                     .child(
-                        div()
+                        Card::new("about-facts")
+                            .size(CardSize::Compact)
                             .w_full()
-                            .p_3()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(theme.border)
-                            .child(fact("Typesetting by", format!("rtex {}", engine_version())))
-                            .child(fact("Engine", "LuaLaTeX".into()))
-                            .child(fact("Interface", "GPUI".into())),
+                            .child(
+                                CardContent::new()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(fact(
+                                        "Typesetting by",
+                                        format!("rtex {}", engine_version()),
+                                    ))
+                                    .child(fact("Engine", "LuaLaTeX".into()))
+                                    .child(fact("Interface", "GPUI".into())),
+                            ),
                     )
                     .child(
                         div()
@@ -186,6 +193,7 @@ impl Render for About {
                             ),
                     ),
             )
+            .children(dialog::layers(window, cx))
     }
 }
 
@@ -196,5 +204,22 @@ mod tests {
         let v = super::engine_version();
         assert!(!v.starts_with('v') && v.split('.').count() == 3, "{v}");
         assert!(v.split('.').all(|n| n.parse::<u32>().is_ok()), "{v}");
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn tab_walks_through_its_links(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::tab::walk::{press, settle, walk};
+        use gpui_kit::component::Root;
+        use gpui_kit::{AppContext as _, px, size};
+        cx.update(crate::ui::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let about = cx.new(|_| super::About::new());
+            Root::new(about, window, cx)
+        });
+        cx.simulate_resize(size(px(420.0), px(560.0)));
+        settle(cx);
+        press("tab", cx);
+        assert_eq!(walk(cx).unwrap(), ["Project on GitHub", "About rtex"]);
     }
 }

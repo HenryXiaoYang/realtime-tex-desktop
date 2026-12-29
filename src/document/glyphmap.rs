@@ -530,6 +530,7 @@ fn verbatim_body(src: &str, vr: &Range<usize>) -> Range<usize> {
 
 fn visible_source(src: &str) -> Visible {
     let verbatim = super::scan::verbatim_regions(src);
+    let last_entry = src.rfind("\\bibitem");
     let s: Vec<(usize, char)> = src.char_indices().collect();
     let at = |k: usize| s.get(k).map_or('\0', |c| c.1);
     let pos = |k: usize| s.get(k).map_or(src.len(), |c| c.0);
@@ -635,7 +636,7 @@ fn visible_source(src: &str) -> Visible {
                             .collect();
                         if name == "begin"
                             && (SILENT_ARGS.contains(&env.as_str())
-                                || src[pos(k)..].contains("\\bibitem"))
+                                || last_entry.is_some_and(|at| at >= pos(k)))
                         {
                             loop {
                                 let j = group(group(k, '[', ']'), '{', '}');

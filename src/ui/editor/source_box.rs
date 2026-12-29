@@ -1,6 +1,7 @@
 // The source box: the block's TeX in the font it typesets in, flat on the page in place of its
 // lines, growing with its text.
 use super::*;
+use std::collections::BTreeMap;
 
 impl Doc {
     /// The source box of the block being edited on page `n`, placed over the page (relative to
@@ -21,7 +22,7 @@ impl Doc {
             self.zoom,
         );
         let family = self.box_family(at.font.as_ref(), cx);
-        let (_, box_fg) = palette::source_box(self.dark_pages(cx), cx);
+        let (_, box_fg) = palette::source_box(self.dark_pages(cx));
         let pw = dl.page_width.unwrap_or(40258437.0);
         let w = page_px(pw, self.zoom);
         let pad = 4.0 * self.zoom;
@@ -103,11 +104,6 @@ impl Doc {
             .relative()
             .ml(px(box_x))
             .w(px(box_w))
-            // on the paper unless the theme names the box a background of its own
-            .when_some(
-                crate::ui::themes::page_color("pages.source_box.background", cx),
-                |d, c| d.bg(c),
-            )
             .text_color(box_fg)
             .flex()
             .flex_col()
@@ -249,7 +245,7 @@ impl Doc {
         w: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx), cx);
+        let (box_bg, box_fg) = palette::source_box(self.dark_pages(cx));
         let theme = cx.theme().clone();
         let range = self.spans.iter().find(|s| s.kind == kind).map(|s| {
             document::trim(
@@ -419,11 +415,25 @@ fn load_font(path: &Path, index: u32, cx: &App) -> Option<Font> {
         let all: HashSet<String> = ts.all_font_names().into_iter().collect();
         names.iter().find(|n| all.contains(*n)).cloned()
     };
-    let family = known(ts).or_else(|| {
-        ts.add_fonts(vec![bytes.clone().into()]).ok()?;
-        known(ts)
-    })?;
-    let mut f = font(family);
+    // the families registered here, and how many of their files: a heading's bold is not there yet
+    // when the family is known by its regular face
+    static ADDED: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+    let mut added = ADDED.lock().unwrap_or_else(|e| e.into_inner());
+    let installed = known(ts).filter(|n| !added.contains_key(n));
+    let mut f = match installed {
+        Some(family) => font(family),
+        None => {
+            ts.add_fonts(vec![bytes.clone().into()]).ok()?;
+            let family = known(ts)?;
+            let files = added.entry(family.clone()).or_default();
+            *files += 1;
+            let mut f = font(family);
+            // GPUI keeps the faces a family had when first asked for it, by its name and
+            // features: with a feature no font has, it looks again
+            f.features = FontFeatures(Arc::new(vec![("rtdx".into(), *files)]));
+            f
+        }
+    };
     f.weight = FontWeight(attrs.weight.value());
     if attrs.style != skrifa::attribute::Style::Normal {
         f.style = FontStyle::Italic;
@@ -551,7 +561,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_box_grows_to_its_text_and_never_scrolls(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+        cx.update(crate::ui::init);
         let text = "\\textbf{Success criteria:}\n\\begin{enumerate}[nosep]\n".to_string()
             + &"    \\item No teacher has back-to-back lessons in far-apart buildings\n".repeat(14)
             + "\\end{enumerate}";
@@ -562,31 +572,31 @@ mod tests {
             (900.0, 14.0, 17.5),
             (300.0, 9.3, 11.6),
         ] {
-            let (window, view) = cx
-                .update(|cx| {
-                    gpui_kit::open_window(
-                        WindowOptions {
-                            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                                origin: point(px(0.0), px(0.0)),
-                                size: size(px(1000.0), px(4000.0)),
-                            })),
-                            ..Default::default()
-                        },
-                        cx,
-                        |window, cx| {
-                            let state = cx.new(|cx| box_state(true, window, cx));
-                            state.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
-                            cx.new(|_| BoxView {
-                                state,
-                                fit: Default::default(),
-                                width,
-                                fs,
-                                lh,
-                            })
-                        },
-                    )
-                })
-                .unwrap();
+            let value = text.clone();
+            let opening = cx.update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds {
+                            origin: point(px(0.0), px(0.0)),
+                            size: size(px(1000.0), px(4000.0)),
+                        })),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |window, cx| {
+                        let state = cx.new(|cx| box_state(true, window, cx));
+                        state.update(cx, |s, cx| s.set_value(value, window, cx));
+                        cx.new(|_| BoxView {
+                            state,
+                            fit: Default::default(),
+                            width,
+                            fs,
+                            lh,
+                        })
+                    },
+                )
+            });
+            let (window, view) = cx.foreground_executor().block_test(opening).unwrap();
             let (state, fit) = cx.read(|cx| {
                 let v = view.read(cx);
                 (v.state.clone(), v.fit.clone())

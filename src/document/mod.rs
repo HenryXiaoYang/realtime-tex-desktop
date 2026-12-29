@@ -4,6 +4,7 @@ pub mod academic;
 mod blocks;
 pub mod caret;
 pub mod element;
+pub mod file_refs;
 pub mod find;
 pub mod format;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod outline;
 pub mod pagelayout;
 pub mod preamble;
 mod preview;
+pub mod refer;
 pub mod review;
 pub mod scan;
 pub mod search;
@@ -25,6 +27,7 @@ pub mod styles;
 pub mod table;
 pub mod table_lines;
 pub mod tikz;
+pub mod whose;
 
 pub use blocks::*;
 pub use main_file::*;

@@ -17,8 +17,11 @@ src/
   document/            the document model, no UI
     preview.rs         pages from the background layout plus live paragraph overlays
     blocks.rs          editable blocks: spans, with display math split out
-    outline.rs         the section outline
+    outline.rs         the section outline, and renaming, promoting and moving headings
+    file_refs.rs       the names of files in the TeX, followed when the files move
     glyphmap.rs        click-to-source: glyph text aligned with the visible source
+    whose.rs           whose text a printed line is: the file and place a click is on, in a
+                       document of several files
     scan.rs            reading TeX without typesetting it: verbatim, formulas, pictures,
                        comments, groups, environments; text escaped as TeX
     caret.rs           where a caret stands among glyphs; typing, Enter, Tab, Backspace as edits
@@ -48,14 +51,13 @@ src/
     mod.rs             the window: the workspace, the editors and the settings
     settings/          settings and the Settings window
       model.rs         the settings, their defaults and settings.json; applying them
-      fields.rs        the controls: switch, number, dropdown, text, path, font, colour, accent
+      fields.rs        the controls: switch, number, dropdown, text, path, font
+      rows.rs          a page's groups and rows: a title and its control, matching and reset
       pages.rs         the pages and the settings each lists
-      window.rs        the Settings window
-    setting/           the Settings window's widget: gpui-component 0.9.0's, copied (Apache-2.0)
-                       so a group can hold groups
+      window.rs        the Settings window: the search, the pages' names and the page picked
     keymap.rs          the shortcuts you can change: commands, defaults, overrides, recording
     palette.rs         the editor's colours: marks on the pages, dark paper and ink
-    themes.rs          the themes (theme.json, themes/, the themes folder) and changed colours
+    themes.rs          beui's light and dark colours, and the kit's theme made from them
     projects.rs        the projects opened before, kept in projects.json
     welcome.rs         the welcome window: recent projects, new, open
     about.rs           the About window
@@ -67,8 +69,14 @@ src/
       mod.rs           title bar, project panel and status bar, laid out like Zed
       chrome.rs        the title bar (tabs, view switches, Export) and the status bar
       layout.rs        which panels step aside as the window narrows
-      project_panel.rs   the file tree and the section outline
-      files.rs         the project's files: the tree, opening in tabs, file commands
+      project_panel.rs   the panel of the file tree and the outline, with their titles and buttons
+      rows.rs          what both lists share: rows, keys, highlight, filter
+      files_panel.rs   the file tree: reading, selecting, dragging
+      file_ops.rs      moving, copying, renaming and trashing files, and undoing it
+      marks.rs         the signs on a file: Git, errors, unsaved edits, the main file
+      outline_panel.rs   the outline: going to headings, renaming and moving them
+      headings.rs      the headings of the whole document, and which can change places
+      files.rs         the project's files: opening in tabs, renaming
       search.rs        Search Project (⌘⇧F)
       ribbon.rs        the ribbon's Home tab
       insert_tab.rs    the ribbon's Insert tab
@@ -82,7 +90,6 @@ src/
       session.rs       keeping in step with rtex: layouts, live paragraphs, page images
       saved_pages.rs   the last typeset pages, shown while a document reopens
       disk.rs          the file on disk changed by something else while open
-      chapters.rs      the document's other files, given to rtex as they are now
       pages.rs         drawing a page, split around the source box, with the compile spinner
       typing.rs        Visual mode's caret: moving, typing, input methods, the typed-text overlay
       text_selection.rs  selecting text on the pages; deleting, typing over, copying, pasting it
@@ -99,10 +106,13 @@ src/
       image_move.rs    moving a figure by dragging its picture
       image_resize.rs  resizing and turning a figure's picture by its handles
       autoscroll.rs    the pages scroll while a drag nears their top or bottom
-      editing.rs       opening, typing in and leaving the box; insert spots; undo
+      blank.rs         adding a block: the + beside the text, the empty block typed into, its room
+      insert_menu.rs   what can be added as a block, and the menu that offers it
+      editing.rs       opening, typing in and leaving the box; undo
       selection.rs     block selection and block commands
       navigation.rs    hit-testing, clicks, scrolling, zoom
-      menu.rs          the right-click menu and Insert templates
+      elsewhere.rs     the note beside text of another file, and going there
+      menu.rs          the right-click menu: what the click was on, its rows, the Add templates
       spell.rs         spell checking with the system's checker
       export_progress.rs  how far a PDF export has got
       file_view.rs     non-TeX files: PDFs and images

@@ -2,6 +2,7 @@
 use super::{calm, open, scratch, wait};
 use crate::document::table;
 use crate::document::table_lines;
+use crate::ui::editor::menu::On;
 use crate::ui::editor::table_handles::{Insert, insert_spot};
 use gpui_kit::TestAppContext;
 
@@ -645,11 +646,9 @@ fn buttons_without_bars(cx: &mut TestAppContext, name: &str, tex: &str) {
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
     cx.run_until_parked();
     doc.update(cx, |d, cx| {
-        let (page, x, y, off, _) = d.menu_target.take().expect("the right-click's spot");
-        let bi = d.block_at(off.unwrap()).unwrap();
-        let cell = d.table_cell_at(bi, page, x, y);
-        assert_eq!(cell, Some((1, 0)));
-        d.table_op(bi, Op::DelRow, cell.unwrap(), cx);
+        let menu = d.menu.as_ref().expect("the right-click's menu");
+        assert_eq!(menu.on, On::Table(Some((1, 0))));
+        d.table_op(table_block(d), Op::DelRow, (1, 0), cx);
     });
     calm(cx, &doc);
     assert_eq!(cells(cx), before, "{}", src(cx));
@@ -1081,7 +1080,7 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
     let dir = scratch("table-keys-project", tex);
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             tour_seen: true,
             autosave: false,

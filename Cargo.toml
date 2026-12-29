@@ -7,14 +7,18 @@ authors = ["Henry Yang", "Kenny Lin"]
 
 [dependencies]
 anyhow = "1"
+# (no `audio`: beui is silent, and Linux needs no ALSA)
+beui = { git = "https://github.com/HenryXiaoYang/beui-for-gpui", rev = "c47c529fb2bac5facd65b48a6d24ae0362e0313b", default-features = false, features = ["alert", "animated-badge", "animated-toast-stack", "bounce-sidebar", "button", "card", "center-morph-modal", "collapsible", "color-picker", "combobox", "context-menu", "dropdown-menu", "input", "loader", "message-bubble", "popover", "select", "sparkline", "switch", "tabs", "tooltip"] }
 chrono = "0.4"
 futures = "0.3"
-gpui-kit = { version = "0.9.0", features = ["syntect"] }
+gpui-kit = { version = "1.2.0", features = ["syntect"] }
 hayro = "0.9"
 lsp-types = { version = "0.97", features = ["proposed"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# (already in the build, under `url`)
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 skrifa = "0.49"
 tiny-skia = "0.12.0"
 unicode-segmentation = "1"
@@ -32,10 +36,9 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSGeometry", "NSString", "NSRange", "NSArray"] }
 
 
-
 [dev-dependencies]
-gpui-kit = { version = "0.9.0", features = ["syntect", "test-support"] }
+gpui-kit = { version = "1.2.0", features = ["syntect", "test-support"] }
 
 # the Mac's text system for headless benchmarks that lay out real text
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui-pre-apple = "0.3.11"
+gpui_platform_apple = "=0.3.0"

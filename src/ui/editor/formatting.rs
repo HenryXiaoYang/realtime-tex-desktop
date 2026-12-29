@@ -27,7 +27,7 @@ pub enum FormatOp {
 pub struct RibbonState {
     /// The inline commands open at the caret (`textbf`, `emph`…).
     pub formats: Vec<String>,
-    pub size: &'static str,
+    pub size: Size,
     pub align: Option<Align>,
     /// The list the caret is in: `itemize`, `enumerate`.
     pub list: Option<String>,
@@ -83,24 +83,39 @@ impl Doc {
         self.active.is_none() && self.format_target().is_some()
     }
 
+    /// Whether nothing is open in a box: what goes into the text finds itself a caret.
+    pub fn can_insert(&self) -> bool {
+        self.active.is_none()
+    }
+
+    /// Whether [`Doc::ready_caret`] has somewhere to put one.
+    pub fn has_text_block(&self) -> bool {
+        self.caret.is_some() || (0..self.blocks.len()).any(|bi| self.is_text_block(bi))
+    }
+
     /// What the ribbon shows for the caret.
     pub fn ribbon_state(&self) -> RibbonState {
         let headings = format::heading_levels(&self.source);
         let Some(t) = self.format_target().filter(|_| self.active.is_none()) else {
             return RibbonState {
-                size: "normalsize",
                 headings,
                 ..Default::default()
             };
         };
         let Some(blocks) = self.target_blocks(&t) else {
             return RibbonState {
-                size: "normalsize",
                 headings,
                 enabled: true,
                 ..Default::default()
             };
         };
+        if let Some(b) = self.caret.as_ref().and_then(|c| c.blank.as_ref()) {
+            return RibbonState {
+                headings,
+                enabled: true,
+                ..b.item.shown()
+            };
+        }
         let item = document::caret::item_at(&self.source, t.start);
         let (font, color) = format::font_and_color_at(&self.source, blocks.clone(), t.start);
         RibbonState {
@@ -132,6 +147,9 @@ impl Doc {
         self.leave(window, cx);
         self.focus.focus(window, cx);
         let attributed = !id.is_empty() && matches!(op, FormatOp::Inline("added" | "deleted"));
+        if self.in_blank() {
+            return self.format_blank(&op, cx);
+        }
         let define = if attributed {
             let def = format!("\\definechangesauthor{{{id}}}");
             let pre = document::preamble::begin_document(&self.source);
@@ -143,7 +161,7 @@ impl Doc {
             };
             if let Some(at) = pre {
                 (!declared(&self.source[..at])).then_some(def)
-            } else if self.files().others().iter().any(|s| declared(s)) {
+            } else if self.files(cx).others().iter().any(|s| declared(s)) {
                 None
             } else {
                 self.status =
@@ -221,7 +239,12 @@ impl Doc {
 
     /// The packages `packages` before `\begin{document}` when the preamble lacks them, with a
     /// note in the status bar (the caret and selection follow); fontspec also names LuaLaTeX.
+    /// In a file with no preamble they are wanted of the main one.
     pub(super) fn add_packages(&mut self, packages: &[&str], cx: &mut Context<Self>) {
+        if document::preamble::begin_document(&self.source).is_none() {
+            self.wanted.extend(packages.iter().map(|p| p.to_string()));
+            return;
+        }
         let mut added = vec![];
         for p in packages {
             if let Some((at, text)) = format::add_package(&self.source, p) {

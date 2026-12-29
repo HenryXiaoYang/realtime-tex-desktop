@@ -296,7 +296,7 @@ impl Doc {
                         div()
                             .id("image-move")
                             .role(Role::Button)
-                            .aria_label("Move the figure")
+                            .aria_label("Move the picture")
                             .absolute()
                             .left(px(l))
                             .top(px(t))

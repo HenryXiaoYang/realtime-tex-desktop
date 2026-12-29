@@ -2,7 +2,6 @@
 // listed by file in the project panel's place; one chosen opens its file with the match selected.
 use super::*;
 use crate::document::search::{Hit, Index, search};
-use crate::ui::Tip;
 use crate::ui::editor::read_text;
 use settings::AppSettings;
 use std::collections::HashSet;
@@ -29,7 +28,7 @@ pub(super) struct Found {
 }
 
 pub(super) struct ProjectSearch {
-    query: Entity<InputState>,
+    query: Entity<TextField>,
     found: Found,
     /// The query and match case `found` answers.
     asked: (String, bool),
@@ -83,19 +82,19 @@ fn walk(
         .into_iter()
         .flatten()
         .flatten()
+        .map(|e| (e.path(), e.file_name().to_string_lossy().to_string()))
+        .map(|(path, name)| (path.is_dir(), name, path))
         .collect();
-    entries.sort_by_key(|e| (!e.path().is_dir(), e.file_name()));
-    for e in entries {
+    entries.sort_by(|a, b| files_panel::in_order((a.0, &a.1), (b.0, &b.1)));
+    for (folder, name, path) in entries {
         *seen += 1;
         if *seen > MOST_ENTRIES {
             break;
         }
-        let name = e.file_name().to_string_lossy().to_string();
         if files::hidden(&name, s) || ["target", "node_modules"].contains(&name.as_str()) {
             continue;
         }
-        let path = e.path();
-        if path.is_dir() {
+        if folder {
             walk(root, &path, s, inside, seen, out, accept);
         } else if path.is_file() && accept(&name) {
             out.push(crate::ui::slashed(path.strip_prefix(root).unwrap_or(&path)));
@@ -158,20 +157,19 @@ fn indexed_search(
 
 /// What the view says under the query.
 fn summary(found: &Found) -> String {
-    let n = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut said = match found.total {
         0 => "No matches".to_string(),
         t if t > MOST => format!("The first {MOST} of {t} matches"),
         t => format!(
             "{} in {}",
-            n(t, "match", "matches"),
-            n(found.files.len(), "file", "files")
+            count(t, "match", "matches"),
+            count(found.files.len(), "file", "files")
         ),
     };
     if found.unreadable > 0 {
         said += &format!(
             " · {} could not be read",
-            n(found.unreadable, "file", "files")
+            count(found.unreadable, "file", "files")
         );
     }
     if found.stopped {
@@ -191,9 +189,9 @@ impl Workspace {
             self.fit.left_anyway = true;
         }
         if self.search.is_none() {
-            let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search the project"));
-            let sub = cx.subscribe_in(&query, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
+            let query = cx.new(|cx| TextField::new(window, cx).placeholder("Search the project"));
+            let sub = cx.subscribe_in(&query, window, |this, _, ev: &FieldEvent, _, cx| {
+                if matches!(ev, FieldEvent::Change) {
                     this.run_search(cx);
                 }
             });
@@ -209,12 +207,10 @@ impl Workspace {
             });
         }
         if let Some(p) = &self.search {
-            p.query.update(cx, |s, cx| {
-                if let Some(t) = picked {
-                    s.set_value(t, window, cx);
-                }
-                s.focus(window, cx);
-            });
+            if let Some(t) = picked {
+                p.query.update(cx, |s, cx| s.set_text(t, cx));
+            }
+            crate::ui::controls::focus(&p.query, window, cx);
         }
         self.run_search(cx);
         cx.notify();
@@ -232,7 +228,7 @@ impl Workspace {
     /// made is dropped.
     pub(super) fn run_search(&mut self, cx: &mut Context<Self>) {
         let Some(p) = &self.search else { return };
-        let query = p.query.read(cx).value().to_string();
+        let query = p.query.read(cx).text().to_string();
         let settings = AppSettings::get(cx).clone();
         let case = settings.find_match_case;
         let open: Vec<(String, String)> = self
@@ -332,9 +328,10 @@ impl Workspace {
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.muted_foreground)
-            .child("SEARCH PROJECT")
+            .child("Search Project")
             .child(
                 tool("search-close", "icons/x.svg", "Close (Esc)")
+                    .aside()
                     .on_click(cx.listener(|this, _, w, cx| this.close_search(w, cx))),
             );
         let query = div()
@@ -342,7 +339,12 @@ impl Workspace {
             .items_center()
             .gap_1()
             .px_2()
-            .child(div().flex_1().min_w_0().child(Input::new(&p.query).small()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(small_input(&p.query).aria_label("Search Project")),
+            )
             .child(
                 tool("search-case", "icons/case-sensitive.svg", "Match case")
                     .selected(case)
@@ -351,7 +353,7 @@ impl Workspace {
                         this.run_search(cx);
                     })),
             );
-        let said = if p.query.read(cx).value().trim().is_empty() {
+        let said = if p.query.read(cx).text().trim().is_empty() {
             String::new()
         } else if p.searching {
             "Searching…".into()
@@ -363,42 +365,49 @@ impl Workspace {
         for (path, hits) in &p.found.files {
             let folded = p.folded.contains(path);
             let of = path.clone();
+            let id = ElementId::Name(format!("search-file {path}").into());
             rows.push(
-                div()
-                    .id(ElementId::Name(format!("search-file {path}").into()))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .h(px(22.0))
-                    .px_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.sidebar_accent))
-                    .child(
-                        Icon::default()
-                            .path(if folded {
-                                "icons/chevron-right.svg"
-                            } else {
-                                "icons/chevron-down.svg"
-                            })
-                            .size_3(),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(path.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(hits.len().to_string()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(p) = this.search.as_mut()
-                            && !p.folded.remove(&of)
-                        {
-                            p.folded.insert(of.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+                tab::pressable(
+                    id.clone(),
+                    path.clone(),
+                    div()
+                        .id(id)
+                        .role(Role::Button)
+                        .aria_expanded(!folded)
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .h(px(24.0))
+                        .px_1p5()
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.sidebar_accent))
+                        .child(
+                            Icon::default()
+                                .path(if folded {
+                                    "icons/chevron-right.svg"
+                                } else {
+                                    "icons/chevron-down.svg"
+                                })
+                                .size_3(),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(path.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(hits.len().to_string()),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(p) = this.search.as_mut()
+                                && !p.folded.remove(&of)
+                            {
+                                p.folded.insert(of.clone());
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
             );
             if folded {
                 n += hits.len();
@@ -408,46 +417,55 @@ impl Workspace {
                 let (of, to) = (path.clone(), hit.clone());
                 let id = n;
                 n += 1;
+                let name = format!(
+                    "Line {}: {}{}{}",
+                    hit.line, hit.before, hit.found, hit.after
+                );
                 rows.push(
-                    div()
-                        .id(("search-hit", id))
-                        .debug_selector(move || format!("search-hit-{id}"))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(22.0))
-                        .pl_5()
-                        .pr_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.sidebar_accent))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(hit.line.to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(hit.before.clone())
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::BOLD)
-                                        .bg(theme.selection)
-                                        .child(hit.found.clone()),
-                                )
-                                .child(hit.after.clone()),
-                        )
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.open_hit(of.clone(), to.clone(), w, cx)
-                        }))
-                        .into_any_element(),
+                    tab::pressable(
+                        ("search-hit", id),
+                        name,
+                        div()
+                            .id(("search-hit", id))
+                            .role(Role::Button)
+                            .debug_selector(move || format!("search-hit-{id}"))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .h(px(24.0))
+                            .pl_6()
+                            .pr_1p5()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.sidebar_accent))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(hit.line.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(hit.before.clone())
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::BOLD)
+                                            .bg(theme.selection)
+                                            .child(hit.found.clone()),
+                                    )
+                                    .child(hit.after.clone()),
+                            )
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.open_hit(of.clone(), to.clone(), w, cx)
+                            })),
+                    )
+                    .into_any_element(),
                 );
             }
         }
@@ -479,6 +497,8 @@ impl Workspace {
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&p.scroll)
+                        .reveals_in(&p.scroll)
+                        .tools("results", 1)
                         .px_1()
                         .text_sm()
                         .children(rows),
@@ -604,7 +624,7 @@ pub(super) mod tests {
     ) -> (gpui_kit::Entity<Workspace>, &'a mut VisualTestContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::editor::bind_keys(cx);
             crate::ui::keymap::bind_all(cx);
@@ -716,7 +736,7 @@ pub(super) mod tests {
         );
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::keymap::bind_all(cx);
         });

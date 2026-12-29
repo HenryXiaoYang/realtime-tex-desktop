@@ -1,11 +1,12 @@
 // Discussions travel with the project without changing printed content.
 use super::{insert_tab::MatchMode, navigate::row, *};
 use crate::document::review;
-use gpui_kit::component::{
-    WindowExt,
-    input::{Textarea, TextareaState},
-};
-use std::{fs, io, ops::Range};
+use crate::ui::controls::text_area;
+use beui::alert::{Alert, AlertVariant};
+use beui::card::{Card, CardVariant};
+use beui::message_bubble::{MessageBubble, MessageBubbleVariant, MessageSide};
+use beui::text::text;
+use std::{cell::Cell, fs, io, ops::Range};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 struct Thread {
@@ -121,21 +122,48 @@ fn brief(s: &str) -> String {
         .collect()
 }
 
+/// A passage to read under what it is, scrolling past `height`.
+pub(super) fn passage(what: &str, body: &str, height: f32, cx: &App) -> Card {
+    let what = SharedString::from(what.to_owned());
+    Card::new(what.clone())
+        .variant(CardVariant::Muted)
+        .px_4()
+        .py_3()
+        .gap_1()
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(cx.theme().muted_foreground)
+                .child(what),
+        )
+        .child(
+            div()
+                .id("passage")
+                .max_h(px(height))
+                .overflow_y_scroll()
+                .text_size(px(13.0))
+                .child(body.trim_end_matches(['\r', '\n']).to_owned()),
+        )
+}
+
 pub(super) fn decision(
     doc: Entity<Doc>,
     source: Rc<String>,
     title: String,
-    body: String,
+    passages: [(&'static str, String); 2],
     options: Vec<(&'static str, String)>,
     w: &mut Window,
     cx: &mut App,
 ) {
     let choices = Rc::new(options);
-    w.open_dialog(cx, move |dialog, _, _| {
-        let mut buttons = div().flex().gap_2();
+    widgets::open_dialog(w, cx, move |dialog, _, cx| {
+        let mut dialog = dialog.title(title.clone()).w(px(640.));
+        for (what, body) in &passages {
+            dialog = dialog.child(passage(what, body, 170., cx));
+        }
         for (i, (label, _)) in choices.iter().enumerate() {
             let (doc, source, choices) = (doc.clone(), source.clone(), choices.clone());
-            buttons = buttons.child(
+            dialog = dialog.action(
                 Button::new(("decision", i))
                     .debug_selector(move || format!("review-{i}"))
                     .label(*label)
@@ -146,17 +174,6 @@ pub(super) fn decision(
             );
         }
         dialog
-            .title(title.clone())
-            .w(px(640.))
-            .child(
-                div()
-                    .id("change-detail")
-                    .max_h(px(340.))
-                    .overflow_y_scroll()
-                    .text_sm()
-                    .child(body.clone()),
-            )
-            .child(buttons)
     });
 }
 
@@ -177,32 +194,48 @@ impl Workspace {
     }
     pub(super) fn set_reviewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let id = cx.new(|cx| {
-            InputState::new(w, cx)
-                .default_value(self.reviewer.clone())
+            TextField::new(w, cx)
+                .with_text(self.reviewer.clone())
                 .placeholder("Reviewer ID")
         });
         let ws = cx.entity().downgrade();
-        let first = std::cell::Cell::new(true);
-        let error = Rc::new(std::cell::RefCell::new(String::new()));
-        w.open_dialog(cx,move|dialog,w,cx|{
-            if first.replace(false){id.focus_handle(cx).focus(w,cx);}
-            let (id,ws,error)=(id.clone(),ws.clone(),error.clone());
-            let hint=error.borrow().clone();
-            let info="Use up to 32 letters (A–Z) or digits in this window. Leave blank for anonymous edits.";
-            dialog.title("Set Reviewer ID")
-                .child(info)
-                .child(Input::new(&id))
-                .child(div().text_color(cx.theme().danger).child(hint))
-                .child(Button::new("reviewer").debug_selector(||"apply-id".into()).primary().label("Apply").on_click(move|_,w,cx|{
-                    let value=id.read(cx).value().trim().to_owned();
-                    if value.len()>32 || !value.chars().all(|c|c.is_ascii_alphanumeric()){
-                        *error.borrow_mut()="Enter only letters and digits, up to 32 characters.".into();
-                        w.refresh();
-                        return;
-                    }
-                    let _=ws.update(cx,|ws,cx|{ws.reviewer=value.clone();cx.notify()});
-                    w.close_dialog(cx);
-                }))
+        let wrong = Rc::new(Cell::new(false));
+        w.open_dialog(cx, move |dialog, _, _| {
+            let (id, ws, wrong_set) = (id.clone(), ws.clone(), wrong.clone());
+            let field = text_input(&id).aria_label("Reviewer ID").error(
+                wrong
+                    .get()
+                    .then_some("Enter only letters and digits, up to 32 characters."),
+            );
+            let apply = Rc::new(move |w: &mut Window, cx: &mut App| {
+                let value = id.read(cx).text().trim().to_owned();
+                if value.len() > 32 || !value.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    wrong_set.set(true);
+                    w.refresh();
+                    return;
+                }
+                let _ = ws.update(cx, |ws, cx| {
+                    ws.reviewer = value;
+                    cx.notify()
+                });
+                w.close_dialog(cx);
+            });
+            let enter = apply.clone();
+            dialog
+                .title("Set Reviewer ID")
+                .description(
+                    "Use up to 32 letters (A–Z) or digits in this window. Leave blank for \
+                     anonymous edits.",
+                )
+                .child(field.on_submit(move |_, w, cx| enter(w, cx)))
+                .action(dialog::cancel("reviewer-cancel"))
+                .action(
+                    Button::new("reviewer")
+                        .debug_selector(|| "apply-id".into())
+                        .primary()
+                        .label("Apply")
+                        .on_click(move |_, w, cx| apply(w, cx)),
+                )
         });
     }
     pub(super) fn review_changes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -249,7 +282,7 @@ impl Workspace {
                 doc.clone(),
                 source.clone(),
                 format!("Change by {}", m.author),
-                format!("Before\n{}\n\nAfter\n{}", show(m.before), show(m.after)),
+                [("Before", show(m.before)), ("After", show(m.after))],
                 vec![("Accept", yes), ("Reject", no)],
                 w,
                 cx,
@@ -380,8 +413,8 @@ impl Workspace {
             self.reviewer.clone()
         };
         let input = cx.new(|cx| {
-            TextareaState::new(w, cx)
-                .rows(3)
+            TextField::new(w, cx)
+                .multiline(true)
                 .placeholder("Write a comment")
         });
         let error = Rc::new(std::cell::RefCell::new(String::new()));
@@ -401,30 +434,79 @@ impl Workspace {
         } else {
             format!("{} · original passage unavailable", thread.file)
         };
-        let first = std::cell::Cell::new(true);
-        w.open_dialog(cx, move |dialog, w, cx| {
-            if !thread.resolved && first.replace(false) {
-                input.focus_handle(cx).focus(w, cx);
+        // resolved, it has no field to take the keys: Enter must not reopen it
+        let buttons_only = thread.resolved;
+        let build = move |dialog: dialog::Dialog, w: &mut Window, cx: &mut App| {
+            // in a low window the field and the buttons stay in view
+            let log_height = px(250.)
+                .min(w.viewport_size().height - px(430.))
+                .max(px(100.));
+            let muted = cx.theme().muted_foreground;
+            let mut log = div().flex().flex_col().gap_3();
+            for (i, m) in thread.messages.iter().enumerate() {
+                let mine = m.author == author;
+                let bubble = MessageBubble::new("bubble").child(text(m.text.clone()).id("text"));
+                log = log.child(
+                    div()
+                        .id(("message", i))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .when(mine, |d| d.items_end())
+                        .child(
+                            div()
+                                .px_1()
+                                .text_size(px(12.0))
+                                .text_color(muted)
+                                .child(format!("{} · {}", m.author, m.when)),
+                        )
+                        .child(if mine {
+                            bubble
+                                .variant(MessageBubbleVariant::Solid)
+                                .align(MessageSide::End)
+                        } else {
+                            bubble
+                        }),
+                );
             }
-            let mut log = div()
-                .id("discussion-log")
-                .max_h(px(250.))
-                .overflow_y_scroll()
-                .text_sm()
-                .child(format!("{location}\n{}", brief(&thread.summary())));
-            for m in &thread.messages {
-                log = log
-                    .child(
+            let failed = error.borrow().clone();
+            let mut dialog = dialog
+                .title(title)
+                .w(px(540.))
+                .child(passage(&location, &brief(&thread.summary()), 80., cx))
+                .when(!new, |d| {
+                    d.child(
                         div()
-                            .mt_3()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{} · {}", m.author, m.when)),
+                            .id("discussion-log")
+                            .max_h(log_height)
+                            .overflow_y_scroll()
+                            .child(log),
                     )
-                    .child(div().child(m.text.clone()));
-            }
-            let mut buttons = div().flex().gap_2();
-            for toggle in [false, true] {
+                })
+                .when(!thread.resolved, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .px_1()
+                                    .text_size(px(12.0))
+                                    .text_color(muted)
+                                    .child(format!("Writing as {author}")),
+                            )
+                            .child(text_area(&input, 4, if new { "Comment" } else { "Reply" })),
+                    )
+                })
+                .children((!failed.is_empty()).then(|| {
+                    Alert::new("thread-error")
+                        .variant(AlertVariant::Destructive)
+                        .show_icon(true)
+                        .text_color(cx.theme().danger)
+                        .title(failed)
+                }));
+            for toggle in [true, false] {
                 if (toggle && new) || (!toggle && thread.resolved) {
                     continue;
                 }
@@ -442,16 +524,17 @@ impl Workspace {
                     author.clone(),
                     error.clone(),
                 );
-                buttons = buttons.child(
+                dialog = dialog.action(
                     Button::new(label)
                         .debug_selector(move || format!("thread-{label}"))
                         .label(label)
+                        .map(|b| if toggle { b.outline() } else { b.primary() })
                         .on_click(move |_, w, cx| {
                             let mut next = old.clone();
                             if toggle {
                                 next.resolved = !old.resolved
                             } else {
-                                let text = input.read(cx).value().trim().to_string();
+                                let text = input.read(cx).text().trim().to_string();
                                 if text.is_empty() {
                                     return;
                                 }
@@ -474,20 +557,12 @@ impl Workspace {
                 );
             }
             dialog
-                .title(title)
-                .w(px(540.))
-                .child(log)
-                .when(!thread.resolved, |d| {
-                    d.child(format!("Writing as {author}"))
-                        .child(Textarea::new(&input))
-                })
-                .child(
-                    div()
-                        .text_color(cx.theme().danger)
-                        .child(error.borrow().clone()),
-                )
-                .child(buttons)
-        });
+        };
+        if buttons_only {
+            widgets::open_dialog(w, cx, build)
+        } else {
+            w.open_dialog(cx, build)
+        }
     }
 }
 
@@ -499,6 +574,7 @@ mod tests {
     #[gpui_kit::test]
     fn review_dialogs_save_and_resolve_a_thread(cx: &mut gpui_kit::TestAppContext) {
         use super::super::search::tests::untouched;
+        use crate::ui::dialog::WindowExt;
         let root = project(
             "discussion-ui",
             &[("note.txt", br"First \added[id=Ana]{one} \deleted{two}")],
@@ -512,30 +588,46 @@ mod tests {
             cx.simulate_click(b.center(), Default::default());
             cx.run_until_parked();
         };
+        // a new dialog, and the frame that hands it the keys
+        let opened = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+        };
         ws.update_in(cx, |ws, w, cx| ws.set_reviewer(w, cx));
-        cx.run_until_parked();
+        opened(cx);
         cx.simulate_input("Lin");
         click(cx, "apply-id");
         assert_eq!(cx.read(|cx| ws.read(cx).reviewer.clone()), "Lin");
         ws.update_in(cx, |ws, w, cx| ws.start_thread(w, cx));
-        cx.run_until_parked();
+        opened(cx);
         cx.simulate_input("Please check");
         click(cx, "thread-Comment");
         assert_eq!(read(&root).unwrap()[0].messages[0].author, "Lin");
         for action in ["thread-Reply", "thread-Resolve", "thread-Reopen"] {
             ws.update_in(cx, |ws, w, cx| ws.show_threads(w, cx));
-            cx.run_until_parked();
+            opened(cx);
             cx.simulate_keystrokes("enter");
-            cx.run_until_parked();
+            opened(cx);
             if action == "thread-Reply" {
                 cx.simulate_input("Checked")
+            }
+            if action == "thread-Reopen" {
+                // Enter as it opens closes it, and does not reopen the thread
+                cx.simulate_keystrokes("enter");
+                opened(cx);
+                assert!(!cx.update(|w, cx| w.has_active_dialog(cx)));
+                assert!(read(&root).unwrap()[0].resolved);
+                ws.update_in(cx, |ws, w, cx| ws.show_threads(w, cx));
+                opened(cx);
+                cx.simulate_keystrokes("enter");
+                opened(cx);
             }
             click(cx, action);
             assert_eq!(read(&root).unwrap()[0].resolved, action == "thread-Resolve");
         }
         assert_eq!(read(&root).unwrap()[0].messages.len(), 2);
         ws.update_in(cx, |ws, w, cx| ws.review_changes(w, cx));
-        cx.run_until_parked();
+        opened(cx);
         cx.simulate_keystrokes("enter");
         click(cx, "review-0");
         assert_eq!(

@@ -72,6 +72,11 @@ impl Doc {
         Some((r.clone(), self.source.get(r)?.to_string()))
     }
 
+    /// Whether the text at source offset `off` is on the pages yet.
+    pub fn box_ready(&self, off: usize) -> bool {
+        self.block_at(off).is_some()
+    }
+
     /// Edit the block at source offset `off` (an outline heading).
     pub fn edit_at(&mut self, off: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.block_at(off) {
@@ -122,9 +127,11 @@ impl Doc {
         }
     }
 
+    /// The source of blocks `lo..=hi`, marked as such for a paste back here.
     pub(super) fn copy_blocks(&self, lo: usize, hi: usize, cx: &mut App) {
         if let Some((_, t)) = self.blocks_source(lo, hi) {
-            cx.write_to_clipboard(ClipboardItem::new_string(t));
+            let tagged = format!("{}{t}", text_selection::BLOCKS_TAG);
+            cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(t, tagged));
         }
     }
 

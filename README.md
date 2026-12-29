@@ -20,7 +20,7 @@ them as in a word processor. Click in a paragraph for a caret and type. rtex re-
 paragraph in milliseconds, so the lines reflow as you write. Bold, fonts, lists and styles come
 from a Word-like ribbon, and each one is an edit to the `.tex` file. Double-click a formula to edit
 its TeX in a panel under it. To work in TeX anywhere else, right-click a paragraph and choose
-**Edit Source**. Its source opens in place, and the rest of the page stays typeset. The app is
+**More → Edit LaTeX**. Its source opens in place, and the rest of the page stays typeset. The app is
 written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 
 ![Typing on a typeset page. The sentence "Copper spreads heat nine times faster than steel." goes in after "axis." and the paragraph reflows with each keystroke. Then "nine" is double-clicked and made bold with ⌘B.](docs/images/typing.gif)
@@ -28,7 +28,7 @@ written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 ## Highlights
 
 - Type, select, copy and undo on the typeset pages, with input methods composing in place.
-- Format text from a Word-like ribbon: fonts, sizes, colours, lists, alignment and styles.
+- Format text from a Word-like ribbon: fonts, sizes, colors, lists, alignment and styles.
 - Edit a formula in a panel with symbol buttons while the page redraws it on each keystroke.
 - Open any paragraph, macro, reference or citation as its TeX source in place.
 - Insert tables, pictures, TikZ pictures, links, cross-references, footnotes and citations.
@@ -38,7 +38,7 @@ written in Rust with [GPUI](https://gpui.rs) (through gpui-kit).
 - Drag a picture or any block to a new place; wrap text around pictures; crop them.
 - Spell check with the system's dictionaries, comments, named text styles and tracked changes.
 - Export a PDF.
-- Pick a light and a dark theme, including ports of VS Code themes, and change any color.
+- Work in light or dark, or follow the system.
 
 The [guide](docs/guide.md) describes every feature.
 
@@ -84,6 +84,7 @@ launch.
 | ⌘Z / ⌘⇧Z | Undo / redo |
 | ⌘B ⌘I ⌘U | Bold, italic, underline |
 | ⌘M | Insert a formula |
+| ⌘↩ | Add a paragraph, table, picture… below |
 | ⌘F | Find (⌘⌥F with the replace row) |
 | ⌘⇧E | Switch between Visual and Source |
 | ⌘⇧R | Recompile (full LaTeX run) |

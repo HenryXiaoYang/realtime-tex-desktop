@@ -1,6 +1,10 @@
 use super::*;
 use crate::engine::project::{self, Profile};
+use beui::animated_badge::{AnimatedBadge, AnimatedBadgeSize, AnimatedBadgeStatus};
+use beui::sparkline::Sparkline;
+use beui::switch::Switch;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 
 #[derive(Default, Serialize, Deserialize, PartialEq, Clone)]
 pub(super) struct Session {
@@ -138,12 +142,13 @@ impl Workspace {
 }
 
 use crate::engine::packages;
-use gpui_kit::component::WindowExt;
+use crate::ui::dialog::WindowExt;
 type Action = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
 fn action(label: &'static str, c: &Context<Workspace>, f: Action) -> Button {
     let weak = c.entity().downgrade();
     Button::new(label)
         .small()
+        .outline()
         .label(label)
         .on_click(move |_, w, c| {
             w.close_dialog(c);
@@ -154,81 +159,149 @@ fn action(label: &'static str, c: &Context<Workspace>, f: Action) -> Button {
         })
 }
 
+/// How many inactive engines can stay warm.
+const WARM: [(&str, Option<&str>, &str); 5] = [
+    ("0", None, "0"),
+    ("1", None, "1"),
+    ("2", None, "2"),
+    ("3", None, "3"),
+    ("4", None, "4"),
+];
+
+/// The time for a fast layout as typed: empty, the one in Settings; None when it is no such time.
+fn fast_budget(typed: &str) -> Option<Option<u32>> {
+    match typed.trim() {
+        "" => Some(None),
+        ms => ms.parse().ok().filter(|ms| *ms <= 60000).map(Some),
+    }
+}
+
+/// The page images a tab keeps, in MiB.
+fn image_budget(typed: &str) -> Option<usize> {
+    typed.trim().parse().ok().filter(|n| (32..=512).contains(n))
+}
+
+/// A row of segments and what they are for.
+fn choice(label: &'static str, segments: AnyElement) -> impl IntoElement {
+    div()
+        .id(label)
+        .role(Role::Group)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .px_1()
+        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
+        .child(segments)
+}
+
+/// A line of a report as a row: what it is about, then after `gap` what is said of it.
+fn entry(line: &str, gap: &str, c: &App) -> Div {
+    let theme = c.theme();
+    let (name, said) = line.split_once(gap).unwrap_or((line, ""));
+    let bad = said == "Missing" || said.ends_with("slow load");
+    div()
+        .flex()
+        .justify_between()
+        .gap_4()
+        .py_1p5()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(div().min_w_0().child(name.to_owned()))
+        .child(
+            div()
+                .flex_none()
+                .text_color(if bad {
+                    theme.warning
+                } else {
+                    theme.muted_foreground
+                })
+                .child(said.trim().to_owned()),
+        )
+}
+
 impl Workspace {
     pub(super) fn dashboard(&self, c: &Context<Self>) -> impl IntoElement + use<> {
-        let tabs = self.tabs.clone();
-        let mut rows = div()
-            .id("timings")
-            .max_h(px(142.))
-            .overflow_y_scroll()
-            .text_sm();
-        for tab in tabs {
+        let muted = c.theme().muted_foreground;
+        let mut rows = div().id("timings").max_h(px(156.)).overflow_y_scroll();
+        for (i, tab) in self.tabs.iter().enumerate() {
             let d = tab.read(c);
             if !d.tex {
                 continue;
             }
-            let state = if d.compiling {
-                "Compiling"
+            let (state, status) = if d.compiling {
+                ("Compiling", AnimatedBadgeStatus::Loading)
             } else if d.engine_live() {
-                "Ready"
+                ("Ready", AnimatedBadgeStatus::Success)
             } else {
-                "Idle"
+                ("Idle", AnimatedBadgeStatus::Neutral)
             };
             let series = d.compile_series();
-            let max = series.iter().copied().max().unwrap_or(1).max(1);
-            let bars = div()
-                .flex()
-                .items_end()
-                .gap_0p5()
-                .h(px(28.))
-                .children(series.iter().map(|&v| {
-                    div()
-                        .bg(if v * 4 > max * 3 {
-                            c.theme().link
-                        } else {
-                            c.theme().muted_foreground
-                        })
-                        .w(px(4.))
-                        .h(px(2. + 25. * v as f32 / max as f32))
-                }));
+            let line = (series.len() > 1).then(|| {
+                Sparkline::new(
+                    "times",
+                    format!("Compile times of {}", d.path),
+                    series.iter().map(|&ms| ms as f64),
+                )
+                .height(px(28.))
+                .format_value(|ms| format!("{ms} ms"))
+            });
             rows = rows.child(
                 div()
+                    .id(("timing", i))
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .py_1()
+                    .gap_4()
+                    .py_2()
                     .border_b_1()
                     .border_color(c.theme().border)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().child(format!("{}   ·   {state}", d.path)))
+                            .child(div().truncate().child(d.path.clone()))
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(c.theme().muted_foreground)
+                                    .text_size(px(12.))
+                                    .text_color(muted)
                                     .child(d.timing_label()),
                             ),
                     )
-                    .child(bars),
+                    .child(div().flex_none().w(px(140.)).children(line))
+                    .child(
+                        AnimatedBadge::new("state")
+                            .size(AnimatedBadgeSize::Sm)
+                            .status(status)
+                            .label(state)
+                            // (its own green is 3.3:1 in the light)
+                            .text_color(if status == AnimatedBadgeStatus::Success {
+                                c.theme().foreground
+                            } else {
+                                muted
+                            })
+                            .flex_none(),
+                    ),
             );
         }
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
+                    .tools("engine", 1)
                     .child(action("Project Engine", c, Self::engine_settings))
                     .child(action("Offline Packages", c, Self::dependencies))
                     .child(action("Profile Packages", c, Self::profile_packages)),
             )
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(13.))
+                    .text_color(muted)
                     .child("Full compile history · latest on the right"),
             )
             .child(rows)
@@ -244,75 +317,125 @@ impl Workspace {
     }
     pub(super) fn engine_settings(&mut self, w: &mut Window, c: &mut Context<Self>) {
         let p = &self.runtime.profile;
-        self.form(
-            "Project Engine",
-            vec![
-                (
-                    "Fast layout budget in ms · blank inherits Settings",
-                    p.fast_ms.map(|v| v.to_string()).unwrap_or_default(),
-                ),
-                (
-                    "Picture cache · on, off or inherit",
-                    p.cache
-                        .map_or("inherit", |b| if b { "on" } else { "off" })
-                        .into(),
-                ),
-                (
-                    "Inactive engines to keep warm · 0–4",
-                    p.background().to_string(),
-                ),
-                (
-                    "Page images per tab in MiB · 32–512",
-                    if p.budget == 0 { 96 } else { p.budget }.to_string(),
-                ),
-            ],
-            false,
-            "Save and Restart",
-            Rc::new(|s, v, w, c| {
-                let parse = || -> Option<Profile> {
-                    let fast = v[0].trim();
-                    let fast_ms = if fast.is_empty() {
-                        None
-                    } else {
-                        Some(fast.parse::<u32>().ok().filter(|n| *n <= 60000)?)
-                    };
-                    let cache = match v[1].trim().to_lowercase().as_str() {
+        let (fast, budget) = (
+            p.fast_ms.map(|v| v.to_string()).unwrap_or_default(),
+            if p.budget == 0 { 96 } else { p.budget }.to_string(),
+        );
+        // what is picked: the picture cache, and how many inactive engines stay warm
+        let picked = Rc::new(Cell::new((
+            p.cache
+                .map_or("inherit", |on| if on { "on" } else { "off" }),
+            WARM[p.background()].0,
+        )));
+        let fast = c.new(|c| {
+            TextField::new(w, c)
+                .with_text(fast)
+                .placeholder("As in Settings")
+        });
+        let budget = c.new(|c| TextField::new(w, c).with_text(budget));
+        // (told off only once they ask to save)
+        let asked = Rc::new(Cell::new(false));
+        let weak = c.entity().downgrade();
+        let save = {
+            let (fast, budget, picked, asked) =
+                (fast.clone(), budget.clone(), picked.clone(), asked.clone());
+            Rc::new(move |w: &mut Window, c: &mut App| {
+                let (Some(fast_ms), Some(budget)) = (
+                    fast_budget(fast.read(c).text()),
+                    image_budget(budget.read(c).text()),
+                ) else {
+                    asked.set(true);
+                    w.refresh();
+                    return;
+                };
+                let (cache, inactive) = picked.get();
+                let profile = Profile {
+                    fast_ms,
+                    cache: match cache {
                         "on" => Some(true),
                         "off" => Some(false),
-                        "inherit" => None,
-                        _ => return None,
-                    };
-                    let inactive = Some(v[2].trim().parse().ok().filter(|n| *n <= 4)?);
-                    let budget = v[3]
-                        .trim()
-                        .parse()
-                        .ok()
-                        .filter(|n| (32..=512).contains(n))?;
-                    Some(Profile {
-                        fast_ms,
-                        cache,
-                        inactive,
-                        budget,
-                    })
+                        _ => None,
+                    },
+                    inactive: inactive.parse().ok(),
+                    budget,
                 };
-                if let Some(p) = parse() {
-                    match p.save(&s.root) {
+                w.close_dialog(c);
+                let _ = weak.update(c, |s, c| {
+                    match profile.save(&s.root) {
                         Ok(()) => {
-                            s.runtime.profile = p;
+                            s.runtime.profile = profile;
                             s.reconfigure(w, c);
                             s.status = "Project preferences saved".into()
                         }
                         Err(e) => s.status = e,
                     }
-                } else {
-                    s.status =
-                        "Use 0–60000 ms, on/off/inherit, 0–4 inactive engines and 32–512 MiB".into()
-                }
-                c.notify();
-            }),
-            w,
-            c,
-        );
+                    c.notify();
+                });
+            })
+        };
+        w.open_dialog(c, move |dialog, _, c| {
+            let asked = asked.get();
+            let wrong = |bad: bool, what: &'static str| (asked && bad).then_some(what);
+            let (cache, warm) = picked.get();
+            let (pick_cache, pick_warm) = (picked.clone(), picked.clone());
+            let [enter, also_enter, save] = [(); 3].map(|_| save.clone());
+            dialog
+                .title("Project Engine")
+                .w(px(460.))
+                .child(
+                    text_input(&fast)
+                        .label("Fast layout budget (ms)")
+                        .on_submit(move |_, w, c| enter(w, c))
+                        .error(wrong(
+                            fast_budget(fast.read(c).text()).is_none(),
+                            "0 to 60000, or empty to use the one in Settings",
+                        )),
+                )
+                .child(
+                    text_input(&budget)
+                        .label("Page images per tab (MiB)")
+                        .on_submit(move |_, w, c| also_enter(w, c))
+                        .error(wrong(
+                            image_budget(budget.read(c).text()).is_none(),
+                            "32 to 512",
+                        )),
+                )
+                .child(choice(
+                    "Picture cache",
+                    widgets::segmented(
+                        "engine-cache",
+                        &[
+                            ("inherit", None, "As in Settings"),
+                            ("on", None, "On"),
+                            ("off", None, "Off"),
+                        ],
+                        cache,
+                        Rc::new(move |cache, w, _| {
+                            pick_cache.set((cache, pick_cache.get().1));
+                            w.refresh();
+                        }),
+                    ),
+                ))
+                .child(choice(
+                    "Inactive engines to keep warm",
+                    widgets::segmented(
+                        "engine-warm",
+                        &WARM,
+                        warm,
+                        Rc::new(move |warm, w, _| {
+                            pick_warm.set((pick_warm.get().0, warm));
+                            w.refresh();
+                        }),
+                    ),
+                ))
+                .action(dialog::cancel("engine-cancel"))
+                .action(
+                    Button::new("engine-save")
+                        .primary()
+                        .label("Save and Restart")
+                        .on_click(move |_, w, c| save(w, c)),
+                )
+        });
     }
     pub(super) fn declared(&self, c: &App) -> Vec<String> {
         let Some(d) = self.doc().map(|d| d.read(c)) else {
@@ -328,27 +451,30 @@ impl Workspace {
     }
     pub(super) fn profile_packages(&mut self, w: &mut Window, c: &mut Context<Self>) {
         let names = self.declared(c);
-        self.academic_job(
-            w,
-            c,
-            move || packages::profile(&names),
-            |_, report, w, c| {
-                w.open_dialog(c, move |d, _, _| {
-                    let list = div()
-                        .id("slow-packages")
-                        .max_h(px(330.))
-                        .overflow_y_scroll()
-                        .children(report.iter().map(|r| div().py_1().child(r.clone())));
-                    d.title("Package startup · CPU time")
-                        .w(px(540.))
-                        .child(
-                            "Isolated LuaLaTeX article, default options, in declaration order. \
-                             Includes dependencies first loaded by each package. Loads over 100 ms are marked.",
-                        )
-                        .child(list)
-                });
-            },
-        );
+        self.academic_job(w, c, move || packages::profile(&names), Self::show_profile);
+    }
+
+    /// What `packages::profile` found.
+    pub(super) fn show_profile(
+        &mut self,
+        report: Vec<String>,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        widgets::open_dialog(w, c, move |d, _, c| {
+            let list = div()
+                .id("slow-packages")
+                .max_h(px(330.))
+                .overflow_y_scroll()
+                .children(report.iter().map(|r| entry(r, "    ", c)));
+            d.title("Package startup · CPU time")
+                .w(px(540.))
+                .description(
+                    "Isolated LuaLaTeX article, default options, in declaration order. \
+                     Includes dependencies first loaded by each package. Loads over 100 ms are marked.",
+                )
+                .child(list)
+        });
     }
 
     pub(super) fn dependencies(&mut self, w: &mut Window, c: &mut Context<Self>) {
@@ -372,31 +498,26 @@ impl Workspace {
                     s.status = msg;
                 }
                 let weak = c.entity().downgrade();
-                w.open_dialog(c, move |d, _, c| {
+                widgets::open_dialog(w, c, move |d, _, c| {
                     let mut list = div()
                         .id("offline-files")
                         .max_h(px(325.))
-                        .overflow_y_scroll()
-                        .text_sm();
+                        .overflow_y_scroll();
                     for (i, file) in local.iter().enumerate() {
                         let (file, weak) = (file.clone(), weak.clone());
                         let label = file.trim_end_matches(".disabled").to_owned();
-                        let action = if file.ends_with(".disabled") {
-                            "Enable"
-                        } else {
-                            "Disable"
-                        };
+                        let on = !file.ends_with(".disabled");
                         let row = div()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .py_1()
-                            .child(div().flex_1().child(label))
-                            .child(
-                                Button::new(("package-toggle", i))
-                                    .small()
-                                    .label(action)
-                                    .on_click(move |_, w, c| {
+                            .gap_4()
+                            .py_1p5()
+                            .child(div().flex_1().min_w_0().child(label.clone()))
+                            .child(crate::ui::controls::OwnSize(
+                                Switch::new(("package-toggle", i))
+                                    .aria_label(label)
+                                    .checked(on)
+                                    .on_change(move |_, w, c| {
                                         w.close_dialog(c);
                                         let _ = weak.update(c, |s, c| {
                                             let root = s.root.clone();
@@ -411,30 +532,36 @@ impl Workspace {
                                                 },
                                             );
                                         });
-                                    }),
-                            );
+                                    })
+                                    .into_any_element(),
+                            ));
                         list = list.child(row);
                     }
                     list = list
                         .child(
                             div()
-                                .py_2()
+                                .pt_3()
+                                .pb_1()
+                                .text_size(px(12.))
                                 .text_color(c.theme().muted_foreground)
                                 .child("Direct dependencies in the main file"),
                         )
-                        .children(report.iter().map(|r| div().child(r.clone())));
+                        .children(report.iter().map(|r| entry(r, "   ·   ", c)));
                     let owner = weak.clone();
-                    let footer = div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(
+                    d.title("Offline Packages")
+                        .w(px(560.))
+                        .description(
+                            "Local copies are private to this project. Enable only trusted TeX \
+                             files. Changes restart running engines.",
+                        )
+                        .child(list)
+                        .action(
                             Button::new("close-packages")
                                 .outline()
                                 .label("Close")
                                 .on_click(|_, w, c| w.close_dialog(c)),
                         )
-                        .child(
+                        .action(
                             Button::new("import-package")
                                 .primary()
                                 .label("Install Local File…")
@@ -476,15 +603,7 @@ impl Workspace {
                                     })
                                     .detach();
                                 }),
-                        );
-                    d.title("Offline Packages")
-                        .w(px(560.))
-                        .child(
-                            "Local copies are private to this project. Enable only trusted TeX \
-                             files. Changes restart running engines.",
                         )
-                        .child(list)
-                        .child(footer)
                 });
             },
         );
@@ -495,6 +614,38 @@ impl Workspace {
 mod tests {
     use super::super::search::tests::{project as fixture, untouched};
     use crate::engine::project;
+    #[test]
+    fn budgets_in_range() {
+        use super::{fast_budget, image_budget};
+        assert_eq!(fast_budget(" "), Some(None));
+        assert_eq!(fast_budget("35"), Some(Some(35)));
+        assert_eq!(
+            [fast_budget("60001"), fast_budget("-1"), fast_budget("x")],
+            [None; 3]
+        );
+        assert_eq!(image_budget("32"), Some(32));
+        assert_eq!(
+            [image_budget("31"), image_budget("513"), image_budget("")],
+            [None; 3]
+        );
+    }
+
+    /// The Performance dialog shows what the workspace it lies over holds.
+    #[gpui_kit::test]
+    fn performance_dialog_reads_its_workspace(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::dialog::WindowExt;
+        let root = fixture(
+            "performance",
+            &[("one.tex", b"\\begin{document}\\end{document}")],
+        );
+        crate::engine::configure(root.join("no-rtex").to_str().unwrap(), "");
+        let (ws, cx) = untouched(&root, Some("one.tex"), cx);
+        ws.update_in(cx, |s, w, c| s.performance_dialog(w, c));
+        cx.run_until_parked();
+        assert!(cx.update(|w, cx| w.has_active_dialog(cx)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[gpui_kit::test]
     #[ignore]
     fn restores_open_tabs_and_limits_inactive_engines(cx: &mut gpui_kit::TestAppContext) {

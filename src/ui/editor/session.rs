@@ -4,7 +4,7 @@ use super::*;
 
 /// How long a failed full run stays failed before the notification says so.
 const TYPESET_NOTICE_AFTER: Duration = Duration::from_secs(2);
-/// How long the pages stay as they are before the words on them are counted again.
+/// How long the pages stay as they are before the words are counted again.
 const WORDS_AFTER: Duration = Duration::from_millis(500);
 
 /// How long log lines wait to be shown together.
@@ -98,6 +98,7 @@ impl Doc {
                 // a full run that caught up with the source
                 if stale_since.is_none() {
                     self.full_run_done();
+                    self.numbers_came(source_revision);
                     self.read_toc(cx);
                     self.quit_run_done(cx);
                     self.image_pending = None;
@@ -106,9 +107,10 @@ impl Doc {
                     self.typeset_notice = None;
                     self.notices.push(Notice::Typeset);
                 }
-                // even a stale intermediate layout has painted earlier typed units onto the page;
-                // overlay_seen tracks the acked revision so already-rendered prefixes are trimmed
-                self.overlay_seen(source_revision);
+                // (one behind the source has it only up to the edit it does not have yet)
+                let has = stale_since.map_or(source_revision, |s| s.saturating_sub(1));
+                self.room_seen(has, true);
+                self.overlay_seen(has);
             }
             engine::Msg::Paragraph {
                 par_id,
@@ -147,12 +149,16 @@ impl Doc {
                 if self.spans_pending != 0 {
                     return;
                 }
+                let moved = self.preview.set_order(spans.iter().map(|s| s.id).collect());
+                self.bump(moved);
                 rebuild = self.spans != spans;
                 if rebuild {
                     self.spans = spans;
                 }
             }
             engine::Msg::Status(s) => self.status = s,
+            // no text, no pages: not an error, but a sheet to start on
+            engine::Msg::Failed if Place::none_yet(&self.source) => self.empty_sheet(window, cx),
             engine::Msg::Taken {
                 revision,
                 background,
@@ -189,10 +195,12 @@ impl Doc {
                     });
                 }));
                 self.compiling = false;
+                self.awaited = None;
                 self.full_since = None;
                 self.quit_runs = 0;
                 self.quit_export = QuitExport::No;
                 self.image_pending = None;
+                self.clear_broken_aux();
             }
             engine::Msg::Compiling => {
                 self.compiling = true;
@@ -250,7 +258,10 @@ impl Doc {
                                         ok,
                                     });
                                     if ok {
-                                        format!("Exported {name} · {n} pages")
+                                        format!(
+                                            "Exported {name} · {}",
+                                            crate::ui::count(n, "page", "pages")
+                                        )
                                     } else {
                                         format!("Exported {name} with LaTeX errors (see Problems)")
                                     }
@@ -292,7 +303,12 @@ impl Doc {
         if rebuild {
             self.blocks = document::blocks(&self.spans, &self.source, &self.preview);
             self.maps.borrow_mut().clear();
-            self.page_text.borrow_mut().clear();
+            self.blocks_changed();
+        }
+        if self.spans_pending == 0
+            && let Some(held) = self.held.take()
+        {
+            held(self, window, cx);
         }
         self.reveal_waiting(cx);
         if updates_text {
@@ -305,7 +321,7 @@ impl Doc {
 
     /// The first error of the last LaTeX run, as "line 12: Undefined control sequence." (the
     /// line left out when LaTeX gave none, or it is in another file).
-    pub(super) fn first_error(&self) -> Option<String> {
+    pub fn first_error(&self) -> Option<String> {
         let p = self.problems.iter().find(|p| p.severity == "error")?;
         // a run that died is reported with the log's tail: the "! …" line says why
         let message = p
@@ -316,15 +332,38 @@ impl Doc {
             .unwrap_or("")
             .trim()
             .trim_end_matches('.');
-        let message = &message[..message.floor_char_boundary(200)];
-        let here = p
-            .file
-            .as_deref()
-            .is_none_or(|f| f.trim_start_matches("./") == self.path);
-        Some(match p.line.filter(|_| here) {
-            Some(line) => format!("Line {line}: {message}."),
+        Some(match self.problem_place(p) {
+            Some((path, line)) if path == self.path => format!("Line {}: {message}.", line + 1),
+            Some((path, line)) => format!("{path}, line {}: {message}.", line + 1),
             None => format!("{message}."),
         })
+    }
+
+    /// A `\label` half typed takes what follows it for its key, and LaTeX fails on the `.aux` that
+    /// has it. rtex starts every later run from that file, so each would fail, and after a restart
+    /// too: it is removed, and a run made without it, once for what the source is now.
+    fn clear_broken_aux(&mut self) {
+        let name = self.problems.iter().find_map(|p| {
+            let path = p.message[..p.message.find(".aux:")? + 4].replace('\\', "/");
+            let (_, path) = path.rsplit_once("/bg/pass-")?;
+            Some(path.split_once('/')?.1.to_string())
+        });
+        let Some(name) = name else { return };
+        for pass in ["bg/pass-0", "bg/pass-1"] {
+            let _ = std::fs::remove_file(self.build().join(pass).join(&name));
+        }
+        let now = Some(self.expected_revision());
+        if std::mem::replace(&mut self.aux_cleared, now) != now {
+            self.run_now();
+        }
+    }
+
+    /// rtex's folder for what it makes.
+    fn build(&self) -> PathBuf {
+        match &self.performance.chapter {
+            Some(dir) => dir.join("build"),
+            None => engine::build_dir(&self.root, &self.path),
+        }
     }
 
     /// The files of the pages' fonts looked up before they are needed: a page drawn from the
@@ -343,24 +382,12 @@ impl Doc {
     fn count_words_later(&mut self, cx: &mut Context<Self>) {
         self.words_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(WORDS_AFTER).await;
-            // Rows share their display lists. Snapshot the references on the UI
-            // thread and decode glyphs off it. A newer reply replaces this task.
-            let Ok((blocks, total)) =
-                this.update(cx, |d, _| (d.blocks.clone(), d.preview.pages_total))
-            else {
+            let Ok(files) = this.update(cx, |d, cx| d.files(cx)) else {
                 return;
             };
-            let words = cx
-                .background_executor()
-                .spawn(async move {
-                    pages::printed_pages(&blocks)
-                        .iter()
-                        .filter(|(page, _)| (1..=total).contains(page))
-                        .flat_map(|(_, parts)| parts)
-                        .map(|text| document::spell::count(text))
-                        .sum::<usize>()
-                })
-                .await;
+            // off the UI thread: a book's chapters are read from disk
+            let count = async move { files.words() };
+            let words = cx.background_executor().spawn(count).await;
             let _ = this.update(cx, |d, cx| {
                 if words != d.words {
                     d.words = words;
@@ -397,8 +424,9 @@ impl Doc {
                 .flatten()
                 .map(|e| e.path().join(name))
                 .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
-                .max_by_key(|(t, _)| *t);
-            Some((std::fs::read_to_string(newest?.1).ok()?, whole))
+                .max_by_key(|(t, _)| *t)?;
+            let toc: Arc<str> = std::fs::read_to_string(newest.1).ok()?.into();
+            Some((newest.0, toc, whole))
         });
         self.toc_task = Some(cx.spawn(async move |this, cx| {
             let toc = read.await;
@@ -412,8 +440,9 @@ impl Doc {
                     .iter()
                     .map(|h| (h.level, h.number.clone()))
                     .collect();
-                if let Some((toc, whole)) = toc {
+                if let Some((when, toc, whole)) = toc {
                     document::reconcile(&mut outline, &toc, whole);
+                    this.toc = Some((when, toc));
                 }
                 this.printed = was
                     .into_iter()
@@ -437,11 +466,7 @@ impl Doc {
             return Some(p.clone());
         }
         let p = self
-            .performance
-            .chapter
-            .as_ref()
-            .map(|dir| dir.join("build"))
-            .unwrap_or_else(|| engine::build_dir(&self.root, &self.path))
+            .build()
             .join(format!("bg/layout-{}.pdf", self.layout_version));
         // only its end is read: this is on the UI thread, and a guide's PDF is tens of MB
         use std::io::{Read, Seek, SeekFrom};
@@ -474,8 +499,8 @@ impl Doc {
     pub(super) fn ensure_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settling = self.settling.is_some();
         let scale = self.zoom as f64 * window.scale_factor() as f64 / SP_PER_BP;
-        let dark = self.dark_pages(cx).then(|| palette::dark_paper(cx));
-        // the key holds the paper too, so a theme switch or a colour changed redraws every page
+        let dark = self.dark_pages(cx).then_some(crate::render::DARK);
+        // the key holds the paper too, so a theme switch redraws every page
         let zkey = ((scale * 1e6) as u32, dark);
         self.performance.raster_key = Some(zkey);
         if self.live.as_ref().is_some_and(|l| l.2 != dark) {
@@ -676,7 +701,7 @@ impl Doc {
             bbox[2] - bbox[0] + 2.0 * pad,
             bbox[3] - bbox[1] + 2.0 * pad,
         ];
-        let dark = self.dark_pages(cx).then(|| palette::dark_paper(cx));
+        let dark = self.dark_pages(cx).then_some(crate::render::DARK);
         let job = render::Job {
             rows,
             other: None,

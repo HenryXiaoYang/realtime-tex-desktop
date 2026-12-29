@@ -71,7 +71,7 @@ impl Doc {
                 .flex_none()
                 .w(px(w))
                 .h(px(h))
-                .bg(palette::paper(false, cx))
+                .bg(palette::paper(false))
                 .shadow_md()
                 .children(
                     self.view_images
@@ -175,7 +175,7 @@ pub(super) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("long.pdf"), blank_pdf(n)).unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|window, cx| {

@@ -41,7 +41,7 @@ impl Doc {
                     self.replace(at..at, &format!("{definition}\n"), cx);
                 }
             }
-        } else if !self.files().others().iter().any(|s| {
+        } else if !self.files(cx).others().iter().any(|s| {
             preamble::packages(s).iter().any(|p| p == "changes") && author_declared(s, author)
         }) {
             self.status =
@@ -192,11 +192,17 @@ impl Doc {
             kind: Kind::Document,
             range: 0..self.source.len(),
         };
+        let margin = matches!(key, "margin" | "left" | "right" | "top" | "bottom");
+        if let Some(class) = preamble::sets_margins(&self.source).filter(|_| margin) {
+            self.status = format!("{class} sets the margins");
+            cx.notify();
+            return;
+        }
         self.set_field_of(&el, key, value, cx);
     }
 
     pub fn paint_text(&mut self, style: &RibbonState, w: &mut Window, cx: &mut Context<Self>) {
-        use document::format::{Font, Size};
+        use document::format::Font;
         let Some(sel) = self.format_target().filter(|s| !s.is_empty()) else {
             self.status = "Select the text to format first".into();
             cx.notify();
@@ -213,8 +219,8 @@ impl Doc {
                 self.format(FormatOp::Inline(cmd), w, cx);
             }
         }
-        if style.size != old.size && document::format::SIZES.contains(&style.size) {
-            self.format(FormatOp::Size(Size::Named(style.size)), w, cx);
+        if style.size != old.size {
+            self.format(FormatOp::Size(style.size), w, cx);
         }
         if let Some(font) = style.font.clone().filter(|_| style.font != old.font) {
             self.format(FormatOp::Font(Font::Named(font)), w, cx);

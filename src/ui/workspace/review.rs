@@ -1,11 +1,12 @@
-use super::{insert_tab::MatchMode, navigate::row, *};
+use super::{discussions::passage, insert_tab::MatchMode, navigate::row, *};
 use crate::document::{insert, scan};
-use gpui_kit::component::WindowExt;
+use crate::ui::dialog::WindowExt;
 use std::collections::{HashMap, HashSet};
 
-fn comparison(current: &str, old: &str) -> String {
+/// Where `old` starts to differ from `current`, and what each has there.
+fn comparison(current: &str, old: &str) -> (String, Option<[(String, String); 2]>) {
     if current == old {
-        return "Identical to the editor".into();
+        return ("Identical to the editor".into(), None);
     }
     let a: Vec<_> = current.split_inclusive('\n').collect();
     let b: Vec<_> = old.split_inclusive('\n').collect();
@@ -30,13 +31,16 @@ fn comparison(current: &str, old: &str) -> String {
         }
         text
     };
-    format!(
-        "First change at line {}\n\nCurrent · {} lines\n{}\n\nSelected · {} lines\n{}",
-        start + 1,
-        a.len() - start - end,
-        excerpt(&a[start..a.len() - end]),
-        b.len() - start - end,
-        excerpt(&b[start..b.len() - end])
+    let side = |name, lines: &[&str]| {
+        let lines_in = count(lines.len(), "line", "lines");
+        (format!("{name} · {lines_in}"), excerpt(lines))
+    };
+    (
+        format!("First change at line {}", start + 1),
+        Some([
+            side("Current", &a[start..a.len() - end]),
+            side("Selected", &b[start..b.len() - end]),
+        ]),
     )
 }
 
@@ -46,23 +50,31 @@ impl Workspace {
             return;
         };
         doc.update(cx, |d, cx| d.leave(w, cx));
-        let name = cx.new(|cx| InputState::new(w, cx).placeholder("Checkpoint name"));
+        // (its name when none is typed; a `:` cannot be in a file's)
+        let now = chrono::Local::now().format("%-d %b %H.%M").to_string();
+        let name = cx.new(|cx| TextField::new(w, cx).placeholder(now.clone()));
         w.open_dialog(cx, move |dialog, _, _| {
-            let (name, doc) = (name.clone(), doc.clone());
+            let (field, doc, now) = (name.clone(), doc.clone(), now.clone());
+            let save = Rc::new(move |w: &mut Window, cx: &mut App| {
+                let typed = field.read(cx).text().trim().to_owned();
+                let name = if typed.is_empty() { &now } else { &typed };
+                doc.update(cx, |d, cx| d.named_version(name, cx));
+                w.close_dialog(cx);
+            });
+            let enter = save.clone();
             dialog
                 .title("Save Checkpoint")
-                .child(Input::new(&name))
                 .child(
+                    text_input(&name)
+                        .aria_label("Checkpoint name")
+                        .on_submit(move |_, w, cx| enter(w, cx)),
+                )
+                .action(dialog::cancel("checkpoint-cancel"))
+                .action(
                     Button::new("save-version")
                         .primary()
                         .label("Save")
-                        .on_click(move |_, w, cx| {
-                            let value = name.read(cx).value().to_string();
-                            if !value.trim().is_empty() {
-                                doc.update(cx, |d, cx| d.named_version(value.trim(), cx));
-                                w.close_dialog(cx);
-                            }
-                        }),
+                        .on_click(move |_, w, cx| save(w, cx)),
                 )
         });
     }
@@ -96,31 +108,27 @@ impl Workspace {
             let current = std::rc::Rc::new(doc.read(cx).source.clone());
             let old = std::rc::Rc::new(old);
             let identical = current == old;
-            let preview = comparison(&current, &old);
+            let (summary, sides) = comparison(&current, &old);
             let doc = doc.clone();
-            w.open_dialog(cx, move |dialog, _, _| {
+            widgets::open_dialog(w, cx, move |dialog, _, cx| {
                 let (doc, current, old) = (doc.clone(), current.clone(), old.clone());
-                dialog
+                let mut dialog = dialog
                     .title("Compare Version")
-                    .w(px(560.))
-                    .child(
-                        div()
-                            .id("comparison")
-                            .overflow_y_scroll()
-                            .max_h(px(300.))
-                            .text_sm()
-                            .child(preview.clone()),
-                    )
-                    .child(
-                        Button::new("restore-version")
-                            .primary()
-                            .label("Restore Entire File")
-                            .disabled(identical)
-                            .on_click(move |_, w, cx| {
-                                doc.update(cx, |d, cx| d.restore_version(&current, &old, w, cx));
-                                w.close_dialog(cx);
-                            }),
-                    )
+                    .description(summary.clone())
+                    .w(px(560.));
+                for (what, text) in sides.iter().flatten() {
+                    dialog = dialog.child(passage(what, text, 150., cx));
+                }
+                dialog.action(dialog::cancel("version-cancel")).action(
+                    Button::new("restore-version")
+                        .primary()
+                        .label("Restore Entire File")
+                        .disabled(identical)
+                        .on_click(move |_, w, cx| {
+                            doc.update(cx, |d, cx| d.restore_version(&current, &old, w, cx));
+                            w.close_dialog(cx);
+                        }),
+                )
             });
         });
         Self::show_picker(
@@ -138,7 +146,7 @@ impl Workspace {
         };
         let (root, files, path, problems) = (
             self.root.clone(),
-            d.files(),
+            d.files(cx),
             d.path.clone(),
             d.problems.clone(),
         );
@@ -319,6 +327,35 @@ fn check(texts: &Texts, dir: &Path, root: &Path, open: &Texts) -> Vec<(String, u
 #[cfg(test)]
 mod tests {
     use super::{Texts, check, comparison};
+
+    /// A checkpoint with no name typed is saved under the time.
+    #[gpui_kit::test]
+    fn a_checkpoint_needs_no_name(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use crate::ui::dialog::WindowExt as _;
+        use gpui_kit::test::TestWindowExt;
+        let dir = project("checkpoint", &[("notes.txt", b"words")]);
+        let (ws, cx) = untouched(&dir, Some("notes.txt"), cx);
+        for (typed, named) in [
+            ("", chrono::Local::now().format("%-d %b ").to_string()),
+            ("Draft", "Draft”".into()),
+        ] {
+            ws.update_in(cx, |s, w, c| s.save_checkpoint(w, c));
+            cx.run_until_parked();
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.simulate_input(typed);
+            cx.update(|w, cx| w.press("enter", cx));
+            cx.run_until_parked();
+            assert!(!cx.update(|w, cx| w.has_active_dialog(cx)));
+            let status = cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).status.clone());
+            assert!(
+                status.starts_with(&format!("Saved checkpoint “{named}")),
+                "{status}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn checks_forward_references_comments_and_bibliography() {
         let dir = std::env::temp_dir().join("nonexistent-rtd-test-dir");
@@ -333,6 +370,11 @@ mod tests {
         let v = check(&texts, &dir, &dir, &Texts::new());
         assert_eq!(v.len(), 4, "{v:?}");
         assert!(v.iter().any(|(_, n, m)| *n == 1 && m.contains("bad")));
-        assert!(comparison("α\nb\nc", "α\nd\nc").contains("line 2"));
+        let (summary, sides) = comparison("α\nb\nc", "α\nd\nc");
+        assert!(summary.contains("line 2"));
+        assert_eq!(
+            sides.unwrap()[1],
+            ("Selected · 1 line".into(), "d\n".into())
+        );
     }
 }

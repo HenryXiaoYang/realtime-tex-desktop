@@ -1,10 +1,8 @@
-// The project's files: the project panel's tree, opening files in tabs, and the file commands
-// (new, rename, duplicate, trash).
+// The project's files in tabs, and a file's name typed in the project panel's tree.
+use super::files_panel::Rename;
 use super::*;
 use crate::ui::unsaved;
-
-/// A file command on a project path.
-type FileAction = dyn Fn(&mut Workspace, String, &mut Window, &mut Context<Workspace>);
+use unicode_segmentation::UnicodeSegmentation as _;
 
 pub(super) fn can_open(path: &str) -> bool {
     const BINARY: &[&str] = &["gif", "eps", "svg", "zip", "gz", "synctex"];
@@ -15,53 +13,6 @@ pub(super) fn can_open(path: &str) -> bool {
 }
 
 impl Workspace {
-    /// The tree looked at now and then: a file made or removed by something else (an agent in
-    /// the terminal, git) shows up without the user asking. A name list is all it costs.
-    pub(super) fn watch_tree(window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn_in(window, async move |this, cx| {
-            // (none until the first look: an empty folder is something to learn too)
-            let mut seen: Option<Vec<String>> = None;
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(1000))
-                    .await;
-                let tabs = this.update_in(cx, |s, w, c| {
-                    s.maintain_tabs(w, c);
-                    s.with_doc(c, |d, c| d.keep_up(c));
-                });
-                if tabs.is_err() {
-                    break;
-                }
-                let Ok((root, expanded)) =
-                    this.read_with(cx, |this, _| (this.root.clone(), this.expanded.clone()))
-                else {
-                    break;
-                };
-                let now = cx
-                    .background_executor()
-                    .spawn(async move { names_under(&root, &expanded) })
-                    .await;
-                if seen.as_ref() != Some(&now) {
-                    // the first look only learns what is there
-                    let first = seen.replace(now).is_none();
-                    if !first && this.update(cx, |this, cx| this.refresh_tree(cx)).is_err() {
-                        break;
-                    }
-                }
-            }
-        })
-    }
-
-    pub(super) fn refresh_tree(&mut self, cx: &mut Context<Self>) {
-        let items = list_dir(
-            &self.root,
-            &self.root,
-            &self.expanded,
-            settings::AppSettings::get(cx),
-        );
-        self.tree.update(cx, |t, cx| t.set_items(items, cx));
-    }
-
     /// Show `path` in a tab, opening it if needed. Binary files (images, PDFs) do not open.
     pub(crate) fn open(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_tab(path, false, window, cx)
@@ -107,6 +58,7 @@ impl Workspace {
         self._subs
             .push(cx.observe_in(&doc, window, |this, doc, window, cx| {
                 this.show_notices(&doc, window, cx);
+                this.load_wanted(&doc, window, cx);
                 cx.notify();
             }));
         self._subs.push(cx.subscribe_in(
@@ -119,7 +71,7 @@ impl Workspace {
                 this.remember(cx);
                 this.open(ev.file.clone(), w, cx);
                 if let Some(d) = this.doc().filter(|d| d.read(cx).path == ev.file) {
-                    d.update(cx, |d, cx| d.visit_offset(ev.at, w, cx));
+                    d.update(cx, |d, cx| d.follow(ev, w, cx));
                 }
             },
         ));
@@ -142,15 +94,13 @@ impl Workspace {
         }
         self.checkpoint_tabs(cx);
         self.status.clear();
-        if let Some(path) = self.doc().map(|d| d.read(cx).path.clone()) {
+        if let Some(path) = self.shown_file(cx) {
             self.reveal(&path, cx);
-        }
-        if let Some(d) = self.doc() {
-            let id = SharedString::from(d.read(cx).path.clone());
-            self.tree.update(cx, |t, cx| {
-                let ix = t.index_of(&id);
-                t.set_selected_index(ix, cx)
-            });
+            // (a selection of several is the user's, for what comes next)
+            if self.files.selected.len() < 2 {
+                self.files.pick(&path);
+            }
+            self.files.list.show(path);
         }
         cx.notify();
     }
@@ -240,66 +190,6 @@ impl Workspace {
         crate::ui::editor::tell_later(kept.collect());
     }
 
-    /// A new file or folder in `dir` (relative; "" is the project root), then its name is
-    /// edited in place.
-    pub(super) fn new_entry(
-        &mut self,
-        dir: &str,
-        folder: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (stem, ext) = if folder {
-            ("New Folder", "")
-        } else {
-            ("untitled", ".tex")
-        };
-        let parent = self.root.join(dir);
-        let path = (1..)
-            .map(|n| {
-                parent.join(if n == 1 {
-                    format!("{stem}{ext}")
-                } else {
-                    format!("{stem} {n}{ext}")
-                })
-            })
-            .find(|p| !p.exists())
-            .unwrap();
-        let res = if folder {
-            std::fs::create_dir(&path)
-        } else {
-            std::fs::write(&path, "")
-        };
-        if !dir.is_empty() {
-            self.expanded.insert(dir.to_string());
-        }
-        self.refresh_tree(cx);
-        match res {
-            Err(e) => {
-                self.status = format!("Couldn’t create {}: {e}", path.display());
-                let name = path
-                    .file_name()
-                    .map_or(String::new(), |n| n.to_string_lossy().to_string());
-                self.notify_failed(
-                    format!("Couldn’t create {name}"),
-                    crate::ui::plain_error(&e),
-                    window,
-                    cx,
-                );
-            }
-            Ok(()) => {
-                if let Some(rel) = self.rel(&path) {
-                    self.start_rename(rel, window, cx);
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn rel(&self, path: &Path) -> Option<String> {
-        Some(crate::ui::slashed(path.strip_prefix(&self.root).ok()?))
-    }
-
     /// Edit the name of the tree entry at `rel` in place; Enter or a click away renames it,
     /// Escape cancels.
     pub(super) fn start_rename(
@@ -312,32 +202,63 @@ impl Workspace {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         // the name without its extension is selected, as in Finder
-        let stem = Path::new(&name).file_stem().map_or(name.len(), |s| s.len());
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        state.update(cx, |s, cx| {
-            s.set_selected_range(0..stem, cx);
-            s.focus(window, cx);
+        let stem = Path::new(&name)
+            .file_stem()
+            .map_or(0, |s| s.to_string_lossy().graphemes(true).count());
+        let state = cx.new(|cx| TextField::new(window, cx).with_text(name));
+        state.update(cx, |s, cx| s.move_to(0, cx));
+        window.focus(&state.focus_handle(cx), cx);
+        // (by its keys, once it is there: a field tells its selection but does not take one)
+        let field = state.downgrade();
+        window.on_next_frame(move |window, cx| {
+            let select = Keystroke::parse("shift-right").expect("a key");
+            for _ in 0..stem {
+                let there = field
+                    .upgrade()
+                    .is_some_and(|f| f.focus_handle(cx).is_focused(window));
+                if there {
+                    window.dispatch_keystroke(select.clone(), cx);
+                }
+            }
         });
-        self._rename_sub = Some(cx.subscribe_in(
+        let _sub = cx.subscribe_in(
             &state,
             window,
-            |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.commit_rename(true, window, cx),
-                InputEvent::Blur => this.commit_rename(false, window, cx),
+            |this, _, ev: &FieldEvent, window, cx| match ev {
+                FieldEvent::Submit => this.commit_rename(true, window, cx),
+                // left by Tab: the name is taken as by Enter, and the list is next
+                FieldEvent::Blur if window.last_input_was_keyboard() => {
+                    this.commit_rename(true, window, cx);
+                    if let Some(r) = &mut this.files.rename {
+                        r.left = true;
+                        window.focus(&this.files.list.focus, cx);
+                    }
+                }
+                FieldEvent::Blur => this.commit_rename(false, window, cx),
                 // typing again: the error under the field goes
-                InputEvent::Change if this.rename_error.take().is_some() => cx.notify(),
-                _ => {}
+                FieldEvent::Change => {
+                    if let Some(r) = &mut this.files.rename {
+                        (r.error, r.left) = (None, false);
+                        cx.notify();
+                    }
+                }
+                FieldEvent::Focus => {}
             },
-        ));
-        self.rename = Some((rel, state));
-        self.rename_error = None;
+        );
+        self.files.pick(&rel);
+        self.files.rename = Some(Rename {
+            rel,
+            field: state,
+            error: None,
+            left: false,
+            _sub,
+        });
         cx.notify();
     }
 
-    pub(super) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
-        self.rename = None;
-        self.rename_error = None;
-        self._rename_sub = None;
+    pub(super) fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.files.rename = None;
+        window.focus(&self.files.list.focus, cx);
         cx.notify();
     }
 
@@ -350,254 +271,45 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((rel, state)) = self.rename.clone() else {
+        let Some(rename) = &self.files.rename else {
             return;
         };
-        let name = state.read(cx).value().trim().to_string();
-        let old = self.root.join(&rel);
-        let new = old.with_file_name(&name);
+        let rel = rename.rel.clone();
+        let name = rename.field.read(cx).text().trim().to_string();
+        let dir = files_panel::parent(&rel);
+        let same = name == files_panel::base(&rel);
         let invalid = if name.contains('/') || name.starts_with('.') {
             Some("A name can’t contain / or start with a dot".to_string())
-        } else if new != old && new.exists() {
+        } else if !same && self.files.has_other(dir, &name, &rel) {
             Some(format!("{name} is already in this folder"))
         } else {
             None
         };
         if let Some(why) = invalid.clone().filter(|_| enter && !name.is_empty()) {
-            self.rename_error = Some(why);
+            if let Some(r) = &mut self.files.rename {
+                r.error = Some(why);
+            }
             cx.notify();
             return;
         }
-        self.rename = None;
-        self.rename_error = None;
-        self._rename_sub = None;
-        if name.is_empty() || new == old || invalid.is_some() {
-        } else if let Some(new_rel) = self.rel(&new) {
-            // open files under it are saved, closed, and reopened under the new name
-            let moved = self.close_under(&rel, true, window, cx);
-            match std::fs::rename(&old, &new) {
-                Ok(()) => {
-                    // (before they open: opening looks for a draft among the versions)
-                    self.move_places(&rel, &new_rel);
-                    for p in moved {
-                        self.open(format!("{new_rel}{}", &p[rel.len()..]), window, cx);
-                    }
-                }
-                Err(e) => {
-                    self.status = format!("Couldn’t rename {rel}: {e}");
-                    self.notify_failed(
-                        format!("Couldn’t rename {rel}"),
-                        crate::ui::plain_error(&e),
-                        window,
-                        cx,
-                    );
-                    for p in moved {
-                        self.open(p, window, cx);
-                    }
-                }
-            }
+        self.files.rename = None;
+        if enter {
+            window.focus(&self.files.list.focus, cx);
         }
-        self.refresh_tree(cx);
+        if !name.is_empty() && !same && invalid.is_none() {
+            self.rename_to(rel, &name, window, cx);
+        }
         cx.notify();
     }
 
-    /// Close the tabs of `rel` and everything under it (saving them, or dropping their edits);
-    /// returns their paths.
-    pub(super) fn close_under(
-        &mut self,
-        rel: &str,
-        save: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<String> {
-        let under = |p: &str| p == rel || p.starts_with(&format!("{rel}/"));
-        let mut closed = vec![];
-        while let Some(ix) = self.tabs.iter().position(|d| under(&d.read(cx).path)) {
-            let doc = self.tabs[ix].clone();
-            closed.push(doc.read(cx).path.clone());
-            if save {
-                // a rename or move: the edits go with the file, nothing to ask
+    /// Close the tabs of `rel` and everything under it, their edits saved.
+    pub(super) fn close_under(&mut self, rel: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let under = |d: &Entity<Doc>| file_ops::is_in(&d.read(cx).path, rel);
+        let docs: Vec<_> = self.tabs.iter().filter(|d| under(d)).cloned().collect();
+        for doc in docs {
+            if let Some(ix) = self.tabs.iter().position(|d| *d == doc) {
                 self.close_now(ix, window, cx);
-            } else {
-                self.tabs.remove(ix);
-                doc.update(cx, |d, _| d.release_images(window));
-                self.active = self.active.min(self.tabs.len().saturating_sub(1));
             }
-        }
-        let active = self.active;
-        self.activate(active, cx);
-        closed
-    }
-
-    /// Move to the Trash (recoverable), closing its tabs without saving.
-    pub(super) fn trash(&mut self, rel: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_under(&rel, false, window, cx);
-        let path = self.root.join(&rel);
-        let task = cx.background_executor().spawn(async move {
-            match trash_command(&path).output() {
-                Ok(o) if o.status.success() => None,
-                Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-                Err(e) => Some(e.to_string()),
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let failed = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.status = match &failed {
-                    None => format!("Moved {rel} to the Trash"),
-                    Some(why) => format!("Couldn’t move {rel} to the Trash: {why}"),
-                };
-                if let Some(why) = failed {
-                    this.notify_failed(
-                        format!("Couldn’t move {rel} to the Trash"),
-                        why,
-                        window,
-                        cx,
-                    );
-                }
-                this.refresh_tree(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// A copy next to the file: “name copy.ext”, “name copy 2.ext”…
-    pub(super) fn duplicate(&mut self, rel: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_all(cx);
-        let path = self.root.join(&rel);
-        let stem = path
-            .file_stem()
-            .map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let ext = path
-            .extension()
-            .map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
-        let copy = (1..)
-            .map(|n| {
-                path.with_file_name(if n == 1 {
-                    format!("{stem} copy{ext}")
-                } else {
-                    format!("{stem} copy {n}{ext}")
-                })
-            })
-            .find(|p| !p.exists())
-            .unwrap();
-        if let Err(e) = std::fs::copy(&path, &copy) {
-            self.status = format!("Couldn’t duplicate {rel}: {e}");
-            self.notify_failed(
-                format!("Couldn’t duplicate {rel}"),
-                crate::ui::plain_error(&e),
-                window,
-                cx,
-            );
-        }
-        self.refresh_tree(cx);
-        if let Some(r) = self.rel(&copy) {
-            self.start_rename(r, window, cx);
-        }
-    }
-
-    /// The right-click menu of a tree entry.
-    pub(super) fn tree_menu(
-        weak: &WeakEntity<Self>,
-        root: &Path,
-        rel: &str,
-        folder: bool,
-        menu: PopupMenu,
-    ) -> PopupMenu {
-        let item = |label: &'static str, f: Rc<FileAction>| {
-            let (weak, rel) = (weak.clone(), rel.to_string());
-            PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                let rel = rel.clone();
-                let _ = weak.update(cx, |this, cx| f(this, rel, window, cx));
-            })
-        };
-        let abs = root.join(rel);
-        let shell = |label: &'static str, reveal: bool| {
-            let abs = abs.clone();
-            item(
-                label,
-                Rc::new(move |_, _, _, cx| {
-                    if reveal {
-                        cx.reveal_path(&abs)
-                    } else {
-                        cx.open_with_system(&abs)
-                    }
-                }),
-            )
-        };
-        let copy = |label: &'static str, text: String| {
-            item(
-                label,
-                Rc::new(move |_, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                }),
-            )
-        };
-        // new entries go into a folder, or next to a file
-        let dir = if folder {
-            rel.to_string()
-        } else {
-            Path::new(rel)
-                .parent()
-                .map_or(String::new(), |p| p.to_string_lossy().to_string())
-        };
-        let (d1, d2) = (dir.clone(), dir);
-        let mut menu = menu;
-        if !folder {
-            menu = menu
-                .item(item(
-                    "Open",
-                    Rc::new(|this, rel, w, cx| this.open(rel, w, cx)),
-                ))
-                .item(shell("Open in Default App", false))
-                .separator();
-        }
-        menu.item(item(
-            "New File",
-            Rc::new(move |this, _, w, cx| this.new_entry(&d1, false, w, cx)),
-        ))
-        .item(item(
-            "New Folder",
-            Rc::new(move |this, _, w, cx| this.new_entry(&d2, true, w, cx)),
-        ))
-        .separator()
-        .item(shell(REVEAL, true))
-        .item(copy("Copy Path", abs.to_string_lossy().to_string()))
-        .item(copy("Copy Relative Path", rel.to_string()))
-        .separator()
-        .item(item(
-            "Rename…",
-            Rc::new(|this, rel, w, cx| this.start_rename(rel, w, cx)),
-        ))
-        .item(
-            item(
-                "Duplicate",
-                Rc::new(|this, rel, w, cx| this.duplicate(rel, w, cx)),
-            )
-            .disabled(folder),
-        )
-        .item(item(
-            "Move to Trash",
-            Rc::new(|this, rel, w, cx| this.trash(rel, w, cx)),
-        ))
-    }
-
-    pub(super) fn collapse_tree(&mut self, cx: &mut Context<Self>) {
-        self.expanded.clear();
-        self.refresh_tree(cx);
-    }
-
-    /// Open the folders on the way to `rel`, so its entry shows.
-    pub(super) fn reveal(&mut self, rel: &str, cx: &mut Context<Self>) {
-        let mut dir = Path::new(rel).parent();
-        let mut added = false;
-        while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
-            added |= self.expanded.insert(crate::ui::slashed(d));
-            dir = d.parent();
-        }
-        if added {
-            self.refresh_tree(cx);
         }
     }
 }
@@ -616,64 +328,6 @@ fn unreadable(path: &Path) -> Option<String> {
     } else {
         crate::ui::plain_error(&e)
     })
-}
-
-/// The names in the project's top folder and in each open folder, sorted: what changes when a
-/// file is made, renamed or removed there.
-fn names_under(root: &Path, expanded: &std::collections::HashSet<String>) -> Vec<String> {
-    let mut out = vec![];
-    let mut dirs = vec![root.to_path_buf()];
-    dirs.extend(expanded.iter().map(|e| root.join(e)));
-    for d in dirs {
-        if let Ok(rd) = std::fs::read_dir(&d) {
-            out.extend(rd.flatten().map(|e| e.path().to_string_lossy().to_string()));
-        }
-    }
-    out.sort();
-    out
-}
-
-/// The entries of `dir` the settings do not hide, folders first. Only folders in `expanded` are
-/// read; the others get a stand-in child (so they show as folders) until they are opened.
-pub(super) fn list_dir(
-    root: &Path,
-    dir: &Path,
-    expanded: &std::collections::HashSet<String>,
-    s: &settings::AppSettings,
-) -> Vec<TreeItem> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return vec![];
-    };
-    let mut entries: Vec<_> = rd
-        .flatten()
-        .filter(|e| !hidden(&e.file_name().to_string_lossy(), s))
-        .collect();
-    // folders first, like Zed's project panel
-    entries.sort_by_key(|e| (!e.path().is_dir(), e.file_name()));
-    entries
-        .into_iter()
-        .map(|e| {
-            let path = e.path();
-            let id = crate::ui::slashed(path.strip_prefix(root).unwrap_or(&path));
-            let item = TreeItem::new(id.clone(), e.file_name().to_string_lossy().to_string());
-            if !path.is_dir() {
-                return item;
-            }
-            let open = expanded.contains(&id);
-            let kids = if open {
-                list_dir(root, &path, expanded, s)
-            } else {
-                vec![]
-            };
-            // an empty folder still shows as one: a muted "empty" row inside it
-            let kids = if kids.is_empty() {
-                vec![TreeItem::new(format!("{id}/{PLACEHOLDER}"), "empty").disabled(true)]
-            } else {
-                kids
-            };
-            item.children(kids).expanded(open)
-        })
-        .collect()
 }
 
 /// Whether the file tree leaves `name` out: a dot file (unless they show), or a name matching
@@ -699,49 +353,12 @@ fn glob(pat: &[char], name: &[char]) -> bool {
     }
 }
 
-/// The id ending of the stand-in row of a folder not read yet (or empty).
-pub(super) const PLACEHOLDER: &str = "\u{1}";
-
-/// What the file manager is called here.
-const REVEAL: &str = if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else if cfg!(windows) {
-    "Show in Explorer"
-} else {
-    "Show in File Manager"
-};
-
-/// The command that moves `path` to the Trash (the Recycle Bin on Windows), recoverably.
-fn trash_command(path: &Path) -> std::process::Command {
-    if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("/usr/bin/trash");
-        c.arg(path);
-        c
-    } else if cfg!(windows) {
-        let mut c = std::process::Command::new("powershell");
-        let kind = if path.is_dir() { "Directory" } else { "File" };
-        // a quoted PowerShell string: a ' inside is written ''
-        let quoted = path.to_string_lossy().replace('\'', "''");
-        c.args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::Delete{kind}('{quoted}', 'OnlyErrorDialogs', 'SendToRecycleBin')"
-            ),
-        ]);
-        c
-    } else {
-        let mut c = std::process::Command::new("gio");
-        c.arg("trash").arg(path);
-        c
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{NOT_TEXT, PLACEHOLDER, hidden, list_dir, unreadable};
+    use super::{NOT_TEXT, hidden, unreadable};
     use crate::ui::workspace::Workspace;
     use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext, Window, px, size};
 
     /// A window on `file` of a project holding it, nothing clicked in.
@@ -762,7 +379,7 @@ mod tests {
         std::fs::write(dir.join(file), text).unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(settings);
         });
         let mut made = None;
@@ -794,6 +411,80 @@ mod tests {
         assert!(cx.read(|cx| doc.read(cx).dirty));
     }
 
+    /// Whether the question about edits not saved waits.
+    fn asked(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| crate::ui::dialog::asking(window, cx))
+    }
+
+    /// The question answered with `keys`: Save has them as it opens, then Don’t Save, then Cancel.
+    fn answer(keys: &[&str], cx: &mut VisualTestContext) {
+        // the frame that hands it the keys
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        for key in keys {
+            cx.update(|window, cx| window.press(key, cx));
+            cx.run_until_parked();
+        }
+    }
+
+    /// Cancel is the third button; whatever else closes the question cancels too, and asking
+    /// again while it waits asks nothing new.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn nothing_but_save_and_dont_save_closes_a_tab_with_edits(cx: &mut TestAppContext) {
+        use crate::ui::dialog::WindowExt as _;
+        let (dir, ws, cx) = window_on("cancel", "a.txt", "words\n", asking(), cx);
+        type_in(&ws, "more ", cx);
+        let keys: [&[&str]; 3] = [&["tab", "tab", "enter"], &["shift-tab", "enter"], &[]];
+        for keys in keys {
+            for _ in 0..2 {
+                ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
+                cx.run_until_parked();
+            }
+            assert!(asked(cx));
+            answer(keys, cx);
+            if keys.is_empty() {
+                cx.simulate_click(gpui_kit::point(px(4.0), px(400.0)), Default::default());
+                cx.run_until_parked();
+            }
+            assert!(!asked(cx), "{keys:?}");
+            assert!(
+                !cx.update(|window, cx| window.has_active_dialog(cx)),
+                "one question"
+            );
+            assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"], "{keys:?}");
+        }
+        // a press on the question itself leaves Save the default
+        ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
+        cx.run_until_parked();
+        answer(&[], cx);
+        let save = cx.debug_bounds("answer-0").unwrap();
+        cx.simulate_click(
+            save.origin - gpui_kit::point(px(20.0), px(20.0)),
+            Default::default(),
+        );
+        answer(&["enter"], cx);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "more words\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A window gone with its question open answers it: quitting does not wait for ever.
+    #[gpui_kit::test]
+    fn a_question_goes_with_its_window(cx: &mut TestAppContext) {
+        let (dir, _ws, cx) = window_on("gone", "a.txt", "words\n", asking(), cx);
+        let answer = cx.update(|window, cx| {
+            let answer = crate::ui::unsaved::ask(&["a.txt".into()], window, cx);
+            window.remove_window();
+            answer
+        });
+        cx.run_until_parked();
+        let answer = cx.foreground_executor().block_test(answer);
+        assert_eq!(answer, crate::ui::unsaved::Answer::Cancel);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[gpui_kit::test]
     fn closing_a_tab_with_edits_not_saved_asks_first(cx: &mut TestAppContext) {
         let (dir, ws, cx) = window_on("tab", "a.txt", "words\n", asking(), cx);
@@ -807,14 +498,14 @@ mod tests {
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         // Cancel: the tab stays, with its edits
         close(cx);
-        assert!(cx.has_pending_prompt(), "asked");
-        cx.simulate_prompt_answer("Cancel");
+        assert!(asked(cx), "asked");
+        answer(&["escape"], cx);
         cx.run_until_parked();
         assert_eq!(tabs(cx), 1);
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         // Don't Save: closed, the file as it was
         close(cx);
-        cx.simulate_prompt_answer("Don’t Save");
+        answer(&["tab", "enter"], cx);
         cx.run_until_parked();
         assert_eq!(tabs(cx), 0);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "words\n");
@@ -823,7 +514,7 @@ mod tests {
         cx.run_until_parked();
         type_in(&ws, "more ", cx);
         close(cx);
-        cx.simulate_prompt_answer("Save");
+        answer(&["enter"], cx);
         cx.run_until_parked();
         assert_eq!(tabs(cx), 0);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "more words\n");
@@ -831,7 +522,7 @@ mod tests {
         ws.update_in(cx, |ws, window, cx| ws.open("a.txt".into(), window, cx));
         cx.run_until_parked();
         close(cx);
-        assert!(!cx.has_pending_prompt());
+        assert!(!asked(cx));
         assert_eq!(tabs(cx), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -852,14 +543,14 @@ mod tests {
         type_in(&ws, "more ", cx);
         // asked, and it stays open until answered; Cancel keeps it and its edits
         assert!(!close(cx));
-        assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer("Cancel");
+        assert!(asked(cx));
+        answer(&["escape"], cx);
         cx.run_until_parked();
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         assert!(cx.read(|cx| cx.windows().contains(&this)), "still open");
         // Don't Save: it closes, and the file is as it was
         assert!(!close(cx));
-        cx.simulate_prompt_answer("Don’t Save");
+        answer(&["tab", "enter"], cx);
         cx.run_until_parked();
         // (the welcome window takes its place, the last project window being gone)
         assert!(!cx.read(|cx| cx.windows().contains(&this)), "closed");
@@ -884,14 +575,14 @@ mod tests {
             cx.run_until_parked();
         };
         quit(cx);
-        assert!(cx.has_pending_prompt(), "asked before quitting");
-        cx.simulate_prompt_answer("Cancel");
+        assert!(asked(cx), "asked before quitting");
+        answer(&["escape"], cx);
         cx.run_until_parked();
         assert!(!cx.read(projects::quitting), "Cancel: no quitting");
         assert_eq!(cx.read(|cx| ws.read(cx).unsaved(cx)), ["a.txt"]);
         // Don't Save: the file as it was, and the app quits
         quit(cx);
-        cx.simulate_prompt_answer("Don’t Save");
+        answer(&["tab", "enter"], cx);
         cx.run_until_parked();
         assert!(cx.read(projects::quitting));
         assert!(cx.read(|cx| ws.read(cx).unsaved(cx)).is_empty());
@@ -910,7 +601,7 @@ mod tests {
             !cx.update(|window, cx| crate::ui::projects::should_close(&dir, &weak, window, cx))
         );
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Save");
+        answer(&["enter"], cx);
         cx.run_until_parked();
         assert!(!cx.read(|cx| cx.windows().contains(&this)), "closed");
         assert_eq!(
@@ -932,7 +623,7 @@ mod tests {
         type_in(&ws, "more ", cx);
         cx.dispatch_action(crate::ui::workspace::Quit);
         cx.run_until_parked();
-        cx.simulate_prompt_answer("Save");
+        answer(&["enter"], cx);
         cx.run_until_parked();
         assert!(cx.read(projects::quitting));
         assert!(cx.read(|cx| ws.read(cx).unsaved(cx)).is_empty());
@@ -949,7 +640,7 @@ mod tests {
         type_in(&ws, "more ", cx);
         ws.update_in(cx, |ws, window, cx| ws.close(0, window, cx));
         cx.run_until_parked();
-        assert!(!cx.has_pending_prompt());
+        assert!(!asked(cx));
         assert_eq!(cx.read(|cx| ws.read(cx).tabs.len()), 0);
         assert_eq!(
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
@@ -958,7 +649,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     use crate::ui::settings::AppSettings;
-    use std::collections::HashSet;
 
     #[test]
     fn a_document_in_another_encoding_says_what_to_do() {
@@ -973,40 +663,6 @@ mod tests {
         assert_eq!(why("data.bin", b"\0\xff\x01").as_deref(), Some(NOT_TEXT));
         assert_eq!(why("fine.tex", "é".as_bytes()), None);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn folders_are_read_only_when_open() {
-        let root = std::env::temp_dir().join("rtd-tree-test");
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
-        std::fs::create_dir_all(root.join("figures")).unwrap();
-        std::fs::create_dir_all(root.join("empty")).unwrap();
-        std::fs::write(root.join("figures/a.png"), "").unwrap();
-        std::fs::write(root.join("main.tex"), "").unwrap();
-        let names = |items: &[gpui_kit::component::tree::TreeItem]| {
-            items.iter().map(|i| i.id.to_string()).collect::<Vec<_>>()
-        };
-        let d = AppSettings::default();
-        let closed = list_dir(&root, &root, &HashSet::new(), &d);
-        assert_eq!(
-            names(&closed),
-            ["empty", "figures", "node_modules", "main.tex"]
-        );
-        // closed folders hold only their stand-in, nothing read from disk
-        for f in &closed[..3] {
-            assert!(f.is_folder() && !f.is_expanded());
-            assert_eq!(f.children.len(), 1);
-            assert!(f.children[0].id.ends_with(PLACEHOLDER));
-        }
-        let open: HashSet<String> = ["figures".to_string(), "empty".to_string()].into();
-        let items = list_dir(&root, &root, &open, &d);
-        assert!(items[1].is_expanded());
-        assert_eq!(names(&items[1].children), ["figures/a.png"]);
-        // an open empty folder shows its "empty" row
-        assert!(items[0].children[0].id.ends_with(PLACEHOLDER));
-        assert!(!items[2].is_expanded());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1047,31 +703,29 @@ mod e2e {
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         std::fs::write(dir.join("b.txt"), "b").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
-        let (window, ws) = cx
-            .update(|cx| {
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    let d = dir.clone();
-                    cx.new(|cx| Workspace::new(d, Some("a.txt".into()), window, cx))
-                })
+        let d = dir.clone();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| Workspace::new(d, Some("a.txt".into()), window, cx))
             })
-            .unwrap();
+        });
+        let (window, ws) = cx.foreground_executor().block_test(opening).unwrap();
+        // (what is there is known once the tree has been read)
+        cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             ws.update(cx, |this, cx| {
                 this.start_rename("a.txt".into(), window, cx);
-                let field = this.rename.clone().unwrap().1;
-                field.update(cx, |s, cx| s.set_value("b.txt", window, cx));
+                let field = this.files.rename.as_ref().unwrap().field.clone();
+                field.update(cx, |s, cx| s.set_text("b.txt", cx));
                 this.commit_rename(true, window, cx);
-                assert!(this.rename.is_some(), "the field stays open");
-                let why = this.rename_error.clone().unwrap_or_default();
+                let left = this.files.rename.as_ref().expect("the field stays open");
+                let why = left.error.clone().unwrap_or_default();
                 assert!(why.contains("already"), "{why}");
                 this.commit_rename(false, window, cx);
-                assert!(
-                    this.rename.is_none() && this.rename_error.is_none(),
-                    "given up"
-                );
+                assert!(this.files.rename.is_none(), "given up");
             });
         })
         .unwrap();
@@ -1086,24 +740,29 @@ mod e2e {
         use crate::ui::editor::history::list;
         let dir = project("rename-versions", &[("parts/a.txt", b"a")]);
         let (ws, cx) = untouched(&dir, Some("parts/a.txt"), cx);
-        ws.update_in(cx, |this, window, cx| {
+        ws.update(cx, |this, cx| {
             let doc = this.doc().unwrap().clone();
             doc.update(cx, |d, cx| d.named_version("first", cx));
-            for (old, name, now) in [
-                ("parts/a.txt", "b.txt", "parts/b.txt"),
-                ("parts", "chapters", "chapters/b.txt"),
-            ] {
+        });
+        for (old, name, now) in [
+            ("parts/a.txt", "b.txt", "parts/b.txt"),
+            ("parts", "chapters", "chapters/b.txt"),
+        ] {
+            ws.update_in(cx, |this, window, cx| {
                 this.start_rename(old.into(), window, cx);
-                let field = this.rename.clone().unwrap().1;
-                field.update(cx, |s, cx| s.set_value(name, window, cx));
+                let field = this.files.rename.as_ref().unwrap().field.clone();
+                field.update(cx, |s, cx| s.set_text(name, cx));
                 this.commit_rename(true, window, cx);
-                let doc = this.doc().unwrap().read(cx);
+            });
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let doc = ws.read(cx).doc().unwrap().read(cx);
                 assert_eq!(doc.path, now);
                 let versions = list(&doc.history_dir());
                 assert_eq!(versions.len(), 1, "{now}");
                 assert!(versions[0].to_string_lossy().contains("first"));
-            }
-        });
+            });
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Right-click on the pages for a short menu about what you clicked: selected text, a misspelled
+  word, a paragraph, a table's cell, a picture, a formula, several blocks or empty space. Selected
+  text stays selected, and Cut and Copy take it and not its paragraph. Replace a picture with its
+  caption and size kept. Paste beside a block goes in as text, not as raw LaTeX.
+- Draw the app with [beui](https://github.com/HenryXiaoYang/beui-for-gpui): its light and dark
+  themes, Inter, the document on a rounded card, and its motion. Drag a file's tab to move it.
+  The other themes, theme files, accent and page colors are gone.
+- Tab goes from field to field, then to a dialog's main button, and stays in the dialog or panel;
+  F6 goes to the next part of the window and Escape back to the page. ⌘Return presses the main
+  button from a field of several lines.
+- Work with files in the project panel as in a file manager: keys, several files selected, drag into
+  folders and from Finder or Explorer, cut, copy, paste, duplicate and undo. Moving or renaming a file
+  that the TeX names asks before it changes those names. Rows show unsaved edits, LaTeX errors and
+  the state in Git, and a filter finds files by name.
+- See the whole paper in the outline, also when it is in several files. Fold sections, filter them,
+  rename, promote, demote and move them, and list pictures, tables and equations.
+- Add a paragraph, equation, picture, table, section or list from a + beside the text, with ⌘↩,
+  or with / in an empty paragraph, and type it on the page. Click under the text to go on writing.
+  A document with no text opens as an empty page.
+- Click text that is in another file of the paper, and a note beside it names the file. **Edit
+  There**, or Return, opens it with the caret at the same word and the page where it was; a source
+  in the list of references leads to its entry in the .bib file. The status bar no longer lists the
+  files to open for a main file with no text of its own.
+- A picture, table, graph, equation or page break from the ribbon, the menu bar or a shortcut goes
+  beside the caret's paragraph, as from the +, and no longer splits a word or a sentence. An
+  equation has no blank line over it, which LaTeX would print as an empty line.
+- A citation, cross-reference or footnote put in with the caret inside a word goes to its end.
+- The status bar counts the words of a whole paper in several files, with what is typed in its other
+  tabs, and with a chapter open those of the chapter. It says which. Parts of formulas, section
+  numbers and the title no longer count as words.
+- Call the drawing tool Diagram everywhere, and the button with ready-made TikZ code TikZ Templates.
 - Move Terminal into a resizable right panel. The shell keeps running while hidden.
 - Restore project tabs and editing modes, manage idle engines and limit page image
   memory. Track compile regressions, profile packages and enable local TeX dependencies
@@ -16,10 +47,34 @@
   shut down `rtex` off the UI thread, and make settings/projects/theme saves atomic. Polish
   the right-side terminal, Reading Mode, Focus Mode, dialogs, and bottom panel controls.
 
+### Nothing fails without a word
+
+- Keep a dialog open, with what was typed and the reason at its field, when a BibTeX entry, a
+  command, a DOI, a label, a branch or a picture's setting cannot be used.
+- Rename a label together with its references from the side panel, on Enter or as the field is
+  left. A key in use, or one that references still need, is refused.
+- Link the .bib file a paper cites from, in the main file and as its class or biblatex asks.
+- Open the formula editor from Formula, Equation and ⌘M, and give Citation, Cross-reference,
+  Symbol, Link and Footnote a place in the text before they ask for anything.
+- Show and step sizes set in points, escape `%` and `&` in headers and footers, bring `float`
+  for `[H]`, and drop a numbered list's label when it becomes bullets.
+- Open the file a LaTeX error is in, refuse shortcuts that are editing keys, and open the one
+  Settings window on the page asked for.
+
 ### Long documents and academic writing
 
+- Cite by author, year or title, several sources at once, and refer to any heading, picture, table
+  or equation, with a label or without. Its number comes to the page by itself.
+- Graph a function as you type it, or points typed or pasted into a table.
+- Set pictures and tables in the side panel: the file from the project, the width by a number or a
+  column, across both columns, where it goes, and a table's lines.
+- Set the page from menus, in the main file whichever chapter is open. Packages are found by name.
+- Choose a color by eye, by its code or from those the paper has, and a list's numbers as they print.
 - Show the latest text of every file of a document on its pages and in the exported PDF, typed in
   any tab or changed on disk.
+- Go on typesetting after a run that failed on a half-typed `\label`.
+- Number a `\label` or a new citation typed by hand once its key is left.
+- Typeset `\include{folder/file}` when the main file is itself in a folder of the project.
 - Preview an included chapter, adjust the page image budget and inspect performance.
   Reuse saved page images and unchanged search paragraphs between edits.
 - Use Layout, References and contextual ribbon tabs, drag sections in the outline,
@@ -29,6 +84,10 @@
 
 ### Editing and navigation
 
+- Go on typing over the end of a line, in a new paragraph too: what follows makes room at once, in its
+  own column, while footnotes and page numbers stay where they are.
+- Edit papers in a template with a class of its own on the page, and open a selected block with the
+  button over it.
 - Jump to a page, bookmark a location, retrace navigation and preview references. Use the
   command palette, quick file picker or the Home, Insert, Layout, References, Review and View tabs.
 - Browse page thumbnails, reuse saved TeX blocks, paste spreadsheet ranges and snap TikZ points.

@@ -3,14 +3,17 @@
 // #[ignore]d (they need a TeX installation): `cargo test --release <name> -- --ignored
 // --nocapture`, with RTD_TYPE=/abs/copy.tex for those that take a document (use a copy: rtex
 // writes beside it).
+mod blocks;
 mod comment;
 mod disk;
+mod elsewhere;
 mod errors;
 mod files;
 mod formula;
 mod image;
 mod image_move;
 mod insert;
+mod menu;
 mod outline;
 mod page_setup;
 mod perf;
@@ -62,10 +65,24 @@ pub(super) fn open<'a>(
     main: &str,
     blocks: usize,
 ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+    let (doc, cx) = start(cx, root, main);
+    wait(cx, &doc, "the first layout", |d| {
+        d.spans_pending == 0 && d.blocks.iter().filter(|b| !b.rows.is_empty()).count() > blocks
+    });
+    calm(cx, &doc);
+    (doc, cx)
+}
+
+/// `main` in `root` opened in a window of its own, with rtex, nothing waited for.
+fn start<'a>(
+    cx: &'a mut TestAppContext,
+    root: PathBuf,
+    main: &str,
+) -> (Entity<Doc>, &'a mut VisualTestContext) {
     // rtex wakes the test from its own thread
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             enter_no_indent: false,
             autosave: false,
@@ -74,14 +91,9 @@ pub(super) fn open<'a>(
     });
     engine::configure("", "/Library/TeX/texbin");
     let main = main.to_string();
-    let (doc, cx) = cx.add_window_view(|window: &mut Window, cx| {
+    cx.add_window_view(|window: &mut Window, cx| {
         Doc::new(root, main, Default::default(), window, cx)
-    });
-    wait(cx, &doc, "the first layout", |d| {
-        d.spans_pending == 0 && d.blocks.iter().filter(|b| !b.rows.is_empty()).count() > blocks
-    });
-    calm(cx, &doc);
-    (doc, cx)
+    })
 }
 
 /// Run the app until `done` holds for the doc (rtex answers from its own process).
@@ -181,7 +193,7 @@ fn fit_width_waits_for_the_first_pages(cx: &mut TestAppContext) {
     let dir = scratch("fit", tex);
     cx.executor().allow_parking();
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        crate::ui::init(cx);
         cx.set_global(AppSettings {
             default_zoom: crate::ui::settings::Zoom::FitWidth,
             autosave: false,
@@ -214,30 +226,21 @@ fn fit_width_waits_for_the_first_pages(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The pages' paper changed in Settings redraws every page on it: the page images are keyed by
-/// paper and ink. `cargo test --release a_page_colour_redraws_the_pages -- --ignored`.
+/// The dark theme redraws every page on dark paper: the page images are keyed by paper and ink.
+/// `cargo test --release the_dark_theme_redraws_the_pages -- --ignored`.
 #[gpui_kit::test]
 #[ignore]
-fn a_page_colour_redraws_the_pages(cx: &mut TestAppContext) {
+fn the_dark_theme_redraws_the_pages(cx: &mut TestAppContext) {
     use crate::render::{DARK, DarkPaper};
-    use crate::ui::themes;
     let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n";
     let dir = scratch("paper", tex);
     let (doc, cx) = open(cx, dir.clone(), "main.tex", 0);
-    cx.update(|_, cx| {
-        themes::init(cx);
-        AppSettings::set(cx, |s| s.theme = "dark".into());
-    });
-    let on = |paper: DarkPaper| {
-        move |d: &Doc| !d.images.is_empty() && d.images.values().all(|im| im.key.1.1 == Some(paper))
+    let on = |paper: Option<DarkPaper>| {
+        move |d: &Doc| !d.images.is_empty() && d.images.values().all(|im| im.key.1.1 == paper)
     };
-    wait(cx, &doc, "the pages on the dark paper", on(DARK));
-    cx.update(|_, cx| themes::set_color("pages.paper", Some("#101830".into()), cx));
-    let navy = DarkPaper {
-        paper: [16, 24, 48],
-        ..DARK
-    };
-    wait(cx, &doc, "the pages on the navy paper", on(navy));
+    wait(cx, &doc, "the pages on white paper", on(None));
+    cx.update(|_, cx| AppSettings::set(cx, |s| s.theme = "dark".into()));
+    wait(cx, &doc, "the pages on the dark paper", on(Some(DARK)));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -426,4 +429,40 @@ fn a_new_rtex_waits_for_the_old_one(cx: &mut TestAppContext) {
     assert!(seen >= 4, "{seen} engines seen");
     assert_eq!(most, 1, "engines overlapped");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A right-click beside a page is about nothing: no menu, though one on a block came before.
+/// `cargo test a_right_click_beside -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn a_right_click_beside_a_page_finds_no_block(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, MouseButton, point, px, size};
+    let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("beside", tex), "main.tex", 0);
+    cx.simulate_resize(size(px(1400.0), px(900.0)));
+    calm(cx, &doc);
+    let (page, line) = cx.read(|cx| {
+        let d = doc.read(cx);
+        let bounds = d.page_bounds.take();
+        let page = bounds[0].1;
+        d.page_bounds.set(bounds);
+        let row = d.blocks.iter().flat_map(|b| &b.rows).next().unwrap().bbox;
+        let middle = super::page_px((row[1] + row[3]) / 2.0, d.zoom);
+        (page, page.top() + px(middle))
+    });
+    let mut press = |x| {
+        let at = point(x, line);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        let block = cx.read(|cx| doc.read(cx).menu.as_ref().and_then(|m| m.at));
+        // an open menu has the keys
+        let menu = cx.update(|window, cx| !doc.read(cx).focus.is_focused(window));
+        cx.simulate_keystrokes("escape");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        (block.is_some(), menu)
+    };
+    assert_eq!(press(page.center().x), (true, true));
+    assert_eq!(press(page.left() - px(20.0)), (false, false));
 }

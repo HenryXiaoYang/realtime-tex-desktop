@@ -93,6 +93,8 @@ pub struct Rtex {
     build: PathBuf,
     /// The file edited (relative to the root): the main file, or one it \input's.
     file: String,
+    /// The main file's folder (relative to the root).
+    main_dir: PathBuf,
     /// The other files as they were last given.
     given: HashMap<String, String>,
 }
@@ -154,6 +156,7 @@ impl Rtex {
             proc,
             build: build.to_owned(),
             file: file.to_string(),
+            main_dir: Path::new(main).parent().unwrap_or(Path::new("")).into(),
             given: HashMap::new(),
         })
     }
@@ -264,17 +267,30 @@ impl Rtex {
     }
 
     /// The file edited made to read `text`, whatever it has on disk.
-    pub fn set_document(&mut self, text: &str) {
-        let path = self.file.clone();
-        self.send(json!({"cmd": "set_document", "path": path, "text": text}));
+    pub fn set_edited(&mut self, text: &str) {
+        self.make_output(&self.file);
+        self.send(json!({"cmd": "set_document", "path": self.file, "text": text}));
     }
 
-    /// Another file of the document made to read `text`, whatever it has on disk: rtex reads each
-    /// but once. False when that is what it was last given.
+    /// The folder LaTeX writes the `.aux` of `path` in, once it is \include'd: the one it is in,
+    /// as seen from the main file. rtex makes those seen from the project's top, which are others
+    /// when the main file is in a folder, and the run fails.
+    fn make_output(&self, path: &str) {
+        let dir = Path::new(path).strip_prefix(&self.main_dir).ok();
+        if let Some(dir) = dir.and_then(Path::parent) {
+            for out in ["bg/pass-0", "bg/pass-1", "export"] {
+                let _ = std::fs::create_dir_all(self.build.join(out).join(dir));
+            }
+        }
+    }
+
+    /// Another file of the document made to read `text`, whatever it has on disk: rtex keeps a copy
+    /// of each, which it reads but once. False when that is what it was last given.
     pub fn give(&mut self, path: String, text: String) -> bool {
         if self.given.get(&path) == Some(&text) {
             return false;
         }
+        self.make_output(&path);
         self.send(json!({"cmd": "set_document", "path": path, "text": text}));
         self.given.insert(path, text);
         true
@@ -416,32 +432,62 @@ pub(super) fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 
-/// The app's own folder: its settings, its projects list, the rtex it downloaded.
-pub fn app_dir() -> PathBuf {
-    data_dir().join("Realtime Tex Desktop")
+/// The home folder that all the app's own folders are in. The tests of a process have one of
+/// their own, so that none writes, or tidies up, in the folders of the app the person uses.
+#[cfg(not(test))]
+pub(super) use home as own_home;
+
+#[cfg(test)]
+pub(super) fn own_home() -> PathBuf {
+    static HOME: std::sync::LazyLock<(PathBuf, std::fs::File)> = std::sync::LazyLock::new(|| {
+        let temp = std::env::temp_dir();
+        // those of processes that have ended
+        for e in std::fs::read_dir(&temp).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with("rtd-home-")
+                && try_lock(&e.path().join("lock")).is_some()
+            {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        let home = temp.join(format!("rtd-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let lock = try_lock(&home.join("lock")).expect("a home of its own");
+        (home, lock)
+    });
+    HOME.0.clone()
 }
 
-/// Where apps keep what they remember: ~/Library/Application Support, %APPDATA%, ~/.config.
-fn data_dir() -> PathBuf {
-    let env = |k| std::env::var_os(k).map(PathBuf::from);
-    if cfg!(target_os = "macos") {
-        home().join("Library/Application Support")
+/// A folder the environment names for apps' files, which in the tests is not theirs.
+pub(super) fn own_env(name: &str) -> Option<PathBuf> {
+    let dir = std::env::var_os(name).filter(|_| !cfg!(test));
+    dir.map(PathBuf::from)
+}
+
+/// The app's own folder: its settings, its projects list, the rtex it downloaded.
+pub fn app_dir() -> PathBuf {
+    app_dir_in(own_home())
+}
+
+/// The same in `home`: in ~/Library/Application Support, %APPDATA%, ~/.config.
+pub(super) fn app_dir_in(home: PathBuf) -> PathBuf {
+    let data = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
     } else if cfg!(windows) {
-        env("APPDATA").unwrap_or_else(|| home().join("AppData/Roaming"))
+        own_env("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming"))
     } else {
-        env("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"))
-    }
+        own_env("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"))
+    };
+    data.join("Realtime Tex Desktop")
 }
 
 /// Where apps keep files they can make again: ~/Library/Caches, %LOCALAPPDATA%, ~/.cache.
 fn cache_dir() -> PathBuf {
-    let env = |k| std::env::var_os(k).map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        home().join("Library/Caches")
+        own_home().join("Library/Caches")
     } else if cfg!(windows) {
-        env("LOCALAPPDATA").unwrap_or_else(|| home().join("AppData/Local"))
+        own_env("LOCALAPPDATA").unwrap_or_else(|| own_home().join("AppData/Local"))
     } else {
-        env("XDG_CACHE_HOME").unwrap_or_else(|| home().join(".cache"))
+        own_env("XDG_CACHE_HOME").unwrap_or_else(|| own_home().join(".cache"))
     }
 }
 

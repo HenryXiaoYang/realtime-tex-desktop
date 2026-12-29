@@ -3,27 +3,39 @@
 mod academic;
 mod authoring;
 mod cells;
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod chapters;
 mod chrome;
+mod figure_fields;
+mod file_ops;
 mod files;
+mod files_panel;
+mod headings;
 mod insert_tab;
 mod inspector;
 mod layout_edit;
 mod reader;
+mod rows;
 mod runtime;
 // it finds elements by `debug_selector`, which gpui records in debug builds only
 #[cfg(all(test, debug_assertions))]
 mod insets;
 mod layout;
+mod marks;
 mod notices;
+mod outline_panel;
 mod page_setup;
-pub use layout::MIN_WINDOW;
-pub use notices::place_notifications;
+#[cfg(all(test, debug_assertions))]
+mod tab_walk;
+// (it finds elements by `debug_selector`, which gpui records in debug builds only)
+#[cfg(all(test, debug_assertions))]
+mod paper;
+pub use layout::{MIN_WINDOW, bare_split, round_corners};
 mod designer;
 mod discussions;
 mod git_review;
 mod library;
+mod main_file;
 mod navigate;
 mod project_panel;
 mod review;
@@ -33,25 +45,33 @@ mod search;
 mod thumbnails;
 pub mod tour;
 mod widgets;
+pub(in crate::ui) use library::saved_blocks;
+pub(in crate::ui) use widgets::{table_size, table_size_of};
 
 use files::*;
+pub(in crate::ui) use files_panel::REVEAL;
+pub use files_panel::{DuplicateFiles, FILES, TrashFiles};
+pub use outline_panel::{
+    DemoteHeading, HEADINGS as OUTLINE_ROWS, MoveSectionDown, MoveSectionUp, PromoteHeading,
+};
+pub use rows::{FilterRows, ROWS, RenameRow, bind_keys as bind_row_keys};
 
 use crate::render;
 use crate::render::viewer;
-use crate::ui::editor::{Doc, ZOOMS};
-use crate::ui::settings;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Redo, Undo};
-use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
+use crate::ui::controls::{Button, small_input, text_input};
+use crate::ui::dialog::{self, WindowExt};
+use crate::ui::editor::{Doc, InsertMath, ZOOMS};
+use crate::ui::tab::{self, TabExt as _};
+use crate::ui::{count, settings};
+use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
+use beui::field::{Field as TextField, FieldEvent};
+use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Selectable, Sizable, TitleBar, h_resizable, resizable_panel,
-    v_resizable,
+    ActiveTheme, Icon, Sizable, TitleBar, h_resizable, resizable_panel, v_resizable,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -74,6 +94,8 @@ actions!(
         Recompile,
         OpenSettings,
         ToggleInspector,
+        ShowSettings,
+        EditCells,
         ToggleTerminal,
         InsertLink,
         InsertPicture,
@@ -84,6 +106,8 @@ actions!(
         InsertCitation,
         InsertPageBreak,
         InsertContents,
+        InsertGraph,
+        InsertDiagram,
         FitWidth,
         MinimizeWindow,
         ZoomWindow,
@@ -116,12 +140,22 @@ actions!(
 
 /// Taller than gpui-kit's 34px so the toolbar buttons have room; the traffic lights are centred in it.
 pub const TITLE_BAR_H: f32 = 40.0;
-/// Its 1 px top border and 4 px padding leave a 20 px button 4 px above and below.
-const STATUS_BAR_H: f32 = 29.0;
+/// The bar under the document's card.
+const STATUS_BAR_H: f32 = 32.0;
+/// The corners of the document's card, and the backdrop beside and under it.
+pub const CARD_RADIUS: f32 = 16.0;
+const CARD_GAP: f32 = 8.0;
+
+/// The sidebar on the right, for the Tab key.
+const SIDE_PANEL: &str = "side panel";
+/// The pages, or the source, where Escape brings the keys back to.
+const PAGES: &str = "pages";
 
 pub struct Workspace {
     root: PathBuf,
-    tree: Entity<TreeState>,
+    /// The project panel's two lists.
+    files: files_panel::Files,
+    headings: outline_panel::Headings,
     tabs: Vec<Entity<Doc>>,
     active: usize,
     resources: Arc<Mutex<render::Resources>>,
@@ -136,19 +170,19 @@ pub struct Workspace {
     thumbs: thumbnails::Panel,
     /// The sidebar on the right, for the element at the caret.
     inspector: inspector::Inspector,
+    main: main_file::MainFile,
     /// The ribbon's open tab.
     ribbon_tab: ribbon::RibbonTab,
     /// What the window's width allows: which panels show, how wide the ribbon is.
     fit: layout::Fit,
-    /// The window's background as last set: the desktop blurred behind a glass project panel.
-    backdrop: Option<WindowBackgroundAppearance>,
     /// The colour palette's hex field.
-    color_hex: Entity<InputState>,
+    /// The colours picked, the last first, by hex code or by the name the document has for them.
+    recent_colors: Vec<(String, String)>,
     /// The colour the text colour button puts on (the last one picked), as Word's does.
     last_color: String,
     /// The table grid's size fields, for sizing a table from the keyboard.
-    table_rows: Entity<InputState>,
-    table_cols: Entity<InputState>,
+    table_rows: Entity<TextField>,
+    table_cols: Entity<TextField>,
     status: String,
     /// What shows under the pages (the problems or the rtex log); the log's scroll, and how
     /// long it was when last drawn (it follows new lines to the bottom).
@@ -158,22 +192,8 @@ pub struct Workspace {
     terminal: Option<Entity<crate::ui::terminal::Terminal>>,
     log_scroll: ScrollHandle,
     problems_scroll: ScrollHandle,
+    reader_scroll: ScrollHandle,
     log_seen: usize,
-    /// Folders open in the project panel (paths): only they are read from disk, so a large
-    /// folder (node_modules) costs nothing until it is opened.
-    expanded: std::collections::HashSet<String>,
-    /// The project panel's file tree and outline, scrolled sideways to names too long for it.
-    files_scroll: ScrollHandle,
-    outline_scroll: ScrollHandle,
-    /// Which of the project panel's two sections are open (a closed one shows its title only).
-    files_open: bool,
-    outline_open: bool,
-    /// The heading the outline last marked as the one the pages are under (its offset).
-    outline_seen: Option<usize>,
-    /// The tree entry being renamed in place (its path) and its name field, and why the name
-    /// typed cannot be (shown under the field, which stays open).
-    rename: Option<(String, Entity<InputState>)>,
-    rename_error: Option<String>,
     /// Files whose failed save was asked about already (later failures only notify).
     save_alerted: std::collections::HashSet<String>,
     /// The tour, in its scratch project's window.
@@ -185,7 +205,6 @@ pub struct Workspace {
     /// Where the keys go while no file takes them: none open, or a picture or PDF in view.
     focus: FocusHandle,
     _subs: Vec<Subscription>,
-    _rename_sub: Option<Subscription>,
     _tree_watch: Task<()>,
     _dialog_subs: Vec<Subscription>,
 }
@@ -200,7 +219,8 @@ impl Workspace {
         let resources: Arc<Mutex<render::Resources>> = Default::default();
         resources.lock().unwrap().root = root.clone();
         let mut this = Self {
-            tree: cx.new(|cx| TreeState::new(cx)),
+            files: files_panel::Files::new(window, cx),
+            headings: outline_panel::Headings::new(window, cx),
             root,
             tabs: vec![],
             active: 0,
@@ -215,36 +235,28 @@ impl Workspace {
             sidebar: true,
             thumbs: Default::default(),
             inspector: Default::default(),
+            main: Default::default(),
             ribbon_tab: Default::default(),
             fit: Default::default(),
-            backdrop: None,
-            color_hex: cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 1A2B3C")),
+            recent_colors: vec![],
             last_color: "red".into(),
-            table_rows: cx.new(|cx| InputState::new(window, cx).default_value("3")),
-            table_cols: cx.new(|cx| InputState::new(window, cx).default_value("3")),
+            table_rows: cx.new(|cx| TextField::new(window, cx).with_text("3")),
+            table_cols: cx.new(|cx| TextField::new(window, cx).with_text("3")),
             status: String::new(),
             bottom: None,
             terminal_open: false,
             terminal: None,
             log_scroll: ScrollHandle::new(),
             problems_scroll: ScrollHandle::new(),
+            reader_scroll: ScrollHandle::new(),
             log_seen: 0,
-            rename: None,
-            rename_error: None,
             save_alerted: Default::default(),
             tour: None,
             search: None,
             nav: Default::default(),
             reviewer: String::new(),
             focus: cx.focus_handle(),
-            expanded: Default::default(),
-            files_scroll: ScrollHandle::new(),
-            outline_scroll: ScrollHandle::new(),
-            files_open: true,
-            outline_open: true,
-            outline_seen: None,
             _subs: vec![],
-            _rename_sub: None,
             _tree_watch: Task::ready(()),
             _dialog_subs: vec![],
         };
@@ -253,42 +265,17 @@ impl Workspace {
         for kept in crate::ui::editor::take_told() {
             this.show_kept(kept, window, cx);
         }
-        // a colour typed in the palette's hex field, on Enter
-        let hex = this.color_hex.clone();
-        this._subs.push(cx.subscribe_in(
-            &hex,
-            window,
-            |this, input, ev: &InputEvent, window, cx| {
-                if !matches!(ev, InputEvent::PressEnter { .. }) {
-                    return;
-                }
-                let v = input
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .trim_start_matches('#')
-                    .to_string();
-                if v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()) {
-                    this.pick_color(v.to_ascii_uppercase(), window, cx);
-                    input.update(cx, |s, cx| s.set_value("", window, cx));
-                    this.take_keys(window, cx);
-                } else if !v.is_empty() {
-                    this.status = "Enter a 6-digit hex colour such as 1A2B3C".into();
-                    cx.notify();
-                }
-            },
-        ));
         for field in [this.table_rows.clone(), this.table_cols.clone()] {
             this._subs.push(cx.subscribe_in(
                 &field,
                 window,
-                |this, _, ev: &InputEvent, window, cx| {
-                    if !matches!(ev, InputEvent::PressEnter { .. }) {
+                |this, _, ev: &FieldEvent, window, cx| {
+                    if !matches!(ev, FieldEvent::Submit) {
                         return;
                     }
-                    let parse = |i: &Entity<InputState>, cx: &App| {
+                    let parse = |i: &Entity<TextField>, cx: &App| {
                         i.read(cx)
-                            .value()
+                            .text()
                             .trim()
                             .parse::<usize>()
                             .ok()
@@ -306,17 +293,6 @@ impl Workspace {
                 },
             ));
         }
-        let sub = cx.subscribe(&this.tree, |this, _, ev: &TreeEvent, cx| {
-            match ev {
-                TreeEvent::Expanded(id) => this.expanded.insert(id.to_string()),
-                TreeEvent::Collapsed(id) => this.expanded.remove(id.as_ref()),
-            };
-            // an opened folder is read now
-            if matches!(ev, TreeEvent::Expanded(_)) {
-                this.refresh_tree(cx);
-            }
-        });
-        this._subs.push(sub);
         // the tree again when the settings change what it hides
         let filter = |cx: &App| {
             let s = settings::AppSettings::get(cx);
@@ -446,10 +422,6 @@ impl Render for Workspace {
         self.tour_check(window, cx);
         let theme = cx.theme().clone();
         let backdrop = crate::ui::palette::backdrop(&theme);
-        if self.backdrop != Some(backdrop) {
-            window.set_background_appearance(backdrop);
-            self.backdrop = Some(backdrop);
-        }
         window.set_window_edited(self.tabs.iter().any(|d| d.read(cx).dirty));
         let reading_doc = self
             .doc()
@@ -464,19 +436,29 @@ impl Render for Workspace {
         self.fit_panels(window, cx);
         let show_terminal = self.terminal_open && !self.focus_mode;
         let right = self.fit.right || show_terminal;
-        let inspector = if right {
-            let body = if show_terminal {
+        // how far each side panel is open: it slides out of the window's edge and back
+        let left_part = layout::slide("left-panel", self.fit.left, window, cx);
+        let right_part = layout::slide("right-panel", right, window, cx);
+        // the panel that closes is drawn until it is gone
+        let terminal_side = show_terminal || !right && self.fit.last_right_terminal;
+        self.fit.last_right_terminal = terminal_side;
+        let inspector = if right_part > 0.0 {
+            let body = if terminal_side {
                 self.render_terminal(cx)
             } else {
                 self.render_inspector(window, cx)
             };
-            div()
-                .relative()
-                .size_full()
-                .child(body)
-                .children(self.tour_mark("sidebar"))
-                .child(layout::measure(self.fit.right_w.clone()))
-                .into_any_element()
+            tab::region(if terminal_side {
+                "terminal"
+            } else {
+                SIDE_PANEL
+            })
+            .relative()
+            .size_full()
+            .child(body)
+            .children(self.tour_mark("sidebar"))
+            .child(layout::measure(self.fit.right_w.clone()))
+            .into_any_element()
         } else {
             div().into_any_element()
         };
@@ -485,26 +467,13 @@ impl Render for Workspace {
             Some(chrome::Bottom::Problems) => self.render_problems(cx).into_any_element(),
             None => div().into_any_element(),
         };
-        let bottom = div()
+        let bottom = tab::region("bottom")
             .relative()
             .size_full()
-            .bg(theme.background)
             .child(bottom)
             .child(layout::measure_height(self.fit.bottom_h.clone()))
             .children(self.tour_mark("bottom"));
-        // the notifications in the pages' corner, clear of the panel under them and the sidebar
-        // (the window in front sets it: the setting is the app's, not each window's)
-        if window.is_window_active() {
-            let below = if self.bottom.is_some() {
-                self.fit.bottom_h.get()
-            } else {
-                0.0
-            };
-            let beside = if right { self.fit.right_w.get() } else { 0.0 };
-            let width = f32::from(window.viewport_size().width);
-            notices::fit_notifications(below, beside, width, cx);
-        }
-        let pages = div()
+        let pages = tab::region(PAGES)
             .relative()
             .size_full()
             .children(self.tour_mark("pages"))
@@ -514,6 +483,7 @@ impl Render for Workspace {
                 d.flex()
                     .items_center()
                     .justify_center()
+                    .text_sm()
                     .text_color(theme.muted_foreground)
                     .child("Open a file from the project panel")
             });
@@ -523,17 +493,16 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
             .child(
-                div()
+                tab::region("ribbon")
                     .relative()
-                    .children(self.render_ribbon(cx))
+                    .children(self.render_ribbon(window, cx))
                     .children(self.tour_mark("ribbon")),
             )
             .children(self.render_ruler(cx))
             .child(
                 div().flex_1().min_h_0().child(
-                    h_resizable(if show_terminal {
+                    h_resizable(if terminal_side {
                         "pages-terminal"
                     } else {
                         "pages-sidebar"
@@ -545,26 +514,47 @@ impl Render for Workspace {
                     )
                     .child(
                         resizable_panel()
-                            .size(px(if show_terminal { 420. } else { 280. }))
-                            .size_range(if show_terminal {
+                            .size(px(if terminal_side { 420. } else { 280. }))
+                            .size_range(if terminal_side {
                                 px(300.)..px(820.)
                             } else {
                                 px(220.)..px(520.)
                             })
-                            .visible(right)
+                            .visible(right_part > 0.0)
+                            .mr(px((right_part - 1.0) * self.fit.right_w.get()))
                             .child(inspector),
                     ),
                 ),
             );
-        div()
+        // the document's card: the ribbon, the pages and what shows beside and under them
+        let card = div()
+            .debug_selector(|| "card".into())
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mr(px(CARD_GAP))
+            .when(left_part == 0.0, |d| d.ml(px(CARD_GAP)))
+            .rounded(px(CARD_RADIUS))
+            .bg(theme.background)
+            .shadow_xs()
+            .child(
+                v_resizable("workspace-logs")
+                    .child(resizable_panel().child(center))
+                    .child(
+                        resizable_panel()
+                            .size(px(200.0))
+                            .size_range(px(80.0)..px(800.0))
+                            .visible(self.bottom.is_some())
+                            .child(bottom),
+                    ),
+            )
+            .child(layout::round_corners(backdrop, theme.border));
+        let main = div()
             .relative()
             .key_context(crate::ui::keymap::WINDOW)
             .size_full()
             .flex()
             .flex_col()
-            // no fill of its own: each part paints its own, the project panel glass when the
-            // theme's sidebar is translucent
-            .text_color(theme.foreground)
             // of no size, so that no click lands on it: it only gives the window's own focus a
             // place under these actions
             .child(div().absolute().size_0().track_focus(&self.focus))
@@ -592,11 +582,21 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &DocumentHealth, w, cx| this.health(w, cx)))
             .on_action(cx.listener(|this, _: &VersionHistory, w, cx| this.versions(w, cx)))
             .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
-            .on_action(cx.listener(|this, _: &Save, _, cx| this.with_doc(cx, |d, cx| d.save(cx))))
+            .on_action(cx.listener(|this, _: &Save, window, cx| {
+                this.apply_label(window, cx);
+                this.with_doc(cx, |d, cx| d.save(cx))
+            }))
+            // (a text field has its own)
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                if dialog::in_field(window) {
+                    return cx.propagate();
+                }
                 this.with_doc(cx, |d, cx| d.undo(window, cx))
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                if dialog::in_field(window) {
+                    return cx.propagate();
+                }
                 this.with_doc(cx, |d, cx| d.redo(window, cx))
             }))
             .on_action(
@@ -636,6 +636,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &InsertTable, _, cx| {
                 this.with_doc(cx, |d, cx| d.insert_table(3, 3, cx))
             }))
+            .on_action(cx.listener(|this, _: &InsertMath, window, cx| {
+                this.with_doc(cx, |d, cx| d.insert_math(window, cx))
+            }))
             .on_action(cx.listener(|this, _: &InsertEquation, window, cx| {
                 this.with_doc(cx, |d, cx| d.insert_display_math(window, cx))
             }))
@@ -651,6 +654,8 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &InsertPageBreak, _, cx| this.insert_block("\\newpage", cx)),
             )
+            .on_action(cx.listener(|this, _: &InsertGraph, w, cx| this.designer(true, w, cx)))
+            .on_action(cx.listener(|this, _: &InsertDiagram, w, cx| this.designer(false, w, cx)))
             .on_action(cx.listener(|this, _: &InsertContents, _, cx| {
                 this.insert_block("\\tableofcontents", cx)
             }))
@@ -658,6 +663,8 @@ impl Render for Workspace {
             .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ToggleInspector, w, cx| this.toggle_right(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowSettings, w, cx| this.show_settings(w, cx)))
+            .on_action(cx.listener(|this, _: &EditCells, w, cx| this.cells(w, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleTerminal, window, cx| {
                     this.toggle_terminal(window, cx)
@@ -670,24 +677,27 @@ impl Render for Workspace {
                     } else if this.focus_mode {
                         this.focus_mode = false;
                         cx.notify();
+                    } else if tab::region_of(w).is_some_and(|r| r != PAGES) {
+                        this.take_keys(w, cx);
                     }
                 }
             }))
             .when_some(reading_doc.clone(), |d, doc| d.child(self.reader(&doc, cx)))
             .when(reading_doc.is_none(), |d| {
-                d.child(self.render_title_bar(window, cx))
-                    // the project panel the window's full height under the title bar, as glass; the
-                    // bottom panel and the status bar beside it, under the pages only
+                d.child(tab::region("title bar").child(self.render_title_bar(window, cx)))
+                    // the project panel on the backdrop, the document's card beside it with the
+                    // status bar under it
                     .child(
                         div().flex_1().min_h_0().child(
-                            h_resizable("workspace")
+                            layout::bare_split("workspace")
                                 .child(
                                     resizable_panel()
                                         .size(px(260.0))
                                         .size_range(px(160.0)..px(640.0))
-                                        .visible(self.fit.left)
+                                        .visible(left_part > 0.0)
+                                        .ml(px((left_part - 1.0) * self.fit.left_w.get()))
                                         .child(
-                                            div()
+                                            tab::region("project panel")
                                                 .relative()
                                                 .size_full()
                                                 .on_mouse_down(
@@ -701,47 +711,81 @@ impl Render for Workspace {
                                 )
                                 .child(
                                     resizable_panel().child(
-                                        div()
-                                            .size_full()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div().flex_1().min_h_0().child(
-                                                    v_resizable("workspace-logs")
-                                                        .child(resizable_panel().child(center))
-                                                        .child(
-                                                            resizable_panel()
-                                                                .size(px(200.0))
-                                                                .size_range(px(80.0)..px(800.0))
-                                                                .visible(self.bottom.is_some())
-                                                                .child(bottom),
-                                                        ),
-                                                ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        cx.listener(leave),
-                                                    )
-                                                    .child(self.render_status_bar(cx)),
-                                            ),
+                                        div().size_full().flex().flex_col().child(card).child(
+                                            tab::region("status bar")
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(leave),
+                                                )
+                                                .child(self.render_status_bar(cx)),
+                                        ),
                                     ),
                                 ),
                         ),
                     )
                     .children(self.render_tour(window, cx))
-            })
+            });
+        // the notifications in the pages' corner, clear of the panel under them and the sidebar
+        let below = if self.bottom.is_some() {
+            self.fit.bottom_h.get()
+        } else {
+            0.0
+        };
+        let beside = if right { self.fit.right_w.get() } else { 0.0 };
+        // a dialog may need the whole of a small window: what the notices say waits for it to close
+        let notices = (!window.has_active_dialog(cx)).then(|| {
+            let mut corner = notices::corner(below, beside, window);
+            corner.bottom -= self.fit.notices.down();
+            dialog::toaster(corner, window)
+        });
+        dialog::window_root(cx)
+            .bg(backdrop)
+            .child(main)
+            .children(dialog::layers(window, cx))
+            .children(notices.map(|n| tab::region("notices").child(n)))
     }
 }
 
-/// The Settings window.
+/// The Settings window, while it is open.
+pub(crate) struct SettingsWindow(
+    AnyWindowHandle,
+    pub(crate) WeakEntity<settings::SettingsView>,
+);
+
+impl Global for SettingsWindow {}
+
+/// The Settings window in front, opened if it is not.
 pub fn open_settings(cx: &mut App) {
+    open_settings_at(None, cx)
+}
+
+/// The same, on the page called `page`.
+pub fn open_settings_at(page: Option<&'static str>, cx: &mut App) {
+    if let Some(SettingsWindow(window, view)) = cx.try_global() {
+        let (window, view) = (*window, view.clone());
+        let shown = window.update(cx, |_, window, cx| {
+            window.activate_window();
+            view.update(cx, |view, cx| view.show(page, cx))
+        });
+        if matches!(shown, Ok(Ok(()))) {
+            return;
+        }
+    }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(860.0), px(620.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(860.0), px(620.0)), cx)),
         ..TitleBar::window_options()
     };
-    let _ = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| settings::SettingsView::new(window, cx))
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        cx.new(|cx| {
+            let mut view = settings::SettingsView::new(window, cx);
+            view.show(page, cx);
+            view
+        })
     });
+    cx.spawn(async move |cx| {
+        if let Ok((window, view)) = opened.await {
+            cx.update(|cx| cx.set_global(SettingsWindow(window, view.downgrade())));
+        }
+    })
+    .detach();
 }

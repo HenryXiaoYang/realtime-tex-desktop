@@ -167,7 +167,7 @@ impl Doc {
         self.spans.clear();
         self.blocks.clear();
         self.maps.borrow_mut().clear();
-        self.page_text.borrow_mut().clear();
+        self.blocks_changed();
         self.layout_version = 0;
         self.full_since = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -189,7 +189,11 @@ impl Doc {
             })
         };
         vec![
-            format!("{}   ·   {} pages", self.name(), self.status_position().1),
+            format!(
+                "{}   ·   {}",
+                self.name(),
+                crate::ui::count(self.status_position().1 as usize, "page", "pages")
+            ),
             format!("Last full compile    {}", time(self.last_full)),
             format!(
                 "Last edit to engine reply    {}",

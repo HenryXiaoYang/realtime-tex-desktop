@@ -4,40 +4,39 @@ use crate::document::{
     element::{self, Kind},
     preamble,
 };
-use gpui_kit::component::{
-    WindowExt,
-    dialog::DialogFooter,
-    input::{Textarea, TextareaState},
-};
+use crate::ui::controls::text_area;
 
-pub(super) struct DragLabel(String);
-impl Render for DragLabel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .rounded_md()
-            .bg(cx.theme().background)
-            .border_1()
-            .border_color(cx.theme().border)
-            .px_2()
-            .py_1()
-            .text_sm()
-            .child(self.0.clone())
+/// What a drag has beside the pointer, which is this far into what is dragged.
+pub(super) struct DragLabel(String, Point<Pixels>);
+
+impl DragLabel {
+    /// Below the pointer and to its right, clear of the row it points at.
+    pub fn beside(label: String, pointer: Point<Pixels>) -> Self {
+        Self(label, pointer + point(px(10.0), px(rows::ROW)))
     }
 }
 
-pub(super) struct Section(pub EntityId, pub usize, pub String);
-pub(super) fn section_drag(
-    s: &Section,
-    _: Point<Pixels>,
-    _: &mut Window,
-    cx: &mut App,
-) -> Entity<DragLabel> {
-    cx.new(|_| DragLabel(s.2.clone()))
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let label = div()
+            .rounded_full()
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().input)
+            .shadow_md()
+            .px_3()
+            .py_1()
+            .font_family(beui::font::SANS)
+            .text_size(px(13.0))
+            .text_color(cx.theme().foreground)
+            .child(self.0.clone());
+        div().pl(self.1.x).pt(self.1.y).child(label)
+    }
 }
 
 // Move the complete subtree before an earlier sibling or after a later one.
 // Never cross a parent boundary, the appendix or the document terminator.
-fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
+pub(super) fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
     let hs = document::outline(src);
     let a = hs.iter().position(|h| h.offset == from)?;
     let b = hs.iter().position(|h| h.offset == to)?;
@@ -93,42 +92,45 @@ fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
     document::scan::balanced(&new).then_some((new, at))
 }
 
+/// What a form goes on to once it has closed, or which of its fields is wrong and why.
+pub(super) type Answer = Result<Next, (usize, String)>;
+pub(super) type Next = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 pub(super) type Submit =
-    Rc<dyn Fn(&mut Workspace, Vec<String>, &mut Window, &mut Context<Workspace>)>;
+    Rc<dyn Fn(&mut Workspace, Vec<String>, &mut Window, &mut Context<Workspace>) -> Task<Answer>>;
+
+/// A form waiting for its answer, or told what is wrong.
+#[derive(Default)]
+struct Asked {
+    job: Option<Task<()>>,
+    wrong: Option<(usize, String)>,
+}
+
+/// The answer of a form that has done all it was to do.
+pub(super) fn done() -> Answer {
+    Ok(Box::new(|_, _, _| {}))
+}
+
 impl Workspace {
-    pub(super) fn move_section(
-        &mut self,
-        drag: &Section,
-        to: usize,
-        w: &mut Window,
+    /// A form's job off the UI thread: `then` follows, or its error shows at field `at`.
+    pub(super) fn form_job<T: Send + 'static>(
+        at: usize,
         cx: &mut Context<Self>,
-    ) {
-        let Some(doc) = self.doc().cloned().filter(|d| d.entity_id() == drag.0) else {
-            return;
-        };
-        doc.update(cx, |d, cx| {
-            d.leave(w, cx);
-            if !d
-                .outline
-                .iter()
-                .any(|h| h.offset == drag.1 && h.title == drag.2)
-            {
-                return;
+        job: impl FnOnce() -> Result<T, String> + Send + 'static,
+        then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Task<Answer> {
+        let job = cx.background_executor().spawn(async move { job() });
+        cx.foreground_executor().spawn(async move {
+            match job.await {
+                Ok(value) => Ok(Box::new(
+                    move |s: &mut Self, w: &mut Window, c: &mut Context<Self>| then(s, value, w, c),
+                ) as Next),
+                Err(why) => Err((at, why)),
             }
-            if let Some((new, at)) = reorder(&d.source, drag.1, to) {
-                let old = d.source.clone();
-                d.review_edit(&old, &new, w, cx);
-                if d.source == new {
-                    d.visit_offset(at, w, cx);
-                }
-            } else {
-                d.status = "Drop onto a different heading at the same level in this section".into();
-                cx.notify();
-            }
-        });
+        })
     }
 
-    /// Hand focus back before dispatch so a submit action can open a preview.
+    /// Text fields and a button, `submit`, which gets what they hold. It closes only on a right
+    /// answer, before what that goes on to: a preview takes its place.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn form(
         &mut self,
@@ -140,154 +142,131 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut fields = fields;
-        let area = if long {
-            fields.pop().map(|(name, s)| {
-                (
-                    name,
-                    cx.new(|cx| TextareaState::new(w, cx).rows(7).default_value(s)),
-                )
-            })
-        } else {
-            None
-        };
-        let inputs: Vec<_> = fields
+        let last = fields.len() - 1;
+        let inputs: Rc<[_]> = fields
             .into_iter()
-            .map(|(name, s)| (name, cx.new(|cx| InputState::new(w, cx).default_value(s))))
+            .enumerate()
+            .map(|(i, (name, s))| {
+                let field = TextField::new;
+                let area = long && i == last;
+                (name, cx.new(|cx| field(w, cx).multiline(area).with_text(s)))
+            })
             .collect();
-        if let Some((_, first)) = inputs.first() {
-            first.update(cx, |s, cx| s.focus(w, cx));
-        } else if let Some((_, ta)) = &area {
-            ta.update(cx, |s, cx| s.focus(w, cx));
-        }
+        let asked: Rc<RefCell<Asked>> = Default::default();
         let weak = cx.entity().downgrade();
-        type DialogFire = Rc<dyn Fn(&mut Window, &mut App)>;
-        let run_submit: DialogFire = {
-            let (inputs, area, weak, submit) = (inputs.clone(), area.clone(), weak, submit.clone());
-            Rc::new(move |w: &mut Window, cx: &mut App| {
-                let mut values: Vec<_> = inputs
-                    .iter()
-                    .map(|(_, i)| i.read(cx).value().to_string())
-                    .collect();
-                if let Some((_, i)) = &area {
-                    values.push(i.read(cx).value().to_string())
+        type Fire = Rc<dyn Fn(&mut Window, &mut App)>;
+        let run_submit: Fire = {
+            let (inputs, asked) = (inputs.clone(), asked.clone());
+            Rc::new(move |w, cx| {
+                let front = w.front_dialog(cx);
+                if asked.borrow().job.is_some() || front.is_none() {
+                    return;
                 }
+                let values: Vec<_> = inputs
+                    .iter()
+                    .map(|(_, i)| i.read(cx).text().to_string())
+                    .collect();
                 let (weak, submit) = (weak.clone(), submit.clone());
-                w.close_dialog(cx);
-                w.defer(cx, move |w, cx| {
-                    let _ = weak.update(cx, |this, cx| submit(this, values, w, cx));
+                let (inputs, state) = (inputs.clone(), Rc::downgrade(&asked));
+                let job = w.spawn(cx, async move |cx| {
+                    let Ok(answer) = weak.update_in(cx, |s, w, cx| submit(s, values, w, cx)) else {
+                        return;
+                    };
+                    let answer = answer.await;
+                    let _ = weak.update_in(cx, |_, w, cx| {
+                        let Some(state) = state.upgrade() else {
+                            return;
+                        };
+                        w.refresh();
+                        // cancelled while it was looked up
+                        if w.front_dialog(cx) != front {
+                            state.borrow_mut().job = None;
+                            return;
+                        }
+                        match answer {
+                            Ok(next) => {
+                                w.close_dialog(cx);
+                                cx.defer_in(w, next);
+                            }
+                            Err((at, why)) => {
+                                *state.borrow_mut() = Asked {
+                                    job: None,
+                                    wrong: Some((at, why)),
+                                };
+                                crate::ui::controls::focus(&inputs[at].1, w, cx);
+                            }
+                        }
+                    });
                 });
+                *asked.borrow_mut() = Asked {
+                    job: Some(job),
+                    wrong: None,
+                };
+                w.refresh();
             })
         };
         self._dialog_subs.clear();
-        if !long {
-            for (_, input) in &inputs {
-                let fire = run_submit.clone();
-                self._dialog_subs.push(cx.subscribe_in(
-                    input,
-                    w,
-                    move |_, _, ev: &InputEvent, w, cx| {
-                        if matches!(ev, InputEvent::PressEnter { .. }) {
-                            fire(w, cx);
-                        }
-                    },
-                ));
-            }
+        for (i, (_, input)) in inputs.iter().enumerate() {
+            let (fire, asked) = (run_submit.clone(), asked.clone());
+            self._dialog_subs.push(cx.subscribe_in(
+                input,
+                w,
+                move |_, _, ev: &FieldEvent, w, cx| match ev {
+                    FieldEvent::Submit => fire(w, cx),
+                    FieldEvent::Change
+                        if asked.borrow().wrong.as_ref().is_some_and(|w| w.0 == i) =>
+                    {
+                        asked.borrow_mut().wrong = None;
+                        w.refresh();
+                    }
+                    _ => {}
+                },
+            ));
         }
-        w.open_dialog(cx, move |dialog, _, _| {
-            let mut body = div().flex().flex_col().gap_2().text_sm();
-            for (name, input) in &inputs {
-                body = body.child(*name).child(Input::new(input));
-            }
-            if let Some((name, input)) = &area {
-                body = body.child(*name).child(
+        w.open_dialog(cx, move |dialog, _, cx| {
+            let asked = asked.borrow();
+            let mut body = div().flex().flex_col().gap_4();
+            for (i, (name, input)) in inputs.iter().enumerate() {
+                let wrong = asked.wrong.as_ref().filter(|w| w.0 == i);
+                let field = div().flex().flex_col().gap_1p5();
+                let field = if long && i == last {
+                    field
+                        // as an Input's own label
+                        .child(div().px_1().font_weight(FontWeight::MEDIUM).child(*name))
+                        .child(
+                            div()
+                                .font_family(beui::font::MONO)
+                                .child(text_area(input, 7, *name)),
+                        )
+                } else {
+                    field.child(text_input(input).label(*name).invalid(wrong.is_some()))
+                };
+                // (Input's own message reads under 4.5:1)
+                body = body.child(field.children(wrong.map(|(_, why)| {
                     div()
-                        .font_family(crate::ui::editor::MONO)
-                        .child(Textarea::new(input)),
-                );
+                        .debug_selector(|| "form-error".into())
+                        .px_1()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(why.clone())
+                })));
             }
             let fire = run_submit.clone();
-            dialog.title(title).w(px(520.)).child(body).footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("cancel-tool")
-                            .outline()
-                            .label("Cancel")
-                            .on_click(|_, w, cx| w.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("submit-tool")
-                            .primary()
-                            .label(button)
-                            .on_click(move |_, w, cx| fire(w, cx)),
-                    ),
-            )
+            dialog
+                .title(title)
+                .w(px(520.))
+                .child(body)
+                .action(dialog::cancel("cancel-tool"))
+                .action(
+                    Button::new("submit-tool")
+                        .debug_selector(|| "submit-tool".into())
+                        .primary()
+                        .label(button)
+                        .loading(asked.job.is_some())
+                        .on_click(move |_, w, cx| fire(w, cx)),
+                )
         });
     }
-    pub(super) fn field_dialog(
-        &mut self,
-        key: &'static str,
-        title: &'static str,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(doc) = self.doc().cloned() else {
-            return;
-        };
-        let d = doc.read(cx);
-        let (el, fields) = d.element_fields();
-        let Some(f) = fields.iter().find(|f| f.key == key) else {
-            return;
-        };
-        let old = d.source.clone();
-        self.form(
-            title,
-            vec![(f.label, f.value.clone())],
-            false,
-            "Apply",
-            Rc::new(move |_, v, _, cx| {
-                doc.update(cx, |d, cx| {
-                    if d.source == old && d.element() == el {
-                        d.set_element_field(key, &v[0], cx);
-                    } else {
-                        d.status = "Selection changed. Reopen the field.".into();
-                        cx.notify();
-                    }
-                })
-            }),
-            w,
-            cx,
-        );
-    }
-
-    pub(super) fn page_choices(
-        &self,
-        key: &'static str,
-        title: &'static str,
-        options: &'static [(&'static str, &'static str)],
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let pick = Self::chosen(cx, move |this, v, _, cx| {
-            this.with_doc(cx, |d, cx| d.page_field(key, v, cx))
-        });
-        Self::show_picker(
-            (title, "No matching setting"),
-            insert_tab::MatchMode::Words,
-            move || {
-                options
-                    .iter()
-                    .map(|(name, value)| {
-                        navigate::row(title, (*name).into(), (*value).into(), (*value).into())
-                    })
-                    .collect()
-            },
-            pick,
-            w,
-            cx,
-        )
-    }
-
     pub(super) fn render_ruler(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.ruler || self.focus_mode || !self.visual(cx) {
             return None;
@@ -394,7 +373,7 @@ impl Workspace {
                                     .cursor_pointer()
                                     .child(if name == "Indent" { "◆" } else { "▲" })
                                     .on_drag(RulerDrag(name), |h, _, _, cx| {
-                                        cx.new(|_| DragLabel(h.0.to_owned()))
+                                        cx.new(|_| DragLabel(h.0.to_owned(), Point::default()))
                                     }),
                             );
                         }
@@ -418,5 +397,121 @@ mod tests {
         let (n, _) = super::reorder(s, a, b).unwrap();
         assert!(n.contains("\\section{B}\n\\section{A}\n\\subsection{X}\n\\end{document}"));
         assert!(super::reorder(s, a, s.find("\\subsection").unwrap()).is_none());
+    }
+
+    /// A form with something wrong in it stays, with all that was typed, the reason under the
+    /// field it is about and the keys in it; put right, it does what it is for.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn a_wrong_value_keeps_the_form(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use super::*;
+        use gpui_kit::VisualTestContext;
+        use gpui_kit::test::TestWindowExt;
+        type Open = fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        // what opens the form, what is typed in its fields (the last one is at fault), and what
+        // puts that right
+        type Case = (Open, &'static [&'static str], &'static str);
+        const CASES: &[Case] = &[
+            (
+                Workspace::add_entry,
+                &["refs.bib", "@book{b,title={B}"],
+                "@book{b,title={B}}",
+            ),
+            (
+                Workspace::add_entry,
+                &["new.bib", "@book{b"],
+                "@book{c,title={B}}",
+            ),
+            (
+                Workspace::add_entry,
+                &["", "@book{a,title={Taken}}"],
+                "@book{c,title={B}}",
+            ),
+            (
+                |s, w, c| s.new_command(w, c),
+                &["\\newcommand{\\x}{1"],
+                "\\newcommand{\\x}{1}",
+            ),
+            (
+                |s, w, c| s.rename_form("sec:one".into(), w, c),
+                &["sec:two"],
+                "sec:three",
+            ),
+            (Workspace::replace_project, &["nowhere"], "Words"),
+            (
+                |s, w, c| s.branch_form("Create", w, c),
+                &["no good"],
+                "draft",
+            ),
+        ];
+        const SRC: &str = "\\documentclass{report}\n\\begin{document}\n\\section{One}\\label{sec:one}\nWords\n\n\\section{Two}\\label{sec:two}\nSee \\ref{sec:one}\n\\end{document}\n";
+        fn settle(cx: &mut VisualTestContext) {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|w, cx| w.simulate_next_frame(cx));
+            }
+        }
+        fn submit(cx: &mut VisualTestContext) {
+            let at = cx.debug_bounds("submit-tool").unwrap().center();
+            cx.simulate_click(at, Default::default());
+            settle(cx);
+        }
+        for (i, (open, typed, right)) in CASES.iter().enumerate() {
+            let dir = project(
+                "forms",
+                &[
+                    ("main.tex", SRC.as_bytes()),
+                    ("refs.bib", b"@book{a,title={A}}\n"),
+                ],
+            );
+            let me = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+            for args in [
+                &["init", "-q"][..],
+                &["commit", "-q", "--allow-empty", "-m", "x"],
+            ] {
+                let git = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&dir)
+                    .args(me)
+                    .args(args)
+                    .output();
+                assert!(git.unwrap().status.success());
+            }
+            let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+            let [all, copy] = ["cmd-a", "cmd-c"].map(crate::ui::keymap::platform_key);
+            ws.update_in(cx, open);
+            settle(cx);
+            for (n, text) in typed.iter().enumerate() {
+                if n > 0 {
+                    cx.update(|w, cx| w.press("tab", cx));
+                }
+                if !text.is_empty() {
+                    cx.simulate_keystrokes(&all);
+                    cx.simulate_input(text);
+                }
+            }
+            submit(cx);
+            assert!(
+                cx.debug_bounds("submit-tool").is_some(),
+                "form {i} closed with {typed:?}"
+            );
+            assert!(cx.debug_bounds("form-error").is_some(), "form {i} is mute");
+            cx.simulate_keystrokes(&all);
+            cx.simulate_keystrokes(&copy);
+            let held = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+            assert_eq!(held.as_deref(), typed.last().copied(), "form {i}");
+            cx.simulate_input(right);
+            settle(cx);
+            assert!(cx.debug_bounds("form-error").is_none(), "form {i} keeps on");
+            submit(cx);
+            // closed, or on to its preview
+            assert!(cx.debug_bounds("submit-tool").is_none(), "form {i} is open");
+            if right.starts_with(['@', '\\']) {
+                let shown = cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).source.clone());
+                assert!(shown.contains(right), "form {i}: {shown}");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }

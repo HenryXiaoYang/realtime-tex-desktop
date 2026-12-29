@@ -109,9 +109,72 @@ pub fn begin_document(src: &str) -> Option<usize> {
         .find(|i| !commented(src, *i))
 }
 
+/// The document's class.
+pub fn class(src: &str) -> Option<&str> {
+    let class = find_cmd(src, 0..begin_document(src)?, "documentclass")?;
+    Some(src[class.arg?].trim())
+}
+
+/// The classes that leave the page to the document: LaTeX's own, and those made like them.
+const PLAIN: [&str; 24] = [
+    "article",
+    "report",
+    "book",
+    "letter",
+    "beamer",
+    "memoir",
+    "minimal",
+    "slides",
+    "proc",
+    "extarticle",
+    "extreport",
+    "extbook",
+    "amsart",
+    "amsbook",
+    "amsproc",
+    "scrartcl",
+    "scrreprt",
+    "scrbook",
+    "scrlttr2",
+    "ctexart",
+    "ctexrep",
+    "ctexbook",
+    "standalone",
+    "subfiles",
+];
+
+/// The class that sets the page itself, as a journal's does.
+pub fn journal(src: &str) -> Option<&str> {
+    class(src).filter(|c| !PLAIN.contains(c))
+}
+
+/// Whether the journal's class takes LaTeX's own font sizes and papers as options.
+pub fn takes_options(src: &str) -> bool {
+    const TAKE: [&str; 5] = [
+        "IEEEtran",
+        "ieeeconf",
+        "elsarticle",
+        "revtex4-1",
+        "revtex4-2",
+    ];
+    class(src).is_some_and(|c| TAKE.contains(&c))
+}
+
+/// The class whose margins the document has: a journal's, unless the document loads geometry.
+pub fn sets_margins(src: &str) -> Option<&str> {
+    journal(src).filter(|_| !loads(src, "geometry"))
+}
+
 /// The packages the preamble loads, in order.
 pub fn packages(src: &str) -> Vec<String> {
     uses(src).into_iter().flat_map(|(_, names)| names).collect()
+}
+
+/// Whether the preamble loads package `name`.
+pub fn loads(src: &str, name: &str) -> bool {
+    uses(src)
+        .iter()
+        .any(|(_, names)| names.iter().any(|n| n == name))
 }
 
 /// The edit that stops the preamble loading `name`: its `\usepackage` line, or just its name out

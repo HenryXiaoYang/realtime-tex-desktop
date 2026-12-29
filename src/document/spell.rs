@@ -69,6 +69,40 @@ fn names(text: &str) -> Vec<Range<usize>> {
     NAMES.iter().flat_map(|n| of(n)).collect()
 }
 
+/// What of `text` has no words of its own: formulas, pictures, code, addresses.
+fn silent(text: &str) -> Vec<Range<usize>> {
+    let mut found = atom_regions(text);
+    found.extend(display_math_regions(text));
+    found.extend(verbatim_regions(text));
+    found.extend(names(text));
+    // (its commands are carried out, but its words are code)
+    found.extend(text.match_indices("\\begin{alltt}").map(|(i, _)| {
+        let end = "\\end{alltt}";
+        i..text[i..]
+            .find(end)
+            .map_or(text.len(), |e| i + e + end.len())
+    }));
+    found
+}
+
+/// How many words the text of the file `src` has, as `count` does: its preamble, markup, formulas
+/// and code are none, and nor are the numbers LaTeX puts in.
+pub fn count_in(src: &str) -> usize {
+    let begin = super::preamble::begin_document(src);
+    let text = begin.map_or(src, |at| &src[at + "\\begin{document}".len()..]);
+    let text = text.split("\\end{document}").next().unwrap_or(text);
+    let mut silent = silent(text);
+    silent.sort_by_key(|r| r.start);
+    let (mut next, mut until) = (silent.into_iter().peekable(), 0);
+    let printed = visible_chars(text).into_iter().filter(|(_, r)| {
+        while let Some(s) = next.next_if(|s| s.start <= r.start) {
+            until = until.max(s.end);
+        }
+        r.start >= until
+    });
+    count(&printed.map(|(c, _)| c).collect::<String>())
+}
+
 /// The words printed in `blocks` of `src` and where each is in the source, in order.
 pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> {
     let mut out = vec![];
@@ -76,17 +110,7 @@ pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> 
         let Some(text) = src.get(b.clone()) else {
             continue;
         };
-        let mut atoms = atom_regions(text);
-        atoms.extend(display_math_regions(text));
-        atoms.extend(verbatim_regions(text));
-        atoms.extend(names(text));
-        // (its commands are carried out, but its words are code)
-        atoms.extend(text.match_indices("\\begin{alltt}").map(|(i, _)| {
-            let end = "\\end{alltt}";
-            i..text[i..]
-                .find(end)
-                .map_or(text.len(), |e| i + e + end.len())
-        }));
+        let atoms = silent(text);
         let chars: Vec<(char, Range<usize>)> = visible_chars(text)
             .into_iter()
             .filter(|(_, r)| !atoms.iter().any(|a| a.start <= r.start && r.end <= a.end))
@@ -138,6 +162,17 @@ mod tests {
         assert_eq!(count("한국어 텍스트"), 2);
         assert_eq!(count("，。！"), 0);
         assert_eq!(count("𠀀𠀁"), 2);
+    }
+
+    #[test]
+    fn a_files_words_are_those_of_its_text() {
+        let body = "\\section{Heat in \\emph{rods}}\\label{s:a b}\nCopper cools % not this\nfaster\\cite{k} than\n\nstate-of-the-art steel, $x = 1$ and \\url{a.b/c d}.\n\\[ y z \\]\n\\begin{verbatim}\nno words\n\\end{verbatim}\n\\begin{figure}[htbp]\\includegraphics[width=1cm]{a b}\\caption{Two rods}\\end{figure}\n\\input{ch/one}\n热扩散\n";
+        assert_eq!(count_in(body), 15);
+        let whole = format!(
+            "\\documentclass{{article}}\n\\title{{Not here}}\n\\begin{{document}}\n{body}\\end{{document}}\nnor here"
+        );
+        assert_eq!(count_in(&whole), 15);
+        assert_eq!(count_in(""), 0);
     }
 
     fn found(src: &str) -> Vec<String> {

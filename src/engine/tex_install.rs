@@ -6,7 +6,7 @@
 // installed only once its LuaLaTeX has run and found its format, which `.complete` records: a
 // folder without it is an install cut short, removed by the next.
 use super::download::{HTTPS_ONLY, curl, said, sha_hex};
-use super::process::{Os, command, exe, home, kill_group, try_lock};
+use super::process::{Os, command, exe, kill_group, own_env, own_home, try_lock};
 use sha2::Sha512;
 use std::io::{BufRead, BufReader};
 #[cfg(unix)]
@@ -222,16 +222,15 @@ fn mirrors() -> Vec<&'static str> {
 /// Where the app's TeX Live goes: beside the system's apps' data, not in a folder that roams
 /// (Windows) or is backed up as settings.
 fn tex_dir() -> PathBuf {
-    let env = |k| std::env::var_os(k).map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        home().join("Library/Realtime Tex Desktop/texlive")
+        own_home().join("Library/Realtime Tex Desktop/texlive")
     } else if cfg!(windows) {
-        env("LOCALAPPDATA")
-            .unwrap_or_else(|| home().join("AppData/Local"))
+        own_env("LOCALAPPDATA")
+            .unwrap_or_else(|| own_home().join("AppData/Local"))
             .join("Realtime Tex Desktop/texlive")
     } else {
-        env("XDG_DATA_HOME")
-            .unwrap_or_else(|| home().join(".local/share"))
+        own_env("XDG_DATA_HOME")
+            .unwrap_or_else(|| own_home().join(".local/share"))
             .join("realtime-tex-desktop/texlive")
     }
 }

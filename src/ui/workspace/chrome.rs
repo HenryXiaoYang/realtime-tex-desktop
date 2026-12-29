@@ -1,11 +1,9 @@
 // The window around the documents: the title bar (the project's name, the tabs, the view switches
 // and Export), the status bar.
 use super::*;
-use crate::ui::Tip;
-use gpui_kit::component::{
-    progress::Progress,
-    scroll::{Scrollbar, ScrollbarAxis},
-};
+use crate::ui::controls::{self, menu, progress, tooltip};
+use beui::tabs::{Tab, Tabs, TabsVariant};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis};
 
 /// The title bar's left inset, clear of the traffic lights (gpui-component's own padding).
 pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
@@ -14,11 +12,37 @@ pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") {
     12.0
 };
 
+/// An open file's tab on its way to another place among them.
+struct DraggedTab {
+    doc: EntityId,
+    name: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .h(px(28.0))
+            .px_3()
+            .flex()
+            .items_center()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .font_family(beui::font::SANS)
+            .text_xs()
+            .shadow_md()
+            .child(self.name.clone())
+    }
+}
+
 impl Workspace {
     /// One row: the project's name over the project panel, the tabs, then the tools.
     pub(super) fn render_title_bar(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -27,51 +51,34 @@ impl Workspace {
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
         let can_export = self.doc().is_some_and(|d| d.read(cx).tex);
-        // the name's right edge on the project panel's, so the divider carries on its border
-        let title_w = if self.fit.left {
-            self.fit.left_w.get().max(TRAFFIC_LIGHTS)
-        } else {
-            TRAFFIC_LIGHTS
-        };
+        // the name over the project panel, so that the first tab starts where the card does
         let title = div()
             .flex()
             .flex_none()
-            .w(px(title_w))
             .h_full()
             .items_center()
             .gap_1p5()
             .pl(px(TRAFFIC_LIGHTS))
             .overflow_hidden()
-            .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
-            // the tabs' hairline carries on under the name
-            .border_b_1()
-            .border_color(theme.border)
-            // over the project panel, its glass: one pane of it from the traffic lights down
-            .bg(crate::ui::palette::glass(&theme)
-                .filter(|_| self.fit.left)
-                .unwrap_or(theme.title_bar))
+            .text_xs()
             .when(self.fit.left, |d| {
-                d.pr_2()
-                    .child(Icon::default().path("icons/folder-open.svg").small())
+                d.w(px(self.fit.left_w.get().max(TRAFFIC_LIGHTS)))
+                    .pr_2()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        Icon::default()
+                            .path("icons/folder-open.svg")
+                            .xsmall()
+                            .text_color(theme.muted_foreground),
+                    )
                     .child(div().min_w_0().truncate().child(project.clone()))
             })
             .when(!self.fit.left, |d| {
-                d.w_auto()
-                    .max_w(px(180.0))
+                d.max_w(px(TRAFFIC_LIGHTS + 100.0))
                     .pr_2()
-                    .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(div().min_w_0().truncate().child(project))
             });
-        let divider = self.fit.left.then(|| {
-            div()
-                .flex_none()
-                .w(px(1.0))
-                .h_full()
-                .bg(theme.border)
-                .debug_selector(|| "title-divider".into())
-        });
         let tex = self.doc().filter(|d| d.read(cx).tex);
         let tools = div()
             .flex()
@@ -79,7 +86,7 @@ impl Workspace {
             .h_full()
             .items_center()
             .gap_2()
-            .pr_2()
+            .pr(px(CARD_GAP))
             .debug_selector(|| "title-tools".into())
             // a press on a tool is the tool's: it neither moves the window nor keeps the box open
             .on_mouse_down(
@@ -97,7 +104,7 @@ impl Workspace {
                         .child(
                             Button::new("recompile")
                                 .icon(Icon::default().path("icons/refresh-cw.svg"))
-                                .xsmall()
+                                .small()
                                 .ghost()
                                 .tip("Recompile: run the full LaTeX compile now (⌘⇧R)")
                                 .on_click(
@@ -113,6 +120,7 @@ impl Workspace {
                     .relative()
                     .child(
                         Button::new("export")
+                            .debug_selector(|| "export".into())
                             .icon(Icon::default().path("icons/file-output.svg"))
                             .label("Export PDF")
                             .small()
@@ -127,11 +135,9 @@ impl Workspace {
             );
         TitleBar::new()
             .h(px(TITLE_BAR_H))
-            // the row draws its own padding and hairline: the tabs' line, open under the active tab
+            // the row draws its own padding, on the window's backdrop
             .pl_0()
             .border_b_0()
-            // the title paints its own part, the tabs theirs: nothing opaque lies under the
-            // title's glass
             .bg(transparent_black())
             .child(
                 // the bar's empty part moves the window: AppKit's drag starts from the press
@@ -142,6 +148,8 @@ impl Workspace {
                     .debug_selector(|| "title-drag".into())
                     .flex()
                     .flex_1()
+                    // many tabs scroll: they do not push the tools out of the window
+                    .min_w_0()
                     .h_full()
                     // full screen, the kit's bar pads its left: the row still starts at the edge
                     .when(window.is_fullscreen(), |d| d.ml(px(-12.0)))
@@ -154,57 +162,72 @@ impl Workspace {
                         }
                     })
                     .child(title)
-                    .children(divider)
-                    // the tabs' bar paints where the layout puts it, never at last frame's width
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .bg(theme.title_bar)
-                            .debug_selector(|| "title-tabs".into())
-                            .child(
-                                self.render_tabs(cx)
-                                    .flex_1()
-                                    .h_full()
-                                    .items_end()
-                                    .bg(transparent_black())
-                                    // past the tabs, room to grab the window however many are open
-                                    .suffix(
-                                        div()
-                                            .flex()
-                                            .h_full()
-                                            .child(div().flex_none().w(px(40.0)))
-                                            .child(tools),
-                                    ),
-                            ),
-                    ),
+                    .child(self.render_tabs(window, cx))
+                    // past the tabs, room to grab the window however many are open
+                    .child(div().flex_none().w(px(40.0)))
+                    .child(tools),
             )
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> TabBar {
-        let weak = cx.entity().downgrade();
-        // Zed's tabs: an unsaved file shows a dot before its name; the close button stays at the end
-        let accent = cx.theme().blue;
-        let tabs: Vec<Tab> = self
+    /// The open files, each a pill; the one shown is on a raised one, which glides from tab to
+    /// tab. Too many scroll sideways; a tab dragged takes another's place.
+    fn render_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use beui::interaction::bounds_tracker;
+        use beui::motion::{SPRING_GLIDE, Transition, animated, reduced_motion};
+        let theme = cx.theme().clone();
+        let row = bounds_tracker("file-tabs-row", window, cx);
+        let places: Vec<_> = self
             .tabs
             .iter()
+            .map(|d| bounds_tracker(("file-tab-place", d.entity_id()), window, cx))
+            .collect();
+        // where the shown tab is in the row, known once both have been drawn
+        let place = |ix: usize, cx: &App| {
+            let (tab, row) = (places.get(ix)?.get(cx)?, row.get(cx)?);
+            Some((
+                f32::from(tab.left() - row.left()),
+                f32::from(tab.size.width),
+            ))
+        };
+        let pill = place(self.active, cx).map(|(left, width)| {
+            let glide = if reduced_motion(cx) {
+                Transition::NONE
+            } else {
+                SPRING_GLIDE
+            };
+            let left = animated("file-tabs-left", left, glide, window, cx);
+            let width = animated("file-tabs-width", width, glide, window, cx);
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(left))
+                .w(px(width))
+                .rounded_full()
+                .bg(theme.background)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_xs()
+        });
+        let no_pill = pill.is_none();
+        let count = self.tabs.len();
+        let tabs = self
+            .tabs
+            .iter()
+            .zip(&places)
             .enumerate()
-            .map(|(ix, d)| {
+            .map(|(ix, (d, place))| {
+                let id = d.entity_id();
                 let d = d.read(cx);
-                let close = Button::new(("close", ix))
-                    .icon(Icon::default().path("icons/x.svg"))
-                    .ghost()
-                    .xsmall()
-                    .tip("Close Tab (⌘W)")
-                    .debug_selector(move || format!("tab-close-{ix}"))
-                    .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
+                let active = ix == self.active;
+                let name: SharedString = d.name().to_string().into();
+                // an unsaved file shows a dot before its name
                 let lead = if d.dirty {
                     div()
+                        .mx(px(3.0))
                         .size(px(6.0))
                         .rounded_full()
-                        .bg(accent)
+                        .bg(theme.foreground)
                         .into_any_element()
                 } else {
                     Icon::default()
@@ -213,34 +236,133 @@ impl Workspace {
                         } else {
                             "icons/file.svg"
                         })
-                        .xsmall()
+                        .size(px(12.0))
                         .into_any_element()
                 };
-                Tab::new()
-                    .label(d.name().to_string())
-                    .prefix(div().pl_2().flex().items_center().w(px(20.0)).child(lead))
-                    // as far from the tab's right edge as from its top and bottom
-                    .suffix(div().pr_1p5().child(close))
+                let close = Button::new(("close", ix))
+                    .icon(
+                        Icon::default()
+                            .path("icons/x.svg")
+                            .text_color(theme.muted_foreground),
+                    )
+                    .ghost()
+                    .height(18.0)
+                    .aside()
+                    .tip("Close Tab (⌘W)")
+                    .debug_selector(move || format!("tab-close-{ix}"))
+                    .on_click(cx.listener(move |this, _, window, cx| this.close(ix, window, cx)));
+                let tab = div()
+                    .id(("file-tab", id))
                     .debug_selector(move || format!("tab-{ix}"))
-                    // its left border (drawn while active) on the project panel's divider, so the
-                    // two make one line, not a 2 px one
-                    .when(ix == 0 && self.fit.left, |t| t.ml(px(-1.0)))
+                    .role(Role::Tab)
+                    .aria_selected(active)
+                    .aria_position_in_set(ix + 1)
+                    .aria_size_of_set(count)
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1p5()
+                    .h_full()
+                    .max_w(px(200.0))
+                    .pl(px(10.0))
+                    .pr(px(5.0))
+                    .rounded_full()
+                    .text_color(if active {
+                        theme.foreground
+                    } else {
+                        theme.muted_foreground
+                    })
+                    .when(active && no_pill, |d| d.bg(theme.background))
+                    .when(!active, |d| {
+                        d.hover(|d| d.bg(theme.list_hover).text_color(theme.foreground))
+                    })
                     // a press on a tab is the tab's: it neither moves nor zooms the window
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
-            .collect();
-        TabBar::new("tabs")
-            .selected_index(self.active)
-            .on_click(move |ix, window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.with_doc(cx, |d, cx| d.leave(window, cx));
-                    if this.active != *ix {
-                        this.remember(cx);
-                    }
-                    this.activate(*ix, cx)
-                });
-            })
-            .children(tabs)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.with_doc(cx, |d, cx| d.leave(window, cx));
+                        if this.active != ix {
+                            this.remember(cx);
+                        }
+                        this.activate(ix, cx)
+                    }))
+                    .on_drag(
+                        DraggedTab {
+                            doc: id,
+                            name: name.clone(),
+                        },
+                        |tab, _, _, cx| {
+                            let (doc, name) = (tab.doc, tab.name.clone());
+                            cx.new(|_| DraggedTab { doc, name })
+                        },
+                    )
+                    .on_drag_move(cx.listener(
+                        move |this, ev: &DragMoveEvent<DraggedTab>, _, cx| {
+                            let from = ev.drag(cx).doc;
+                            this.drag_tab(from, ix, ev.event.position, ev.bounds, cx);
+                        },
+                    ))
+                    .child(place.probe())
+                    .child(lead)
+                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .child(close);
+                tab::pressable(("file-tab", id), name, tab)
+            });
+        let tabs: Vec<_> = tabs.collect();
+        div()
+            .id("file-tabs")
+            .role(Role::TabList)
+            .aria_label("Open files")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .overflow_x_scroll()
+            .track_scroll(&self.fit.tabs_scroll)
+            .reveals_in(&self.fit.tabs_scroll)
+            .tools("files", 1)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .gap_0p5()
+                    .h(px(28.0))
+                    .text_xs()
+                    .child(row.probe())
+                    .children(pill)
+                    .children(tabs),
+            )
+    }
+
+    /// The tab of `doc` held over tab `ix`: past its middle, it takes its place.
+    fn drag_tab(
+        &mut self,
+        doc: EntityId,
+        ix: usize,
+        at: Point<Pixels>,
+        over: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self.tabs.iter().position(|d| d.entity_id() == doc) else {
+            return;
+        };
+        let past = if from < ix {
+            at.x > over.center().x
+        } else {
+            at.x < over.center().x
+        };
+        if from == ix || !over.contains(&at) || !past {
+            return;
+        }
+        let shown = self.doc().map(|d| d.entity_id());
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(ix, tab);
+        if let Some(active) = self.tabs.iter().position(|d| Some(d.entity_id()) == shown) {
+            self.active = active;
+        }
+        cx.notify();
     }
 
     /// Visual (the typeset pages, edited in place) or Source (the file in a code editor).
@@ -249,42 +371,55 @@ impl Workspace {
         source: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let option = |id: &'static str, icon: &'static str, on: bool, to: bool| {
-            Button::new(id)
-                .icon(Icon::default().path(icon))
-                .label(if to { "Source" } else { "Visual" })
-                .xsmall()
-                .ghost()
-                .selected(on)
-                .debug_selector(move || id.into())
-                .tooltip(crate::ui::keys_in(if to {
-                    "Source: edit the LaTeX file (⌘⇧E)"
-                } else {
-                    "Visual: edit on the typeset pages (⌘⇧E)"
-                }))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.with_doc(cx, |d, cx| d.set_source_mode(to, window, cx))
-                }))
+        let option = |id: &'static str, label: &'static str, icon: &'static str| {
+            Tab::new(id, label)
+                .icon(move || Icon::default().path(icon).size(px(12.0)))
+                .px_2p5()
+                .py(px(3.0))
+                .text_xs()
+                .line_height(rems(1.0))
         };
-        div()
-            .flex()
-            .items_center()
-            .p_1()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .debug_selector(|| "mode-switch".into())
-            .child(option("mode-visual", "icons/eye.svg", !source, false))
-            .child(option("mode-source", "icons/code.svg", source, true))
+        let switch = Tabs::new("mode-switch")
+            .variant(TabsVariant::Segment)
+            .aria_label("View")
+            .value(if source { "mode-source" } else { "mode-visual" })
+            .tab(option("mode-visual", "Visual", "icons/eye.svg"))
+            .tab(option("mode-source", "Source", "icons/code.svg"))
+            .on_change(cx.listener(|this, to: &SharedString, window, cx| {
+                let source = to.as_ref() == "mode-source";
+                this.with_doc(cx, |d, cx| {
+                    if d.source_mode != source {
+                        d.set_source_mode(source, window, cx)
+                    }
+                })
+            }));
+        tooltip(
+            "mode-switch-tip",
+            crate::ui::keys_in("Edit on the typeset pages, or the LaTeX file (⌘⇧E)"),
+            // (its track has the backdrop's colour: a border shows it)
+            controls::keep_focus(div())
+                .debug_selector(|| "mode-switch".into())
+                .rounded_full()
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(tab::seen("mode-switch", switch)),
+        )
     }
 
     pub(super) fn render_zoom(&self, zoom: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.entity().downgrade();
+        let set = move |f: fn(&mut Doc, f32, &mut Window, &mut Context<Doc>), z: f32| {
+            let weak = weak.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.with_doc(cx, |d, cx| f(d, z, window, cx))
+                });
+            }
+        };
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_0p5()
             .px_2()
             .child(
                 Button::new("zoom-out")
@@ -298,43 +433,39 @@ impl Workspace {
                     })),
             )
             .child(
-                Button::new("zoom")
-                    .debug_selector(|| "zoom".into())
-                    .label(format!("{}%", (zoom * 100.0).round()))
-                    .ghost()
-                    .xsmall()
-                    .dropdown_caret(true)
-                    // in the status bar: opens upward, its right edge on the button
-                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
+                menu(
+                    Button::new("zoom")
+                        .debug_selector(|| "zoom".into())
+                        .label(format!("{}%", (zoom * 100.0).round()))
+                        .accessibility_label("Zoom")
+                        .ghost()
+                        .xsmall()
+                        .caret(),
+                    move |_, _| {
                         // the page as wide as the column, whatever the window
-                        let fit = weak.clone();
-                        menu = menu
-                            .item(
-                                PopupMenuItem::new("Fit Width").on_click(move |_, window, cx| {
-                                    let _ = fit.update(cx, |this, cx| {
-                                        this.with_doc(cx, |d, cx| {
-                                            d.fit_width(window, cx);
-                                        })
-                                    });
-                                }),
-                            )
-                            .separator();
-                        for z in ZOOMS {
-                            let weak = weak.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(format!("{}%", (z * 100.0).round()))
-                                    .checked((z - zoom).abs() < 0.001)
-                                    .on_click(move |_, window, cx| {
-                                        let _ = weak.update(cx, |this, cx| {
-                                            this.with_doc(cx, |d, cx| {
-                                                d.set_zoom(z, None, window, cx)
-                                            })
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
+                        let fit = MenuItem::new("fit").label("Fit Width").on_select(set(
+                            |d, _, window, cx| {
+                                d.fit_width(window, cx);
+                            },
+                            0.0,
+                        ));
+                        let zooms = ZOOMS.into_iter().map(|z| {
+                            let set = set(|d, z, window, cx| d.set_zoom(z, None, window, cx), z);
+                            let name = format!("{}%", (z * 100.0).round());
+                            MenuCheckboxItem::new(name.clone(), (z - zoom).abs() < 0.001)
+                                .label(name)
+                                .close_on_select(true)
+                                .on_change(move |_, window, cx| set(window, cx))
+                                .into()
+                        });
+                        [fit.into(), MenuSeparator::new().into()]
+                            .into_iter()
+                            .chain(zooms)
+                            .collect()
+                    },
+                )
+                .above()
+                .at_end(),
             )
             .child(
                 Button::new("zoom-in")
@@ -381,8 +512,8 @@ impl Workspace {
                 (
                     status,
                     (total > 0).then(|| match d.words {
-                        0 => format!("Page {page} of {total}"),
-                        n => format!("Page {page} of {total} · {}", words(n)),
+                        (0, _) => format!("Page {page} of {total}"),
+                        (n, of) => format!("Page {page} of {total} · {}{of}", words(n)),
                     }),
                 )
             }
@@ -395,13 +526,12 @@ impl Workspace {
             .items_center()
             .justify_between()
             .h(px(STATUS_BAR_H))
-            .p_1()
+            .pl(px(6.0))
+            .pr(px(CARD_GAP))
             .gap_2()
             .text_xs()
-            .bg(theme.status_bar)
-            .border_t_1()
-            .border_color(theme.status_bar_border)
             .debug_selector(|| "status-bar".into())
+            .tools("status", 1)
             .text_color(theme.muted_foreground)
             .child(
                 div()
@@ -413,6 +543,7 @@ impl Workspace {
                         div()
                             .relative()
                             .flex()
+                            .min_w_0()
                             .items_center()
                             .gap_2()
                             .child(
@@ -433,35 +564,47 @@ impl Workspace {
                                     .children(self.tour_mark("panel-toggle")),
                             )
                             .children(pages.map(|p| {
-                                div()
-                                    .id("go-to-page")
-                                    .flex_none()
-                                    .cursor_pointer()
-                                    .hover(|d| d.text_color(theme.link))
-                                    .tooltip(|window, cx| {
-                                        gpui_kit::component::tooltip::Tooltip::new(
-                                            "Go to Page (⌥⌘G)",
-                                        )
-                                        .build(window, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, w, cx| this.go_page(w, cx)))
-                                    .child(p)
+                                tooltip(
+                                    "go-to-page",
+                                    crate::ui::keys_in("Go to Page (⌥⌘G)"),
+                                    tab::pressable(
+                                        "go-to-page",
+                                        "Go to Page",
+                                        div()
+                                            .id("go-to-page")
+                                            .role(Role::Button)
+                                            .min_w_0()
+                                            .truncate()
+                                            .cursor_pointer()
+                                            .hover(|d| d.text_color(theme.foreground))
+                                            .on_click(
+                                                cx.listener(|this, _, w, cx| this.go_page(w, cx)),
+                                            )
+                                            .child(p),
+                                    ),
+                                )
                             })),
                     )
                     .child(
                         div()
                             .relative()
+                            .flex_none()
                             .child(self.problems_button(cx))
                             .children(self.tour_mark("problems")),
                     )
-                    .children(self.text_elsewhere(cx))
                     .children(export.map(|part| {
-                        div().flex_none().w(px(96.0)).child(
-                            Progress::new("export-progress")
-                                .value(part.unwrap_or(0.0) * 100.0)
-                                .loading(part.is_none())
-                                .accessibility_label("PDF exported"),
-                        )
+                        div().flex_none().map(|d| match part {
+                            Some(part) => d.w(px(96.0)).child(progress(
+                                "export-progress",
+                                part,
+                                "PDF exported",
+                            )),
+                            None => d.child(
+                                beui::loader::Loader::new("export-progress")
+                                    .size(px(14.0))
+                                    .aria_label("Exporting the PDF"),
+                            ),
+                        })
                     }))
                     // a long message (a LaTeX error) cut short, whole in its tooltip
                     .child({
@@ -470,15 +613,8 @@ impl Workspace {
                         } else {
                             status
                         };
-                        let tip = text.clone();
-                        div()
-                            .id("status")
-                            .truncate()
-                            .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                    .build(window, cx)
-                            })
-                            .child(text)
+                        let shown = div().id("status").min_w_0().truncate().child(text.clone());
+                        tooltip("status", text, shown)
                     }),
             )
             .child(
@@ -552,30 +688,6 @@ impl Workspace {
             )
     }
 
-    /// For a main file that only \input's others: they are named, each a link that opens it,
-    /// since its own pages have nothing to edit.
-    fn text_elsewhere(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let files = self.doc()?.read(cx).text_elsewhere();
-        (!files.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .child("To edit, open")
-                .children(files.into_iter().enumerate().map(|(i, f)| {
-                    Button::new(("text-elsewhere", i))
-                        .label(f.clone())
-                        .link()
-                        .xsmall()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.remember(cx);
-                            this.open(f.clone(), window, cx)
-                        }))
-                }))
-        })
-    }
-
     /// A notice over the pages when the open file changed on disk while it has unsaved edits
     /// here: the user keeps their version or takes the file's.
     pub(super) fn render_conflict(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -584,27 +696,28 @@ impl Workspace {
         let theme = cx.theme().clone();
         let (mine, disk) = (doc.clone(), doc);
         Some(
-            div()
+            tab::region("conflict")
                 .absolute()
                 .top_2()
                 .left_0()
                 .right_0()
+                .px_2()
                 .flex()
                 .justify_center()
                 .child(
                     div()
                         .id("disk-conflict")
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap_3()
                         .px_3()
                         .py_2()
                         .max_w(px(760.0))
-                        .rounded_lg()
+                        .rounded(px(18.0))
                         .border_1()
-                        .border_color(theme.warning)
-                        .bg(theme.popover)
-                        .text_color(theme.popover_foreground)
+                        .border_color(theme.border)
+                        .bg(theme.background)
                         .shadow_lg()
                         .child(
                             Icon::default()
@@ -612,7 +725,7 @@ impl Workspace {
                                 .text_color(theme.warning),
                         )
                         .child(
-                            div().text_sm().child(format!(
+                            div().flex_1().min_w_0().text_sm().child(format!(
                                 "{msg} Keep your version, or load the one on disk (undo brings yours back)."
                             )),
                         )
@@ -669,9 +782,6 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(theme.border)
-            .bg(crate::ui::palette::sidebar(&theme))
             .child(
                 div()
                     .flex()
@@ -708,6 +818,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
+                            .aside()
                             .tip("Hide Terminal (⌃`)")
                             .on_click(c.listener(|s, _, w, c| s.close_terminal(w, c))),
                     ),
@@ -761,89 +872,112 @@ impl Workspace {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_bottom(Bottom::Problems, cx)))
     }
 
-    /// The open file's errors and warnings from its last full run; a click on one in this file
-    /// brings its line into view.
+    /// Brings the line of a problem into view, in the file it is in.
+    pub(super) fn show_problem(
+        &mut self,
+        p: &crate::engine::Diagnostic,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        let Some((path, line)) = doc.read(cx).problem_place(p) else {
+            let file = p.file.clone().unwrap_or_default();
+            self.status = format!("{file} is not a file of this project");
+            return cx.notify();
+        };
+        self.remember(cx);
+        if doc.read(cx).path == path {
+            return doc.update(cx, |d, cx| d.jump_to(d.line_start(line), cx));
+        }
+        self.open(path.clone(), window, cx);
+        // (a file that does not open says why)
+        if let Some(doc) = self.doc().filter(|d| d.read(cx).path == path).cloned() {
+            doc.update(cx, |d, cx| d.visit_offset(d.line_start(line), window, cx));
+        }
+    }
+
+    /// The open file's errors and warnings from its last full run; a click on one goes to it.
     pub(super) fn render_problems(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let (problems, offsets) = match self.doc() {
-            Some(d) => {
-                let d = d.read(cx);
-                let offs: Vec<_> = d.problems.iter().map(|p| d.problem_offset(p)).collect();
-                (d.problems.clone(), offs)
-            }
-            None => (vec![], vec![]),
-        };
-        let rows = problems
-            .into_iter()
-            .zip(offsets)
-            .enumerate()
-            .map(|(i, (p, off))| {
-                let (icon, color) = if p.severity == "error" {
-                    ("icons/circle-x.svg", theme.danger)
-                } else {
-                    ("icons/triangle-alert.svg", theme.warning)
-                };
-                let place = match (&p.file, p.line) {
-                    (Some(f), Some(l)) => format!("{}:{l}", f.trim_start_matches("./")),
-                    (None, Some(l)) => format!("line {l}"),
-                    (Some(f), None) => f.trim_start_matches("./").to_string(),
-                    (None, None) => String::new(),
-                };
-                div()
-                    .id(("problem", i))
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_sm()
-                    .when(off.is_some(), |d| {
-                        d.cursor_pointer()
-                            .hover(|s| s.bg(theme.list_hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(off) = off {
-                                    this.remember(cx);
-                                    this.with_doc(cx, |d, cx| d.jump_to(off, cx));
-                                }
-                            }))
-                    })
-                    .child(
-                        Icon::default()
-                            .path(icon)
-                            .text_color(color)
-                            .xsmall()
-                            .mt(px(2.0)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(div().text_color(theme.foreground).child(p.message))
-                                    .child(div().text_color(theme.muted_foreground).child(place)),
-                            )
-                            .children(p.context.filter(|c| !c.is_empty()).map(|c| {
-                                div()
-                                    .font_family(crate::ui::editor::MONO)
-                                    .text_color(theme.muted_foreground)
-                                    .truncate()
-                                    .child(c)
-                            })),
-                    )
+        let problems = self.doc().map_or(vec![], |d| d.read(cx).problems.clone());
+        let rows = problems.into_iter().enumerate().map(|(i, p)| {
+            // (not in a class or a package of TeX's own)
+            let ours = p.file.as_ref().is_none_or(|f| {
+                let f = Path::new(f);
+                f.is_relative() || f.starts_with(&self.root)
             });
+            let shown = p.clone();
+            let (icon, color) = if p.severity == "error" {
+                ("icons/circle-x.svg", theme.danger)
+            } else {
+                ("icons/triangle-alert.svg", theme.warning)
+            };
+            let place = match (&p.file, p.line) {
+                (Some(f), Some(l)) => format!("{}:{l}", f.trim_start_matches("./")),
+                (None, Some(l)) => format!("line {l}"),
+                (Some(f), None) => f.trim_start_matches("./").to_string(),
+                (None, None) => String::new(),
+            };
+            let name = format!("{}, {place}", p.message);
+            let goes = ours && p.line.is_some();
+            let row = div()
+                .id(("problem", i))
+                .debug_selector(move || format!("problem-{i}"))
+                .flex()
+                .items_start()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_lg()
+                .when(goes, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme.list_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.show_problem(&shown, window, cx)
+                        }))
+                })
+                .child(
+                    Icon::default()
+                        .path(icon)
+                        .text_color(color)
+                        .xsmall()
+                        .mt(px(2.0)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(div().text_color(theme.foreground).child(p.message))
+                                .child(div().text_color(theme.muted_foreground).child(place)),
+                        )
+                        .children(p.context.filter(|c| !c.is_empty()).map(|c| {
+                            div()
+                                .font_family(crate::ui::editor::MONO)
+                                .text_color(theme.muted_foreground)
+                                .truncate()
+                                .child(c)
+                        })),
+                );
+            match goes {
+                true => {
+                    tab::pressable(("problem", i), name, row.role(Role::Button)).into_any_element()
+                }
+                false => row.into_any_element(),
+            }
+        });
         let rows: Vec<_> = rows.collect();
         let count = rows.len();
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::ui::palette::panel(&theme))
-            .border_t_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .flex()
@@ -864,9 +998,11 @@ impl Workspace {
                     .child(div().flex_1())
                     .child(
                         Button::new("close-problems")
+                            .debug_selector(|| "close-problems".into())
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
+                            .aside()
                             .tip("Close Problems")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bottom = None;
@@ -885,10 +1021,13 @@ impl Workspace {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.problems_scroll)
+                            .reveals_in(&self.problems_scroll)
+                            .tools("problems", 1)
                             .p_1()
                             .text_xs()
                             .when(rows.is_empty(), |d| {
-                                d.p_2()
+                                d.px_3()
+                                    .py_2()
                                     .text_color(theme.muted_foreground)
                                     .child("No problems in the last LaTeX run")
                             })
@@ -914,9 +1053,6 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .bg(crate::ui::palette::panel(&theme))
-            .border_t_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .flex()
@@ -947,6 +1083,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(Icon::default().path("icons/x.svg"))
+                            .aside()
                             .tip("Close rtex Log")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.bottom = None;
@@ -965,7 +1102,8 @@ impl Workspace {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.log_scroll)
-                            .p_2()
+                            .px_3()
+                            .py_2()
                             .font_family(crate::ui::editor::MONO)
                             .text_xs()
                             .text_color(theme.muted_foreground)
@@ -1014,17 +1152,32 @@ mod e2e {
     use super::TRAFFIC_LIGHTS;
     use crate::engine;
     use crate::ui::settings::AppSettings;
-    use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
-    use gpui_kit::{
-        Bounds, ElementId, MouseButton, Pixels, Role, TestAppContext, VisualTestContext, Window,
-        px, size,
-    };
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, Window, px, size};
     use std::time::{Duration, Instant};
 
-    /// One row on top: the open files' tabs in the title bar, the first on the project
-    /// panel's border (or past the traffic lights with the panel hidden), Export after the view
-    /// switch, which reads Visual and Source; a click on a tab closes the source box of the file
-    /// it leaves.
+    /// More tabs than a small window holds scroll: they do not push the tools out of it.
+    #[cfg(debug_assertions)]
+    #[gpui_kit::test]
+    fn many_tabs_leave_the_tools_in_the_window(cx: &mut TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let files = ["one.txt", "two.txt", "three.txt", "four.txt", "five.txt"];
+        let dir = project("many-tabs", &files.map(|f| (f, b"words" as &[u8])));
+        let (ws, cx) = untouched(&dir, None, cx);
+        cx.simulate_resize(size(px(720.0), px(480.0)));
+        for file in files {
+            ws.update_in(cx, |ws, window, cx| ws.open(file.into(), window, cx));
+        }
+        for _ in 0..3 {
+            cx.run_until_parked();
+        }
+        let tools = cx.debug_bounds("title-tools").unwrap();
+        assert!(tools.right() <= px(720.0), "{tools:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// One row on top: the open files' tabs in the title bar, the first where the document's
+    /// card starts (or past the traffic lights with the panel hidden), Export after the view
+    /// switch; a click on a tab closes the source box of the file it leaves.
     /// `cargo test --release tabs_sit_in_the_title_bar -- --ignored --nocapture` (opens a
     /// document with rtex).
     #[gpui_kit::test]
@@ -1038,7 +1191,7 @@ mod e2e {
         std::fs::write(dir.join("notes.txt"), "notes").unwrap();
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         engine::configure("", "/Library/TeX/texbin");
@@ -1053,58 +1206,25 @@ mod e2e {
             }
         };
         frames(cx);
-        let tab = |window: &Window, name: &str| -> Bounds<Pixels> {
-            let tabs: Vec<ElementSnapshot> = window
-                .find_all_by_label(name)
-                .into_iter()
-                .filter(|e| e.role() == Some(Role::Tab))
-                .collect();
-            assert_eq!(tabs.len(), 1, "one tab for {name}");
-            tabs[0].bounds()
+        let at = |cx: &mut VisualTestContext, name: &'static str| {
+            cx.debug_bounds(name)
+                .unwrap_or_else(|| panic!("{name} not drawn"))
         };
-        cx.update(|window, _| {
-            let bar = window.find("title-bar").bounds();
-            let main = tab(window, "main.tex");
+        let bar = at(cx, "title-drag");
+        let switch = at(cx, "mode-switch");
+        for name in ["tab-0", "mode-switch", "export"] {
+            let b = at(cx, name);
             assert!(
-                main.top() >= bar.top() && main.bottom() <= bar.bottom(),
-                "the tab {main:?} in the title bar {bar:?}"
+                b.top() >= bar.top() && b.bottom() <= bar.bottom(),
+                "{name} {b:?} in the title bar {bar:?}"
             );
-            assert_eq!(
-                main.bottom(),
-                bar.bottom(),
-                "the active tab reaches the ribbon"
-            );
-            let switch = window.find("mode-source").bounds();
-            for name in ["Visual", "Source"] {
-                let label = window.find_all_by_label(name);
-                assert_eq!(label.len(), 1, "the view switch reads {name}");
-                let b = label[0].bounds();
-                assert!(
-                    b.top() >= bar.top() && b.bottom() <= bar.bottom(),
-                    "{name} {b:?} in the title bar"
-                );
-            }
-            let export = window.find("export").bounds();
-            assert!(
-                export.left() >= switch.right(),
-                "Export after the view switch"
-            );
-            assert!(export.bottom() <= bar.bottom());
-            // the project panel's border: the handle that starts under the title bar
-            let border = window
-                .find_all(ElementId::NamedInteger("resizable-handle".into(), 0))
-                .into_iter()
-                .map(|h| h.bounds())
-                .find(|h| h.top() == bar.bottom())
-                .expect("the project panel's border")
-                .center()
-                .x;
-            // the active tab's left border is the divider, on the panel's border
-            assert!(
-                (main.left() - border).abs() <= px(0.5),
-                "the first tab {main:?} on the project panel's border at {border:?}"
-            );
-        });
+        }
+        assert!(at(cx, "export").left() >= switch.right());
+        let (main, card) = (at(cx, "tab-0"), at(cx, "card"));
+        assert!(
+            (main.left() - card.left()).abs() < px(1.0),
+            "the first tab {main:?} over the card {card:?}"
+        );
 
         // typeset, a source box open on the pages; a click on the other tab closes it
         let doc = cx.read(|cx| ws.read(cx).tabs[0].clone());
@@ -1123,12 +1243,9 @@ mod e2e {
         });
         frames(cx);
         assert!(cx.read(|cx| doc.read(cx).box_open()), "the box open");
-        cx.update(|window, cx| {
-            let at = tab(window, "notes.txt").center();
-            window.pointer_move(at, None, cx);
-            window.pointer_down(at, MouseButton::Left, cx);
-            window.pointer_up(at, MouseButton::Left, cx);
-        });
+        let notes = at(cx, "tab-1").center();
+        cx.simulate_mouse_move(notes, None, Modifiers::default());
+        cx.simulate_click(notes, Modifiers::default());
         frames(cx);
         assert_eq!(cx.read(|cx| ws.read(cx).active), 1, "the clicked tab shown");
         assert!(!cx.read(|cx| doc.read(cx).box_open()), "the box closed");
@@ -1136,9 +1253,47 @@ mod e2e {
         // the project panel hidden: no name, the tabs from the traffic lights on
         ws.update(cx, |ws, cx| ws.toggle_left(cx));
         frames(cx);
-        cx.update(|window, _| {
-            assert_eq!(tab(window, "main.tex").left(), px(TRAFFIC_LIGHTS));
-        });
+        assert!(at(cx, "tab-0").left() >= px(TRAFFIC_LIGHTS));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// it finds elements by `debug_selector`, which gpui records in debug builds only
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::super::search::tests::{project, untouched};
+    use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+
+    /// A tab dragged past the middle of another takes its place, and the file shown stays.
+    #[gpui_kit::test]
+    fn a_dragged_tab_takes_another_place(cx: &mut TestAppContext) {
+        let files: [(&str, &[u8]); 3] = [("a.txt", b"a"), ("b.txt", b"b"), ("c.txt", b"c")];
+        let dir = project("drag-tabs", &files);
+        let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
+        for name in ["b.txt", "c.txt"] {
+            ws.update_in(cx, |ws, window, cx| ws.open(name.into(), window, cx));
+        }
+        cx.run_until_parked();
+        let names = |cx: &mut VisualTestContext| {
+            cx.read(|cx| {
+                let ws = ws.read(cx);
+                let names: Vec<_> = ws.tabs.iter().map(|d| d.read(cx).path.clone()).collect();
+                (names.join(" "), ws.active)
+            })
+        };
+        assert_eq!(names(cx), ("a.txt b.txt c.txt".to_string(), 2));
+        let first = cx.debug_bounds("tab-0").unwrap().center();
+        let last = cx.debug_bounds("tab-2").unwrap();
+        cx.simulate_mouse_move(first, None, Modifiers::default());
+        cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
+        for to in [
+            first + point(px(20.0), px(0.0)),
+            last.center() + point(px(8.0), px(0.0)),
+        ] {
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        }
+        cx.simulate_mouse_up(last.center(), MouseButton::Left, Modifiers::default());
+        assert_eq!(names(cx), ("b.txt c.txt a.txt".to_string(), 1));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

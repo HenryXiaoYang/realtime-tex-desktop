@@ -17,12 +17,14 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     let off = base.find("Used together").expect("the paragraph") + "Used ".len();
     let at = |d: &mut Doc, cx: &mut gpui_kit::Context<Doc>| d.set_caret(off, cx);
 
-    // a page break splits the paragraph at the caret
+    // a page break goes after the caret's paragraph, whole
     doc.update(cx, |d, cx| {
         at(d, cx);
         d.insert_block("\\newpage", &[], cx);
     });
-    assert!(src(cx, &doc).contains("Used \n\n\\newpage\n\ntogether"));
+    let s = src(cx, &doc);
+    let at_break = s.find("\n\n\\newpage\n").expect("the page break");
+    assert!(s[off..at_break].starts_with("together") && !s[off..at_break].contains("\n\n"));
     typesets_and_undoes(cx, &doc, &base, "page break");
 
     // a picture: copied into figures/, a figure with graphicx, the sidebar on it
@@ -48,19 +50,18 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     );
     // a cross-reference to it
     doc.update(cx, |d, cx| {
-        let l = d.labels().into_iter().find(|l| l.key == "fig:rtd-test-pic");
+        let l = d
+            .labels(cx)
+            .into_iter()
+            .find(|l| l.key == "fig:rtd-test-pic");
         let l = l.expect("its label");
         assert_eq!(l.kind, "Figure");
         // (graphicx went into the preamble, above it)
-        let off = d
-            .source
-            .find("Used \n\n\\begin{figure}")
-            .expect("the split")
-            + 5;
+        let off = d.source.find("Used together").expect("the text") + 5;
         d.set_caret(off, cx);
         d.insert_inline(&l.reference(), &[], cx);
     });
-    assert!(src(cx, &doc).contains("Used Figure~\\ref{fig:rtd-test-pic}\n\n\\begin{figure}"));
+    assert!(src(cx, &doc).contains("Used Figure~\\ref{fig:rtd-test-pic}together"));
     calm(cx, &doc);
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     typesets_and_undoes(cx, &doc, &base, "picture");
@@ -98,7 +99,7 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     assert!(src(cx, &doc).contains("Used \\href{https://example.com}{a site}"));
     typesets_and_undoes(cx, &doc, &base, "link with its own text");
 
-    // a footnote and a display formula open the source box at the caret
+    // a footnote opens the source box at the caret
     doc.update_in(cx, |d, window, cx| {
         at(d, cx);
         d.insert_footnote(window, cx);
@@ -125,16 +126,16 @@ fn insert_on_pages(cx: &mut TestAppContext) {
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     calm(cx, &doc);
     assert_eq!(src(cx, &doc), base, "footnote undone");
-    // a display formula: an equation in the box, the caret in it
+    // a display formula: the formula editor, nothing in the source until something is in it
     doc.update_in(cx, |d, window, cx| {
         at(d, cx);
         d.insert_display_math(window, cx);
     });
     cx.run_until_parked();
     doc.update_in(cx, |d, window, cx| {
-        let v = d.input.read(cx).value().to_string();
-        let cur = d.input.read(cx).cursor();
-        assert!(v[..cur].ends_with("\\begin{equation}\n  "), "{v:?}");
+        assert!(d.active.as_ref().is_some_and(|a| a.in_panel()));
+        assert_eq!(d.input.read(cx).value().as_ref(), "");
+        assert_eq!(d.source, base);
         d.input.update(cx, |s, cx| {
             s.replace_text_in_range(None, "E=mc^2", window, cx)
         });
@@ -204,7 +205,9 @@ fn insert_everywhere(cx: &mut TestAppContext) {
         ("ref", 1, |d, _, cx| {
             d.insert_inline("Figure~\\ref{fig:a}", &[], cx)
         }),
-        ("cite-merge", 1, |d, _, cx| d.insert_citation("k", cx)),
+        ("cite-merge", 1, |d, _, cx| {
+            d.insert_citation("k", "cite", cx)
+        }),
         ("link", 1, |d, _, cx| {
             d.insert_link("https://example.com/a b", "site", cx)
         }),
@@ -276,4 +279,43 @@ fn insert_everywhere(cx: &mut TestAppContext) {
     );
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// With no caret, what goes into the text goes to the end of the block selected, of the text
+/// before a picture or a formula, or else of the first text in view, whatever the class.
+/// `cargo test without_a_caret -- --ignored`.
+#[gpui_kit::test]
+#[ignore]
+fn without_a_caret_it_goes_after_the_text(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{report}\n\\usepackage[numbers]{natbib}\n\\begin{document}\n\\section{Heat}\n\nFirst words.\n\nSecond words.\n\n\\[ a = b \\]\n\nThird words.\n\\end{document}\n";
+    let dir = scratch("no-caret", tex);
+    let (doc, cx) = open(cx, dir.clone(), "main.tex", 3);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.0), gpui_kit::px(800.0)));
+    calm(cx, &doc);
+    // what is selected, and what text it goes after
+    for (selected, after) in [
+        (None, "First words."),
+        (Some("a = b"), "Second words."),
+        (Some("Third"), "Third words."),
+        (Some("Heat"), "Heat"),
+    ] {
+        doc.update_in(cx, |d, window, cx| {
+            d.caret = None;
+            d.selected = selected.map(|text| {
+                let bi = d.block_of(d.source.find(text).unwrap()).unwrap();
+                (d.blocks[bi].range.start, d.blocks[bi].range.start)
+            });
+            assert!(d.ready_caret(window, cx), "{after}: {}", d.status);
+            d.insert_citation("k", "cite", cx);
+            assert_eq!(
+                d.source,
+                tex.replace(after, &format!("{after}\\cite{{k}}")),
+                "{after}"
+            );
+            d.undo(window, cx);
+            assert_eq!(d.source, tex);
+        });
+        calm(cx, &doc);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

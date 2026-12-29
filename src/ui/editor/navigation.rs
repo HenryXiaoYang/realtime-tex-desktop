@@ -21,31 +21,28 @@ impl Doc {
             y -= (f32::from(bb.size.height) - cut).max(0.0);
         }
         let to_sp = |v: f32| v as f64 / self.zoom as f64 * SP_PER_BP;
-        let (x, y) = (to_sp(f32::from(pos.x - origin.x)), to_sp(y));
-        let mut best: Option<(f64, usize)> = None;
-        for (bi, b) in self.blocks.iter().enumerate() {
-            for r in b.rows.iter().filter(|r| r.page == page) {
-                let dy = if y < r.bbox[1] {
-                    r.bbox[1] - y
-                } else if y > r.bbox[3] {
-                    y - r.bbox[3]
-                } else {
-                    0.0
-                };
-                if best.is_none_or(|(d, _)| dy < d) {
-                    best = Some((dy, bi));
-                }
+        let x = to_sp(f32::from(pos.x - origin.x));
+        let y = self.under_room(page, x, to_sp(y));
+        // the nearest line, up and down first, then (beside each other in two columns) across
+        let out = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+        let mut best: Option<((f64, f64), usize)> = None;
+        for &(bi, r) in self.rows_on(page).iter() {
+            let d = (out(y, r[1], r[3]), out(x, r[0], r[2]));
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, bi));
             }
         }
         // between the lines of a block: that block; in wider empty space: none
-        let bi = best.filter(|(dy, _)| *dy < 4.0 * 65536.0).map(|(_, bi)| bi);
+        let bi = best
+            .filter(|((dy, _), _)| *dy < 4.0 * 65536.0)
+            .map(|(_, bi)| bi);
         Some((x, y, bi))
     }
 
     /// A click on text puts the caret there; on a formula or a picture it selects that block
     /// (Shift: blocks up to it). A double-click on a formula, a macro's text or a picture edits
     /// its source, with the caret at the clicked character. A click beside the lines while a
-    /// box is open only closes the box. (New blocks come from the insert line, `gap_at`.)
+    /// box is open only closes the box. (New blocks: see `blank`.)
     pub(super) fn on_page_click(
         &mut self,
         page: u32,
@@ -67,6 +64,11 @@ impl Doc {
         else {
             return;
         };
+        if self.in_blank() && self.in_room(page, pos) {
+            return self.focus.focus(window, cx);
+        }
+        let there = self.line_elsewhere(page, x, y);
+        let bi = bi.filter(|_| there.is_none());
         if clicks < 2 {
             self.first_click = Some((page, x, y, bi));
         }
@@ -101,8 +103,21 @@ impl Doc {
         if clicks < 2 {
             // the first click of a double-click lands here too: it places the caret (or
             // selects), the second edits
+            let free = self.active.is_none();
             self.leave(window, cx);
             self.caret = None;
+            self.elsewhere = None;
+            if let Some(line) = there {
+                self.dragging = false;
+                self.focus.focus(window, cx);
+                self.note_elsewhere(page, line, (x, y), window, cx);
+                return cx.notify();
+            }
+            // in the empty space under the text: a new last paragraph
+            if let Some(spot) = self.spot_under(page, y).filter(|_| free && bi.is_none()) {
+                self.dragging = false;
+                return self.at_spot(spot, window, cx, |_, _, _| {});
+            }
             let placed = bi.is_some_and(|i| self.caret_click(i, page, x, y, cx));
             // a drag from here selects
             self.dragging = placed;
@@ -126,8 +141,24 @@ impl Doc {
             }
             return;
         }
+        let caret = self.source_under(bi, page, x, y);
+        // a formula opens in the formula editor, anything else as source; beside a table cell's
+        // text the caret the first click put there stays
+        let start = self.blocks[bi].range.start;
+        let at = caret.unwrap_or(start);
+        let in_table = document::table::find(&self.source, self.blocks[bi].range.clone()).is_some();
+        self.checkpoint();
+        if !self.open_formula(at, at, false, window, cx)
+            && !in_table
+            && !self.open_source_panel(bi, window, cx)
+        {
+            self.activate(bi, at - start, window, cx);
+        }
+    }
+
+    /// The source of the character of block `bi` under (`x`, `y`) on `page`.
+    pub(super) fn source_under(&self, bi: usize, page: u32, x: f64, y: f64) -> Option<usize> {
         let b = &self.blocks[bi];
-        // the character under the click, among the block's glyphs on that page
         let rows: Vec<&render::Row> = b
             .rows
             .iter()
@@ -135,67 +166,34 @@ impl Doc {
             .map(|r| &r.row)
             .collect();
         let gt = glyphmap::glyph_text_of(&rows);
-        let Some(src) = self.source.get(b.range.clone()) else {
-            return;
-        };
-        let caret = glyphmap::char_at(&gt, x, y)
-            .and_then(|(i, after)| glyphmap::source_offset(&gt, i, after, src));
-        // a formula opens in the formula editor, anything else as source; beside a table cell's
-        // text the caret the first click put there stays
-        let at = self.blocks[bi].range.start + caret.unwrap_or(0);
-        let in_table = document::table::find(&self.source, self.blocks[bi].range.clone()).is_some();
-        self.checkpoint();
-        if !self.open_formula(at, at, false, window, cx)
-            && !in_table
-            && !self.open_source_panel(bi, window, cx)
-        {
-            self.activate(bi, caret.unwrap_or(0), window, cx);
-        }
+        let src = self.source.get(b.range.clone())?;
+        let (i, after) = glyphmap::char_at(&gt, x, y)?;
+        Some(b.range.start + glyphmap::source_offset(&gt, i, after, src)?)
     }
 
-    /// Where in this file a problem is: the start of its line, when it names this file (LaTeX
-    /// says `./main.tex`) or none.
-    pub fn problem_offset(&self, p: &engine::Diagnostic) -> Option<usize> {
+    /// The file of the project a problem is in, and its line there (from 0): LaTeX names files
+    /// from the folder it runs in, the project's, or as the main file does (`./parts/one.tex`);
+    /// with no name it is this one.
+    pub fn problem_place(&self, p: &engine::Diagnostic) -> Option<(String, usize)> {
         let line = p.line?.checked_sub(1)?;
-        if p.file
-            .as_deref()
-            .is_some_and(|f| f.trim_start_matches("./") != self.path)
-        {
-            return None;
-        }
-        let off = self
-            .source
+        let Some(file) = p.file.as_deref() else {
+            return Some((self.path.clone(), line));
+        };
+        // (an absolute name stays one)
+        let file = [self.root.clone(), self.dir()]
+            .iter()
+            .find_map(|dir| dir.join(file).canonicalize().ok())?;
+        let inside = file.strip_prefix(self.root.canonicalize().ok()?).ok()?;
+        Some((crate::ui::slashed(inside), line))
+    }
+
+    /// Where `line` (from 0) starts, or the last one when the file has fewer now.
+    pub fn line_start(&self, line: usize) -> usize {
+        self.source
             .split_inclusive('\n')
             .take(line)
             .map(str::len)
-            .sum();
-        (off <= self.source.len()).then_some(off)
-    }
-
-    /// The files this one \input's or \include's, when its own body typesets nothing (a main
-    /// file that only gathers others): its text is edited there.
-    pub fn text_elsewhere(&self) -> Vec<String> {
-        if !self.tex
-            || self.blocks.is_empty()
-            || (0..self.blocks.len()).any(|b| self.is_text_block(b))
-        {
-            return vec![];
-        }
-        // LaTeX reads them from the main file's folder
-        let dir = self.path.rfind('/').map_or("", |i| &self.path[..=i]);
-        let mut files = vec![];
-        for cmd in ["\\input{", "\\include{"] {
-            for (at, _) in self.source.match_indices(cmd) {
-                let rest = &self.source[at + cmd.len()..];
-                let name = rest[..rest.find('}').unwrap_or(0)].trim();
-                let ext = if name.ends_with(".tex") { "" } else { ".tex" };
-                let file = format!("{dir}{name}{ext}");
-                if !name.is_empty() && self.root.join(&file).is_file() && !files.contains(&file) {
-                    files.push(file);
-                }
-            }
-        }
-        files
+            .sum()
     }
 
     /// A source box is open on the page.
@@ -210,6 +208,19 @@ impl Doc {
 
     pub fn jump_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.scroll_to(offset, false, cx);
+    }
+
+    /// Brings `offset` into view and leaves the keys where they are; the pages of a file just
+    /// opened are not there yet, and go to it once they are.
+    pub fn show_at(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.source_mode {
+            let at = offset..offset;
+            self.code.update(cx, |s, cx| s.set_selected_range(at, cx));
+        } else if self.blocks.iter().any(|b| !b.rows.is_empty()) {
+            self.jump_to(offset, cx);
+        } else {
+            self.reveal = Some((offset, None));
+        }
     }
 
     /// Where the reader is in the source: the start of the last block that has begun by the top of
@@ -245,6 +256,8 @@ impl Doc {
             .blocks
             .iter()
             .find(|b| b.range.contains(&offset) || b.range.start >= offset)
+            // (the end of the last one)
+            .or(self.blocks.last())
         else {
             return;
         };
@@ -542,6 +555,15 @@ impl Doc {
         cx.notify();
     }
     pub fn visit_offset(&mut self, at: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.visit(at, None, w, cx)
+    }
+
+    /// The caret at the place `to`, as far down the view as it says.
+    pub fn follow(&mut self, to: &Follow, w: &mut Window, cx: &mut Context<Self>) {
+        self.visit(to.at, to.down, w, cx)
+    }
+
+    fn visit(&mut self, at: usize, down: Option<f32>, w: &mut Window, cx: &mut Context<Self>) {
         let at = self.source.floor_char_boundary(at.min(self.source.len()));
         self.pending_page = None;
         if !self.tex || self.source_mode {
@@ -549,7 +571,7 @@ impl Doc {
         }
         self.leave(w, cx);
         self.set_caret(at, cx);
-        self.reveal = Some(at);
+        self.reveal = Some((at, down));
         self.reveal_waiting(cx);
         self.take_focus(w, cx);
     }

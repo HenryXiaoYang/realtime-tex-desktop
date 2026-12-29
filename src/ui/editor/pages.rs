@@ -1,5 +1,5 @@
 // Drawing a typeset page: its image, split around the source box, with the selection outline,
-// the insert line and the compile spinner.
+// the room for a new block and the compile spinner.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -24,7 +24,7 @@ pub(super) fn printed_pages(blocks: &[document::Block]) -> BTreeMap<u32, Vec<Str
 
 impl Doc {
     /// The text printed on page `n`, block by block, for VoiceOver.
-    pub(super) fn text_of_page(&self, n: u32) -> SharedString {
+    pub(crate) fn text_of_page(&self, n: u32) -> SharedString {
         if let Some(t) = self.page_text.borrow().get(&n) {
             return t.clone();
         }
@@ -54,14 +54,15 @@ impl Doc {
         // them) and a small spinner in the corner says they are out of date
         let compiling = self.compiling;
         let image = self.images.get(&n).map(|im| im.img.clone());
+        // a page that waits for LaTeX to place what is typed on it stays as it was
+        let was = self.room.as_ref().filter(|r| r.page == n);
+        let image = was.and_then(|r| r.was.clone()).or(image);
         let muted = cx.theme().muted_foreground;
         let spinner = compiling.then(|| {
             div().absolute().top_2().right_2().child(
-                Spinner::new()
-                    .icon(Icon::default().path("icons/loader-circle.svg"))
-                    .ease(|t| t)
-                    .with_size(Size::Small)
-                    .color(muted),
+                Loader::new(("compiling", n as usize))
+                    .size(px(16.0))
+                    .text_color(muted),
             )
         });
         let slice = |top: f32, height: f32| {
@@ -97,7 +98,7 @@ impl Doc {
                 .flex_none()
                 .w(px(w))
                 .h(px(h))
-                .bg(palette::paper(self.dark_pages(cx), cx))
+                .bg(palette::paper(self.dark_pages(cx)))
                 .shadow_md()
                 .cursor_pointer()
                 .child(spoken)
@@ -142,7 +143,7 @@ impl Doc {
             .flex_none()
             .w(px(w))
             // the paper, under the page image while it loads
-            .bg(palette::paper(self.dark_pages(cx), cx))
+            .bg(palette::paper(self.dark_pages(cx)))
             .shadow_md()
             .cursor_text()
             .child(spoken)
@@ -261,141 +262,48 @@ impl Doc {
                 this.on_page_click(n, window.mouse_position(), 1, false, window, cx);
                 this.insert_pictures(&files, cx);
             }))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if !hovered {
                     this.clear_reference(n, cx);
                 }
-                if !hovered && this.hover_gap.is_some_and(|g| g.0 == n) {
-                    this.hover_gap = None;
-                    cx.notify();
-                }
-                if !hovered && this.table_insert.is_some_and(|t| t.1 == n) {
-                    this.table_insert = None;
-                    cx.notify();
+                if !hovered {
+                    this.leave_page(n, window.mouse_position(), cx);
                 }
             }))
             // runs before the context menu (on the page column) builds its items
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                    let hit = this.hit(n, ev.position);
-                    let off = hit
-                        .and_then(|(_, _, bi)| bi)
-                        .map(|i| this.blocks[i].range.start);
-                    let word = hit.and_then(|(x, y, _)| this.misspelled_under(n, x, y));
-                    this.menu_target
-                        .set(hit.map(|(x, y, _)| (n, x, y, off, word)));
-                    if this.active.is_none() {
-                        this.caret = None;
-                        let ix = off.and_then(|o| this.block_at(o));
-                        let inside = ix.is_some_and(|i| this.selection_with(i) != (i, i));
-                        match (ix, this.selected) {
-                            (Some(i), Some((a, _))) if ev.modifiers.shift => {
-                                if let Some(a) = this.block_at(a) {
-                                    this.set_selection(a, i, cx)
-                                }
-                            }
-                            // a menu on one of several selected blocks keeps them all
-                            (Some(_), _) if inside => {}
-                            _ => this.selected = off.map(|o| (o, o)),
-                        }
-                        this.focus.focus(window, cx);
-                        cx.notify();
-                    }
-                }),
+                cx.listener(move |this, ev, window, cx| this.right_click(n, ev, window, cx)),
             );
         // the selected block's outline, while no box is open
         let pad = 3.0 * self.zoom;
-        let marks = palette::marks(self.dark_pages(cx), cx);
-        let accent = marks.accent;
-        let on_accent = marks.on_accent;
-        let sel = self.selection().filter(|_| self.active.is_none());
-        let outline_rect = sel.and_then(|(lo, hi)| {
-            union(
-                self.blocks[lo..=hi]
-                    .iter()
-                    .flat_map(|b| &b.rows)
-                    .filter(|r| r.page == n)
-                    .map(|r| r.bbox),
-            )
-        });
-        let outline = outline_rect.map(|r| {
-            let (x, y) = (
-                page_px(r[0], self.zoom) - pad,
-                page_px(r[1], self.zoom) - pad,
-            );
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(page_px(r[2], self.zoom) + pad - x))
-                .h(px(page_px(r[3], self.zoom) + pad - y))
-                .border_2()
-                .border_color(accent)
-        });
-        let edit_badge = sel.zip(outline_rect).and_then(|((lo, hi), r)| {
-            let first_page = self.blocks[lo..=hi]
-                .iter()
-                .flat_map(|b| &b.rows)
-                .map(|row| row.page)
-                .min()?;
-            let has_table = lo == hi
-                && document::table::find(&self.source, self.blocks[lo].range.clone()).is_some();
-            if first_page != n || has_table || self.image_box().is_some() {
-                return None;
-            }
-            let is_math = lo == hi
-                && self
-                    .source
-                    .get(self.blocks[lo].range.clone())
-                    .is_some_and(document::is_display_math);
-            let label = if is_math { "Edit formula" } else { "Edit TeX" };
-            let right = page_px(r[2], self.zoom) + pad;
-            let top = (page_px(r[1], self.zoom) - pad - 20.0).max(2.0);
-            Some(
+        let accent = palette::marks(self.dark_pages(cx), cx).accent;
+        let bounds_of = |(lo, hi): (usize, usize)| {
+            let rows = self.blocks[lo..=hi].iter().flat_map(|b| &b.rows);
+            union(rows.filter(|r| r.page == n).map(|r| r.bbox))
+        };
+        let outline = self
+            .selection()
+            .or_else(|| self.outlined_by_menu())
+            .filter(|_| self.active.is_none())
+            .and_then(bounds_of)
+            .map(|r| {
+                let (x, y) = (
+                    page_px(r[0], self.zoom) - pad,
+                    page_px(r[1], self.zoom) - pad,
+                );
                 div()
-                    .id("edit-selected-block")
-                    .role(Role::Button)
-                    .aria_label(label)
                     .absolute()
-                    .left(px((right - 68.0).max(4.0)))
-                    .top(px(top))
-                    .h(px(18.0))
-                    .px(px(6.0))
-                    .rounded_sm()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(accent)
-                    .text_color(on_accent)
-                    .text_xs()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(accent.opacity(0.88)))
-                    .child(label)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            let off = this.blocks[lo].range.start;
-                            if is_math && this.open_formula(off, off, false, window, cx) {
-                                return;
-                            }
-                            if lo == hi && this.open_source_panel(lo, window, cx) {
-                                return;
-                            }
-                            this.activate_range(lo, hi, window, cx);
-                        }),
-                    )
-                    .into_any_element(),
-            )
-        });
-        let insert = self
-            .hover_gap
-            .filter(|g| g.0 == n && self.active.is_none())
-            .map(|(_, y, spot)| self.render_insert_line(dl, y, spot, cx));
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(page_px(r[2], self.zoom) + pad - x))
+                    .h(px(page_px(r[3], self.zoom) + pad - y))
+                    .border_2()
+                    .border_color(accent)
+            });
         // text being edited that went on over a page break: its source is all in the box on the
         // first page, so its typeset rest is blanked here
-        let paper = palette::paper(self.dark_pages(cx), cx);
+        let paper = palette::paper(self.dark_pages(cx));
         let blank = self.edited_rows_after(at.map(|a| a.page), n).map(|r| {
             let pad = 2.0 * self.zoom;
             // from the text column's left edge: list labels hang left of their line's box
@@ -414,23 +322,31 @@ impl Doc {
         });
         let Some(at) = at else {
             self.box_cut.set(None);
+            let room = self.render_room(n, image.clone(), cx);
+            let parted = room.is_some();
             return page
                 .h(px(h))
                 .child(slice(0.0, h))
+                .children(room)
                 .children(blank)
                 .children(outline)
-                .children(edit_badge)
+                .children(self.render_edit_button(n, cx))
                 .children(self.render_image_handle(n, cx))
                 .children(self.render_image_move(n, cx))
                 .children(self.render_block_grip(n, cx))
                 .children(self.render_table_handles(n, cx))
                 .children(self.render_table_insert(n, cx))
-                .children(insert)
-                .children(self.render_spelling(n, cx))
-                .children(self.render_matches(n, h, cx))
+                .children(self.render_plus(n, window, cx))
+                // (what is marked under a new block is not where the marks are)
+                .when(!parted, |d| {
+                    d.children(self.render_spelling(n, cx))
+                        .children(self.render_matches(n, h, cx))
+                })
                 .children(self.render_selection(n, cx))
+                .children(self.render_awaited(n, cx))
                 .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
+                .children(self.render_insert_menu(n))
                 .children(spinner)
                 .into_any_element();
         };
@@ -459,6 +375,57 @@ impl Doc {
             .into_any_element()
     }
 
+    /// The button over the selected blocks' top right corner that opens them. A table and a
+    /// picture have handles there.
+    fn render_edit_button(&self, n: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (lo, hi) = self.selection().filter(|_| self.active.is_none())?;
+        let blocks = &self.blocks[lo..=hi];
+        let rows = || blocks.iter().flat_map(|b| &b.rows);
+        let one = blocks[0].range.clone();
+        if rows().map(|r| r.page).min()? != n
+            || (lo == hi && document::table::find(&self.source, one.clone()).is_some())
+            || self.image_box().is_some()
+        {
+            return None;
+        }
+        let r = union(rows().filter(|r| r.page == n).map(|r| r.bbox))?;
+        let is_math = lo == hi && self.source.get(one).is_some_and(document::is_display_math);
+        let pad = 3.0 * self.zoom;
+        let width = page_px(
+            self.preview.pages.get(&n)?.page_width.unwrap_or(40258437.0),
+            self.zoom,
+        );
+        let edit = Button::new("edit-selected-block")
+            .label(if is_math {
+                "Edit Formula"
+            } else {
+                "Edit LaTeX"
+            })
+            .height(20.0)
+            .primary()
+            .own_press()
+            .aside()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let Some(b) = this.blocks.get(lo).filter(|_| hi < this.blocks.len()) else {
+                    return;
+                };
+                let off = b.range.start;
+                if !(is_math && this.open_formula(off, off, false, window, cx)
+                    || lo == hi && this.open_source_panel(lo, window, cx))
+                {
+                    this.activate_range(lo, hi, window, cx);
+                }
+            }));
+        Some(
+            div()
+                .absolute()
+                .right(px((width - page_px(r[2], self.zoom) - pad).max(0.0)))
+                .top(px((page_px(r[1], self.zoom) - pad - 22.0).max(2.0)))
+                .child(edit)
+                .into_any_element(),
+        )
+    }
+
     /// The box of the edited text's rows on page `n` when the box itself is on an earlier page.
     pub(super) fn edited_rows_after(&self, box_page: Option<u32>, n: u32) -> Option<[f64; 4]> {
         let a = self.active.as_ref().filter(|a| !a.frame)?;
@@ -476,65 +443,5 @@ impl Doc {
                 .filter(|r| r.page == n)
                 .map(|r| r.bbox),
         )
-    }
-
-    /// The insert line at `y` (sp): a thin rule across the text column with a + in the middle,
-    /// which adds a block there.
-    pub(super) fn render_insert_line(
-        &self,
-        dl: &engine::DisplayList,
-        y: f64,
-        spot: Spot,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pw = dl.page_width.unwrap_or(40258437.0);
-        let (l, r) = dl.lines.iter().fold((f64::MAX, f64::MIN), |(l, r), x| {
-            (l.min(x.x), r.max(x.x + x.w))
-        });
-        let (l, r) = if l < r { (l, r) } else { (pw * 0.2, pw * 0.8) };
-        let (left, right) = (page_px(l, self.zoom), page_px(r, self.zoom));
-        let size = 11.0;
-        let marks = palette::marks(self.dark_pages(cx), cx);
-        let accent = marks.accent;
-        let rule = || div().flex_1().h(px(1.0)).bg(accent.opacity(0.6));
-        div()
-            .absolute()
-            .left(px(left))
-            .w(px(right - left))
-            .top(px(page_px(y, self.zoom) - size / 2.0))
-            .h(px(size))
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .child(rule())
-            .child(
-                div()
-                    .id("insert-block")
-                    .role(Role::Button)
-                    .aria_label("Insert a paragraph here")
-                    .tooltip(|window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("Insert a paragraph here")
-                            .build(window, cx)
-                    })
-                    .size(px(size))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(accent)
-                    .text_color(marks.on_accent)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(accent.opacity(0.85)))
-                    .child(Icon::default().path("icons/plus.svg").size(px(8.0)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.hover_gap = None;
-                            this.insert_at(spot, "", window, cx);
-                        }),
-                    ),
-            )
-            .child(rule())
-            .into_any_element()
     }
 }

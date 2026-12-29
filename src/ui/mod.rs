@@ -1,12 +1,14 @@
 // The window: the workspace around the open files, each file's editor, and the settings.
 pub mod about;
 pub mod app_icon;
+pub mod controls;
+pub mod dialog;
 pub mod editor;
 pub mod keymap;
 pub mod palette;
 pub mod projects;
-pub mod setting;
 pub mod settings;
+pub mod tab;
 pub mod terminal;
 pub mod tex_setup;
 pub mod themes;
@@ -14,8 +16,20 @@ pub mod unsaved;
 pub mod welcome;
 pub mod workspace;
 
-use gpui_kit::component::button::Button;
-use gpui_kit::{App, SharedString, TextSystem, font, px};
+use gpui_kit::{App, TextSystem, font, px};
+
+/// The kit and beui ready, before any window: beui's fonts, and its colours for both.
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    beui::init(cx);
+    tab::init(cx);
+    themes::init(cx);
+    let mode = gpui_kit::component::Theme::global(cx).mode;
+    themes::change(mode, cx);
+    // a test's clock stands still: what moves is drawn where it ends
+    #[cfg(test)]
+    cx.set_reduce_motion(true);
+}
 
 /// A path in the project written with `/`, as TeX writes it and as tab and file-tree ids are kept,
 /// on Windows too.
@@ -24,20 +38,6 @@ pub fn slashed(rel: &std::path::Path) -> String {
         .map(|c| c.to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// The tooltip of an icon button, which is also its name for VoiceOver: an icon gives a button
-/// no name, and a tooltip only describes it. The name leaves out the shortcut in brackets.
-pub trait Tip {
-    fn tip(self, tip: impl Into<SharedString>) -> Self;
-}
-
-impl Tip for Button {
-    fn tip(self, tip: impl Into<SharedString>) -> Self {
-        let tip: SharedString = keys_in(&tip.into()).into();
-        let name = spoken(&tip);
-        self.accessibility_label(name).tooltip(tip)
-    }
 }
 
 /// The installed font families, sorted, for the font menus. Listing them costs CoreText some 55 ms
@@ -95,6 +95,11 @@ pub fn plain_error(e: &std::io::Error) -> String {
     }
 }
 
+/// How many of something there are: "1 line", "2 lines".
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// `text` cut to `max` characters (not bytes: CJK and emoji are safe), with an ellipsis.
 pub fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
@@ -129,6 +134,11 @@ fn keys_off_mac(text: &str) -> String {
                 out.push_str(name);
             }
         }
+        // (⌥-click is Alt+click)
+        let mut ahead = chars.clone();
+        if ahead.next() == Some('-') && ahead.next().is_some_and(char::is_alphabetic) {
+            chars.next();
+        }
         match chars.next() {
             Some('⌫') => out.push_str("Backspace"),
             Some('↩') => out.push_str("Enter"),
@@ -151,6 +161,10 @@ mod tests {
         assert_eq!(
             super::keys_off_mac("Recompile (⌘⇧R), then ⌥⌘\\ or ⌘⌫"),
             "Recompile (Ctrl+Shift+R), then Ctrl+Alt+\\ or Ctrl+Backspace"
+        );
+        assert_eq!(
+            super::keys_off_mac("Smaller (⌘-), above (⌥-click)"),
+            "Smaller (Ctrl+-), above (Alt+click)"
         );
     }
 

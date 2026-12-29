@@ -18,10 +18,10 @@ fn main() {
     // `realtime-tex-desktop [folder or .tex file]`; with nothing, what was open last
     let arg = std::env::args().nth(1).map(PathBuf::from);
     engine::clean_leftovers();
-    let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    let app = beui::application().with_assets(gpui_kit::assets::AllAssets);
     app.on_reopen(ui::projects::reopened);
     app.run(move |cx| {
-        gpui_kit::init(cx);
+        ui::init(cx);
         settings::AppSettings::init(cx);
         cx.on_action(|_: &OpenSettings, cx| open_settings(cx));
         cx.on_action(|_: &ui::about::ShowAbout, cx| ui::about::open_about(cx));
@@ -113,6 +113,8 @@ fn main() {
             menu(
                 "Insert",
                 vec![
+                    MenuItem::action("Add Below…", editor::AddBlock),
+                    MenuItem::separator(),
                     MenuItem::action("Picture…", InsertPicture),
                     MenuItem::action("Paste Spreadsheet Cells", PasteSpreadsheet),
                     MenuItem::action("Save Content Block…", SaveContent),
@@ -174,6 +176,8 @@ fn main() {
                     MenuItem::action("Command Palette", CommandPalette),
                     MenuItem::action("Quick Open", QuickOpen),
                     MenuItem::action("Go to Page", GoToPage),
+                    MenuItem::action("Next Part of the Window", ui::tab::NextRegion),
+                    MenuItem::action("Previous Part of the Window", ui::tab::PreviousRegion),
                     MenuItem::action("Go Back", GoBack),
                     MenuItem::action("Go Forward", GoForward),
                     MenuItem::action("Toggle Bookmark", ToggleBookmark),

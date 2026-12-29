@@ -1,10 +1,4 @@
 use super::*;
-use crate::ui::Tip;
-
-/// A press on a button in the bar is the button's: it neither moves nor zooms the window.
-fn own_press(_: &MouseDownEvent, _: &mut Window, cx: &mut App) {
-    cx.stop_propagation();
-}
 
 impl Workspace {
     pub(super) fn read_mode(&mut self, w: &mut Window, c: &mut Context<Self>) {
@@ -25,13 +19,13 @@ impl Workspace {
         let theme = c.theme();
         let mut list = div()
             .id("reader-headings")
+            .tools("headings", 1)
+            .track_scroll(&self.reader_scroll)
+            .reveals_in(&self.reader_scroll)
             .w(px(238.))
             .flex_none()
             .h_full()
             .overflow_y_scroll()
-            .border_r_1()
-            .border_color(theme.border)
-            .bg(crate::ui::palette::sidebar(theme))
             .p_2();
         if d.outline.is_empty() {
             list = list.child(
@@ -82,15 +76,19 @@ impl Workspace {
                                 })),
                         )
                     }))
-                    .child(
+                    .child(tab::pressable(
+                        ("jump", i),
+                        h.title.clone(),
                         div()
                             .id(("jump", i))
+                            .role(Role::Button)
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .p_1()
-                            .rounded_md()
-                            .hover(|v| v.bg(theme.secondary))
+                            .px_2()
+                            .py_1()
+                            .rounded_lg()
+                            .hover(|v| v.bg(theme.sidebar_accent))
                             .cursor_pointer()
                             .child(h.title.clone())
                             .on_click(c.listener(move |s, _, _, c| {
@@ -100,7 +98,7 @@ impl Workspace {
                                     c.notify()
                                 });
                             })),
-                    ),
+                    )),
             );
         }
         let zoom_pct = format!("{:.0}%", d.zoom * 100.0);
@@ -121,11 +119,13 @@ impl Workspace {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
+        // the pages on a rounded card, as in the workspace: the bar and the outline lie beside it
+        let backdrop = crate::ui::palette::backdrop(theme);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .bg(backdrop)
             .text_color(theme.foreground)
             .text_sm()
             .on_key_down(c.listener(|s, e: &KeyDownEvent, w, c| {
@@ -134,7 +134,7 @@ impl Workspace {
                 }
             }))
             .child(
-                div()
+                tab::region("reader")
                     .flex()
                     .flex_none()
                     .h(px(TITLE_BAR_H))
@@ -142,9 +142,6 @@ impl Workspace {
                     .gap_2()
                     .pr_4()
                     .pl(px(super::chrome::TRAFFIC_LIGHTS + 6.))
-                    .bg(theme.title_bar)
-                    .border_b_1()
-                    .border_color(theme.border)
                     .on_mouse_down(MouseButton::Left, |ev, window, _| {
                         if ev.click_count >= 2 {
                             window.titlebar_double_click();
@@ -154,7 +151,7 @@ impl Workspace {
                     })
                     .child(
                         Button::new("reader-outline")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .debug_selector(|| "reader-outline".into())
                             .small()
                             .selected(self.reader_outline)
@@ -166,9 +163,10 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-minus")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .small()
-                            .label("−")
+                            .ghost()
+                            .icon(Icon::default().path("icons/minus.svg"))
                             .tip("Zoom Out (⌘-)")
                             .on_click(c.listener(|s, _, w, c| {
                                 s.with_doc(c, |d, c| d.zoom_step(-1, w, c))
@@ -182,9 +180,10 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-plus")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .small()
-                            .label("+")
+                            .ghost()
+                            .icon(Icon::default().path("icons/plus.svg"))
                             .tip("Zoom In (⌘=)")
                             .on_click(
                                 c.listener(|s, _, w, c| s.with_doc(c, |d, c| d.zoom_step(1, w, c))),
@@ -204,7 +203,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-note")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .debug_selector(|| "reader-note".into())
                             .small()
                             .label("Annotate")
@@ -212,14 +211,14 @@ impl Workspace {
                     )
                     .child(
                         Button::new("reader-notes")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .small()
                             .label("Notes")
                             .on_click(c.listener(|s, _, w, c| s.show_threads(w, c))),
                     )
                     .child(
                         Button::new("reader-exit")
-                            .on_mouse_down(MouseButton::Left, own_press)
+                            .own_press()
                             .debug_selector(|| "reader-exit".into())
                             .primary()
                             .small()
@@ -232,8 +231,27 @@ impl Workspace {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .when(self.reader_outline, |v| v.child(list))
-                    .child(div().flex_1().min_w_0().h_full().child(doc.clone())),
+                    .when(self.reader_outline, |v| {
+                        v.child(
+                            tab::region("reader outline")
+                                .flex_none()
+                                .h_full()
+                                .child(list),
+                        )
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .mr(px(CARD_GAP))
+                            .mb(px(CARD_GAP))
+                            .when(!self.reader_outline, |d| d.ml(px(CARD_GAP)))
+                            .rounded(px(CARD_RADIUS))
+                            .shadow_xs()
+                            .child(doc.clone())
+                            .child(layout::round_corners(backdrop, theme.border)),
+                    ),
             )
     }
     pub(super) fn exit_reader(&mut self, w: &mut Window, c: &mut Context<Self>) {

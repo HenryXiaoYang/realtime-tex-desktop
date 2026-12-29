@@ -286,7 +286,7 @@ const ENVIRONMENTS: &[&str] = &[
     "thebibliography",
 ];
 
-const PACKAGES: &[&str] = &[
+pub(crate) const PACKAGES: &[&str] = &[
     "amsmath",
     "amssymb",
     "amsthm",

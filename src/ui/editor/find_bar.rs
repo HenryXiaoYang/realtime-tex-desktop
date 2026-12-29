@@ -2,15 +2,14 @@
 // highlighted (the current one stronger), Enter / ⌘G to the next, ⇧Enter / ⌘⇧G to the one
 // before, and the replacement put in as typed, keeping the markup a match runs through.
 use super::*;
-use crate::ui::Tip;
+use crate::ui::controls::{focus, small_input};
+use crate::ui::tab::{self, TabExt as _};
+use beui::field::{Field as TextField, FieldEvent};
 use document::find;
-use gpui_kit::component::Selectable;
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputState};
 
 pub(super) struct Find {
-    pub(super) query: Entity<InputState>,
-    pub(super) with: Entity<InputState>,
+    pub(super) query: Entity<TextField>,
+    pub(super) with: Entity<TextField>,
     /// The replace row shows.
     replacing: bool,
     case: bool,
@@ -64,8 +63,14 @@ impl Doc {
         self.leave(window, cx);
         self.take_focus(window, cx);
         self.select_match(r.clone(), cx);
-        self.reveal = Some(r.start);
+        self.reveal = Some((r.start, None));
         self.reveal_waiting(cx);
+    }
+
+    /// Where the caret is on the pages.
+    #[cfg(test)]
+    pub fn caret_offset(&self) -> Option<usize> {
+        self.caret.as_ref().map(|c| c.off)
     }
 
     /// The selected source, and whether the pages have it in view.
@@ -84,14 +89,24 @@ impl Doc {
 
     /// Scroll to the place waiting to be shown, if its page is there now.
     pub(super) fn reveal_waiting(&mut self, cx: &mut Context<Self>) {
-        let Some(at) = self.reveal else { return };
+        let Some((at, down)) = self.reveal else {
+            return;
+        };
         let there = self
             .blocks
             .iter()
-            .any(|b| b.range.contains(&at) && !b.rows.is_empty());
+            .any(|b| (b.range.start..=b.range.end).contains(&at) && !b.rows.is_empty());
         if there {
             self.reveal = None;
             self.scroll_to(at, false, cx);
+            // (from there, as the caret's line may be far into its block)
+            if let Some(down) = down
+                && let Some((page, _, base, size)) = self.caret_at()
+            {
+                let line = self.page_y(page) + page_px(base - 0.7 * size, self.zoom);
+                let x = self.scroll.offset().x;
+                self.scroll.set_offset(point(x, px((down - line).min(0.0))));
+            }
         }
     }
 
@@ -99,22 +114,23 @@ impl Doc {
     pub(super) fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         let picked = self.picked_text();
         if self.find.is_none() {
-            let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
-            let with = cx.new(|cx| InputState::new(window, cx).placeholder("Replace with"));
+            let query = cx.new(|cx| TextField::new(window, cx).placeholder("Find"));
+            let with = cx.new(|cx| TextField::new(window, cx).placeholder("Replace with"));
             let subs = vec![
                 cx.subscribe_in(
                     &query,
                     window,
-                    |this, _, ev: &InputEvent, window, cx| match ev {
-                        InputEvent::Change => this.refind(cx),
-                        InputEvent::PressEnter { shift, .. } => {
-                            this.find_step(if *shift { -1 } else { 1 }, window, cx)
+                    |this, _, ev: &FieldEvent, window, cx| match ev {
+                        FieldEvent::Change => this.refind(cx),
+                        FieldEvent::Submit => {
+                            let back = window.modifiers().shift;
+                            this.find_step(if back { -1 } else { 1 }, window, cx)
                         }
                         _ => {}
                     },
                 ),
-                cx.subscribe_in(&with, window, |this, _, ev: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = ev {
+                cx.subscribe_in(&with, window, |this, _, ev: &FieldEvent, window, cx| {
+                    if let FieldEvent::Submit = ev {
                         this.replace_current(window, cx);
                     }
                 }),
@@ -132,12 +148,10 @@ impl Doc {
         let f = self.find.as_mut().expect("just made");
         f.replacing |= replace;
         let query = f.query.clone();
-        query.update(cx, |s, cx| {
-            if let Some(t) = picked {
-                s.set_value(t, window, cx);
-            }
-            s.focus(window, cx);
-        });
+        if let Some(t) = picked {
+            query.update(cx, |s, cx| s.set_text(t, cx));
+        }
+        focus(&query, window, cx);
         self.refind(cx);
     }
 
@@ -150,7 +164,7 @@ impl Doc {
     /// The matches again, for the query as it is (after it or the source changed).
     pub(super) fn refind(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.find.as_ref() else { return };
-        let q = f.query.read(cx).value().to_string();
+        let q = f.query.read(cx).text().to_string();
         let blocks: Vec<Range<usize>> = self.blocks.iter().map(|b| b.range.clone()).collect();
         let matches = find::find(&self.source, &blocks, &q, f.case);
         let at = self
@@ -207,7 +221,7 @@ impl Doc {
         if self.selection_range() != Some(m.clone()) {
             return self.select_match(m, cx);
         }
-        let with = f.with.read(cx).value().to_string();
+        let with = f.with.read(cx).text().to_string();
         let (r, text) = find::replace(&self.source, m, &with);
         self.checkpoint();
         self.replace(r.clone(), &text, cx);
@@ -219,7 +233,7 @@ impl Doc {
     /// Replace every match, as one undo step and one O(N) edit instead of O(M·N).
     pub(super) fn replace_all(&mut self, cx: &mut Context<Self>) {
         let Some(f) = self.find.as_ref() else { return };
-        let with = f.with.read(cx).value().to_string();
+        let with = f.with.read(cx).text().to_string();
         let matches = f.matches.clone();
         if matches.is_empty() {
             return;
@@ -287,7 +301,7 @@ impl Doc {
         let f = self.find.as_ref()?;
         let theme = cx.theme().clone();
         let count = match (f.current, f.matches.len()) {
-            (_, 0) if f.query.read(cx).value().is_empty() => String::new(),
+            (_, 0) if f.query.read(cx).text().is_empty() => String::new(),
             (_, 0) => "No matches".to_string(),
             (Some(i), n) => format!("{} of {n}", i + 1),
             (None, n) => format!("{n}"),
@@ -303,7 +317,11 @@ impl Doc {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().w(px(220.0)).child(Input::new(&f.query).small()))
+            .child(
+                div()
+                    .w(px(220.0))
+                    .child(small_input(&f.query).aria_label("Find")),
+            )
             .child(
                 div()
                     .w(px(70.0))
@@ -312,35 +330,45 @@ impl Doc {
                     .child(count),
             )
             .child(
-                tool("find-prev", "icons/chevron-up.svg", "Previous (⌘⇧G)")
-                    .on_click(cx.listener(|d, _, w, cx| d.find_step(-1, w, cx))),
-            )
-            .child(
-                tool("find-next", "icons/chevron-down.svg", "Next (⌘G)")
-                    .on_click(cx.listener(|d, _, w, cx| d.find_step(1, w, cx))),
-            )
-            .child(
-                tool("find-case", "icons/case-sensitive.svg", "Match case")
-                    .selected(f.case)
-                    .on_click(cx.listener(|d, _, _, cx| {
-                        if let Some(f) = d.find.as_mut() {
-                            f.case = !f.case;
-                        }
-                        d.refind(cx);
-                    })),
-            )
-            .child(
-                tool("find-replace", "icons/replace.svg", "Replace (⌘⌥F)")
-                    .selected(f.replacing)
-                    .on_click(cx.listener(|d, _, _, cx| {
-                        if let Some(f) = d.find.as_mut() {
-                            f.replacing = !f.replacing;
-                        }
-                        cx.notify();
-                    })),
+                div()
+                    .flex()
+                    .gap_1()
+                    // after the fields and their buttons
+                    .tools("find", 1)
+                    .tab_index(3)
+                    .tab_group()
+                    .child(
+                        tool("find-prev", "icons/chevron-up.svg", "Previous (⌘⇧G)")
+                            .on_click(cx.listener(|d, _, w, cx| d.find_step(-1, w, cx))),
+                    )
+                    .child(
+                        tool("find-next", "icons/chevron-down.svg", "Next (⌘G)")
+                            .on_click(cx.listener(|d, _, w, cx| d.find_step(1, w, cx))),
+                    )
+                    .child(
+                        tool("find-case", "icons/case-sensitive.svg", "Match case")
+                            .selected(f.case)
+                            .on_click(cx.listener(|d, _, _, cx| {
+                                if let Some(f) = d.find.as_mut() {
+                                    f.case = !f.case;
+                                }
+                                d.refind(cx);
+                            })),
+                    )
+                    .child(
+                        tool("find-replace", "icons/replace.svg", "Replace (⌘⌥F)")
+                            .selected(f.replacing)
+                            .on_click(cx.listener(|d, _, _, cx| {
+                                if let Some(f) = d.find.as_mut() {
+                                    f.replacing = !f.replacing;
+                                }
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 tool("find-close", "icons/x.svg", "Close (Esc)")
+                    .aside()
                     .on_click(cx.listener(|d, _, w, cx| d.close_find(w, cx))),
             );
         let replace = f.replacing.then(|| {
@@ -348,18 +376,27 @@ impl Doc {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().w(px(220.0)).child(Input::new(&f.with).small()))
+                .child(
+                    div()
+                        .w(px(220.0))
+                        .child(small_input(&f.with).aria_label("Replace with")),
+                )
                 .child(
                     Button::new("replace-one")
                         .label("Replace")
-                        .xsmall()
+                        .main()
+                        .small()
+                        .text_xs()
                         .outline()
                         .on_click(cx.listener(|d, _, w, cx| d.replace_current(w, cx))),
                 )
                 .child(
                     Button::new("replace-all")
                         .label("All")
-                        .xsmall()
+                        .accessibility_label("Replace All")
+                        .after_main()
+                        .small()
+                        .text_xs()
                         .outline()
                         .on_click(cx.listener(|d, _, _, cx| d.replace_all(cx))),
                 )
@@ -372,18 +409,21 @@ impl Doc {
                 .absolute()
                 .top_2()
                 .right_6()
-                .flex()
-                .flex_col()
-                .gap_1()
                 .p_2()
-                .rounded_md()
+                .rounded(px(16.0))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
                 .shadow_md()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(row)
-                .children(replace)
+                .child(
+                    tab::region("find")
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(row)
+                        .children(replace),
+                )
                 .into_any_element(),
         )
     }

@@ -1,7 +1,6 @@
 // Review and View use the same workspace commands as the menus and command palette.
 // Pair related secondary commands vertically so the ribbon stays one tool high.
 use super::*;
-use gpui_kit::component::WindowExt;
 
 struct Tools<'a, 'b> {
     compact: bool,
@@ -10,6 +9,11 @@ struct Tools<'a, 'b> {
 }
 
 impl Tools<'_, '_> {
+    /// One that opens a menu.
+    fn opens(&self, id: &'static str, icon: &'static str, label: &'static str) -> Button {
+        widgets::big_button(id, icon, label, true, self.compact, true)
+            .debug_selector(move || id.into())
+    }
     fn big(
         &self,
         id: &'static str,
@@ -17,7 +21,7 @@ impl Tools<'_, '_> {
         label: &'static str,
         action: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
     ) -> Button {
-        widgets::big_button(id, icon, label, false, self.compact, true, self.cx)
+        widgets::big_button(id, icon, label, false, self.compact, true)
             .debug_selector(move || id.into())
             .on_click(self.cx.listener(move |this, _, w, cx| action(this, w, cx)))
     }
@@ -30,10 +34,9 @@ impl Tools<'_, '_> {
     ) -> Button {
         Button::new(id)
             .ghost()
-            .xsmall()
-            .h(px(24.))
+            .small()
             .justify_start()
-            .icon(widgets::tool_icon(icon, true, self.cx))
+            .icon(Icon::default().path(icon))
             .debug_selector(move || id.into())
             .accessibility_label(label)
             .when(!self.small_icons, |b| b.label(label))
@@ -412,23 +415,27 @@ impl Workspace {
             return;
         };
         let weak = cx.entity().downgrade();
-        w.open_dialog(cx, move |dialog, _, cx| {
+        widgets::open_dialog(w, cx, move |dialog, _, cx| {
             let dashboard = weak.update(cx, |s, c| s.dashboard(c)).ok();
             let d = doc.read(cx);
-            let buttons = [32, 64, 96, 192].map(|mb| {
-                let doc = doc.clone();
-                Button::new(("budget", mb))
-                    .small()
-                    .label(format!("{mb} MiB"))
-                    .selected(mb == d.performance.limit())
-                    .on_click(move |_, w, cx| {
-                        doc.update(cx, |d, cx| {
-                            d.performance.budget_mb = mb;
-                            cx.notify();
-                        });
-                        w.refresh();
-                    })
-            });
+            let picked = doc.clone();
+            let budget = widgets::segmented(
+                "budget",
+                &[
+                    ("32", None, "32 MiB"),
+                    ("64", None, "64 MiB"),
+                    ("96", None, "96 MiB"),
+                    ("192", None, "192 MiB"),
+                ],
+                &d.performance.limit().to_string(),
+                Rc::new(move |mb, w, cx| {
+                    picked.update(cx, |d, cx| {
+                        d.performance.budget_mb = mb.parse().unwrap_or(d.performance.budget_mb);
+                        cx.notify();
+                    });
+                    w.refresh();
+                }),
+            );
             dialog.title("Document Performance").w(px(630.)).child(
                 div()
                     .flex()
@@ -437,11 +444,12 @@ impl Workspace {
                     .text_sm()
                     .children(dashboard)
                     .children(d.metrics().into_iter().map(|s| div().child(s)))
-                    .child(div().mt_3().child("Page image budget for this tab"))
-                    .child(row().children(buttons))
+                    .child(insert_tab::field_label("Page image budget for this tab").mt_3())
+                    .child(crate::ui::controls::keep_focus(div().flex().child(budget)))
                     .child(
                         div()
-                            .text_sm()
+                            .px_1()
+                            .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(
                                 "Visible pages take priority. The budget controls nearby page images.",
@@ -518,106 +526,47 @@ impl Workspace {
                 "Header & Footer",
                 Self::header_editor,
             ))
-            .child(t.big(
-                "layout-margin",
-                "icons/panel-left.svg",
-                "Margins",
-                |s, w, c| {
-                    s.page_choices(
-                        "margin",
-                        "Margins",
-                        &[
-                            ("Narrow", "12.7mm"),
-                            ("Moderate", "20mm"),
-                            ("Normal", "25.4mm"),
-                            ("Wide", "32mm"),
-                        ],
-                        w,
-                        c,
-                    )
-                },
+            .child(self.page_menu(
+                t.opens("layout-margin", "icons/panel-left.svg", "Margins"),
+                "margin",
+                &[
+                    ("12.7mm", "Narrow (12.7 mm)"),
+                    ("20mm", "Moderate (20 mm)"),
+                    ("25.4mm", "Normal (25.4 mm)"),
+                    ("32mm", "Wide (32 mm)"),
+                ],
+                cx,
             ))
-            .child(t.big(
-                "layout-orient",
-                "icons/refresh-cw.svg",
-                "Orientation",
-                |s, w, c| {
-                    s.page_choices(
-                        "landscape",
-                        "Orientation",
-                        &[("Portrait", "false"), ("Landscape", "true")],
-                        w,
-                        c,
-                    )
-                },
+            .child(self.page_menu(
+                t.opens("layout-orient", "icons/refresh-cw.svg", "Orientation"),
+                "landscape",
+                &[("false", "Portrait"), ("true", "Landscape")],
+                cx,
             ))
-            .child(
-                t.big("layout-size", "icons/file.svg", "Paper Size", |s, w, c| {
-                    s.page_choices(
-                        "paper",
-                        "Paper Size",
-                        &[
-                            ("A4", "a4paper"),
-                            ("A5", "a5paper"),
-                            ("Letter", "letterpaper"),
-                            ("Legal", "legalpaper"),
-                        ],
-                        w,
-                        c,
-                    )
-                }),
-            )
-            .child(t.big(
-                "layout-columns",
-                "icons/panel-right.svg",
-                "Columns",
-                |s, w, c| {
-                    s.page_choices(
-                        "twocolumn",
-                        "Columns",
-                        &[("One column", "false"), ("Two columns", "true")],
-                        w,
-                        c,
-                    )
-                },
+            .child(self.page_menu(
+                t.opens("layout-size", "icons/file.svg", "Paper Size"),
+                "paper",
+                &[],
+                cx,
+            ))
+            .child(self.page_menu(
+                t.opens("layout-columns", "icons/panel-right.svg", "Columns"),
+                "twocolumn",
+                &[("false", "One"), ("true", "Two")],
+                cx,
             ));
         let text = row()
-            .child(t.big(
-                "layout-number",
-                "icons/file-text.svg",
-                "Page Numbers",
-                |s, w, c| {
-                    s.page_choices(
-                        "pagenumber",
-                        "Page Numbers",
-                        &[
-                            ("Bottom centre", "center"),
-                            ("Bottom right", "right"),
-                            ("Top right", "headright"),
-                            ("None", "none"),
-                        ],
-                        w,
-                        c,
-                    )
-                },
+            .child(self.page_menu(
+                t.opens("layout-number", "icons/file-text.svg", "Page Numbers"),
+                "pagenumber",
+                &[],
+                cx,
             ))
-            .child(t.big(
-                "layout-spacing",
-                "icons/move-vertical.svg",
-                "Line Spacing",
-                |s, w, c| {
-                    s.page_choices(
-                        "spacing",
-                        "Line Spacing",
-                        &[
-                            ("Single", ""),
-                            ("One and a half", "onehalf"),
-                            ("Double", "double"),
-                        ],
-                        w,
-                        c,
-                    )
-                },
+            .child(self.page_menu(
+                t.opens("layout-spacing", "icons/move-vertical.svg", "Line Spacing"),
+                "spacing",
+                &[],
+                cx,
             ))
             .child(
                 t.big(
@@ -686,20 +635,7 @@ impl Workspace {
                 "refs-caption",
                 "icons/file-text.svg",
                 "Caption",
-                |s, w, c| {
-                    if s.doc().is_some_and(|d| {
-                        d.read(c)
-                            .element_fields()
-                            .1
-                            .iter()
-                            .any(|f| f.key == "caption")
-                    }) {
-                        s.field_dialog("caption", "Caption", w, c);
-                    } else {
-                        s.status = "Select a figure or table to edit its caption".into();
-                        c.notify();
-                    }
-                },
+                |s, w, c| s.show_field("caption", w, c),
             ))
             .child(t.big(
                 "refs-cite",
@@ -730,16 +666,7 @@ impl Workspace {
                 "refs-bib",
                 "icons/book-marked.svg",
                 "Print Bibliography",
-                |s, _, c| {
-                    if s.declared(c).iter().any(|p| p == "biblatex") {
-                        s.insert_block("\\printbibliography", c);
-                    } else {
-                        s.status =
-                            "Print Bibliography requires biblatex and a bibliography resource"
-                                .into();
-                        c.notify();
-                    }
-                },
+                Self::print_bibliography,
             ),
         ));
         vec![
@@ -768,7 +695,7 @@ impl Workspace {
         };
         let mut tools =
             row().child(
-                t.big("ctx-source", "icons/code.svg", "Edit Source", |s, w, c| {
+                t.big("ctx-source", "icons/code.svg", "Edit LaTeX", |s, w, c| {
                     s.with_doc(c, |d, c| {
                         d.edit_at(
                             d.tabular_range().unwrap_or_else(|| d.element().range).start,
@@ -778,31 +705,29 @@ impl Workspace {
                     })
                 }),
             );
-        if matches!(original, Kind::Figure | Kind::Table) {
+        let cur_fields = doc.element_fields().1;
+        let has = |k: &str| cur_fields.iter().any(|f| f.key == k);
+        if has("caption") {
             tools = tools
                 .child(
                     t.big("ctx-caption", "icons/quote.svg", "Caption", |s, w, c| {
-                        s.field_dialog("caption", "Caption", w, c)
+                        s.show_field("caption", w, c)
                     }),
                 )
                 .child(t.big(
                     "ctx-position",
                     "icons/move-vertical.svg",
                     "Placement",
-                    |s, w, c| s.field_dialog("placement", "Placement", w, c),
+                    |s, w, c| s.show_field("placement", w, c),
                 ));
         }
-        if kind == original && kind != Kind::Image {
+        if has("label") {
             tools = tools.child(
                 t.big("ctx-label", "icons/bookmark.svg", "Label", |s, w, c| {
-                    s.field_dialog("label", "Label", w, c)
+                    s.show_field("label", w, c)
                 }),
             );
         }
-        let cur_fields = self
-            .doc()
-            .map(|d| d.read(cx).element_fields().1)
-            .unwrap_or_default();
         let field_val = |k: &str| {
             cur_fields
                 .iter()
@@ -842,14 +767,27 @@ impl Workspace {
                     "ctx-width",
                     "icons/chevrons-left-right.svg",
                     "Width",
-                    |s, w, c| s.field_dialog("width", "Picture Width", w, c),
+                    |s, w, c| s.show_field("width", w, c),
                 ))
                 .child(
                     t.big("ctx-angle", "icons/refresh-cw.svg", "Rotate", |s, w, c| {
-                        s.field_dialog("angle", "Rotate Picture", w, c)
+                        s.show_field("angle", w, c)
                     }),
                 ),
             Kind::Table => tools
+                .when(has("lines"), |d| {
+                    d.child(t.big("ctx-lines", "icons/table.svg", "Lines", |s, w, c| {
+                        s.show_field("lines", w, c)
+                    }))
+                })
+                .when(has("columns"), |d| {
+                    d.child(t.big(
+                        "ctx-columns",
+                        "icons/text-align-center.svg",
+                        "Align",
+                        |s, w, c| s.show_field("columns", w, c),
+                    ))
+                })
                 .child(t.big("table-cells", "icons/sheet.svg", "Edit Cells", Self::cells))
                 .child(t.big(
                     "ctx-paste",

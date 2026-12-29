@@ -765,7 +765,10 @@ fn format_on_pages(cx: &mut TestAppContext) {
         d.set_caret(0, cx);
         d.open_find(true, window, cx);
         let q = d.find.as_ref().unwrap().query.clone();
-        q.update(cx, |s, cx| s.set_value("together", window, cx));
+        q.update(cx, |s, cx| {
+            s.select_all(cx);
+            s.insert("together", cx)
+        });
         d.refind(cx);
         let n = d.find.as_ref().unwrap().matches.len();
         assert!(n >= 2, "{n} matches");
@@ -778,7 +781,10 @@ fn format_on_pages(cx: &mut TestAppContext) {
             "the next one"
         );
         let w = d.find.as_ref().unwrap().with.clone();
-        w.update(cx, |s, cx| s.set_value("in step", window, cx));
+        w.update(cx, |s, cx| {
+            s.select_all(cx);
+            s.insert("in step", cx)
+        });
         d.replace_all(cx);
         assert!(!d.source.to_lowercase().contains("used together"));
         assert!(d.find.as_ref().unwrap().matches.is_empty(), "none left");
@@ -808,7 +814,10 @@ fn find_marks_the_pages_in_view(cx: &mut TestAppContext) {
         d.set_caret(d.source.find("A zebra").unwrap(), cx);
         d.open_find(false, window, cx);
         let q = d.find.as_ref().unwrap().query.clone();
-        q.update(cx, |s, cx| s.set_value("zebra", window, cx));
+        q.update(cx, |s, cx| {
+            s.select_all(cx);
+            s.insert("zebra", cx)
+        });
         d.refind(cx);
         let last = *d.preview.pages.keys().next_back().unwrap();
         assert!(last > 30, "{last} pages");
@@ -1002,43 +1011,8 @@ fn type_in_an_input_file(cx: &mut TestAppContext) {
     );
 }
 
-/// A main file that only \input's others names them: its own pages have nothing to edit.
-#[gpui_kit::test]
-#[ignore]
-fn a_main_of_inputs_names_them(cx: &mut TestAppContext) {
-    let main = "\\documentclass{article}\n\\begin{document}\n\\input{part}\n\\IfFileExists{gone.tex}{\\input{gone}}{}\n\\end{document}\n";
-    let dir = scratch("inputs", main);
-    std::fs::write(dir.join("part.tex"), "Some words here.\n").unwrap();
-    // nothing of its own typesets, so wait for the spans alone
-    cx.executor().allow_parking();
-    let (doc, cx) = {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings {
-                autosave: false,
-                ..Default::default()
-            });
-        });
-        engine::configure("", "/Library/TeX/texbin");
-        cx.add_window_view(|window, cx| {
-            Doc::new(
-                dir.clone(),
-                "main.tex".into(),
-                Default::default(),
-                window,
-                cx,
-            )
-        })
-    };
-    wait(cx, &doc, "the spans", |d| {
-        d.spans_pending == 0 && !d.blocks.is_empty()
-    });
-    let named = cx.read(|cx| doc.read(cx).text_elsewhere());
-    assert_eq!(named, ["part.tex"], "the missing gone.tex is not offered");
-}
-
 /// A main file in a folder of the project (notes/main.tex) that only \input's its text: typing
-/// on that text does not go into the main file, which names the file to open instead.
+/// on that text does not go into the main file, and a note names the file to open instead.
 /// `cargo test --release a_nested_main_keeps_typing_out -- --ignored --nocapture`.
 #[gpui_kit::test]
 #[ignore]
@@ -1057,7 +1031,7 @@ fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let (doc, cx) = {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(crate::ui::settings::AppSettings {
                 autosave: false,
                 ..Default::default()
@@ -1104,12 +1078,8 @@ fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
         main,
         "typing on topic 21's text left main.tex alone"
     );
-    let named = cx.read(|cx| doc.read(cx).text_elsewhere());
-    assert_eq!(
-        named,
-        ["notes/topic21.tex", "notes/topic22.tex"],
-        "the files beside main.tex are named"
-    );
+    let named = cx.read(|cx| doc.read(cx).noted().map(|n| n.0));
+    assert_eq!(named.as_deref(), Some("topic21.tex"), "its file is named");
     let _ = std::fs::remove_dir_all(&root);
 }
 

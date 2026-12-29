@@ -3,6 +3,7 @@
 // keystroke goes to rtex, which re-typesets it in milliseconds. Other text files open as source.
 mod authoring;
 mod autoscroll;
+mod blank;
 mod chapters;
 mod complete;
 mod disk;
@@ -10,6 +11,7 @@ mod disk;
 mod e2e;
 mod editing;
 mod element_edit;
+mod elsewhere;
 mod export_progress;
 mod file_view;
 #[cfg(test)]
@@ -21,10 +23,13 @@ mod gutter;
 pub(crate) mod history;
 mod image_move;
 mod image_resize;
+mod insert_menu;
 mod inserting;
 mod menu;
 mod navigation;
+mod numbers;
 mod references;
+pub(crate) use complete::PACKAGES;
 pub use references::Follow;
 mod pages;
 mod performance;
@@ -39,11 +44,14 @@ mod text_selection;
 mod tikz_points;
 mod typing;
 
-use crate::document::{self, glyphmap};
+use crate::document::{self, glyphmap, insert::Place};
 use crate::engine;
 use crate::render::{self, viewer};
+use crate::ui::controls::{Button, context_menu, tooltip};
 use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+use beui::loader::Loader;
+use blank::{Blank, Hover, Room};
 pub(crate) use disk::read as read_text;
 pub use disk::{Kept, take_told, tell_later};
 pub use formatting::{FormatOp, RibbonState};
@@ -52,11 +60,9 @@ use gpui_kit::component::input::{
     Copy, Cut, Editor, EditorState, InputEvent, Paste, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle, SelectAll, highlight_characters,
 };
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use gpui_kit::component::{
     ActiveTheme, Icon, ResizableState, Sizable, Size, h_resizable, resizable_panel,
-    spinner::Spinner,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -177,7 +183,9 @@ actions!(
         FindNext,
         FindPrev,
         CloseFind,
-        NextMisspelling
+        NextMisspelling,
+        ShowMenu,
+        AddBlock
     ]
 );
 
@@ -186,6 +194,7 @@ actions!(
 /// its text.
 pub fn bind_keys(cx: &mut App) {
     crate::ui::terminal::bind_keys(cx);
+    crate::ui::workspace::bind_row_keys(cx);
     let caret = Some("Caret");
     cx.bind_keys([
         KeyBinding::new(crate::ui::keymap::fixed_key("left"), CaretLeft, caret),
@@ -309,15 +318,17 @@ pub fn bind_keys(cx: &mut App) {
             Some("FindBar"),
         ),
     ]);
+    cx.bind_keys([KeyBinding::new("tab", Indent, Some("InsertMenu"))]);
     let pages = Some("Pages");
     cx.bind_keys([
         KeyBinding::new(crate::ui::keymap::fixed_key("enter"), EditBlock, pages),
+        // (a menu shows the last one)
+        KeyBinding::new(crate::ui::keymap::fixed_key("delete"), DeleteBlock, pages),
         KeyBinding::new(
             crate::ui::keymap::fixed_key("backspace"),
             DeleteBlock,
             pages,
         ),
-        KeyBinding::new(crate::ui::keymap::fixed_key("delete"), DeleteBlock, pages),
         KeyBinding::new(crate::ui::keymap::fixed_key("up"), SelectPrevBlock, pages),
         KeyBinding::new(crate::ui::keymap::fixed_key("down"), SelectNextBlock, pages),
         KeyBinding::new(
@@ -340,6 +351,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::ui::keymap::fixed_key("cmd-x"), Cut, pages),
         KeyBinding::new(crate::ui::keymap::fixed_key("cmd-v"), Paste, pages),
     ]);
+    for context in [caret, pages] {
+        for key in ["shift-f10", "menu"] {
+            cx.bind_keys([KeyBinding::new(key, ShowMenu, context)]);
+        }
+        // the Mac's own
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([KeyBinding::new("ctrl-enter", ShowMenu, context)]);
+    }
 }
 
 /// A page, a box on it in sp, and the font of the text there.
@@ -349,9 +368,6 @@ type BoxSpot = (u32, [f64; 4], Option<engine::FontDesc>);
 type CaretSpot = (u32, f64, f64, f64, Option<engine::FontDesc>);
 /// A page and where it was last drawn (window coordinates).
 type PageBounds = (u32, Bounds<Pixels>);
-/// A right-click: (page, x and y in sp, the start of the block clicked, that of the misspelled
-/// word clicked)
-type MenuTarget = (u32, f64, f64, Option<usize>, Option<usize>);
 
 /// What a panel under the page edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -374,6 +390,9 @@ struct Active {
     /// Edited in a panel under the page, which stays typeset, rather than a box in place of
     /// its lines.
     panel: Option<Panel>,
+    /// How much a new formula was set apart by before and after it, which goes with it if it
+    /// stays blank.
+    pads: [usize; 2],
     /// Where the box was last drawn (page, box in sp): it stays there while the text has no
     /// typeset lines (a lone `\`, an error). A box that is not drawn loses focus and closes.
     last: Cell<Option<BoxSpot>>,
@@ -387,6 +406,7 @@ impl Active {
             frame,
             gap,
             panel: None,
+            pads: [0; 2],
             last: Cell::new(None),
         }
     }
@@ -411,11 +431,8 @@ struct BoxPlace {
     multi: bool,
 }
 
-/// How far below the block it follows new text's box opens, in sp.
-const GAP_PAD: f64 = 3.0 * 65536.0;
-
-/// Where the right-click menu puts new text.
-#[derive(Clone, Copy)]
+/// Where new text goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Spot {
     Above(usize),
     Below(usize),
@@ -427,9 +444,31 @@ struct Gap {
     page: u32,
     /// Where the box opens, in sp from the page top.
     y: f64,
-    /// The blank line that makes it a paragraph goes before it (after the previous block) or,
-    /// above the first block, after it.
-    sep_before: bool,
+    /// Where it goes in the source and what goes around it, and what is there while the box is
+    /// empty.
+    place: Place,
+    was: String,
+}
+
+impl Gap {
+    fn new(page: u32, y: f64, src: &str, place: Place) -> Self {
+        Self {
+            page,
+            y,
+            was: src.get(place.range.clone()).unwrap_or_default().into(),
+            place,
+        }
+    }
+
+    /// At `off`, a paragraph's own place already.
+    fn at(page: u32, y: f64, off: usize) -> Self {
+        let place = Place {
+            range: off..off,
+            before: String::new(),
+            after: String::new(),
+        };
+        Self::new(page, y, "", place)
+    }
 }
 
 /// Where the PDF exported as the app quits is.
@@ -450,6 +489,8 @@ pub struct Doc {
     root: PathBuf,
     /// Relative to `root`.
     pub path: String,
+    /// The file itself, as it was when opened: links followed, and the same once it is gone.
+    file: PathBuf,
     /// Typeset with rtex (a .tex file); otherwise edited as plain source.
     pub tex: bool,
     deferred: bool,
@@ -501,11 +542,12 @@ pub struct Doc {
     pub outline: Vec<document::Heading>,
     /// The headings as the last full run numbered them, by its contents file (`.toc`).
     printed: Vec<document::Printed>,
+    /// The contents file of the last full run that had all the edits, and when LaTeX wrote it.
+    pub toc: Option<(std::time::SystemTime, Arc<str>)>,
     toc_task: Option<Task<()>>,
     outline_task: Option<Task<()>>,
-    /// The words on the pages as of the last full run (counted when it arrives, not as typed),
-    /// and whether a run has come in that they were not counted for yet.
-    pub words: usize,
+    /// The words as of the last pages to come in, and of what that many are (see `Files::words`).
+    pub words: (usize, &'static str),
     /// The recount waiting for typing to pause.
     words_task: Option<Task<()>>,
     /// The misspelled words (see `spell`) and the check in wait.
@@ -543,8 +585,16 @@ pub struct Doc {
     formula_tab: usize,
     /// Document fonts registered for the source box: file to family (None: unusable).
     doc_fonts: std::cell::RefCell<HashMap<String, Option<Font>>>,
-    /// The insert line under the pointer: its page, height (sp) and where a new block goes.
-    hover_gap: Option<(u32, f64, Spot)>,
+    /// Where the pointer shows the + that adds a block.
+    hover: Option<Hover>,
+    /// The menu of what can be added, open at the empty block the caret is in.
+    insert_menu: Option<Entity<insert_menu::InsertMenu>>,
+    /// The room made on a page for a block being typed, until the page has it.
+    room: Option<Room>,
+    /// A block asked for before rtex had told where the last edit's blocks are.
+    held: Option<blank::Held>,
+    /// The lines of each page's blocks, until the blocks change.
+    page_rows: blank::PageRows,
     /// The table grid line whose ⊕ is under the pointer: its block, page and line.
     table_insert: Option<(usize, u32, table_handles::Insert)>,
     /// The last single click's page, point (sp) and block: the first half of a double-click.
@@ -555,9 +605,8 @@ pub struct Doc {
     redo: Vec<String>,
     /// The pages', so actions reach the workspace while no editor is focused.
     focus: FocusHandle,
-    /// What the last right-click hit: page, y (sp) and the start of the block there, for the
-    /// context menu. Its actions find the block again by that offset when they run.
-    menu_target: Rc<Cell<Option<MenuTarget>>>,
+    /// What the last right-click was on, for its menu.
+    menu: Option<menu::Clicked>,
     /// The selected blocks (outlined) while no box is open: the anchor and head blocks, by the
     /// source offsets of their starts. Right-click selects one; Shift extends; ⌘A takes all.
     selected: Option<(usize, usize)>,
@@ -589,8 +638,17 @@ pub struct Doc {
     caret: Option<Caret>,
     /// Text typed since the pages last caught up, drawn at the caret until they do.
     overlay: Option<Overlay>,
+    /// How much more than a line it takes in the room for a new block (sp).
+    wrapped: f64,
+    awaited: Option<numbers::Awaited>,
+    /// A full run is to number what was typed, once the key it was typed in is left.
+    numbers_due: bool,
+    /// The source revision a broken `.aux` was last cleared at.
+    aux_cleared: Option<u64>,
     /// The document's other files being read for rtex.
     look: Option<Task<()>>,
+    /// The packages that what was put into this file needs, which its main file is to load.
+    pub wanted: Vec<String>,
     /// The undo step typing is in.
     typing: Option<Typing>,
     /// Caret maps by (block start, page), until the blocks or the source change.
@@ -627,11 +685,14 @@ pub struct Doc {
     tikz_ui: tikz_points::Ui,
     /// The Find and Replace bar, while open.
     find: Option<find_bar::Find>,
-    /// A place to scroll to once its page is there (a project search's match).
-    reveal: Option<usize>,
+    /// A place to scroll to once its page is there (a project search's match), and how far down the
+    /// view its line goes, in px, if not to the top.
+    reveal: Option<(usize, Option<f32>)>,
     /// A history jump to a reopened file may precede the first layout.
     pending_page: Option<u32>,
     reference: Option<references::Preview>,
+    /// The note beside text clicked that is in another file.
+    elsewhere: Option<elsewhere::Note>,
     /// Edits sent to rtex.
     edits_sent: u64,
     /// The source revision rtex last answered with, and the edits and files it has yet to answer.
@@ -664,7 +725,9 @@ impl Doc {
         cx: &mut Context<Self>,
     ) -> Self {
         let tex = path.ends_with(".tex");
-        let source = disk::read(&root.join(&path), tex);
+        let file = root.join(&path);
+        let source = disk::read(&file, tex);
+        let file = file.canonicalize().unwrap_or(file);
         // an editor (not a textarea) for its completion menu; it never scrolls: the box grows to
         // its text and the page below moves
         let input = cx.new(|cx| box_state(tex, window, cx));
@@ -733,7 +796,8 @@ impl Doc {
         let keys = cx.intercept_keystrokes(move |ev, window, cx| {
             let _ = weak.update(cx, |this, cx| this.on_box_key(&ev.keystroke, window, cx));
         });
-        let focus = cx.focus_handle();
+        // (F6 comes to the pages; their Tab is their own)
+        let focus = cx.focus_handle().tab_stop(true);
         // the caret's blink stops while nothing shows it; focus (again on reactivating the window)
         // starts it again
         let pages_focused = cx.on_focus(&focus, window, |this, _, cx| this.restart_blink(cx));
@@ -745,6 +809,7 @@ impl Doc {
             view_images: HashMap::new(),
             root,
             path,
+            file,
             tex,
             source: String::new(),
             dirty: false,
@@ -779,9 +844,10 @@ impl Doc {
             blocks: vec![],
             outline: vec![],
             printed: vec![],
+            toc: None,
             toc_task: None,
             outline_task: None,
-            words: 0,
+            words: (0, ""),
             words_task: None,
             spelling: Spelling::default(),
             spell_task: None,
@@ -807,7 +873,11 @@ impl Doc {
             box_bounds: Default::default(),
             box_cut: Cell::new(None),
             first_click: None,
-            hover_gap: None,
+            hover: None,
+            insert_menu: None,
+            room: None,
+            held: None,
+            page_rows: Default::default(),
             table_insert: None,
             doc_fonts: Default::default(),
             box_fit: Default::default(),
@@ -816,7 +886,7 @@ impl Doc {
             revision: 0,
             unanswered: 0,
             edited_at: Instant::now(),
-            menu_target: Default::default(),
+            menu: None,
             selected: None,
             undo: vec![],
             redo: vec![],
@@ -836,7 +906,12 @@ impl Doc {
             active: None,
             caret: None,
             overlay: None,
+            wrapped: 0.0,
+            awaited: None,
+            numbers_due: false,
+            aux_cleared: None,
             look: None,
+            wanted: vec![],
             typing: None,
             maps: Default::default(),
             page_text: Default::default(),
@@ -859,6 +934,7 @@ impl Doc {
             reveal: None,
             pending_page: None,
             reference: None,
+            elsewhere: None,
             last_edit: 0..0,
             _tasks: vec![],
             _subs: [
@@ -898,7 +974,7 @@ impl Doc {
                 return this;
             }
         };
-        chapters::now_open(cx);
+        this.now_open(cx);
         this.refresh_outline();
         this.disk = disk::Disk::of(&this.source, crlf, &this.root, &this.path);
         this.recover();
@@ -940,7 +1016,7 @@ impl Doc {
             Ok(mut r) => {
                 // rtex read the file itself: its offsets must be those of the text here
                 // (which has Unix line endings whatever the file has)
-                r.set_document(&self.source);
+                r.set_edited(&self.source);
                 self.rtex = Some(r);
                 // (its count starts at 1)
                 (self.edits_sent, self.revision, self.unanswered) = (0, 1, 1);
@@ -948,6 +1024,7 @@ impl Doc {
                 self.spans_pending = 0;
                 self.ask_spans();
                 self.kept_revision = None;
+                self.aux_cleared = None;
                 // it deletes the layout PDFs of the one before, and counts its own from the start
                 self.layout_version = 0;
                 self.cached_layout_pdf.take();
@@ -1305,9 +1382,16 @@ impl Doc {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
         self.fit_saved(window, cx);
+        self.check_note();
         self.visit_pending(cx);
         self.ensure_images(window, cx);
+        let was = self.room.as_ref().and_then(|r| r.was.clone());
         self.settle_overlay();
+        if let Some(was) = was.filter(|_| self.room.is_none())
+            && !self.images.values().any(|im| Arc::ptr_eq(&im.img, &was))
+        {
+            let _ = window.drop_image(was);
+        }
         // the source box's page, or the last one if the document got shorter
         let at = self.box_place();
         let box_page = at.as_ref().map(|at| {
@@ -1325,6 +1409,7 @@ impl Doc {
             }
         });
         let spot = self.caret_spot();
+        self.wrapped = self.more_room(spot.as_ref(), cx);
         let saved = self.saved_up().is_some();
         let mut pages: Vec<AnyElement> = if saved {
             self.render_saved_pages(cx)
@@ -1409,12 +1494,7 @@ impl Doc {
                     .items_center()
                     .gap_2()
                     .when(self.rtex.is_some(), |d| {
-                        d.child(
-                            Spinner::new()
-                                .icon(Icon::default().path("icons/loader-circle.svg"))
-                                .with_size(Size::Medium)
-                                .color(muted),
-                        )
+                        d.child(Loader::new("typesetting").size(px(24.0)).text_color(muted))
                     })
                     .child(div().text_sm().child(title))
                     .child(
@@ -1459,7 +1539,9 @@ impl Doc {
                 None => cx.propagate(),
             }
         };
-        let typing = self.caret.is_some() && self.active.is_none();
+        // (the menu of what can be added has the keys itself)
+        let menu = self.insert_menu.is_some();
+        let typing = self.caret.is_some() && self.active.is_none() && !menu;
         let view = caret_actions(div().id("pages"), cx)
             .on_action(cx.listener(|d, _: &OpenFind, w, cx| d.open_find(false, w, cx)))
             .on_action(cx.listener(|d, _: &PastePlain, _, cx| {
@@ -1467,16 +1549,32 @@ impl Doc {
                     d.paste_at_caret(true, cx)
                 }
             }))
+            .on_action(cx.listener(|d, _: &ShowMenu, w, cx| d.menu_by_key(w, cx)))
+            .on_action(cx.listener(|d, _: &AddBlock, w, cx| d.add_block(w, cx)))
             .on_action(cx.listener(|d, _: &OpenReplace, w, cx| d.open_find(true, w, cx)))
             .on_action(cx.listener(|d, _: &FindNext, w, cx| d.find_step(1, w, cx)))
             .on_action(cx.listener(|d, _: &NextMisspelling, _, cx| d.next_misspelling(cx)))
             .on_action(cx.listener(|d, _: &FindPrev, w, cx| d.find_step(-1, w, cx)));
         let view = view
-            .key_context(if typing { "Caret" } else { "Pages" })
+            // (the right-click menu lies in them: their keys are its own then; the menu of what can
+            // be added has the keys itself)
+            .when(!self.menu_open(), |v| {
+                v.key_context(if menu { "Menu" } else { self.keys() })
+            })
             .track_focus(&self.focus)
+            // ⌥ held on the +: its line goes over the block
+            .on_modifiers_changed(cx.listener(|this, _, _, cx| {
+                if this.hover.is_some() {
+                    cx.notify();
+                }
+            }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.activate_range(lo, hi, w, cx));
-                move |this, _: &EditBlock, w, cx| f(this, w, cx)
+                move |this, _: &EditBlock, w, cx| {
+                    if !this.edit_there(cx) {
+                        f(this, w, cx)
+                    }
+                }
             }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.delete_blocks(lo, hi, w, cx));
@@ -1516,7 +1614,11 @@ impl Doc {
             }))
             .on_action(cx.listener({
                 let f = on_sel(|d, _, _, _, cx| d.clear_selection(cx));
-                move |this, _: &ClearSelection, w, cx| f(this, w, cx)
+                move |this, _: &ClearSelection, w, cx| {
+                    if !this.close_note(cx) {
+                        f(this, w, cx)
+                    }
+                }
             }))
             // ⌘A on the pages: every block (in a box, the box's text)
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
@@ -1552,18 +1654,12 @@ impl Doc {
                     }
                 }
             }))
-            .on_action(cx.listener({
-                let f = on_sel(|d, _, hi, w, cx| {
-                    if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        d.insert_at(Spot::Below(hi), &t, w, cx);
-                    }
-                });
-                move |this, _: &Paste, w, cx| {
-                    if this.caret.is_some() && this.active.is_none() {
-                        this.paste_at_caret(false, cx)
-                    } else {
-                        f(this, w, cx)
-                    }
+            .on_action(cx.listener(|this, _: &Paste, _, cx| {
+                let blocks = this.caret.is_none();
+                if this.active.is_some() || (blocks && this.selection().is_none()) {
+                    cx.propagate()
+                } else {
+                    this.paste(false, blocks, cx)
                 }
             }))
             .size_full()
@@ -1621,8 +1717,15 @@ impl Doc {
                     .px_8()
                     .relative()
                     .min_w(px(self.column_min_width()))
-                    .children(pages)
-                    .context_menu(self.page_menu(cx)),
+                    // a right-click is about what it hits, which a page tells next: not about
+                    // the block of the one before
+                    .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                        if ev.button == MouseButton::Right {
+                            this.menu = None;
+                        }
+                    }))
+                    .child(self.page_menu(cx))
+                    .children(pages),
             );
         // the scrollbars sit over the scroll area as a sibling, so they do not scroll with the
         // pages; always shown, like an editor's
@@ -1641,6 +1744,7 @@ impl Doc {
             .children(self.render_find_bar(cx))
             .children(self.render_saved_label(cx))
             .children(self.reference_card(cx))
+            .children(self.render_note(cx))
             .into_any_element()
     }
 }
@@ -1696,7 +1800,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "One").unwrap();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|window, cx| {
@@ -1734,7 +1838,7 @@ mod tests {
         // no rtex: the split alone
         engine::configure("/nonexistent/rtex", "");
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|window, cx| {

@@ -30,7 +30,7 @@ pub struct Line {
     pub items: Vec<Value>,
 }
 
-#[derive(Default, Deserialize, Clone, Debug)]
+#[derive(Deserialize, Clone, Debug, Default)]
 pub struct DisplayList {
     #[serde(default)]
     pub fonts: HashMap<String, FontDesc>,
@@ -299,6 +299,10 @@ mod tests {
         let same = answer("set_document", "unchanged", "background");
         assert_eq!(same, (false, false));
         assert_eq!(answer("set_document", "", "fast"), (false, true));
+        assert_eq!(
+            answer("set_document", "new file", "background"),
+            (true, true)
+        );
         assert_eq!(answer("edit", "", "fast"), (false, false));
         assert_eq!(answer("edit", "", "background"), (true, false));
     }

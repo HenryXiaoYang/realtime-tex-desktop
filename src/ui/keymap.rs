@@ -1,10 +1,11 @@
 // The keyboard shortcuts you can change: every command with its default key and where it
 // works, the overrides from the settings applied over them, and recording a new key from the
 // Settings window. Plain editing keys (arrows, Enter, Backspace, Delete, Tab, Escape, ⌘C ⌘X
-// ⌘V ⌘A) stay fixed; they are bound with the editor.
+// ⌘V ⌘A) stay fixed; they are bound with the editor, and with the project panel's lists.
 use crate::ui::editor::*;
 use crate::ui::projects::{NewProject, OpenProject};
 use crate::ui::settings::AppSettings;
+use crate::ui::tab::{NextRegion, PreviousRegion};
 use crate::ui::workspace::*;
 use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
@@ -28,16 +29,20 @@ pub const WINDOW: &str = "Workspace";
 /// Anywhere too, but a text field's own use of the key comes first (⌘[ and ⌘] indent there).
 const UNDER_FIELDS: &[Option<&str>] = &[Some(WINDOW)];
 const PAGES: &[Option<&str>] = &[Some("Caret")];
+/// The project panel's file tree and outline, and the file tree alone.
+const LISTS: &[Option<&str>] = &[Some(ROWS)];
+const TREE: &[Option<&str>] = &[Some(FILES)];
+const HEADINGS: &[Option<&str>] = &[Some(OUTLINE_ROWS)];
 const BOTH: &[Option<&str>] = &[Some("Caret"), Some("Pages")];
 
 macro_rules! cmd {
-    ($id:literal, $group:literal, $label:literal, $ctx:expr, $key:literal, $action:expr) => {
+    ($id:literal, $group:literal, $label:literal, $ctx:expr, $key:expr, $action:expr) => {
         Command {
             id: $id,
             group: $group,
             label: $label,
             contexts: $ctx,
-            key: platform_key($key),
+            key: default_key($key),
             action: || Box::new($action),
         }
     };
@@ -121,7 +126,15 @@ pub fn commands() -> Vec<Command> {
             "cmd-shift-g",
             FindPrev
         ),
-        cmd!("math", "Edit", "Insert Formula", PAGES, "cmd-m", InsertMath),
+        cmd!("math", "Insert", "Formula", PAGES, "cmd-m", InsertMath),
+        cmd!(
+            "add-block",
+            "Insert",
+            "Add Below",
+            BOTH,
+            "cmd-enter",
+            AddBlock
+        ),
         cmd!("link", "Insert", "Link", PAGES, "cmd-k", InsertLink),
         cmd!("picture", "Insert", "Picture", PAGES, "", InsertPicture),
         cmd!("table", "Insert", "Table", PAGES, "", InsertTable),
@@ -304,6 +317,22 @@ pub fn commands() -> Vec<Command> {
         ),
         cmd!("quick-open", "Go", "Quick Open", ANY, "cmd-p", QuickOpen),
         cmd!("go-page", "Go", "Go to Page", ANY, "cmd-alt-g", GoToPage),
+        cmd!(
+            "next-part",
+            "Go",
+            "Next Part of the Window",
+            ANY,
+            "f6",
+            NextRegion
+        ),
+        cmd!(
+            "previous-part",
+            "Go",
+            "Previous Part of the Window",
+            ANY,
+            "shift-f6",
+            PreviousRegion
+        ),
         cmd!("back", "Go", "Go Back", UNDER_FIELDS, "cmd-[", GoBack),
         cmd!(
             "save-checkpoint",
@@ -442,6 +471,76 @@ pub fn commands() -> Vec<Command> {
             "cmd-alt-shift-b",
             ShowBookmarks
         ),
+        cmd!(
+            "panel-filter",
+            "Project Panel",
+            "Find a File or Heading",
+            LISTS,
+            "cmd-f",
+            FilterRows
+        ),
+        cmd!(
+            "panel-rename",
+            "Project Panel",
+            "Rename",
+            LISTS,
+            "f2",
+            RenameRow
+        ),
+        cmd!(
+            "heading-promote",
+            "Project Panel",
+            "Promote Heading",
+            HEADINGS,
+            // as Word's outline
+            "alt-shift-left",
+            PromoteHeading
+        ),
+        cmd!(
+            "heading-demote",
+            "Project Panel",
+            "Demote Heading",
+            HEADINGS,
+            "alt-shift-right",
+            DemoteHeading
+        ),
+        cmd!(
+            "section-up",
+            "Project Panel",
+            "Move Section Up",
+            HEADINGS,
+            "alt-shift-up",
+            MoveSectionUp
+        ),
+        cmd!(
+            "section-down",
+            "Project Panel",
+            "Move Section Down",
+            HEADINGS,
+            "alt-shift-down",
+            MoveSectionDown
+        ),
+        cmd!(
+            "files-duplicate",
+            "Project Panel",
+            "Duplicate Files",
+            TREE,
+            "cmd-d",
+            DuplicateFiles
+        ),
+        cmd!(
+            "files-trash",
+            "Project Panel",
+            "Move Files to Trash",
+            TREE,
+            // as Finder, and as Explorer and the Linux file managers
+            if cfg!(target_os = "macos") {
+                "cmd-backspace"
+            } else {
+                "delete"
+            },
+            TrashFiles
+        ),
     ];
     // (the spelling command is for where there is a checker to ask)
     all.retain(|c| c.id != "next-misspelling" || crate::ui::editor::SPELL_AVAILABLE);
@@ -555,6 +654,37 @@ pub fn clash<'a>(id: &str, key: &str, all: &'a [Command], cx: &App) -> Option<&'
         .find(|o| o.id != id && !key.is_empty() && key_of(o, cx) == key && overlap(o))
 }
 
+/// The editing keys, which mean the same in every field and on the pages: no command takes them.
+const FIXED: &[(&str, &str)] = &[
+    ("cmd-c", "Copy"),
+    ("cmd-x", "Cut"),
+    ("cmd-v", "Paste"),
+    ("cmd-a", "Select All"),
+    ("cmd-z", "Undo"),
+    ("cmd-shift-z", "Redo"),
+    ("alt-left", "Back a Word"),
+    ("alt-right", "On a Word"),
+    ("cmd-left", "Line Start"),
+    ("cmd-right", "Line End"),
+    ("cmd-up", "Document Start"),
+    ("cmd-down", "Document End"),
+    ("alt-shift-left", "Select Back a Word"),
+    ("alt-shift-right", "Select on a Word"),
+    ("cmd-shift-left", "Select to Line Start"),
+    ("cmd-shift-right", "Select to Line End"),
+    ("cmd-shift-up", "Select to Document Start"),
+    ("cmd-shift-down", "Select to Document End"),
+];
+
+/// Why `key` cannot be command `id`'s, if it cannot. (Undo and Redo may have theirs back.)
+fn refusal(id: &str, key: &str) -> Option<String> {
+    let (_, name) = FIXED
+        .iter()
+        .find(|(k, _)| platform_key(k) == key)
+        .filter(|(_, name)| !name.eq_ignore_ascii_case(id))?;
+    Some(format!("{} is {name} and can’t be changed", display(key)))
+}
+
 /// `key` (as GPUI writes it) for this platform: off the Mac ⌘ is Ctrl, and a word or the
 /// document's ends are reached with Ctrl as Windows and Linux reach them.
 pub fn platform_key(key: &str) -> String {
@@ -576,11 +706,19 @@ pub fn platform_key(key: &str) -> String {
         "cmd-shift-down" => "ctrl-shift-end",
         k => k,
     };
-    moved
-        .split('-')
-        .map(|p| if p == "cmd" { "ctrl" } else { p })
-        .collect::<Vec<_>>()
-        .join("-")
+    default_key(moved)
+}
+
+/// A command's default `key` for this platform, as recording it would write it: off the Mac ⌘ is
+/// Ctrl. ⌥ stays Alt, where `platform_key` takes ⌥ and an arrow for a move by words.
+fn default_key(key: &str) -> String {
+    let key = if cfg!(target_os = "macos") {
+        key.to_string()
+    } else {
+        key.replace("cmd-", "ctrl-")
+    };
+    let mac = OperatingSystem::Mac;
+    Keystroke::parse_with_os(&key, mac).map_or(key, |k| k.unparse(mac))
 }
 
 /// `platform_key` for a key bound once at launch (GPUI keeps the text): kept for good off the
@@ -636,13 +774,16 @@ pub fn display(key: &str) -> String {
 pub struct Recording {
     pub id: Option<&'static str>,
     pub clash: Option<(&'static str, String, &'static str)>,
+    /// Why the key pressed last will not do, while another is waited for.
+    pub refused: Option<String>,
     _keys: Option<Subscription>,
 }
 
 impl Global for Recording {}
 
 /// Start recording a key for `id`: the next key pressed (with a modifier, or a function key)
-/// becomes its shortcut, unless another command has it; Escape cancels.
+/// becomes its shortcut, unless another command has it; Backspace leaves it none, Escape
+/// cancels.
 pub fn record(id: &'static str, cx: &mut App) {
     let sub = cx.intercept_keystrokes(|ev, window, cx| {
         let Some(id) = cx.global::<Recording>().id else {
@@ -663,12 +804,31 @@ pub fn record(id: &'static str, cx: &mut App) {
             window.refresh();
             return;
         }
-        // a plain letter would type: a shortcut needs ⌘, ⌃ or ⌥ (or is a function key)
-        let m = &ks.modifiers;
-        if !(m.platform || m.control || m.alt || key.starts_with('f') && key.len() > 1) {
+        if ["backspace", "delete"].contains(&key) && !ks.modifiers.modified() {
+            cx.set_global(Recording::default());
+            set_key(id, "", cx);
+            window.refresh();
             return;
         }
         let text = ks.unparse(OperatingSystem::Mac);
+        // a plain letter would type: a shortcut needs ⌘, ⌃ or ⌥ (or is a function key)
+        let m = &ks.modifiers;
+        let types = !(m.platform || m.control || m.alt || key.starts_with('f') && key.len() > 1);
+        let refused = if types {
+            let mods = if cfg!(target_os = "macos") {
+                "⌘, ⌃ or ⌥"
+            } else {
+                "Ctrl or Alt"
+            };
+            Some(format!("Press it with {mods}"))
+        } else {
+            refusal(id, &text)
+        };
+        if refused.is_some() {
+            cx.global_mut::<Recording>().refused = refused;
+            window.refresh();
+            return;
+        }
         let all = commands();
         let other = clash(id, &text, &all, cx).map(|o| o.id);
         match other {
@@ -688,8 +848,32 @@ pub fn record(id: &'static str, cx: &mut App) {
     cx.set_global(Recording {
         id: Some(id),
         clash: None,
+        refused: None,
         _keys: Some(sub),
     });
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::{clash, commands, refusal};
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::TestAppContext;
+
+    /// On this platform no command starts with another's key, or with an editing one.
+    #[gpui_kit::test]
+    fn every_default_is_free(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(AppSettings::default());
+            let all = commands();
+            for c in &all {
+                let other = clash(c.id, &c.key, &all, cx).map(|c| c.id);
+                assert_eq!(other, None, "{} has {}", c.id, c.key);
+                // (in the outline the Mac's ⌥⇧← and ⌥⇧→ select no words)
+                let headings = c.contexts == super::HEADINGS;
+                assert!(headings || refusal(c.id, &c.key).is_none(), "{}", c.id);
+            }
+        });
+    }
 }
 
 // the Mac: the tests press ⌘ keys
@@ -715,7 +899,7 @@ mod tests {
     fn command_h_hides_the_app_in_every_context(cx: &mut TestAppContext) {
         use crate::ui::workspace::HideApp;
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::editor::bind_keys(cx);
             bind_all(cx);
@@ -746,13 +930,15 @@ mod tests {
             assert_eq!(other("back", "cmd-b"), Some("bold"));
             assert_eq!(other("bold", "cmd-]"), Some("forward"));
             assert_eq!(other("move-up", "ctrl-shift-up"), None);
+            // as the recorder writes ⌥⌘B
+            assert_eq!(other("bold", "alt-cmd-b"), Some("bookmark"));
         });
     }
 
     #[gpui_kit::test]
     fn a_new_key_moves_its_command(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             crate::ui::editor::bind_keys(cx);
             bind_all(cx);

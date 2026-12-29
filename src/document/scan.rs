@@ -430,6 +430,11 @@ const VERBATIM: &[&str] = &[
     "filecontents",
 ];
 
+/// Whether environment `name` (without its star) is one of them.
+pub(super) fn is_verbatim(name: &str) -> bool {
+    VERBATIM.contains(&name)
+}
+
 /// Where `src` is taken as it is: verbatim environments (from `\begin` to `\end`) and
 /// `\verb|…|`, outside comments.
 pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {

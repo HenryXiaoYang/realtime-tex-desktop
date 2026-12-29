@@ -122,12 +122,12 @@ impl Workspace {
                 .aria_label(format!("Go to page {n}"))
                 .cursor_pointer()
                 .flex_none()
-                .p_1()
+                .p_1p5()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap_1()
-                .rounded_md()
+                .rounded(px(12.0))
                 .border_1()
                 .border_color(if n == current {
                     theme.ring
@@ -159,16 +159,33 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .justify_between()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
                         .child(format!("Pages · {total}"))
                         .child(
                             Button::new("back-files")
                                 .ghost()
                                 .xsmall()
+                                .text_xs()
                                 .label("Files")
                                 .on_click(cx.listener(|this, _, w, cx| this.thumbnails(w, cx))),
                         ),
                 )
-                .when(panel.task.is_some(), |d| d.child("Rendering previews…"))
+                .when(panel.task.is_some(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                beui::loader::Loader::new("rendering")
+                                    .size(px(12.0))
+                                    .text_color(theme.muted_foreground),
+                            )
+                            .child("Rendering previews…"),
+                    )
+                })
                 .child(list)
                 .child(
                     div()
@@ -177,6 +194,7 @@ impl Workspace {
                         .child(
                             Button::new("prev-pages")
                                 .xsmall()
+                                .text_xs()
                                 .label("Previous")
                                 .disabled(first <= 1)
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -187,6 +205,7 @@ impl Workspace {
                         .child(
                             Button::new("next-pages")
                                 .xsmall()
+                                .text_xs()
                                 .label("Next")
                                 .disabled(last >= total)
                                 .on_click(cx.listener(move |this, _, _, cx| {

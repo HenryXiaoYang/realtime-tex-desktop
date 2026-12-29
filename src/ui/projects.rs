@@ -1,6 +1,7 @@
 // The projects (folders) opened before, newest first, kept in projects.json beside the
 // settings; each is marked open while its window is, and stays so when the app quits. At launch
 // the app opens again those still open; with none, the welcome window lists them all.
+use crate::ui::dialog::WindowExt as _;
 use crate::ui::settings::{AppSettings, OnLaunch, support_dir};
 use crate::ui::unsaved;
 use crate::ui::welcome;
@@ -34,6 +35,8 @@ pub struct Projects {
     pub list: Vec<Recent>,
     /// Each project window: its folder, the window, its workspace.
     windows: Vec<(PathBuf, AnyWindowHandle, WeakEntity<Workspace>)>,
+    /// The projects whose window has been asked for and is not there yet.
+    opening: Vec<PathBuf>,
     welcome: Option<AnyWindowHandle>,
     /// Quit was asked once (a second one does not wait for the compile).
     quitting: bool,
@@ -133,6 +136,11 @@ const QUIT_RUN_LIMIT: Duration = Duration::from_secs(45);
 /// the chosen number of times; with "Export the PDF when quitting" on, each is then exported
 /// beside its file. ⌘Q again quits without waiting.
 pub fn quit(cx: &mut App) {
+    // once the action is over: the window it came through is not free until then
+    cx.defer(quit_asking);
+}
+
+fn quit_asking(cx: &mut App) {
     let p = cx.global::<Projects>();
     if p.asking {
         return;
@@ -144,6 +152,19 @@ pub fn quit(cx: &mut App) {
         .filter(|w| w.0 != tour::dir())
         .map(|w| (w.1, w.2.clone()))
         .collect();
+    let quitting = p.quitting;
+    for (handle, ws) in asked.iter().filter(|_| !quitting) {
+        let waits = handle.update(cx, |_, window, cx| {
+            let waits = !label_in(ws, window, cx);
+            if waits {
+                window.activate_window();
+            }
+            waits
+        });
+        if waits.unwrap_or(false) {
+            return;
+        }
+    }
     let mut files = vec![];
     let mut over = None;
     for (handle, ws) in &asked {
@@ -155,12 +176,11 @@ pub fn quit(cx: &mut App) {
         }
         files.extend(mine);
     }
-    let Some(over) = over.filter(|_| !p.quitting && !unsaved::silent(cx)) else {
+    let Some(over) = over.filter(|_| !quitting && !unsaved::silent(cx)) else {
         return quit_now(cx);
     };
     cx.global_mut::<Projects>().asking = true;
-    // asked once the action is over: the window it came through is not free until then
-    cx.defer(move |cx| ask_to_quit(over, files, asked, cx));
+    ask_to_quit(over, files, asked, cx);
 }
 
 /// The question about edits not saved, asked over `over` before quitting: Save or Don't Save
@@ -229,8 +249,7 @@ fn quit_now(cx: &mut App) {
     if !(compile || export) || again {
         return cx.quit();
     }
-    // once the action is over: the window it came through is not free until then
-    cx.defer(move |cx| work_then_quit(runs, export, cx));
+    work_then_quit(runs, export, cx);
 }
 
 /// Every document's compile runs and export for the quit, then the quit itself.
@@ -523,6 +542,12 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
         });
         return;
     }
+    if cx.global::<Projects>().opening.contains(&root) {
+        // asked again once its window is there: never a second one on the same files
+        return cx
+            .spawn(async move |cx| cx.update(|cx| open_in(root, file, cx)))
+            .detach();
+    }
     if !root.is_dir() {
         return welcome::report(format!("{} is not there any more", root.display()), cx);
     }
@@ -541,7 +566,11 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
         ..TitleBar::title_bar_options()
     };
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(1460.0), px(900.0)), cx)),
+        window_bounds: Some(WindowBounds::centered(
+            None,
+            size(px(1460.0), px(900.0)),
+            cx,
+        )),
         titlebar: Some(titlebar),
         window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
         ..TitleBar::window_options()
@@ -564,34 +593,39 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
         window.on_window_should_close(cx, move |window, cx| should_close(&at, &weak, window, cx));
         ws
     });
-    let Ok((handle, ws)) = opened else {
-        return welcome::report("Couldn’t open a window".into(), cx);
-    };
-    // the kit's root fills the window with the theme's background, which the project panel's
-    // glass would show in place of the desktop: the workspace's parts paint their own (where
-    // the window can't blur there is no glass, and the root keeps its fill)
-    if crate::ui::palette::BLURS {
-        let _ = handle.update(cx, |_, window, cx| {
-            base::Root::update(window, cx, |root, _, cx| {
-                root.style().background = Some(transparent_black().into());
-                cx.notify();
-            })
-        });
-    }
-    let p = cx.global_mut::<Projects>();
-    p.windows.push((root.clone(), handle, ws.downgrade()));
-    let shown = ws.read(cx).shown_file(cx);
-    let keep = AppSettings::get(cx).recent_kept;
-    let p = cx.global_mut::<Projects>();
-    // the tour's scratch copy is not one of the projects
-    if root != tour::dir() {
-        record(&mut p.list, &root, shown, true, keep);
-        p.save();
-    }
-    // a project open: the welcome window has done its work
-    if let Some(w) = p.welcome.take() {
-        let _ = w.update(cx, |_, window, _| window.remove_window());
-    }
+    cx.global_mut::<Projects>().opening.push(root.clone());
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            cx.global_mut::<Projects>().opening.retain(|r| *r != root);
+            let Ok((handle, ws)) = opened else {
+                return welcome::report("Couldn’t open a window".into(), cx);
+            };
+            let p = cx.global_mut::<Projects>();
+            p.windows.push((root.clone(), handle, ws.downgrade()));
+            let shown = ws.read(cx).shown_file(cx);
+            let keep = AppSettings::get(cx).recent_kept;
+            let p = cx.global_mut::<Projects>();
+            // the tour's scratch copy is not one of the projects
+            if root != tour::dir() {
+                record(&mut p.list, &root, shown, true, keep);
+                p.save();
+            }
+            // a project open: the welcome window has done its work
+            if let Some(w) = p.welcome.take() {
+                let _ = w.update(cx, |_, window, _| window.remove_window());
+            }
+        })
+    })
+    .detach();
+}
+
+/// A label still being typed goes in as its window closes; false when it has references in other
+/// files, whose preview comes first.
+fn label_in(ws: &WeakEntity<Workspace>, window: &mut Window, cx: &mut App) -> bool {
+    let asked = window.has_active_dialog(cx);
+    let _ = ws.update(cx, |ws, cx| ws.apply_label(window, cx));
+    asked || !window.has_active_dialog(cx)
 }
 
 /// Whether a project's window may close now (it has been closed down, see `closing`). With
@@ -603,6 +637,9 @@ pub(crate) fn should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    if !label_in(ws, window, cx) {
+        return false;
+    }
     let files = ws
         .read_with(cx, |ws, cx| ws.unsaved(cx))
         .unwrap_or_default();
@@ -667,9 +704,20 @@ pub fn show_welcome(cx: &mut App) {
     {
         return;
     }
-    if let Some(w) = welcome::open_window(cx) {
-        cx.global_mut::<Projects>().welcome = Some(w);
-    }
+    // the last project closing opens this: off the Mac the app would quit with no window left
+    // before this one is there
+    cx.set_quit_mode(QuitMode::Explicit);
+    let opened = welcome::open_window(cx);
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            cx.set_quit_mode(QuitMode::Default);
+            if let Ok((w, _)) = opened {
+                cx.global_mut::<Projects>().welcome = Some(w);
+            }
+        });
+    })
+    .detach();
 }
 
 /// The window closing is the welcome window: forget it.
@@ -714,9 +762,35 @@ fn to_reopen(list: &[Recent], on_launch: OnLaunch) -> Vec<Recent> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Recent, create, record, to_reopen};
-    use crate::ui::settings::OnLaunch;
+    use super::{Projects, Recent, create, record, to_reopen};
+    use crate::ui::settings::{AppSettings, OnLaunch};
+    use gpui_kit::TestAppContext;
     use std::path::{Path, PathBuf};
+
+    /// A window opens a moment after it is asked for: a project asked for again before then (a
+    /// double click) still has one.
+    #[gpui_kit::test]
+    fn a_project_asked_for_twice_opens_once(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "words").unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+            cx.set_global(Projects::default());
+            super::open(&dir, cx);
+            super::open(&dir.join("notes.txt"), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(cx.windows().len(), 1);
+            let p = cx.global::<Projects>();
+            assert!(p.opening.is_empty() && p.windows.len() == 1);
+            let shown = p.windows[0].2.read_with(cx, |ws, cx| ws.shown_file(cx));
+            assert_eq!(shown.unwrap().as_deref(), Some("notes.txt"));
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn r(root: &str, open: bool) -> Recent {
         Recent {

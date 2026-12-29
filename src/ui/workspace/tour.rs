@@ -5,6 +5,7 @@
 use super::chrome::Bottom;
 use super::*;
 use crate::ui::keys_in;
+use beui::card::{Card, CardContent, CardFooter, CardHeader, CardSize};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -122,14 +123,14 @@ const STEPS: &[Step] = &[
         &["pages"],
         Show::Nothing,
         "Your document, typeset",
-        "There is no source pane: you write on these pages, and LaTeX sets what you type as it will print.",
+        "You write on these pages, and LaTeX sets what you type as it will print. Source, at the top, shows the LaTeX itself.",
     ),
     act(
         &["pages"],
         Show::Nothing,
         Done::TypedInMain,
         "Write on the page",
-        "Click in the sentence under “1 Write on the pages” and type a few words.",
+        "Click in the sentence under “1 Write on the pages” and type a few words. To add a paragraph, a table or a picture, click the + beside the text.",
     ),
     act(
         &["pages"],
@@ -200,7 +201,7 @@ const STEPS: &[Step] = &[
         &["settings"],
         Show::Nothing,
         "Settings",
-        "The theme, fonts, autosave and shortcuts, and where rtex and TeX are.",
+        "Light or dark, the source font, auto-save and shortcuts, and where rtex and TeX are.",
     ),
     act(
         &["export"],
@@ -294,7 +295,8 @@ impl Workspace {
 
     /// Escape ends the tour, Return goes on from a step that asks for nothing; not a key
     /// something else took (a menu's Escape, a new paragraph's Return), nor the source box's.
-    /// The pages' Escape only selects: it ends the tour too.
+    /// Nor Return on a button, which presses it, or in a dialog. The pages' Escape only selects:
+    /// it ends the tour too.
     fn tour_key(&mut self, ev: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = &self.tour else { return };
         let ks = &ev.keystroke;
@@ -305,10 +307,13 @@ impl Workspace {
             .context_stack
             .last()
             .is_some_and(|c| c.contains("Pages") || c.contains("Caret"));
+        let elsewhere = window.has_active_dialog(cx)
+            || !pages && window.focused(cx).is_some_and(|focus| focus.tab_stop);
         match ks.key.as_str() {
             "escape" if ev.action.is_none() || pages => self.tour_end(cx),
             "enter"
                 if ev.action.is_none()
+                    && !elsewhere
                     && (t.done || STEPS.get(t.step).is_some_and(|s| s.done.is_none())) =>
             {
                 self.tour_go(t.step + 1, window, cx)
@@ -576,8 +581,8 @@ impl Workspace {
         .size_full();
         let t = self.tour.as_ref()?;
         let card = self.tour_card(t, t.holes.first().copied(), window.viewport_size(), cx);
-        // over the window's notifications and dialogs (drawn after the workspace), under its
-        // menus and dropdowns (deferred at POPUP_PRIORITY), so one opened in a hole stays lit
+        // over the workspace, under its menus, dialogs and notifications (beui's overlays, of
+        // priority 1 and 2), so one opened in a hole stays lit
         Some(
             deferred(
                 div()
@@ -588,7 +593,7 @@ impl Workspace {
                     .child(layer)
                     .child(card),
             )
-            .with_priority(1)
+            .with_priority(0)
             .into_any_element(),
         )
     }
@@ -601,26 +606,23 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme().clone();
-        const W: f32 = 320.0;
+        const W: f32 = 340.0;
         // room the card needs above or below its control (it is about this tall)
-        const H: f32 = 190.0;
+        const H: f32 = 240.0;
         const GAP: f32 = 12.0;
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
         let card = div()
             .id("tour-card")
             .occlude()
             .w(px(W))
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
+            .rounded(px(CARD_RADIUS))
             .shadow_lg()
             .role(Role::Dialog);
+        let content = Card::new("tour-step")
+            .size(CardSize::Compact)
+            // as beui's popovers, to stand out from the page behind
+            .bg(theme.popover)
+            .border_color(theme.input);
         let clamp_x = |x: f32| x.clamp(GAP, (vw - W - GAP).max(GAP));
         // below the control, else above it, else beside it, else inside it (the pages)
         let (x, y, anchor) = match hole.map(|b| {
@@ -652,24 +654,21 @@ impl Workspace {
                 .position(point(px(x), px(y)))
                 .anchor(anchor)
                 .snap_to_window_with_margin(px(GAP))
-                .child(card)
+                .child(tab::region("tour").child(card))
         };
         let Some(step) = STEPS.get(t.step) else {
-            return place(card
-                .aria_label("That’s the tour")
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("That’s the tour"))
-                .child(div().text_sm().child(
+            return place(card.aria_label("That’s the tour").child(content
+                .child(CardHeader::new().title("That’s the tour"))
+                .child(CardContent::new().child(
                     "This copy is deleted when you close its window. Start a project of your own to keep your work.",
                 ))
                 .child(
-                    div()
-                        .flex()
+                    CardFooter::new()
                         .justify_end()
-                        .gap_2()
-                        .pt_1()
                         .child(
                             Button::new("tour-close")
                                 .label("Close the Tour")
+                                .after_main()
                                 .ghost()
                                 .small()
                                 .on_click(|_, window, cx| {
@@ -679,68 +678,68 @@ impl Workspace {
                         .child(
                             Button::new("tour-new")
                                 .label("Start Your Own Project")
+                                .main()
                                 .primary()
                                 .small()
                                 .on_click(|_, _, cx| crate::ui::projects::new_project(cx)),
                         ),
-                ));
+                )));
         };
         let n = t.step;
         place(
-            card.aria_label(step.title)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("{} of {}", n + 1, STEPS.len())),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(step.title),
-                )
-                .child(div().text_sm().child(keys_in(step.body)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .pt_1()
-                        .child(
-                            Button::new("tour-skip")
-                                .label("Skip Tour")
-                                .ghost()
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| this.tour_end(cx))),
-                        )
-                        .child(div().flex_1())
-                        .when(n > 0, |d| {
-                            d.child(
-                                Button::new("tour-back")
-                                    .label("Back")
+            card.aria_label(step.title).child(
+                content
+                    .child(
+                        CardHeader::new()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{} of {}", n + 1, STEPS.len())),
+                            )
+                            .title(step.title),
+                    )
+                    .child(CardContent::new().child(keys_in(step.body)))
+                    .child(
+                        CardFooter::new()
+                            .child(
+                                Button::new("tour-skip")
+                                    .label("Skip Tour")
+                                    .after_main()
                                     .ghost()
                                     .small()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.tour_go(n - 1, window, cx)
-                                    })),
+                                    .on_click(cx.listener(|this, _, _, cx| this.tour_end(cx))),
                             )
-                        })
-                        // a step that waits can still be passed, should what it waits for not come
-                        .child(
-                            if step.done.is_some() && !t.done {
-                                Button::new("tour-next")
-                                    .label("Skip Step")
-                                    .outline()
-                                    .small()
-                            } else {
-                                Button::new("tour-next").label("Next").primary().small()
-                            }
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| this.tour_go(n + 1, window, cx),
-                            )),
-                        ),
-                ),
+                            .child(div().flex_1())
+                            .when(n > 0, |d| {
+                                d.child(
+                                    Button::new("tour-back")
+                                        .label("Back")
+                                        .after_main()
+                                        .ghost()
+                                        .small()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.tour_go(n - 1, window, cx)
+                                        })),
+                                )
+                            })
+                            // a step that waits can still be passed, should what it waits for not come
+                            .child(
+                                if step.done.is_some() && !t.done {
+                                    Button::new("tour-next")
+                                        .label("Skip Step")
+                                        .outline()
+                                        .small()
+                                } else {
+                                    Button::new("tour-next").label("Next").primary().small()
+                                }
+                                .main()
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| this.tour_go(n + 1, window, cx),
+                                )),
+                            ),
+                    ),
+            ),
         )
     }
 }
@@ -819,10 +818,41 @@ mod e2e {
     use gpui_kit::InputEvent as _;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{
-        App, AppContext, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-        Pixels, Point, TestAppContext, Window, WindowBounds, WindowOptions, point, px, size,
+        App, AppContext, Bounds, Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton,
+        MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, Window,
+        WindowBounds, WindowOptions, point, px, size,
     };
     use std::time::{Duration, Instant};
+
+    /// Return goes on, but on a button it is the button's: it would press Next and go on again.
+    #[gpui_kit::test]
+    fn return_on_a_button_only_presses_it(cx: &mut TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        let dir = project("tour", &[("main.tex", MAIN.as_bytes())]);
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        ws.update_in(cx, |ws, window, cx| ws.tour_start(window, cx));
+        cx.run_until_parked();
+        // Return down and not up again, which is what presses a button
+        let step_after_return = |cx: &mut VisualTestContext| {
+            let keystroke = Keystroke::parse("enter").unwrap();
+            cx.simulate_event(KeyDownEvent {
+                keystroke,
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.read(|cx| ws.read(cx).tour.as_ref().map(|t| t.step))
+        };
+        assert_eq!(step_after_return(cx), Some(1));
+        ws.update_in(cx, |ws, window, cx| ws.tour_go(0, window, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.focus_prev(cx);
+            assert!(window.focused(cx).is_some_and(|focus| focus.tab_stop));
+        });
+        cx.run_until_parked();
+        assert_eq!(step_after_return(cx), Some(0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// The tour from its first step to its end, driven as a reader would: its card's buttons,
     /// Escape and Return, typing in source boxes, the ribbon's B, Recompile and Export. A step
@@ -844,7 +874,7 @@ mod e2e {
         );
         cx.executor().allow_parking();
         cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::ui::init(cx);
             // folded and closed, to be unfolded and opened for their steps; .tex files open as
             // source, which the tour's must not
             cx.set_global(AppSettings {
@@ -858,17 +888,20 @@ mod e2e {
         });
         crate::engine::configure("", "/Library/TeX/texbin");
         let options = |cx: &App| WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(1460.0), px(900.0)), cx)),
+            window_bounds: Some(WindowBounds::centered(
+                None,
+                size(px(1460.0), px(900.0)),
+                cx,
+            )),
             ..Default::default()
         };
-        let (window, ws) = cx
-            .update(|cx| {
-                gpui_kit::open_window(options(cx), cx, |window, cx| {
-                    let d = dir.clone();
-                    cx.new(|cx| Workspace::new(d, Some("main.tex".into()), window, cx))
-                })
+        let d = dir.clone();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(options(cx), cx, move |window, cx| {
+                cx.new(|cx| Workspace::new(d, Some("main.tex".into()), window, cx))
             })
-            .unwrap();
+        });
+        let (window, ws) = cx.foreground_executor().block_test(opening).unwrap();
         let in_window = |cx: &mut TestAppContext, f: &mut dyn FnMut(&mut Window, &mut App)| {
             cx.update_window(window, |_, window, cx| f(window, cx))
                 .unwrap()
@@ -885,8 +918,14 @@ mod e2e {
             in_window(cx, &mut |window, cx| window.press(key, cx));
             frame(cx);
         };
+        let bounds = |cx: &mut TestAppContext, id: &'static str| {
+            VisualTestContext::from_window(window, cx)
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("{id} shown"))
+        };
         let click = |cx: &mut TestAppContext, id: &'static str| {
-            in_window(cx, &mut |window, cx| window.click(id, cx));
+            let at = bounds(cx, id).center();
+            VisualTestContext::from_window(window, cx).simulate_click(at, Modifiers::default());
             frame(cx);
         };
         let doc = |cx: &mut TestAppContext, path: &str| -> Entity<Doc> {
@@ -948,8 +987,8 @@ mod e2e {
             "pages, not source"
         );
         // the card in the window
+        let card = bounds(cx, "tour-next");
         in_window(cx, &mut |window, _| {
-            let card = window.find("tour-next").bounds();
             let size = window.viewport_size();
             assert!(card.origin.x >= px(0.0) && card.origin.x + card.size.width <= size.width);
             assert!(card.origin.y >= px(0.0) && card.origin.y + card.size.height <= size.height);
@@ -1104,22 +1143,21 @@ mod e2e {
         next(cx);
         let (holes, ribbon) = cut(cx);
         assert_eq!(holes, ribbon, "the hole on the ribbon one frame later");
+        // (beui's tabs measure themselves for one frame of their own)
+        next(cx);
         assert_eq!(next(cx), 0, "and no more: the holes stay");
         // the holes are around the controls themselves
-        in_window(cx, &mut |window, cx| {
-            let t = ws.read(cx).tour.as_ref().unwrap();
-            let marks = t.marks.borrow();
-            for (mark, id) in [
-                ("bold", "rb-bold"),
-                ("export", "export"),
-                ("recompile", "recompile"),
-                ("logs", "toggle-logs"),
-                ("settings", "settings"),
-                ("problems", "toggle-problems"),
-            ] {
-                assert_eq!(marks[mark], window.find(id).bounds(), "{mark}");
-            }
-        });
+        for (mark, id) in [
+            ("bold", "rb-bold"),
+            ("export", "export"),
+            ("recompile", "recompile"),
+            ("logs", "toggle-logs"),
+            ("settings", "settings"),
+            ("problems", "toggle-problems"),
+        ] {
+            let marked = cx.read(|cx| ws.read(cx).tour.as_ref().unwrap().marks.borrow()[mark]);
+            assert_eq!(marked, bounds(cx, id), "{mark}");
+        }
 
         // a word made bold before the bold step: not its work
         let bold = |cx: &mut TestAppContext| source(cx).matches("\\textbf").count();
@@ -1235,6 +1273,8 @@ mod e2e {
         next(cx);
         let (holes, pages) = cut(cx);
         assert_eq!(holes, pages, "the hole on the pages one frame later");
+        // (beui's tabs measure themselves for one frame of their own)
+        next(cx);
         assert_eq!(next(cx), 0, "and no more");
 
         // a recompile before the recompile step: not its work
@@ -1276,9 +1316,7 @@ mod e2e {
         });
         assert!(pdf.is_file());
         let _ = std::fs::remove_file(&pdf);
-        in_window(cx, &mut |window, _| {
-            window.find("tour-new");
-        });
+        bounds(cx, "tour-new");
         cx.read(|cx| {
             let s = AppSettings::get(cx);
             assert!(s.ribbon_collapsed && s.inspector_closed, "all put back");

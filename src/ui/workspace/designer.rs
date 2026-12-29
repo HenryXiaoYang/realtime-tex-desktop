@@ -1,10 +1,13 @@
+mod function;
+mod points;
 use super::*;
 use crate::document::scan::escape;
-use gpui_kit::component::WindowExt;
+use crate::ui::controls::{focus, keep_focus};
+use crate::ui::dialog::WindowExt;
+use function::Function;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
-const WIDTH: f32 = 560.;
 const HEIGHT: f32 = 260.;
 type XY = (f32, f32);
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,98 +51,11 @@ struct Drawing {
     x: String,
     y: String,
     grid: bool,
+    /// A graph of this in place of its points. Drawings from before there were any are written as
+    /// they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    function: Option<Function>,
 }
-// Parse a small numeric expression locally. No user expression is passed to TeX.
-fn eval(s: &mut &str, x: f32, min: u8) -> Option<f32> {
-    let mut left = if let Some(rest) = s.strip_prefix('-') {
-        *s = rest;
-        -eval(s, x, 3)?
-    } else if let Some(rest) = s.strip_prefix('x') {
-        *s = rest;
-        x
-    } else if let Some(rest) = s.strip_prefix("pi") {
-        *s = rest;
-        std::f32::consts::PI
-    } else if s.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
-        let n = s
-            .bytes()
-            .take_while(|v| v.is_ascii_digit() || *v == b'.')
-            .count();
-        let num = s[..n].parse().ok()?;
-        *s = &s[n..];
-        num
-    } else {
-        let (name, rest) = s.split_once('(')?;
-        *s = rest;
-        let a = eval(s, x, 0)?;
-        *s = s.strip_prefix(')')?;
-        match name {
-            "" => a,
-            "sin" => a.sin(),
-            "cos" => a.cos(),
-            "exp" => a.exp(),
-            "ln" => a.ln(),
-            "sqrt" => a.sqrt(),
-            "abs" => a.abs(),
-            _ => return None,
-        }
-    };
-    while let Some(op) = s.as_bytes().first().copied() {
-        let prec = match op {
-            b'+' | b'-' => 1,
-            b'*' | b'/' => 2,
-            b'^' => 4,
-            _ => break,
-        };
-        if prec < min {
-            break;
-        }
-        *s = &s[1..];
-        let right = eval(s, x, prec + u8::from(op != b'^'))?;
-        left = match op {
-            b'+' => left + right,
-            b'-' => left - right,
-            b'*' => left * right,
-            b'/' => left / right,
-            _ => left.powf(right),
-        };
-        if !left.is_finite() {
-            return None;
-        }
-    }
-    Some(left)
-}
-fn sample(formula: &str) -> Option<Vec<Shape>> {
-    if formula.len() > 128 {
-        return None;
-    }
-    let mut args = formula.split(';').map(str::trim);
-    let expr = args.next()?.replace(' ', "");
-    let a = args.next()?.parse::<f32>().ok()?;
-    let b = args.next()?.parse::<f32>().ok()?;
-    if args.next().is_some()
-        || a >= b
-        || a.abs() > 10000.
-        || b.abs() > 10000.
-        || !a.is_finite()
-        || !b.is_finite()
-    {
-        return None;
-    }
-    (0..=80)
-        .map(|i| {
-            let x = a + (b - a) * (i as f32 / 80.);
-            let mut rest = expr.as_str();
-            let y = eval(&mut rest, x, 0)?;
-            (rest.is_empty() && y.abs() <= 10000.).then_some(Shape {
-                pos: (x, y),
-                kind: Line,
-                label: String::new(),
-            })
-        })
-        .collect()
-}
-
 impl Drawing {
     fn new(plot: bool) -> Self {
         Self {
@@ -161,6 +77,14 @@ impl Drawing {
             x: "x".into(),
             y: "y".into(),
             grid: true,
+            function: None,
+        }
+    }
+    /// How wide it is drawn: a table of points stands beside it.
+    fn width(&self) -> f32 {
+        match self.plot && self.function.is_none() {
+            true => 470.,
+            false => 560.,
         }
     }
     fn remove(&mut self, i: usize) {
@@ -171,46 +95,17 @@ impl Drawing {
             *b -= usize::from(*b > i);
         }
     }
-    fn data(&mut self, text: &str) -> Result<(), String> {
-        if let Some(expr) = text.trim().strip_prefix("y=") {
-            self.nodes = sample(expr)
-                .ok_or("Use y=sin(x); start; end with a finite domain and values within ±10000")?;
-            return Ok(());
-        }
-        let mut points = Vec::new();
-        for pair in text
-            .split([';', '\n'])
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
-            let nums: Vec<_> = pair
-                .split([',', ' ', '\t'])
-                .filter(|s| !s.is_empty())
-                .collect();
-            let [x, y] = nums.as_slice() else {
-                return Err("Use x,y pairs separated by semicolons".into());
-            };
-            let parse = |s: &str| {
-                s.parse::<f32>()
-                    .ok()
-                    .filter(|v| v.abs() <= 10000.)
-                    .ok_or("Enter numbers between −10000 and 10000")
-            };
-            points.push(Shape {
-                pos: (parse(x)?, parse(y)?),
-                kind: Line,
-                label: String::new(),
-            });
-        }
-        if !(1..=250).contains(&points.len()) {
-            return Err("Enter 1–250 points".into());
-        }
-        self.nodes = points;
-        Ok(())
-    }
     fn limits(&self) -> [f32; 4] {
         if !self.plot {
             return [0., 10., 0., 5.];
+        }
+        if let Some(f) = &self.function {
+            return f.curve().map_or([-1., 1., -1., 1.], |c| {
+                let ends = [c.points[0].0, c.points[c.points.len() - 1].0];
+                let [a, b] = ends.map(|v| v as f32);
+                let [low, high] = [&c.low, &c.high].map(|v| v.parse().unwrap_or(0.));
+                [a, b, low, high]
+            });
         }
         let mut r = [0f32; 4];
         for n in &self.nodes {
@@ -233,16 +128,25 @@ impl Drawing {
                 _ => "mark=*",
             };
             let grid = if self.grid { "major" } else { "none" };
-            let [a, b, c, d] = self.limits();
+            let (range, plot) = match &self.function {
+                Some(f) => f.tex().unwrap_or_default(),
+                None => {
+                    let [a, b, c, d] = self.limits();
+                    let mut plot = format!("\\addplot[blue,thick,{style}] coordinates {{\n");
+                    for n in &self.nodes {
+                        plot += &format!("  ({},{})\n", n.pos.0, n.pos.1)
+                    }
+                    (
+                        format!("xmin={a},xmax={b},ymin={c},ymax={d}"),
+                        plot + "};\n",
+                    )
+                }
+            };
             out += &format!(
-                "\\begin{{axis}}[width=10cm,height=6cm,xlabel={{{}}},ylabel={{{}}},grid={grid},xmin={a},xmax={b},ymin={c},ymax={d}]\n\\addplot[blue,thick,{style}] coordinates {{\n",
+                "\\begin{{axis}}[width=10cm,height=6cm,xlabel={{{}}},ylabel={{{}}},grid={grid},{range}]\n{plot}\\end{{axis}}\n",
                 escape(&self.x),
                 escape(&self.y)
             );
-            for n in &self.nodes {
-                out += &format!("  ({},{})\n", n.pos.0, n.pos.1)
-            }
-            out += "};\n\\end{axis}\n";
         } else {
             for (i, n) in self.nodes.iter().enumerate() {
                 let shape = match n.kind {
@@ -266,13 +170,13 @@ impl Drawing {
     }
 }
 
-fn screen([a, b, c, d]: [f32; 4], (x, y): XY) -> XY {
-    ((x - a) / (b - a) * WIDTH, (d - y) / (d - c) * HEIGHT)
+fn screen([a, b, c, d]: [f32; 4], width: f32, (x, y): XY) -> XY {
+    ((x - a) / (b - a) * width, (d - y) / (d - c) * HEIGHT)
 }
-fn world([a, b, c, d]: [f32; 4], (x, y): XY) -> XY {
+fn world([a, b, c, d]: [f32; 4], width: f32, (x, y): XY) -> XY {
     let round = |v: f32| (v * 100.).round() / 100.;
     (
-        round(a + (b - a) * (x / WIDTH).clamp(0., 1.)),
+        round(a + (b - a) * (x / width).clamp(0., 1.)),
         round(d - (d - c) * (y / HEIGHT).clamp(0., 1.)),
     )
 }
@@ -285,20 +189,21 @@ struct Designer {
     drag: Option<usize>,
     drag_saved: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    entry: Entity<InputState>,
-    x: Entity<InputState>,
-    y: Entity<InputState>,
+    /// The label of the shape, on the canvas.
+    entry: Entity<TextField>,
+    points: points::Points,
+    /// y, from and to of the function.
+    function: [Entity<TextField>; 3],
+    /// The step that takes back what is being typed is kept.
+    typed: bool,
+    /// The last curve that could be drawn, for while the formula is not whole.
+    curve: Vec<(f64, f64)>,
+    x: Entity<TextField>,
+    y: Entity<TextField>,
     error: String,
-    hint: String,
     past: Vec<Drawing>,
     target: Option<(std::ops::Range<usize>, String)>,
-}
-fn pairs(d: &Drawing) -> String {
-    d.nodes
-        .iter()
-        .map(|n| format!("{},{}", n.pos.0, n.pos.1))
-        .collect::<Vec<_>>()
-        .join("; ")
+    _subs: Vec<Subscription>,
 }
 
 // Only offer updates for our own unmodified output. Hand edits must survive.
@@ -323,8 +228,9 @@ fn existing(src: &str, at: usize, plot: bool) -> Option<(Drawing, std::ops::Rang
     }
     let d: Drawing = serde_json::from_str(&src[pos..end]).ok()?;
     if d.plot != plot
-        || d.nodes.len() > 250
-        || d.nodes.is_empty()
+        || d.nodes.len() > points::MOST
+        || d.nodes.is_empty() == d.function.is_none()
+        || d.function.as_ref().is_some_and(|f| f.curve().is_err())
         || d.edges
             .iter()
             .any(|&(a, b)| a >= d.nodes.len() || b >= d.nodes.len() || a == b)
@@ -345,22 +251,87 @@ impl Workspace {
         };
         let d = doc.read(c);
         let at = source_box.unwrap_or_else(|| d.review_anchor(c).start);
-        let (model, target) = if let Some((m, r)) = existing(&d.source, at, plot) {
-            (m, Some((r.clone(), d.source[r].to_string())))
-        } else {
-            (Drawing::new(plot), None)
+        let (model, target) =
+            if let Some((m, r)) = existing(&d.source, at, plot).filter(|_| !d.in_blank()) {
+                (m, Some((r.clone(), d.source[r].to_string())))
+            } else {
+                (Drawing::new(plot), None)
+            };
+        let design = c.new(|c| Designer::new(doc, model, target, w, c));
+        // the function, or the first point
+        let first = {
+            let d = design.read(c);
+            let row = d.points.rows.first().map(|row| &row[0]);
+            let field = d.model.function.as_ref().map(|_| &d.function[0]);
+            field.or(row).filter(|_| plot).cloned()
         };
-        let input = |value: String, w: &mut Window, c: &mut Context<Workspace>| {
-            c.new(|c| InputState::new(w, c).default_value(value))
+        w.open_dialog(c, move |dialog, _, _| {
+            let dialog = match &first {
+                Some(field) => dialog.opens_on(field),
+                None => dialog,
+            };
+            dialog
+                .title(if plot { "Graph · PGFPlots" } else { "Diagram" })
+                .w(px(694.))
+                .child(design.clone())
+        });
+    }
+}
+impl Designer {
+    fn new(
+        doc: Entity<Doc>,
+        mut model: Drawing,
+        target: Option<(std::ops::Range<usize>, String)>,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) -> Self {
+        let input = |value: String, w: &mut Window, c: &mut Context<Self>| {
+            c.new(|c| TextField::new(w, c).with_text(value))
         };
-        let entry = input(if plot { pairs(&model) } else { "A".into() }, w, c);
-        let x = input(model.x.clone(), w, c);
-        let y = input(model.y.clone(), w, c);
-        let design = c.new(|_| Designer {
+        let limits = model.limits();
+        let given = model.function.clone().unwrap_or(Function {
+            y: "sin(x)".into(),
+            from: "-6".into(),
+            to: "6".into(),
+        });
+        let function = [given.y, given.from, given.to].map(|v| input(v, w, c));
+        let (entry, x, y) = (
+            input("A".into(), w, c),
+            input(model.x.clone(), w, c),
+            input(model.y.clone(), w, c),
+        );
+        // (the points to go on with, should it be made one of points)
+        if model.function.is_some() {
+            model.nodes = Drawing::new(true).nodes;
+        }
+        let mut subs = vec![];
+        if model.plot {
+            for (i, field) in function.iter().chain([&x, &y]).enumerate() {
+                subs.push(c.subscribe_in(
+                    field,
+                    w,
+                    move |s, field, ev: &FieldEvent, w, c| match ev {
+                        FieldEvent::Focus => s.typed = false,
+                        FieldEvent::Submit => s.insert(w, c),
+                        FieldEvent::Change => {
+                            let text = field.read(c).text().to_string();
+                            s.set_text(i, text);
+                            c.notify();
+                        }
+                        _ => {}
+                    },
+                ));
+            }
+        }
+        let mut designer = Self {
             doc,
-            limits: model.limits(),
+            limits,
             model,
             entry,
+            points: Default::default(),
+            function,
+            typed: false,
+            curve: vec![],
             x,
             y,
             target,
@@ -370,47 +341,115 @@ impl Workspace {
             bounds: Default::default(),
             past: vec![],
             error: String::new(),
-            hint: String::new(),
-        });
-        w.open_dialog(c, move |dialog, _, _| {
-            dialog
-                .title(if plot {
-                    "Graph · PGFPlots"
-                } else {
-                    "TikZ Canvas"
-                })
-                .w(px(694.))
-                .child(design.clone())
-        });
+            _subs: subs,
+        };
+        if designer.model.plot {
+            designer.fill_points(w, c);
+        }
+        designer.fit();
+        designer
     }
-}
-impl Designer {
+    /// What the fields y, from, to, x axis and y axis (`i`) set, made `text`.
+    fn set_text(&mut self, i: usize, text: String) {
+        let mut new = self.model.clone();
+        match (i, &mut new.function) {
+            (3, _) => new.x = text,
+            (4, _) => new.y = text,
+            (_, Some(f)) => *f.field(i) = text,
+            _ => return,
+        }
+        if (&new.x, &new.y, &new.function) == (&self.model.x, &self.model.y, &self.model.function) {
+            return;
+        }
+        if !std::mem::replace(&mut self.typed, true) {
+            self.checkpoint();
+        }
+        self.model = new;
+        self.fit();
+    }
+    /// The axes made to hold what is drawn. A formula that is not right yet leaves the last ones.
+    fn fit(&mut self) {
+        match self.model.function.as_ref().map(Function::curve) {
+            Some(Ok(curve)) => self.curve = curve.points,
+            Some(Err(_)) => return,
+            None => {}
+        }
+        self.limits = self.model.limits();
+    }
+    /// A graph of points, or of a function.
+    fn set_kind(&mut self, function: bool, w: &mut Window, c: &mut Context<Self>) {
+        if function == self.model.function.is_some() {
+            return;
+        }
+        self.checkpoint();
+        self.selected = None;
+        self.model.function = function.then(|| {
+            let [y, from, to] = self
+                .function
+                .each_ref()
+                .map(|f| f.read(c).text().to_string());
+            Function { y, from, to }
+        });
+        self.fit();
+        if function {
+            let y = self.function[0].clone();
+            w.defer(c, move |w, c| {
+                focus(&y, w, c);
+                y.update(c, |y, c| y.select_all(c));
+            });
+        }
+        c.notify();
+    }
+    fn undo(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        let Some(model) = self.past.pop() else { return };
+        self.model = model;
+        self.selected = None;
+        self.drag = None;
+        self.typed = false;
+        self.fit();
+        self.error.clear();
+        if self.model.plot {
+            self.fill_points(w, c);
+            let f = self.model.function.clone();
+            let texts = f.map(|f| [f.y, f.from, f.to]);
+            let fields = self.function.iter().zip(texts.into_iter().flatten());
+            let axes = [&self.x, &self.y]
+                .into_iter()
+                .zip([&self.model.x, &self.model.y]);
+            for (field, text) in fields.chain(axes.map(|(f, t)| (f, t.clone()))) {
+                field.update(c, |i, c| i.set_text(text, c));
+            }
+        }
+        c.notify()
+    }
     fn checkpoint(&mut self) {
         if self.past.len() == 40 {
             self.past.remove(0);
         }
         self.past.push(self.model.clone());
         self.error.clear();
-        self.hint.clear();
     }
     fn local(&self, p: Point<Pixels>) -> XY {
         let o = self.bounds.get().origin;
         (f32::from(p.x - o.x), f32::from(p.y - o.y))
     }
+    /// What the canvas changed, in the table or the label.
     fn sync(&mut self, w: &mut Window, c: &mut Context<Self>) {
-        let text = if self.model.plot {
-            pairs(&self.model)
-        } else if let Some(i) = self.selected {
-            self.model.nodes[i].label.clone()
-        } else {
-            return;
-        };
-        self.entry.update(c, |s, c| s.set_value(text, w, c));
+        let Some(i) = self.selected else { return };
+        if self.model.plot {
+            return self.show_point(i, w, c);
+        }
+        let text = self.model.nodes[i].label.clone();
+        self.entry.update(c, |s, c| s.set_text(text, c));
     }
     fn press(&mut self, e: &MouseDownEvent, w: &mut Window, c: &mut Context<Self>) {
+        if self.model.function.is_some() {
+            return;
+        }
         let (x, y) = self.local(e.position);
+        let width = self.model.width();
         let hit = self.model.nodes.iter().rposition(|n| {
-            let (a, b) = screen(self.limits, n.pos);
+            let (a, b) = screen(self.limits, width, n.pos);
             if self.model.plot {
                 (a - x).hypot(b - y) < 10.
             } else {
@@ -418,7 +457,6 @@ impl Designer {
             }
         });
         self.error.clear();
-        self.hint.clear();
         if self.model.tool == Arrow {
             if let (Some(a), Some(b)) = (self.selected, hit)
                 && a != b
@@ -433,15 +471,15 @@ impl Designer {
             self.selected = Some(i);
             self.drag = Some(i);
             self.drag_saved = false;
-        } else if self.model.nodes.len() < 250 {
+        } else if self.model.nodes.len() < points::MOST {
             self.checkpoint();
             let label = if self.model.plot {
                 String::new()
             } else {
-                self.entry.read(c).value().chars().take(64).collect()
+                self.entry.read(c).text().chars().take(64).collect()
             };
             self.model.nodes.push(Shape {
-                pos: world(self.limits, (x, y)),
+                pos: world(self.limits, width, (x, y)),
                 kind: self.model.tool,
                 label,
             });
@@ -452,32 +490,38 @@ impl Designer {
         self.sync(w, c);
         c.notify()
     }
-    fn apply(&mut self, w: &mut Window, c: &mut Context<Self>) -> bool {
-        let text = self.entry.read(c).value().to_string();
-        self.checkpoint();
-        if self.model.plot {
-            if let Err(e) = self.model.data(&text) {
-                self.error = e;
-                c.notify();
-                return false;
-            }
-            self.model.x = self.x.read(c).value().to_string();
-            self.model.y = self.y.read(c).value().to_string();
-            self.limits = self.model.limits();
-            self.selected = None;
-        } else if let Some(i) = self.selected {
-            self.model.nodes[i].label = text.chars().take(64).collect()
+    /// The label in the field, on the shape selected.
+    fn apply(&mut self, c: &mut Context<Self>) {
+        if let Some(i) = self.selected {
+            self.checkpoint();
+            let text = self.entry.read(c).text();
+            self.model.nodes[i].label = text.chars().take(64).collect();
         }
-        self.sync(w, c);
         c.notify();
-        true
+    }
+    /// Whether it can go in as it is.
+    fn ready(&self, c: &App) -> bool {
+        match &self.model.function {
+            Some(f) => f.curve().is_ok(),
+            None if self.model.plot => {
+                !self.model.nodes.is_empty() && self.points.wrong(c).is_none()
+            }
+            None => !self.model.nodes.is_empty(),
+        }
     }
     fn insert(&mut self, w: &mut Window, c: &mut Context<Self>) {
         if self.drag.take().is_some() {
             self.sync(w, c);
         }
-        if !self.apply(w, c) || self.model.nodes.is_empty() {
+        if !self.model.plot {
+            self.apply(c);
+        }
+        if !self.ready(c) {
             return;
+        }
+        // (a function is what is drawn, not the points it could go back to)
+        if self.model.function.is_some() {
+            self.model.nodes.clear();
         }
         let tex = stored(&self.model);
         let ok = self.doc.update(c, |d, c| {
@@ -512,41 +556,61 @@ impl Designer {
     }
 }
 impl Render for Designer {
-    fn render(&mut self, _: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
+        self.follow_keys(w, c);
+        let table =
+            (self.model.plot && self.model.function.is_none()).then(|| self.points_table(w, c));
         let d = &self.model;
         let theme = c.theme();
-        let mut actions = div().flex().items_center().gap_1();
+        let width = d.width();
+        let curve = d.function.as_ref().map(Function::curve);
         let tools: &[Tool] = if d.plot {
             &[Line, Scatter, Bars]
         } else {
             &[Box, Circle, Round, Arrow]
         };
-        for &tool in tools {
-            actions = actions.child(
-                Button::new(tool.name())
-                    .small()
-                    .selected(tool == d.tool)
-                    .label(tool.name())
-                    .on_click(c.listener(move |s, _, _, c| {
-                        s.model.tool = tool;
-                        s.selected = None;
-                        s.drag = None;
-                        c.notify()
-                    })),
-            );
-        }
-        if d.plot {
-            actions = actions.child(Button::new("function").small().label("Function").on_click(
-                c.listener(|s, _, w, c| {
-                    s.entry
-                        .update(c, |i, c| i.set_value("y=sin(x); -6; 6", w, c));
-                    s.error.clear();
-                    s.hint =
-                        "Use y=expression; start; end. Click Apply to sample 81 points.".into();
-                    c.notify();
-                }),
-            ));
-        }
+        let names: Vec<_> = tools.iter().map(|t| (t.name(), None, t.name())).collect();
+        let weak = c.entity().downgrade();
+        let pick = move |name, _: &mut Window, c: &mut App| {
+            let _ = weak.update(c, |s, c| {
+                let Some(tool) = tools.iter().find(|t| t.name() == name) else {
+                    return;
+                };
+                s.model.tool = *tool;
+                s.selected = None;
+                s.drag = None;
+                c.notify()
+            });
+        };
+        let tools = widgets::segmented("drawing-tool", &names, d.tool.name(), Rc::new(pick));
+        let weak = c.entity().downgrade();
+        let kinds = d.plot.then(|| {
+            let kind = move |kind, w: &mut Window, c: &mut App| {
+                let _ = weak.update(c, |s, c| s.set_kind(kind == "Function", w, c));
+            };
+            let now = if d.function.is_some() {
+                "Function"
+            } else {
+                "Points"
+            };
+            let kinds = [("Points", None, "Points"), ("Function", None, "Function")];
+            keep_focus(div().child(widgets::segmented(
+                "drawing-kind",
+                &kinds,
+                now,
+                Rc::new(kind),
+            )))
+        });
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1p5()
+            .children(kinds)
+            // (a function is a line)
+            .when(d.function.is_none(), |a| {
+                a.child(keep_focus(div().child(tools)))
+            });
         actions = actions
             .child(
                 Button::new("drawing-grid")
@@ -575,60 +639,70 @@ impl Render for Designer {
             })
             .child(div().flex_1())
             .child(
+                // icons: the row has to fit the smallest window
                 Button::new("drawing-undo")
                     .small()
-                    .label("Undo")
+                    .icon(Icon::default().path("icons/undo.svg"))
+                    .tip("Undo")
                     .disabled(self.past.is_empty())
-                    .on_click(c.listener(|s, _, w, c| {
-                        if let Some(m) = s.past.pop() {
-                            s.model = m;
-                            s.selected = None;
-                            s.drag = None;
-                            s.limits = s.model.limits();
-                            s.sync(w, c);
-                            s.x.update(c, |i, c| i.set_value(s.model.x.clone(), w, c));
-                            s.y.update(c, |i, c| i.set_value(s.model.y.clone(), w, c));
-                            s.error.clear();
-                            c.notify()
-                        }
-                    })),
+                    .on_click(c.listener(|s, _, w, c| s.undo(w, c))),
             )
-            .child(
-                Button::new("drawing-delete")
-                    .small()
-                    .label("Remove")
-                    .disabled(self.selected.is_none())
-                    .on_click(c.listener(|s, _, w, c| {
-                        if let Some(i) = s.selected.take() {
-                            s.drag = None;
-                            s.checkpoint();
-                            s.model.remove(i);
-                            s.sync(w, c);
-                            c.notify()
-                        }
-                    })),
-            );
-        let points: Vec<_> = d.nodes.iter().map(|n| screen(self.limits, n.pos)).collect();
+            // (a function has no points to take out)
+            .when(d.function.is_none(), |a| {
+                a.child(
+                    Button::new("drawing-delete")
+                        .small()
+                        .icon(Icon::default().path("icons/trash.svg"))
+                        .tip("Remove")
+                        .disabled(self.selected.is_none())
+                        .on_click(c.listener(|s, _, _, c| {
+                            if let Some(i) = s.selected.take() {
+                                s.drag = None;
+                                s.checkpoint();
+                                s.model.remove(i);
+                                if s.model.plot {
+                                    s.remove_row(i);
+                                }
+                                c.notify()
+                            }
+                        })),
+                )
+            });
+        let points: Vec<_> = match &curve {
+            Some(_) => {
+                let points = self.curve.iter().map(|p| (p.0 as f32, p.1 as f32));
+                points.map(|p| screen(self.limits, width, p)).collect()
+            }
+            None => {
+                let nodes = d.nodes.iter();
+                nodes.map(|n| screen(self.limits, width, n.pos)).collect()
+            }
+        };
         let mut segments = Vec::new();
         let mut background = Vec::new();
         if d.grid {
             for i in 0..=10 {
-                let x = i as f32 * WIDTH / 10.;
+                let x = i as f32 * width / 10.;
                 background.push(((x, 0.), (x, HEIGHT)))
             }
             for i in 0..=5 {
                 let y = i as f32 * HEIGHT / 5.;
-                background.push(((0., y), (WIDTH, y)))
+                background.push(((0., y), (width, y)))
             }
         }
         let mut axes = Vec::new();
         if d.plot {
-            let (x, y) = screen(self.limits, (0., 0.));
-            axes.extend([((0., y), (WIDTH, y)), ((x, 0.), (x, HEIGHT))]);
-            if d.tool == Line {
+            let (x, y) = screen(self.limits, width, (0., 0.));
+            if (0. ..=HEIGHT).contains(&y) {
+                axes.push(((0., y), (width, y)))
+            }
+            if (0. ..=width).contains(&x) {
+                axes.push(((x, 0.), (x, HEIGHT)))
+            }
+            if d.tool == Line || curve.is_some() {
                 segments.extend(points.windows(2).map(|p| (p[0], p[1])))
             }
-            if d.tool == Bars {
+            if d.tool == Bars && curve.is_none() {
                 segments.extend(points.iter().map(|&(a, b)| ((a, y), (a, b))))
             }
         } else {
@@ -655,16 +729,17 @@ impl Render for Designer {
             }
         }
         let bounds = self.bounds.clone();
-        let (accent, grid, axis) = (theme.link, theme.border, theme.muted_foreground);
+        let (line, grid, axis) = (theme.foreground, theme.border, theme.muted_foreground);
+        let picked = crate::ui::palette::marks(theme.mode.is_dark(), c).accent;
         let weight = if d.tool == Bars { 8. } else { 2. };
         let mut sheet = div()
             .id("drawing-sheet")
             .debug_selector(|| "drawing-sheet".into())
             .relative()
-            .w(px(WIDTH))
+            .w(px(width))
             .h(px(HEIGHT))
             .bg(theme.background)
-            .cursor_crosshair()
+            .when(curve.is_none(), |s| s.cursor_crosshair())
             .child(
                 canvas(
                     move |b, _, _| bounds.set(b),
@@ -672,7 +747,7 @@ impl Render for Designer {
                         for (lines, color, stroke) in [
                             (background, grid, 1.),
                             (axes, axis, 1.),
-                            (segments, accent, weight),
+                            (segments, line, weight),
                         ] {
                             if lines.is_empty() {
                                 continue;
@@ -699,7 +774,7 @@ impl Render for Designer {
                         s.sync(w, c);
                         return;
                     }
-                    let p = world(s.limits, s.local(e.position));
+                    let p = world(s.limits, s.model.width(), s.local(e.position));
                     if let Some(node) = s.model.nodes.get_mut(i) {
                         if node.pos != p {
                             if !s.drag_saved {
@@ -707,6 +782,9 @@ impl Render for Designer {
                                 s.drag_saved = true;
                             }
                             s.model.nodes[i].pos = p;
+                            if s.model.plot {
+                                s.show_point(i, w, c);
+                            }
                             c.notify()
                         }
                     } else {
@@ -723,8 +801,10 @@ impl Render for Designer {
                     }
                 }),
             );
-        for (i, &(x, y)) in points.iter().enumerate() {
-            let n = &d.nodes[i];
+        for (i, (n, &(x, y))) in d.nodes.iter().zip(&points).enumerate() {
+            if curve.is_some() {
+                break;
+            }
             let selected = self.selected == Some(i);
             let (width, height) = if d.plot {
                 (10., 10.)
@@ -744,42 +824,92 @@ impl Render for Designer {
                     .items_center()
                     .justify_center()
                     .border_2()
-                    .border_color(if selected { theme.primary } else { accent })
-                    .bg(if d.plot { accent } else { theme.secondary })
+                    .border_color(if selected { picked } else { line })
+                    .bg(match (d.plot, selected) {
+                        (true, true) => picked,
+                        (true, false) => line,
+                        _ => theme.secondary,
+                    })
                     .when(d.plot || n.kind == Circle, |v| v.rounded_full())
                     .when(n.kind == Round, |v| v.rounded_lg())
                     .child(div().text_xs().truncate().child(n.label.clone())),
             );
         }
-        let mut fields = div()
-            .flex()
-            .gap_2()
-            .items_center()
-            .child(if d.plot { "x,y" } else { "Label" })
-            .child(div().flex_1().min_w_0().child(Input::new(&self.entry)));
-        if d.plot {
-            fields = fields
-                .child("X")
-                .child(div().w(px(84.)).child(Input::new(&self.x)))
-                .child("Y")
-                .child(div().w(px(84.)).child(Input::new(&self.y)))
-        }
-        fields = fields.child(
-            Button::new("drawing-apply")
-                .label("Apply")
-                .on_click(c.listener(|s, _, w, c| {
-                    s.apply(w, c);
-                })),
-        );
+        let fields = div().flex().gap_2().items_center();
+        let fields = if d.plot {
+            let axis = |name, field| {
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_none().text_xs().child(name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(small_input(field).aria_label(name)),
+                    )
+            };
+            fields
+                .child(axis("x axis", &self.x))
+                .child(axis("y axis", &self.y))
+        } else {
+            fields
+                .child("Label")
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(text_input(&self.entry).aria_label("Label")),
+                )
+                .child(
+                    Button::new("drawing-apply")
+                        .label("Apply")
+                        .on_click(c.listener(|s, _, _, c| s.apply(c))),
+                )
+        };
+        let wrong = curve.as_ref().and_then(|c| c.as_ref().err());
+        let function = curve.is_some().then(|| {
+            let names = ["y =", "From", "To"];
+            let fields = self.function.iter().zip(names).enumerate();
+            div()
+                .flex()
+                .gap_3()
+                .children(fields.map(|(i, (field, name))| {
+                    let why = wrong.filter(|(at, _)| *at == i).map(|(_, why)| why.clone());
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .min_w_0()
+                        .map(|d| match i {
+                            0 => d.flex_1(),
+                            _ => d.w(px(120.)).flex_none(),
+                        })
+                        .child(text_input(field).label(name).invalid(why.is_some()))
+                        // (always there, so that the graph stays where it is)
+                        .child(
+                            div()
+                                .min_h(rems(1.0))
+                                .px_1()
+                                .text_xs()
+                                .text_color(theme.danger)
+                                .children(why),
+                        )
+                }))
+        });
         let hint = if !self.error.is_empty() {
             self.error.clone()
-        } else if !self.hint.is_empty() {
-            self.hint.clone()
+        } else if curve.is_some() {
+            String::new()
+        } else if let Some((row, _)) = self.points.wrong(c).filter(|_| d.plot) {
+            format!("Row {} needs a number between −10000 and 10000", row + 1)
         } else if let Some(i) = self.selected {
             let (x, y) = d.nodes[i].pos;
             format!("Selected {}   ·   ({x}, {y})", i + 1)
         } else if d.plot {
-            "Drag or click to add points. Separate x,y pairs with semicolons.".into()
+            "Drag a point, click to add one, or paste two columns into the table.".into()
         } else if d.tool == Arrow {
             "Click the start shape, then its destination. Click empty space to finish.".into()
         } else {
@@ -792,20 +922,24 @@ impl Render for Designer {
             .gap_3()
             .text_sm()
             .child(actions)
+            .children(function)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .py(px(25.))
-                    .bg(theme.background)
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded_lg()
-                    .child(sheet),
+                div().flex().gap_3().h(px(312.)).children(table).child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme.background)
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded(px(14.))
+                        .overflow_hidden()
+                        .child(sheet),
+                ),
             )
             .when(d.plot, |v| {
-                v.child(div().text_xs().text_color(axis).child(format!(
+                v.child(div().px_1().text_xs().text_color(axis).child(format!(
                     "{}   {a:.2} … {b:.2}        {}   {l:.2} … {h:.2}",
                     d.x, d.y
                 )))
@@ -819,25 +953,24 @@ impl Render for Designer {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .px_1()
                             .text_xs()
-                            .text_color(if self.error.is_empty() {
-                                axis
-                            } else {
-                                theme.danger
-                            })
+                            .text_color(
+                                match self.error.is_empty() && self.points.wrong(c).is_none() {
+                                    true => axis,
+                                    false => theme.danger,
+                                },
+                            )
                             .child(hint),
                     )
-                    .child(
-                        Button::new("drawing-cancel")
-                            .outline()
-                            .label("Cancel")
-                            .on_click(|_, w, c| w.close_dialog(c)),
-                    )
+                    .child(dialog::cancel("drawing-cancel"))
                     .child(
                         Button::new("drawing-save")
                             .debug_selector(|| "drawing-save".into())
+                            .main()
                             .primary()
-                            .disabled(d.nodes.is_empty())
+                            .disabled(!self.ready(c))
                             .label(if self.target.is_some() {
                                 "Update"
                             } else {
@@ -879,27 +1012,49 @@ mod tests {
         assert!(existing(&src.replace("thick", "thin"), 10, false).is_none());
         assert!(existing(&src, 20, true).is_none());
     }
-    #[test]
-    fn sample_functions() {
-        let p = super::sample("-x^2+2*sin(pi/2); -2; 2").unwrap();
-        assert_eq!(p[0].pos, (-2., -2.));
-        assert_eq!(p[40].pos, (0., 2.));
-        for bad in ["sqrt(x); -1; 1", "1/x; -1; 1", "x; 4; 1", "x+; 1; 2"] {
-            assert!(super::sample(bad).is_none())
-        }
+    fn function(y: &str, from: &str, to: &str) -> Drawing {
+        let mut m = Drawing::new(true);
+        m.nodes.clear();
+        m.function = Some(super::Function {
+            y: y.into(),
+            from: from.into(),
+            to: to.into(),
+        });
+        m
     }
     #[test]
-    fn graph_roundtrip_and_invalid_input() {
-        let mut m = Drawing::new(true);
-        m.data("-1.25,2; 0 1; 2,-3").unwrap();
-        let src = stored(&m);
-        assert!(existing(&src, 40, true).is_some());
-        for bad in ["", "NaN,1", "a,2", "1,2,3", "inf,1", "1,10001"] {
-            assert!(m.data(bad).is_err())
-        }
-        assert_eq!(src, stored(&m));
-        for p in &m.nodes {
-            assert_eq!(world(m.limits(), screen(m.limits(), p.pos)), p.pos)
+    fn a_function_is_written_as_it_was_typed() {
+        let src = stored(&function("sin(x)", "-2pi", "2pi"));
+        assert_eq!(
+            src,
+            r#"\begin{tikzpicture}
+\begin{axis}[width=10cm,height=6cm,xlabel={x},ylabel={y},grid=major,xmin=-2*pi,xmax=2*pi,ymin=-1.2,ymax=1.2,trig format plots=rad]
+\addplot[blue,thick,domain=-2*pi:2*pi,samples=101] {sin(x)};
+\end{axis}
+\end{tikzpicture}
+% RTD drawing {"plot":true,"tool":"Line","nodes":[],"edges":[],"x":"x","y":"y","grid":true,"function":{"y":"sin(x)","from":"-2pi","to":"2pi"}}"#
+        );
+        let (again, _) = existing(&src, 0, true).unwrap();
+        assert_eq!(again.function.unwrap().from, "-2pi");
+        assert!(existing(&src.replace("sin(x)", "\\input{x}"), 0, true).is_none());
+    }
+    #[test]
+    fn a_drawing_made_before_functions_opens_and_is_written_the_same() {
+        let old = r#"\begin{tikzpicture}
+\begin{axis}[width=10cm,height=6cm,xlabel={x},ylabel={a\_b},grid=none,xmin=-0.2,xmax=2.2,ymin=-3.5,ymax=2.5]
+\addplot[blue,thick,only marks] coordinates {
+  (0,1)
+  (1.5,-3)
+  (2,2)
+};
+\end{axis}
+\end{tikzpicture}
+% RTD drawing {"plot":true,"tool":"Scatter","nodes":[{"pos":[0.0,1.0],"kind":"Line","label":""},{"pos":[1.5,-3.0],"kind":"Line","label":""},{"pos":[2.0,2.0],"kind":"Line","label":""}],"edges":[],"x":"x","y":"a_b","grid":false}"#;
+        let (drawing, range) = existing(old, 0, true).unwrap();
+        assert_eq!((stored(&drawing).as_str(), range), (old, 0..old.len()));
+        for p in &drawing.nodes {
+            let (limits, width) = (drawing.limits(), drawing.width());
+            assert_eq!(world(limits, width, screen(limits, width, p.pos)), p.pos)
         }
     }
     #[test]
@@ -915,6 +1070,16 @@ mod tests {
             plot.tool = tool;
             text += "\n\n";
             text += &stored(&plot);
+        }
+        for (y, from, to) in [
+            ("sin(x)", "-2pi", "2pi"),
+            ("-x^2/20 + 3 sin(x)exp(-x/10)", "-6", "6"),
+            ("log10(x) + ln(x) + sqrt(abs(x)) + e^-x", "0.1", "1000"),
+            ("5", "0", "1"),
+            ("100000 x^3", "0", "10"),
+        ] {
+            text += "\n\n";
+            text += &stored(&function(y, from, to));
         }
         text += "\n\\end{document}\n";
         std::fs::write(dir.join("main.tex"), text).unwrap();
@@ -949,6 +1114,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("Missing {id}"));
             cx.simulate_click(b.center(), Default::default());
             cx.run_until_parked();
+            // the frame that hands a dialog the keys
+            cx.update(|window, cx| window.simulate_next_frame(cx));
         };
         ws.update_in(cx, |s, w, c| s.read_mode(w, c));
         click(cx, "reader-outline");

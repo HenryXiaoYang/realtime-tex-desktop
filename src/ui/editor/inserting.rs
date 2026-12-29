@@ -1,19 +1,21 @@
-// The Insert tab's edits at the caret: a block (a figure, a table, a page break, space, the
-// contents) splits the paragraph there; a reference, a citation or a link goes in as text; a
-// footnote or a display formula opens the source box to be written in. Pictures (chosen,
-// pasted or dropped) are copied into figures/ beside the document.
+// The Insert tab's edits at the caret: a block (a figure, a table, a display formula, a page break,
+// space, the contents) goes beside the paragraph there; a reference, a citation or a link goes in
+// as text; a footnote opens the source box to be written in. Pictures (chosen, pasted or dropped)
+// are copied into figures/ beside the document.
 use super::*;
 use document::caret::{self, Edit, MARK};
-use document::insert::{self, BibEntry, IMAGE_TYPES, Label};
+use document::insert::{self, BibEntry, IMAGE_TYPES, Label, Place};
 use document::scan;
 
-/// A document's files: the one open here (its text as it is, unsaved edits too) and the others
-/// as they are on disk.
+/// A document's files: those open in a tab with the text they have there, unsaved edits too, and
+/// the others as they are on disk.
 pub struct Files {
     pub(super) root: PathBuf,
     pub(super) path: String,
     pub(super) source: String,
-    /// The text of those open in other tabs, where it is wanted in place of the disk's.
+    /// The file it is of.
+    pub(super) file: PathBuf,
+    /// The other open files.
     pub(super) open: HashMap<PathBuf, String>,
 }
 
@@ -32,11 +34,9 @@ impl Files {
 
     /// Each file's text, and whether it is the one open here.
     fn each(&self) -> Vec<(bool, String)> {
-        let own = self.root.join(&self.path);
-        let own = own.canonicalize().unwrap_or(own);
         self.tree()
             .into_iter()
-            .map(|(p, t)| (p == own, t))
+            .map(|(p, t)| (p == self.file, t))
             .collect()
     }
 
@@ -48,26 +48,40 @@ impl Files {
 
     pub(crate) fn tree(&self) -> Vec<(PathBuf, String)> {
         let main = crate::document::main_for(&self.root, &self.path);
-        let (own, main_path) = (self.root.join(&self.path), self.root.join(&main));
-        let own = own.canonicalize().unwrap_or(own);
+        let main_path = self.root.join(&main);
         let main_text = if main == self.path {
             self.source.clone()
         } else if let Some(text) = self.text(&main_path) {
             text
         } else {
-            return vec![(own, self.source.clone())];
+            return vec![(self.file.clone(), self.source.clone())];
         };
-        let dir = crate::document::main_dir(&self.root, &self.path);
+        let dir = self.dir();
         let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| self.text(p));
-        if !files.iter().any(|(p, _)| *p == own) {
-            files.push((own.clone(), self.source.clone()));
+        if !files.iter().any(|(p, _)| *p == self.file) {
+            files.push((self.file.clone(), self.source.clone()));
         }
         for (p, t) in &mut files {
-            if *p == own {
+            if *p == self.file {
                 t.clone_from(&self.source);
             }
         }
         files
+    }
+
+    /// How many words the file open here has with those it brings in, and of what that is, said
+    /// after it: the main file's are the whole document's.
+    pub(super) fn words(&self) -> (usize, &'static str) {
+        let dir = crate::document::main_dir(&self.root, &self.path);
+        let texts = insert::tex_tree(&self.file, &self.source, &dir, &|p| self.text(p));
+        let words = texts.iter().map(|(_, t)| document::spell::count_in(t));
+        let main = crate::document::main_for(&self.root, &self.path) == self.path;
+        let of = match (main, texts.len()) {
+            (false, _) => " in this chapter",
+            (true, 0 | 1) => "",
+            (true, _) => " in all",
+        };
+        (words.sum(), of)
     }
 
     /// The labels in the document (all its files), for a cross-reference.
@@ -82,19 +96,37 @@ impl Files {
 
     /// The entries of the .bib files the document cites from.
     pub fn bib_entries(&self) -> Vec<BibEntry> {
+        self.bib_files()
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .flat_map(|t| insert::bib_entries(&t))
+            .collect()
+    }
+
+    /// The same files with their texts.
+    pub(super) fn bibs(&self) -> Vec<(PathBuf, String)> {
+        let files = self.bib_files().into_iter();
+        files
+            .filter_map(|p| Some((p.canonicalize().ok()?, self.text(&p)?)))
+            .collect()
+    }
+
+    /// The folder LaTeX runs in, from which the names in the document count.
+    pub(super) fn dir(&self) -> PathBuf {
+        crate::document::main_dir(&self.root, &self.path)
+    }
+
+    /// The .bib files the document names, else those beside its main file.
+    pub fn bib_files(&self) -> Vec<PathBuf> {
         // a chapter has its bibliography named in the document it is part of
         let main = crate::document::main_for(&self.root, &self.path);
         let named = if main == self.path {
             self.source.clone()
         } else {
-            let text = std::fs::read_to_string(self.root.join(&main)).unwrap_or_default();
+            let text = self.text(&self.root.join(&main)).unwrap_or_default();
             format!("{text}\n{}", self.source)
         };
-        insert::bib_files(&named, &crate::document::main_dir(&self.root, &self.path))
-            .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .flat_map(|t| insert::bib_entries(&t))
-            .collect()
+        insert::bib_files(&named, &self.dir())
     }
 }
 
@@ -105,39 +137,33 @@ impl Doc {
         crate::document::main_dir(&self.root, &self.path)
     }
 
-    /// `tex` (its caret at MARK, else after it) as a block of its own at the caret, or after
-    /// the selected blocks, its packages added.
-    pub fn insert_block(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
-        let caret = self.caret.as_ref().map(|c| c.off);
-        let e = match (caret, self.selection()) {
-            (Some(off), _) => match self.block_of(off) {
-                Some(bi) => {
-                    caret::insert_block(&self.source, self.blocks[bi].range.clone(), off, tex)
-                }
-                None => Edit::marked(off..off, &format!("\n\n{tex}\n\n")),
-            },
-            (None, Some((_, last))) => {
-                let end = self.blocks[last].range.end;
-                caret::insert_block(&self.source, self.blocks[last].range.clone(), end, tex)
-            }
-            // nowhere chosen (a picture dropped beside the text): at the document's end
-            (None, None) => {
-                let end = self
-                    .source
-                    .rfind("\\end{document}")
-                    .unwrap_or(self.source.len());
-                let pre = self.source[..end].trim_end().len();
-                Edit::marked(pre..end, &format!("\n\n{}\n\n", tex.replace(MARK, "")))
+    /// Where a new block goes: in the empty block at the caret, beside the caret's paragraph, after
+    /// the selected blocks, or (a picture dropped beside the text) at the document's end.
+    fn new_place(&mut self) -> Place {
+        if let Some(blank) = self.take_blank() {
+            return blank.place;
+        }
+        let src = &self.source;
+        if let Some(off) = self.caret.as_ref().map(|c| c.off) {
+            let block = self.block_of(off).map(|bi| self.blocks[bi].range.clone());
+            return caret::block_place(src, block.unwrap_or(off..off), off);
+        }
+        let end = match self.selection() {
+            Some((_, last)) => self.blocks[last].range.end,
+            None => {
+                let end = src.rfind("\\end{document}").unwrap_or(src.len());
+                src[..end].trim_end().len()
             }
         };
+        Place::at(src, end, false)
+    }
+
+    /// `tex` (its caret at MARK, else after it) as a block of its own, its packages added.
+    pub fn insert_block(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
+        let e = self.new_place().for_tex(&self.source, tex).edit(tex);
         self.selected = None;
         if self.caret.is_none() {
-            self.caret = Some(Caret {
-                off: e.caret,
-                anchor: None,
-                goal_x: None,
-                marked: None,
-            });
+            self.caret = Some(Caret::at(e.caret));
         }
         if let Some(c) = self.caret.as_mut() {
             c.anchor = None;
@@ -146,13 +172,65 @@ impl Doc {
         self.add_packages(packages, cx);
     }
 
+    /// A caret for what goes into the text: the one there is, else one at the end of the block
+    /// being edited or selected (of the text nearest to a picture or a formula), else of the
+    /// first text in view. False, and it says so, with no text to put it in.
+    pub fn ready_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let edited = self.active_block().map(|b| b.range.start);
+        if let Some(after) = self.close_box(window, cx) {
+            self.set_caret(after, cx);
+        }
+        if self.caret.is_none() {
+            let text = |bi: &usize| self.is_text_block(*bi);
+            let prose = |bi: &usize| caret::is_prose(&self.source[self.blocks[*bi].range.clone()]);
+            let near = edited
+                .and_then(|at| self.block_of(at))
+                .or_else(|| self.selection().map(|(_, last)| last));
+            let at = match near {
+                Some(near) => (0..=near)
+                    .rev()
+                    .chain(near + 1..self.blocks.len())
+                    .find(text),
+                None => {
+                    let seen = |bi: &usize| self.block_in_view(*bi) && text(bi);
+                    let mut seen = (0..self.blocks.len()).filter(seen).peekable();
+                    let first = seen.peek().copied();
+                    seen.find(prose).or(first)
+                }
+            };
+            let end = at.and_then(|bi| self.edge_stop(bi, self.pages_of(bi).last()?, true));
+            let Some(end) = end else {
+                self.status = "Click in the text first".into();
+                cx.notify();
+                return false;
+            };
+            self.set_caret(end, cx);
+        }
+        self.take_focus(window, cx);
+        true
+    }
+
+    /// Whether some of block `bi` is in view.
+    fn block_in_view(&self, bi: usize) -> bool {
+        let top = -f32::from(self.scroll.offset().y);
+        let bottom = top + f32::from(self.scroll.bounds().size.height);
+        self.blocks[bi].rows.iter().any(|r| {
+            let y = |sp| self.page_y(r.page) + page_px(sp, self.zoom);
+            y(r.bbox[3]) > top && y(r.bbox[1]) < bottom
+        })
+    }
+
     /// `tex` at the caret, over the selection, the caret after it.
     pub fn insert_inline(&mut self, tex: &str, packages: &[&str], cx: &mut Context<Self>) {
         if self.caret.is_none() {
+            self.status = "Click in the text first".into();
+            cx.notify();
             return;
         }
-        // one undo step with the selection it replaces
+        // one undo step with the selection it replaces, or the empty block it fills
+        let filled = self.fill_blank(cx);
         match self.delete_selection_checked(cx) {
+            _ if filled => {}
             None => return,
             Some(false) => self.checkpoint(),
             Some(true) => {}
@@ -172,10 +250,71 @@ impl Doc {
         cx.notify();
     }
 
-    /// The caret moved to where a footnote or a display formula can go (out of a caption, a
-    /// heading, a table's cell: after the block). `heading_ok`: a footnote may stay in a
-    /// heading, protected from the contents' moving argument; whether it did.
-    fn caret_for_box(&mut self, heading_ok: bool) -> bool {
+    /// A citation or a cross-reference `tex` at the caret, or at the end of the word that is inside.
+    pub fn insert_reference(&mut self, tex: &str, cx: &mut Context<Self>) {
+        self.past_word();
+        self.insert_inline(tex, &[], cx);
+    }
+
+    /// The caret out of the word it is inside of, at its end.
+    fn past_word(&mut self) {
+        if let Some(c) = self.caret.as_mut().filter(|c| c.anchor.is_none()) {
+            c.off = caret::word_end(&self.source, c.off);
+        }
+    }
+
+    /// `tex` at the caret and `label` where it is for (the text it was found in, the place, the
+    /// label), as one undo step.
+    pub fn insert_labelled(
+        &mut self,
+        (found_in, at, label): (&str, usize, &str),
+        tex: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.caret.is_none() {
+            return;
+        }
+        if self.source != found_in {
+            self.status = "File changed. Open the list again.".into();
+            return cx.notify();
+        }
+        // (the place moves by what an empty block with the caret takes)
+        let blank = self.caret.as_ref().and_then(|c| c.blank.as_ref());
+        let after = blank.is_some_and(|b| at > b.place.range.start);
+        let before = self.source.len();
+        if !self.fill_blank(cx) {
+            self.checkpoint();
+        }
+        let at = if after {
+            at + self.source.len() - before
+        } else {
+            at
+        };
+        self.replace(at..at, label, cx);
+        let with_label = self.source.clone();
+        self.insert_reference(tex, cx);
+        if self.undo.last() == Some(&with_label) {
+            self.undo.pop();
+        }
+    }
+
+    /// Whether `file` (its real path) is the one open here.
+    pub fn is_file(&self, file: &Path) -> bool {
+        self.root
+            .join(&self.path)
+            .canonicalize()
+            .is_ok_and(|p| p == file)
+    }
+
+    /// The caret moved to where a footnote can go (out of a caption, a table's cell: after the
+    /// block). It may stay in a heading, protected from the contents' moving argument; whether it
+    /// did.
+    fn caret_for_box(&mut self) -> bool {
+        // (an empty block is a place of its own)
+        if self.in_blank() {
+            return false;
+        }
+        self.past_word();
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return false;
         };
@@ -184,7 +323,7 @@ impl Doc {
         };
         let heading = caret::heading_title(&self.source[b.clone()], b.start)
             .is_some_and(|t| t.start <= off && off <= t.end);
-        if heading_ok && heading {
+        if heading {
             return true;
         }
         if let Some(c) = self.caret.as_mut() {
@@ -196,7 +335,10 @@ impl Doc {
 
     /// A footnote at the caret, written in the source box.
     pub fn insert_footnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let p = if self.caret_for_box(true) {
+        if !self.ready_caret(window, cx) {
+            return;
+        }
+        let p = if self.caret_for_box() {
             "\\protect"
         } else {
             ""
@@ -207,14 +349,17 @@ impl Doc {
     /// A comment at the caret (a note to yourself or a co-author, shown in a box in the text by
     /// `todonotes`), written in the source box.
     pub fn insert_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.caret.is_none() {
+        if !self.ready_caret(window, cx) {
             return;
         }
         // one undo step, the package with it
-        self.checkpoint();
+        let filled = self.fill_blank(cx);
+        if !filled {
+            self.checkpoint();
+        }
         // the package first: the box opened below keeps offsets into the source as it is then
         self.add_packages(&["todonotes"], cx);
-        let p = if self.caret_for_box(true) {
+        let p = if !filled && self.caret_for_box() {
             "\\protect"
         } else {
             ""
@@ -234,23 +379,74 @@ impl Doc {
         self.new_comment = self.active.is_some().then_some(text);
     }
 
-    /// A numbered display formula at the caret, written in the source box.
+    /// A numbered display formula at the caret, or in the empty block there.
     pub fn insert_display_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let m = complete::MARK;
-        self.caret_for_box(false);
-        self.edit_tex_at_caret(
-            &format!("\n\\begin{{equation}}\n  {m}\n\\end{{equation}}\n"),
-            window,
-            cx,
-        );
+        if self.ready_caret(window, cx) {
+            self.insert_formula(insert_menu::EQUATION, window, cx);
+        }
+    }
+
+    /// A new formula, `open` and `close` its source around it, written in the formula editor;
+    /// nothing goes into the source before its first character.
+    pub(super) fn insert_formula(
+        &mut self,
+        (open, close): (&str, &str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let spot = self.blank_room().map(|r| (r.page, r.cut + 0.5 * r.size));
+        let inline = open == "$";
+        let place = if inline {
+            match (self.take_blank(), &self.caret) {
+                (Some(b), _) => b.filled(),
+                (None, Some(c)) => Place {
+                    range: c.off..c.off,
+                    before: String::new(),
+                    after: String::new(),
+                },
+                (None, None) => return,
+            }
+        } else {
+            let mut place = self.new_place();
+            // (a blank line over a display would print as one more line)
+            place.before.truncate(1);
+            place
+        };
+        // what it is set apart by goes with it, where it took no blank lines away
+        let pads = match place.range.is_empty() {
+            true => [place.before.len(), place.after.len()],
+            false => [0; 2],
+        };
+        let at = spot.or_else(|| {
+            let (page, _, y, size) = self.caret_at()?;
+            Some((page, y + 0.3 * size))
+        });
+        let (page, y) = at.unwrap_or((1, 0.0));
+        self.sync_box(true, cx);
+        let place = Place {
+            before: format!("{}{open}", place.before),
+            after: format!("{close}{}", place.after),
+            ..place
+        };
+        self.typing = None;
+        self.overlay = None;
+        self.selected = None;
+        self.caret = None;
+        let range = place.range.clone();
+        let gap = Gap::new(page, y, &self.source, place);
+        let mut active = Active::new(u64::MAX, range, false, Some(gap));
+        active.panel = Some(Panel::Formula);
+        active.pads = pads;
+        self.active = Some(active);
+        self.edit_in_box(String::new(), 0, window, cx);
     }
 
     /// A `rows` × `cols` table at the caret.
     pub fn insert_table(&mut self, rows: usize, cols: usize, cx: &mut Context<Self>) {
         let label = insert::new_label(
-            &self.document_texts().join("\n"),
+            &self.document_texts(cx).join("\n"),
             "tab",
-            &(self.labels().len() + 1).to_string(),
+            &(self.labels(cx).len() + 1).to_string(),
         );
         self.insert_block(&insert::table(rows, cols, &label), &[], cx);
     }
@@ -305,34 +501,45 @@ impl Doc {
     }
 
     /// What the document's files are read with, off the UI thread too.
-    pub fn files(&self) -> Files {
+    pub fn files(&self, cx: &App) -> Files {
         Files {
             root: self.root.clone(),
             path: self.path.clone(),
             source: self.source.clone(),
-            open: HashMap::new(),
+            file: self.file.clone(),
+            open: self.open_elsewhere(cx),
         }
     }
 
-    fn document_texts(&self) -> Vec<String> {
-        self.files().texts()
+    fn document_texts(&self, cx: &App) -> Vec<String> {
+        self.files(cx).texts()
     }
 
     /// The labels in the document (all its files).
-    pub fn labels(&self) -> Vec<Label> {
-        self.files().labels()
+    pub fn labels(&self, cx: &App) -> Vec<Label> {
+        self.files(cx).labels()
     }
 
-    /// A citation of `key` at the caret, after a citation just before it.
-    pub fn insert_citation(&mut self, key: &str, cx: &mut Context<Self>) {
-        // right after `\cite{a}`: one citation of both
+    /// A citation of `keys` (`a,b`) by `\command` at the caret, or in the citation of that kind
+    /// just before it.
+    pub fn insert_citation(&mut self, keys: &str, command: &str, cx: &mut Context<Self>) {
+        // (author, year) and author (year)
+        const KINDS: [&[&str]; 2] = [
+            &["cite", "citep", "parencite", "autocite"],
+            &["citet", "textcite"],
+        ];
+        // right after `\cite{a}`: one citation of them all
         if let Some(off) = self.caret.as_ref().map(|c| c.off)
             && self.selection_range().is_none()
-            && self.source[..off].ends_with('}')
-            && let Some(open) = self.source[..off].rfind("\\cite{")
-            && !self.source[open..off - 1].contains('}')
+            && !self.in_blank()
+            && let Some(before) = self.source[..off].strip_suffix('}')
+            && let Some(open) = before.rfind('{')
+            && let Some(name) = before[..open].rfind('\\').map(|i| &before[i + 1..open])
+            && KINDS
+                .iter()
+                .any(|k| k.contains(&name) && k.contains(&command))
         {
-            let text = format!(",{key}");
+            let text = format!(",{keys}");
             let caret = off + text.len();
             self.apply(
                 Edit {
@@ -344,11 +551,35 @@ impl Doc {
             );
             return;
         }
-        self.insert_inline(&format!("\\cite{{{key}}}"), &[], cx);
+        self.insert_reference(&format!("\\{command}{{{keys}}}"), cx);
+    }
+
+    /// Text put in at each place of `parts` (in their order), as one undo step, or in the last
+    /// one (`joined`).
+    pub fn insert_parts(
+        &mut self,
+        parts: &[(usize, String)],
+        joined: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !joined {
+            self.checkpoint();
+        }
+        self.typing = None;
+        self.overlay = None;
+        for (at, text) in parts.iter().rev() {
+            self.replace(*at..*at, text, cx);
+        }
+        if !self.tex || self.source_mode {
+            let text = self.source.clone();
+            self.code.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
     }
 
     /// Pictures as figures at the caret (or where they were dropped), copied into figures/.
     pub fn insert_pictures(&mut self, files: &[PathBuf], cx: &mut Context<Self>) {
+        let new = self.in_blank();
         for f in files {
             let name = f
                 .file_name()
@@ -364,6 +595,16 @@ impl Doc {
                 }
             }
             cx.notify();
+        }
+        // one added as a block lands selected, with its handles, once it has a place
+        if let Some(at) = self.caret.as_ref().map(|c| c.off).filter(|_| new) {
+            let edited = self.edited_at;
+            self.held = Some(Box::new(move |d, _, cx| {
+                let still = d.caret.as_ref().is_some_and(|c| c.off == at) && d.edited_at == edited;
+                if let Some(bi) = d.block_of(at).filter(|_| still) {
+                    d.set_selection(bi, bi, cx);
+                }
+            }));
         }
     }
 
@@ -389,7 +630,7 @@ impl Doc {
 
     /// How the document names picture `file` (called `name`): where it is when it is in the
     /// document's folder already, else its copy in figures/ (as PNG when LaTeX cannot read it).
-    fn picture_path(&self, file: &Path, name: &str) -> Result<String, String> {
+    pub(super) fn picture_path(&self, file: &Path, name: &str) -> Result<String, String> {
         let dir = self.dir();
         let ext = file
             .extension()
@@ -423,7 +664,7 @@ impl Doc {
         let stem = Path::new(rel)
             .file_stem()
             .map_or(String::new(), |s| s.to_string_lossy().to_string());
-        let label = insert::new_label(&self.document_texts().join("\n"), "fig", &stem);
+        let label = insert::new_label(&self.document_texts(cx).join("\n"), "fig", &stem);
         let caption = scan::escape(&stem.replace(['-', '_'], " "));
         // `rel` has no TeX specials (picture_path saw to it)
         let tex = insert::figure(rel, &label, &caption);
