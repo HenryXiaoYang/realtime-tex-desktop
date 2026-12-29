@@ -73,9 +73,13 @@ fn on_text(d: &Doc) -> bool {
 fn a_papers_front_and_table_in_each_class(cx: &mut TestAppContext) {
     let only = std::env::var("RTD_ONLY").unwrap_or_default();
     let mut wrong = vec![];
-    for (class, preamble, front) in PAPERS.iter().filter(|p| p.0.contains(&only)) {
+    let papers = PAPERS.iter().filter(|p| p.0.contains(&only));
+    for (n, (class, preamble, front)) in papers.enumerate() {
         let tex = format!("\\documentclass{class}\n{preamble}\\begin{{document}}\n{front}{REST}");
-        let (doc, cx) = open(cx, scratch("front", &tex), "main.tex", 1);
+        // (a folder each: the papers before stay open, and two rtex in one build folder, which the app
+        // never has, read each other's class)
+        let dir = scratch(&format!("front-{n}"), &tex);
+        let (doc, cx) = open(cx, dir, "main.tex", 1);
         cx.update(|w, _| w.activate_window());
         let errors = |cx: &mut VisualTestContext| {
             cx.read(|cx| {
