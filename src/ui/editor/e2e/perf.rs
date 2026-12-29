@@ -475,9 +475,9 @@ fn heavy_costs(cx: &mut TestAppContext) {
         std::hint::black_box(document::outline(&d.source));
         println!("  outline(): {:?}", t.elapsed());
         let t = Instant::now();
-        std::hint::black_box(document::blocks(&d.spans, &d.source, &d.preview));
+        std::hint::black_box(document::blocks(d.blocks.spans(), &d.source, &d.preview));
         println!("  blocks(): {:?}", t.elapsed());
-        d.page_text.borrow_mut().clear();
+        d.blocks.forget_text();
         let t = Instant::now();
         for &n in d.preview.pages.keys() {
             std::hint::black_box(d.text_of_page(n));
@@ -939,11 +939,11 @@ fn large_edit_costs(cx: &mut TestAppContext) {
     doc.update(cx, |d, cx| {
         d.preview.apply_layout(pages, 500, placements, None);
         let at = spans[4501].range.start + 10;
-        d.spans = spans;
-        d.blocks = document::blocks(&d.spans, &d.source, &d.preview);
+        d.blocks.take_spans(spans);
+        d.blocks.rebuild(&d.source, &d.preview);
         let t = Instant::now();
         for _ in 0..10 {
-            std::hint::black_box(document::blocks(&d.spans, &d.source, &d.preview));
+            std::hint::black_box(document::blocks(d.blocks.spans(), &d.source, &d.preview));
         }
         println!("blocks {:?}", t.elapsed() / 10);
         let t = Instant::now();
@@ -979,7 +979,7 @@ fn large_edit_costs(cx: &mut TestAppContext) {
             t.elapsed() / 30
         );
         assert_eq!(d.source, rope.to_string());
-        let rebuilt = document::blocks(&d.spans, &d.source, &d.preview);
+        let rebuilt = document::blocks(d.blocks.spans(), &d.source, &d.preview);
         assert_eq!(d.blocks.len(), rebuilt.len());
         for (a, b) in d.blocks.iter().zip(rebuilt) {
             assert_eq!(

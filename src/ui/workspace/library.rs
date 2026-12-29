@@ -1,3 +1,5 @@
+// Blocks of TeX saved by name to use in any project, with the packages they need; and cells copied from
+// a spreadsheet pasted as a table.
 use super::{
     insert_tab::{MatchMode, field_label},
     navigate::row,

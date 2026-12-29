@@ -1,3 +1,5 @@
+// What a tab costs, and what keeps that down: page images drawn within a budget and kept on disk, the
+// times runs took, one chapter typeset alone, and rtex stopped in a tab not used.
 use super::*;
 use std::{
     fs,
@@ -141,7 +143,7 @@ impl Doc {
             if let Err(e) = fs::create_dir_all(base)
                 .and_then(|_| fs::create_dir(&dir))
                 .and_then(|_| fs::write(dir.join("preview.tex"), wrapper))
-                .and_then(|_| fs::write(dir.join("chapter.tex"), &self.source))
+                .and_then(|_| fs::write(dir.join("chapter.tex"), self.source.as_str()))
             {
                 return error(self, &format!("Could not prepare chapter preview. {e}"), cx);
             }
@@ -164,10 +166,7 @@ impl Doc {
         self.inflight.clear();
         self.preview = Default::default();
         self.saved = None;
-        self.spans.clear();
-        self.blocks.clear();
-        self.maps.borrow_mut().clear();
-        self.blocks_changed();
+        self.blocks = Default::default();
         self.layout_version = 0;
         self.full_since = None;
         self.scroll.set_offset(point(px(0.), px(0.)));

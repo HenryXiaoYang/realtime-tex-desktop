@@ -56,9 +56,7 @@ impl Doc {
             authoring::TrackOutcome::Off => {}
         }
         let e = caret::delete_range(&self.source, r.start, r.end);
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         self.replace(e.range.clone(), &e.text, cx);
         let mut at = e.caret.min(self.source.len());
         // a \textbf{} it emptied goes too
@@ -107,7 +105,7 @@ impl Doc {
         c.off = off;
         c.anchor = (off != anchor).then_some(anchor);
         c.goal_x = None;
-        self.typing = None;
+        self.burst.end_step();
         self.restart_blink(cx);
         cx.notify();
     }
@@ -408,15 +406,12 @@ impl Doc {
         if !apart && blocks.is_none() {
             return self.insert_inline(&ins, &packages, cx);
         }
-        let Some(replaced) = self.delete_selection_checked(cx) else {
-            return;
-        };
         // one undo step with the selection it replaces
-        let steps = replaced.then(|| std::mem::take(&mut self.undo));
-        self.insert_block(&ins, &packages, cx);
-        if let Some(steps) = steps {
-            self.undo = steps;
-        }
+        self.one_step(|d| {
+            if d.delete_selection_checked(cx).is_some() {
+                d.insert_block(&ins, &packages, cx);
+            }
+        });
     }
 }
 

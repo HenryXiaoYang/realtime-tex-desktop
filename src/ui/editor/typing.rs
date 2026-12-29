@@ -64,8 +64,30 @@ impl Overlay {
     }
 }
 
+/// What is being typed. An edit that is not typing ends all of it (`Doc::new_step`).
+#[derive(Default)]
+pub(super) struct Burst {
+    step: Option<Typing>,
+    overlay: Option<Overlay>,
+}
+
+impl Burst {
+    /// What is typed next is another undo step. The text drawn stays until the pages have it.
+    pub(super) fn end_step(&mut self) {
+        self.step = None;
+    }
+
+    pub(super) fn end(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn overlay(&self) -> Option<&Overlay> {
+        self.overlay.as_ref()
+    }
+}
+
 /// The undo step typing is in.
-pub(super) struct Typing {
+struct Typing {
     at: Instant,
     /// Where it ended: typing elsewhere starts another step.
     end: usize,
@@ -79,29 +101,20 @@ const STEP_PAUSE: Duration = Duration::from_secs(1);
 impl Doc {
     /// The caret map of block `bi` on `page`, cached until the blocks or the source change.
     pub(super) fn map_of(&self, bi: usize, page: u32) -> Option<Rc<CharMap>> {
-        let b = self.blocks.get(bi)?;
-        let key = (b.range.start, page);
-        if let Some(m) = self.maps.borrow().get(&key) {
-            return Some(m.clone());
-        }
-        let rows: Vec<&render::Row> = b
-            .rows
-            .iter()
-            .filter(|r| r.page == page)
-            .map(|r| &r.row)
-            .collect();
-        if rows.is_empty() {
-            return None;
-        }
-        let src = self.source.get(b.range.clone())?;
-        let gt = glyphmap::glyph_text_of(&rows);
-        let mut m = caret::char_map(&gt, src, b.range.start);
-        self.add_empty_items(bi, page, &mut m);
-        self.add_empty_heading(bi, page, &mut m);
-        self.add_empty_cells(bi, page, &mut m);
-        let m = Rc::new(m);
-        self.maps.borrow_mut().insert(key, m.clone());
-        Some(m)
+        self.blocks.map(bi, page, |b| {
+            let on_page = b.rows.iter().filter(|r| r.page == page);
+            let rows: Vec<&render::Row> = on_page.map(|r| &r.row).collect();
+            if rows.is_empty() {
+                return None;
+            }
+            let src = self.source.get(b.range.clone())?;
+            let gt = glyphmap::glyph_text_of(&rows);
+            let mut m = caret::char_map(&gt, src, b.range.start);
+            self.add_empty_items(bi, page, &mut m);
+            self.add_empty_heading(bi, page, &mut m);
+            self.add_empty_cells(bi, page, &mut m);
+            Some(m)
+        })
     }
 
     /// A block the caret goes into: running text with somewhere to stand, not a formula.
@@ -304,7 +317,7 @@ impl Doc {
         let off = self.source.floor_char_boundary(off.min(self.source.len()));
         self.selected = None;
         self.caret = Some(Caret::at(off));
-        self.typing = None;
+        self.burst.end_step();
         self.reveal = None;
         self.restart_blink(cx);
         self.scroll_to(off, true, cx);
@@ -832,7 +845,8 @@ impl Doc {
     fn step(&mut self, text: &str, delete: bool, force: bool) {
         let off = self.caret.as_ref().map_or(0, |c| c.off);
         let goes_on = self
-            .typing
+            .burst
+            .step
             .as_ref()
             .filter(|t| t.end == off && t.delete == delete && t.at.elapsed() < STEP_PAUSE);
         let new = match goes_on {
@@ -845,9 +859,9 @@ impl Doc {
         let before = if new {
             String::new()
         } else {
-            self.typing.take().map(|t| t.text).unwrap_or_default()
+            self.burst.step.take().map(|t| t.text).unwrap_or_default()
         };
-        self.typing = Some(Typing {
+        self.burst.step = Some(Typing {
             at: Instant::now(),
             end: off,
             text: before + text,
@@ -888,7 +902,7 @@ impl Doc {
             None => (self.caret_at(), self.caret_font()),
         };
         if replaced {
-            self.typing = Some(Typing {
+            self.burst.step = Some(Typing {
                 at: Instant::now(),
                 end: off,
                 text: text.to_string(),
@@ -905,14 +919,14 @@ impl Doc {
             c.off = end;
             c.goal_x = None;
         }
-        if let Some(t) = self.typing.as_mut() {
+        if let Some(t) = self.burst.step.as_mut() {
             t.end = end;
         }
         let need = self.expected_revision();
         if let Some(r) = room {
             self.room = Some(Room { need, ..r });
         }
-        match self.overlay.as_mut().filter(|o| o.end == off) {
+        match self.burst.overlay.as_mut().filter(|o| o.end == off) {
             Some(o) => {
                 o.units.push((text.to_string(), esc.len(), need));
                 o.end = end;
@@ -920,7 +934,7 @@ impl Doc {
                 o.need = need;
             }
             None => {
-                self.overlay = at.map(|(page, x, y, size)| {
+                self.burst.overlay = at.map(|(page, x, y, size)| {
                     let (margin_left, margin_right, line_step) = match &self.room {
                         Some(r) if r.need == need && r.base == y => (r.x, r.right, 1.2 * size),
                         _ => self.overlay_column(off, page, x, size),
@@ -947,9 +961,7 @@ impl Doc {
 
     /// Apply `e`, the caret where it says, as an undo step of its own.
     pub(super) fn apply(&mut self, e: Edit, cx: &mut Context<Self>) {
-        self.checkpoint();
-        self.typing = None;
-        self.overlay = None;
+        self.new_step();
         self.replace(e.range.clone(), &e.text, cx);
         if let Some(c) = self.caret.as_mut() {
             c.off = e.caret.min(self.source.len());
@@ -988,7 +1000,7 @@ impl Doc {
         }
         // text typed but not typeset yet: its last char
         if back
-            && let Some(o) = self.overlay.as_mut().filter(|o| o.end == off)
+            && let Some(o) = self.burst.overlay.as_mut().filter(|o| o.end == off)
             && let Some((_, n, _)) = o.units.pop()
         {
             o.end -= n;
@@ -996,13 +1008,13 @@ impl Doc {
             self.step("", true, false);
             self.replace(off - n..off, "", cx);
             let need = self.expected_revision();
-            if let Some(o) = self.overlay.as_mut() {
+            if let Some(o) = self.burst.overlay.as_mut() {
                 o.need = need;
             }
             if let Some(c) = self.caret.as_mut() {
                 c.off = off - n;
             }
-            if let Some(t) = self.typing.as_mut() {
+            if let Some(t) = self.burst.step.as_mut() {
                 t.end = off - n;
             }
             return;
@@ -1079,7 +1091,7 @@ impl Doc {
                         acked_rev: 0,
                     }
                 });
-                self.overlay = None;
+                self.burst.overlay = None;
                 self.step("", true, false);
                 self.replace(r.clone(), "", cx);
                 let mut at = r.start;
@@ -1089,12 +1101,12 @@ impl Doc {
                     at = g.start;
                 }
                 let need = self.expected_revision();
-                self.overlay = held.filter(|o| o.end == at).map(|o| Overlay { need, ..o });
+                self.burst.overlay = held.filter(|o| o.end == at).map(|o| Overlay { need, ..o });
                 if let Some(c) = self.caret.as_mut() {
                     c.off = at;
                     c.goal_x = None;
                 }
-                if let Some(t) = self.typing.as_mut() {
+                if let Some(t) = self.burst.step.as_mut() {
                     t.end = at;
                 }
                 return;
@@ -1194,11 +1206,8 @@ impl Doc {
                 self.set_caret(off, cx);
             }
         } else {
-            self.caret = None;
-            self.selected = Some((
-                self.blocks[other].range.start,
-                self.blocks[other].range.start,
-            ));
+            let start = self.blocks[other].range.start;
+            self.select_blocks(start, start);
             cx.notify();
         }
     }
@@ -1211,10 +1220,15 @@ impl Doc {
             self.plain_blank(cx);
             return;
         }
+        // one undo step with the selection it replaces (as typing over it is)
+        self.one_step(|d| d.enter_over_selection(line, cx));
+    }
+
+    fn enter_over_selection(&mut self, line: bool, cx: &mut Context<Self>) {
         // (Track Changes can refuse the deletion: then nothing changes)
-        let Some(replaced) = self.delete_selection_checked(cx) else {
+        if self.delete_selection_checked(cx).is_none() {
             return;
-        };
+        }
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
@@ -1237,12 +1251,7 @@ impl Doc {
             }),
         };
         if let Some(e) = e {
-            // over a selection, one undo step with its deletion (as typing over it is)
-            let steps = replaced.then(|| std::mem::take(&mut self.undo));
             self.apply(e, cx);
-            if let Some(steps) = steps {
-                self.undo = steps;
-            }
         }
     }
 
@@ -1310,8 +1319,7 @@ impl Doc {
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
-        self.typing = None;
-        self.overlay = None;
+        self.burst.end();
         let room = self.blank_room().map(|r| (r.page, r.cut));
         let blank = self.take_blank();
         if blank.is_none()
@@ -1384,6 +1392,7 @@ impl Doc {
             let line = self.first_line_under(r);
             self.room = None;
             if let Some(o) = self
+                .burst
                 .overlay
                 .as_mut()
                 .filter(|o| o.page == page && o.y > cut)
@@ -1392,14 +1401,15 @@ impl Doc {
                 (o.x, o.y) = (x, y);
             }
         }
-        let Some(o) = (self.overlay.as_ref()).filter(|o| self.room.is_none() && fresh(o.page))
+        let Some(o) =
+            (self.burst.overlay.as_ref()).filter(|o| self.room.is_none() && fresh(o.page))
         else {
             return;
         };
         // the page shows the typed text once its paragraph is typeset, even while a full run
         // (a heading's, for the contents) is still going
         if (o.seen || late) && self.spans_pending == 0 {
-            self.overlay = None;
+            self.burst.overlay = None;
             return;
         }
         if o.acked_rev > 0 {
@@ -1411,7 +1421,7 @@ impl Doc {
                 if let Some((page, x, y, size)) = self.spot_at(anchor_off) {
                     let (margin_left, margin_right, line_step) =
                         self.overlay_column(anchor_off, page, x, size);
-                    if let Some(o) = self.overlay.as_mut() {
+                    if let Some(o) = self.burst.overlay.as_mut() {
                         o.units.drain(..drop_count);
                         o.page = page;
                         o.x = x;
@@ -1429,7 +1439,7 @@ impl Doc {
     /// A typeset update at source revision `rev` came in: the overlay's text is in it once it has
     /// the revision of the edit that typed it (an older reply, still on its way, does not).
     pub(super) fn overlay_seen(&mut self, rev: u64) {
-        if let Some(o) = self.overlay.as_mut() {
+        if let Some(o) = self.burst.overlay.as_mut() {
             o.acked_rev = o.acked_rev.max(rev);
             o.seen |= rev >= o.need;
         }
@@ -1466,7 +1476,7 @@ impl Doc {
             return Some((r.page, r.x, r.base, r.size, r.font));
         }
         let off = self.caret.as_ref()?.off;
-        match self.overlay.as_ref().filter(|o| o.end == off) {
+        match self.burst.overlay.as_ref().filter(|o| o.end == off) {
             Some(o) => Some((o.page, o.x, o.y, o.size, o.font.clone())),
             None => {
                 let (p, x, y, s) = self.caret_at()?;
@@ -1498,7 +1508,7 @@ impl Doc {
         let (left, right) = match own.filter(|b| b[2] - b[0] >= 12.0 * size) {
             Some(b) => (b[0], b[2]),
             None => {
-                let text = blank::column(&self.rows_on(page), [x, 0.0, x, 0.0]).1;
+                let text = blank::column(&self.blocks.rows_on(page), [x, 0.0, x, 0.0]).1;
                 (own.map_or(text.0, |b| b[0]), text.1)
             }
         };
@@ -1517,7 +1527,7 @@ impl Doc {
     /// method's text being composed after it, as they go over the lines.
     pub(super) fn typed_text(&self, spot: &CaretSpot, cx: &App) -> Option<Typed> {
         let c = self.caret.as_ref()?;
-        let overlay = self.overlay.as_ref().filter(|o| o.end == c.off);
+        let overlay = self.burst.overlay.as_ref().filter(|o| o.end == c.off);
         let &(page, x, _, size, ref desc) = spot;
         let fs = page_px(size, self.zoom);
         let face = self
@@ -2047,11 +2057,12 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 #[cfg(test)]
 mod tests {
     use super::{Doc, Overlay};
-    use crate::document;
-    use crate::ui::editor::text_selection::BLOCKS_TAG;
+    use crate::engine::{ByteRange, Fragment, Placement, Span};
+    use crate::ui::editor::{page_px, text_selection::BLOCKS_TAG};
     use crate::ui::settings::AppSettings;
     use gpui_kit::{
-        ClipboardItem, Context, Entity, Focusable, TestAppContext, VisualTestContext, Window,
+        Bounds, ClipboardItem, Context, Entity, Focusable, TestAppContext, VisualTestContext,
+        Window, point, px,
     };
     use std::path::Path;
     use std::time::Duration;
@@ -2071,6 +2082,8 @@ mod tests {
         )
         .unwrap();
         crate::engine::configure("/nonexistent/rtex", "");
+        // that it is not there is told from another thread
+        cx.executor().allow_parking();
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
@@ -2081,35 +2094,62 @@ mod tests {
         })
     }
 
-    /// Page 1 as if typeset: `lines` of 10pt text (baseline in pt), each glyph 5pt wide, all of
-    /// one block with the source `block`.
-    fn typeset(d: &mut Doc, block: &str, lines: &[(&str, f64)]) {
-        let json: Vec<_> = lines
-            .iter()
-            .map(|(text, y)| {
-                let items: Vec<_> = text
-                    .char_indices()
-                    .filter(|(_, c)| *c != ' ')
-                    .map(|(i, c)| {
-                        let x = (72.0 + 5.0 * i as f64) * PT;
-                        serde_json::json!(["g", 1, c as u32, 1, x, y * PT, 5.0 * PT, 0])
+    /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
+    /// each glyph 5pt wide.
+    fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
+        let line = |(text, y): &(&str, f64)| {
+            let glyphs = text.char_indices().filter(|(_, c)| *c != ' ');
+            let items = glyphs.map(|(i, c)| {
+                let x = (72.0 + 5.0 * i as f64) * PT;
+                serde_json::json!(["g", 1, c as u32, 1, x, y * PT, 5.0 * PT, 0])
+            });
+            ([72.0, *y, 200.0], items.collect())
+        };
+        let blocks = blocks.iter();
+        lay(
+            d,
+            blocks.map(|(b, lines)| (*b, lines.iter().map(line).collect())),
+        );
+    }
+
+    /// Page 1 with each block's lines: x, baseline and width (pt), and what is on it.
+    fn lay<'a>(
+        d: &mut Doc,
+        blocks: impl Iterator<Item = (&'a str, Vec<([f64; 3], Vec<serde_json::Value>)>)>,
+    ) {
+        let (mut json, mut placements, mut spans) = (vec![], vec![], vec![]);
+        for (id, (block, lines)) in (1..).zip(blocks) {
+            let columns = lines.chunk_by(|a, b| a.0[0] == b.0[0]);
+            placements.push(Placement {
+                par_id: id,
+                fragments: columns
+                    .map(|lines| Fragment {
+                        page: 1,
+                        first_line: 1,
+                        x: lines[0].0[0] * PT,
+                        xs: vec![],
+                        baselines: lines.iter().map(|l| l.0[1] * PT).collect(),
                     })
-                    .collect();
-                serde_json::json!({"unit": 1, "x": 72.0 * PT, "y": y * PT, "w": 200.0 * PT,
+                    .collect(),
+            });
+            json.extend(lines.into_iter().map(|([x, y, w], items)| {
+                serde_json::json!({"unit": id, "x": x * PT, "y": y * PT, "w": w * PT,
                     "h": 7.0 * PT, "d": 2.0 * PT, "items": items})
-            })
-            .collect();
+            }));
+            let start = d.source.find(block).unwrap();
+            let end = start + block.len();
+            spans.push(Span {
+                id,
+                range: ByteRange { start, end },
+                kind: "Body".into(),
+            });
+        }
         let page = serde_json::json!({"page": 1, "dl": {
             "fonts": {"1": {"id": 1, "size": 10.0 * PT}}, "lines": json}});
         let page = serde_json::from_value(page).unwrap();
-        d.preview.apply_layout(vec![page], 1, vec![], None);
-        let start = d.source.find(block).unwrap();
-        d.blocks = vec![document::Block {
-            span: 1,
-            range: start..start + block.len(),
-            rows: d.preview.unplaced_rows(),
-        }];
-        d.maps.borrow_mut().clear();
+        d.preview.apply_layout(vec![page], 1, placements, None);
+        d.blocks.take_spans(spans);
+        d.blocks.rebuild(&d.source, &d.preview);
     }
 
     /// What one act does to a selection is one undo step, with a few steps kept and with as many as
@@ -2142,7 +2182,8 @@ mod tests {
             let base = d.source.clone();
             for (name, act) in acts {
                 for kept in [3, 200] {
-                    d.undo = (0..kept).map(|i| format!("step {i}")).collect();
+                    d.source
+                        .set_steps((0..kept).map(|i| format!("step {i}")).collect(), vec![]);
                     d.lay_paragraphs();
                     let word = base.find("second").unwrap();
                     d.set_caret(word, cx);
@@ -2151,12 +2192,116 @@ mod tests {
                     assert_ne!(d.source, base, "{name}");
                     d.undo(window, cx);
                     assert_eq!(d.source, base, "{name}, {kept} steps kept");
-                    let before = d.undo.last().map(String::as_str);
+                    let before = d.source.steps().last().map(String::as_str);
                     assert_eq!(before, Some(&*format!("step {}", kept - 1)), "{name}");
                 }
             }
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What each way to go somewhere else while typing leaves there: the caret, blocks selected, a
+    /// box or panel open, the undo step the typing is in, and the typed text drawn over the pages.
+    #[gpui_kit::test]
+    fn each_way_out_of_typing_leaves_this(cx: &mut TestAppContext) {
+        type Way = fn(&mut Doc, &mut Window, &mut Context<Doc>);
+        fn click(x: f64, d: &mut Doc, window: &mut Window, cx: &mut Context<Doc>) {
+            d.page_bounds.set(vec![(1, Bounds::default())]);
+            let at = |pt: f64| px(page_px(pt * PT, d.zoom));
+            d.on_page_click(1, point(at(x), at(98.0)), 1, false, window, cx);
+        }
+        let ways: [(&str, Way, &str); 14] = [
+            ("nowhere", |_, _, _| {}, "caret step typed"),
+            (
+                "a click in the text",
+                |d, w, cx| click(80.0, d, w, cx),
+                "caret typed",
+            ),
+            (
+                "a click after its line",
+                |d, w, cx| click(400.0, d, w, cx),
+                "caret typed",
+            ),
+            ("an arrow", |d, _, cx| d.move_h(-1, cx), "caret typed"),
+            (
+                "Escape",
+                |d, _, cx| d.select_caret_block(cx),
+                "blocks step typed",
+            ),
+            (
+                "another block",
+                |d, _, cx| d.select_block(1, cx),
+                "blocks step typed",
+            ),
+            (
+                "its LaTeX",
+                |d, w, cx| d.activate(0, 0, w, cx),
+                "caret box step typed",
+            ),
+            (
+                "a formula",
+                |d, w, cx| {
+                    let at = d.source.find("$x$").unwrap() + 1;
+                    assert!(d.open_formula(at, at, false, w, cx));
+                },
+                "panel",
+            ),
+            (
+                "a drawing's LaTeX",
+                |d, w, cx| assert!(d.open_source_panel(2, w, cx)),
+                "panel",
+            ),
+            ("a page", |d, w, cx| d.visit_page(1, w, cx), "step typed"),
+            ("Undo", |d, w, cx| d.undo(w, cx), "caret"),
+            (
+                "a margin",
+                |d, _, cx| d.page_field("margin", "2cm", cx),
+                "caret",
+            ),
+            ("Enter", |d, _, cx| d.enter(false, cx), "caret"),
+            (
+                "the window's keys",
+                |d, _, cx| d.drop_caret(cx),
+                "step typed",
+            ),
+        ];
+        for (way, go, left) in ways {
+            let dir = std::env::temp_dir().join(format!("rtd-ways-{}", std::process::id()));
+            let drawing = "\\begin{tikzpicture}\\end{tikzpicture}";
+            let (doc, cx) = doc_of(
+                &dir,
+                &format!("first words\n\nwith $x$ in\n\n{drawing}"),
+                cx,
+            );
+            doc.update_in(cx, |d, window, cx| {
+                typeset(
+                    d,
+                    &[
+                        ("first words", &[("first words", 100.0)]),
+                        ("with $x$ in", &[("with x in", 120.0)]),
+                        (drawing, &[("node", 140.0)]),
+                    ],
+                );
+                d.set_caret(d.blocks[0].range.start + "first".len(), cx);
+                d.type_text("a", false, cx);
+                d.type_text("b", false, cx);
+                go(d, window, cx);
+                let there = [
+                    (d.caret.is_some(), "caret"),
+                    (d.selected.is_some(), "blocks"),
+                    (d.active.as_ref().is_some_and(|a| a.panel.is_none()), "box"),
+                    (
+                        d.active.as_ref().is_some_and(|a| a.panel.is_some()),
+                        "panel",
+                    ),
+                    (d.burst.step.is_some(), "step"),
+                    (d.burst.overlay.is_some(), "typed"),
+                ];
+                let there = there.iter().filter(|t| t.0).map(|t| t.1);
+                assert_eq!(there.collect::<Vec<_>>().join(" "), left, "{way}");
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[gpui_kit::test]
@@ -2171,7 +2316,7 @@ mod tests {
                 ("second words", 115.6),
                 ("third words", 131.2),
             ];
-            typeset(d, body, &lines);
+            typeset(d, &[(body, &lines)]);
             for i in 0..=62 {
                 let y = 100.0 + 0.5 * i as f64;
                 assert!(
@@ -2185,7 +2330,7 @@ mod tests {
                 ("Quisque ullamcorper", 115.6),
                 ("Vestibulum", 131.2),
             ];
-            typeset(d, body, &lines);
+            typeset(d, &[(body, &lines)]);
             for (y, placed) in [(98.0, true), (104.0, true), (112.0, false), (128.0, false)] {
                 assert_eq!(
                     d.caret_click(0, 1, 90.0 * PT, y * PT, cx),
@@ -2203,7 +2348,7 @@ mod tests {
         let (doc, cx) = doc_of(&dir, "Hello new", cx);
         doc.update(cx, |d, _| {
             // "new" was typed a letter at a time; the page has the first two
-            typeset(d, "Hello new", &[("Hello ne", 100.0)]);
+            typeset(d, &[("Hello new", &[("Hello ne", 100.0)])]);
             let key = (0, (0, None));
             let img = crate::ui::editor::to_image(1, 1, vec![0; 4]);
             d.images
@@ -2211,7 +2356,7 @@ mod tests {
             d.versions.insert(1, 0);
             d.compiling = true;
             let end = d.source.find("new").unwrap() + 3;
-            d.overlay = Some(Overlay {
+            d.burst.overlay = Some(Overlay {
                 page: 1,
                 x: 102.0 * PT,
                 y: 100.0 * PT,
@@ -2228,13 +2373,14 @@ mod tests {
             });
             d.settle_overlay();
             assert_eq!(
-                d.overlay.as_ref().unwrap().units.len(),
+                d.burst.overlay.as_ref().unwrap().units.len(),
                 3,
                 "none on the page"
             );
             d.overlay_seen(2);
             d.settle_overlay();
             let o = d
+                .burst
                 .overlay
                 .as_ref()
                 .expect("the last letter is not on the page yet");
@@ -2242,7 +2388,7 @@ mod tests {
             assert_eq!((o.x, o.y, o.end), (112.0 * PT, 100.0 * PT, end));
             d.overlay_seen(3);
             d.settle_overlay();
-            assert!(d.overlay.is_none(), "all on the page");
+            assert!(d.burst.overlay.is_none(), "all on the page");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2253,38 +2399,24 @@ mod tests {
         let (doc, cx) = doc_of(&dir, "Title\n\nfirst second\n\nother", cx);
         doc.update(cx, |d, _| {
             // a title over two columns, and a paragraph that goes on in the second
-            let line = |x: f64, y: f64, w: f64| {
-                serde_json::json!({"unit": 1, "x": x * PT, "y": y * PT, "w": w * PT,
-                    "h": 7.0 * PT, "d": 2.0 * PT, "items": []})
-            };
-            let lines = [
-                line(72.0, 90.0, 460.0),
-                line(72.0, 688.0, 220.0),
-                line(72.0, 700.0, 220.0),
-                line(312.0, 112.0, 220.0),
-                line(312.0, 124.0, 220.0),
-                line(312.0, 136.0, 220.0),
-                line(72.0, 124.0, 220.0),
+            let line = |x: f64, y: f64, w: f64| ([x, y, w], vec![]);
+            let blocks = [
+                ("Title", vec![line(72.0, 90.0, 460.0)]),
+                (
+                    "first second",
+                    vec![
+                        line(72.0, 688.0, 220.0),
+                        line(72.0, 700.0, 220.0),
+                        line(312.0, 112.0, 220.0),
+                        line(312.0, 124.0, 220.0),
+                    ],
+                ),
+                (
+                    "other",
+                    vec![line(312.0, 136.0, 220.0), line(72.0, 124.0, 220.0)],
+                ),
             ];
-            let page = serde_json::json!({"page": 1, "dl": {"lines": lines}});
-            let page = serde_json::from_value(page).unwrap();
-            d.preview.apply_layout(vec![page], 1, vec![], None);
-            let mut rows = d.preview.unplaced_rows();
-            let mut block = |text: &str, n: usize| {
-                let start = d.source.find(text).unwrap();
-                document::Block {
-                    span: 1,
-                    range: start..start + text.len(),
-                    rows: rows.drain(..n).collect(),
-                }
-            };
-            d.blocks = vec![
-                block("Title", 1),
-                block("first second", 4),
-                block("other", 2),
-            ];
-            d.maps.borrow_mut().clear();
-            d.blocks_changed();
+            lay(d, blocks.into_iter());
             let off = |text: &str| d.source.find(text).unwrap() + 1;
             let column = |off: usize, x: f64| {
                 let (left, right, step) = d.overlay_column(off, 1, x * PT, 10.0 * PT);
@@ -2309,7 +2441,7 @@ mod tests {
         let body = "Words \\emph{here}.";
         let (doc, cx) = doc_of(&dir, body, cx);
         doc.update(cx, |d, cx| {
-            typeset(d, body, &[("Words here.", 200.0)]);
+            typeset(d, &[(body, &[("Words here.", 200.0)])]);
             cx.notify();
         });
         let button = |cx: &mut VisualTestContext| {

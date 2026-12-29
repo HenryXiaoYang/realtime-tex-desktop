@@ -483,6 +483,7 @@ impl Doc {
             x > l - reach && x < rt && y > t - reach && y < b + reach
         };
         let mut at: Vec<usize> = self
+            .blocks
             .rows_on(page)
             .iter()
             .filter(|(_, r)| near(r))

@@ -1,3 +1,5 @@
+// Changes to the whole project, each shown before it is made (Replace in Project, a label renamed),
+// the lists of equations and symbols, and the bibliography: sources, their .bib file, a DOI.
 use super::{
     authoring::{Answer, done},
     git_review::{code_box, patch_line},

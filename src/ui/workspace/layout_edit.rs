@@ -1,3 +1,4 @@
+// The Layout tab's dialogs: header and footer, and a section on landscape pages or a page of its own.
 use super::*;
 use crate::document::element::{Kind, hint, tex_text};
 use crate::document::{self, format, pagelayout, preamble, scan};

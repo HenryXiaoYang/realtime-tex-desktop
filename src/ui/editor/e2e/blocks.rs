@@ -173,7 +173,7 @@ The last line.
                 let pages = d.page_bounds.take();
                 d.page_bounds.set(pages.clone());
                 (
-                    d.rows_on(1),
+                    d.blocks.rows_on(1),
                     pages.iter().find(|p| p.0 == 1).unwrap().1.origin,
                 )
             });

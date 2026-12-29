@@ -25,16 +25,8 @@ pub(super) fn printed_pages(blocks: &[document::Block]) -> BTreeMap<u32, Vec<Str
 impl Doc {
     /// The text printed on page `n`, block by block, for VoiceOver.
     pub(crate) fn text_of_page(&self, n: u32) -> SharedString {
-        if let Some(t) = self.page_text.borrow().get(&n) {
-            return t.clone();
-        }
-        let pages = printed_pages(&self.blocks);
-        let mut kept = self.page_text.borrow_mut();
-        for &page in self.preview.pages.keys().chain([&n]) {
-            let text = pages.get(&page).map_or(String::new(), |t| t.join("\n"));
-            kept.insert(page, text.into());
-        }
-        kept[&n].clone()
+        let pages = self.preview.pages.keys().copied();
+        self.blocks.text_of_page(n, pages)
     }
 
     pub(super) fn render_page(

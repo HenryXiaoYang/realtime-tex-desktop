@@ -1,3 +1,5 @@
+// The Diagram and Graph dialogs: shapes and arrows drawn by hand as TikZ, functions and points as a
+// pgfplots graph, and one made here before opened again.
 mod function;
 mod points;
 use super::*;

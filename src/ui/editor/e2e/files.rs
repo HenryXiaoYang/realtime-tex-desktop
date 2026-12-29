@@ -240,10 +240,7 @@ fn backspace_before_the_new_paragraph_is_drawn_keeps_the_words_apart(cx: &mut Te
     calm(cx, &doc);
     // as it is while TeX has not drawn them: the blocks known, nothing on the page for either
     doc.update(cx, |d, cx| {
-        for b in &mut d.blocks {
-            b.rows.clear();
-        }
-        d.maps.borrow_mut().clear();
+        d.blocks.undrawn();
         d.delete(true, cx);
     });
     let joined = cx.read(|cx| doc.read(cx).source.clone());

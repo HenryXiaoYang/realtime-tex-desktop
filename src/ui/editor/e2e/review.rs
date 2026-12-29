@@ -136,7 +136,7 @@ fn track_visual_typing_refused_changes_nothing(cx: &mut TestAppContext) {
             d.status.clear();
             d.set_caret(before.find("three").unwrap(), c);
             d.caret.as_mut().unwrap().anchor = before.find("One");
-            let steps = d.undo.len();
+            let steps = d.source.steps().len();
             match key {
                 "enter" => d.enter(false, c),
                 "shift-enter" => d.enter(true, c),
@@ -144,7 +144,7 @@ fn track_visual_typing_refused_changes_nothing(cx: &mut TestAppContext) {
             }
             assert!(d.status.contains("Track Changes"), "{key}: {}", d.status);
             assert_eq!(d.source, before, "{key}");
-            assert_eq!(d.undo.len(), steps, "{key}");
+            assert_eq!(d.source.steps().len(), steps, "{key}");
             assert!(d.active.is_none(), "{key} opened a box");
         });
     }

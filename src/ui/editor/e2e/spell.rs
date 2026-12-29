@@ -15,7 +15,7 @@ fn found(cx: &mut VisualTestContext, doc: &gpui_kit::Entity<super::Doc>, want: &
         cx.run_until_parked();
         let now = cx.read(|cx| {
             let d = doc.read(cx);
-            (d.spelling.of == d.source).then(|| {
+            (d.source == d.spelling.of).then(|| {
                 d.spelling
                     .found
                     .iter()

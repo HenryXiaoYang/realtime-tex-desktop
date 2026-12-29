@@ -1,3 +1,5 @@
+// The file's older versions, kept beside the settings and not in the project: automatic ones, named
+// ones, and the draft that is recovered after a crash.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::{fs, io};
@@ -152,7 +154,7 @@ impl Doc {
         let dir = self.history_dir();
         let tmp = dir.join("draft.tmp");
         if let Err(e) = fs::create_dir_all(&dir)
-            .and_then(|_| fs::write(&tmp, &self.source))
+            .and_then(|_| fs::write(&tmp, self.source.as_str()))
             .and_then(|_| fs::rename(tmp, dir.join("draft")))
         {
             self.history_error(e);
@@ -163,7 +165,7 @@ impl Doc {
         let dir = self.history_dir();
         let path = dir.join("draft");
         if let Ok(draft) = fs::read_to_string(&path) {
-            if draft != self.source {
+            if self.source != draft {
                 if let Err(e) = snapshot(&dir, "Recovered", &draft) {
                     self.history_error(e);
                     return;
@@ -185,12 +187,10 @@ impl Doc {
         if self.source != expected || self.conflict.is_some() {
             self.status = "File changed. Review the latest version before restoring.".into();
         } else if self.source != text {
-            if let Err(e) = snapshot(&self.history_dir(), "Before restore", &self.source) {
+            if let Err(e) = snapshot(&self.history_dir(), "Before restore", self.source.as_str()) {
                 self.history_error(e);
             } else {
-                self.checkpoint();
-                self.typing = None;
-                self.overlay = None;
+                self.new_step();
                 self.code
                     .update(cx, |s, cx| s.set_value(text.to_string(), w, cx));
                 self.replace(0..self.source.len(), text, cx);
@@ -232,7 +232,7 @@ mod tests {
                 fs::read_to_string(dir.join("draft")).unwrap(),
                 "edited original"
             );
-            d.source = "original".into();
+            d.source = super::text::Source::opened("original".into());
             d.dirty = false;
             d.recover();
             assert!(!dir.join("draft").exists());

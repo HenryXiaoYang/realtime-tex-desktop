@@ -1,8 +1,10 @@
 // Rasterizing rtex display lists (realtime-tex docs/DISPLAY_LIST.md, "Rendering rules"); a port of
 // realtime-tex-vsc-plugin webview/render.ts onto skrifa outlines and tiny-skia.
+mod reflow;
 mod resources;
 pub mod viewer;
 
+pub use reflow::*;
 pub use resources::*;
 
 use crate::engine::{DisplayList, FontDesc, ImageInfo, kpsewhich, kpsewhich_all};
@@ -67,7 +69,7 @@ pub struct Job {
     pub dark: Option<DarkPaper>,
     /// Vertical reflow shifts for `other` items (images, rules) below a live-edited
     /// paragraph whose line count changed before the background pass caught up.
-    pub other_reflow: Vec<crate::document::ReflowShift>,
+    pub other_reflow: Vec<ReflowShift>,
 }
 
 /// Dark pages' paper, and the ink black text turns into on it.
@@ -313,7 +315,7 @@ impl Painter<'_> {
         items: &[Value],
         dx: f64,
         dy: f64,
-        shifts: &[crate::document::ReflowShift],
+        shifts: &[ReflowShift],
     ) {
         // `cur` moved with the text around an item at `y`; None when the item waits undrawn
         let shift_mat = |cur: Mat, x0: f64, x1: f64, y: f64, top: f64, bottom: f64| {
@@ -325,10 +327,10 @@ impl Painter<'_> {
             let (x0, x1, py) = (px0.min(px1), px0.max(px1), |v: f64| {
                 cur[1] * x0 + cur[3] * v + cur[5]
             });
-            if crate::document::waits(shifts, [x0, x1], py(y), py(top), py(bottom)) {
+            if waits(shifts, [x0, x1], py(y), py(top), py(bottom)) {
                 return None;
             }
-            let extra = crate::document::reflow_dy(shifts, x0, x1, py(y));
+            let extra = reflow_dy(shifts, x0, x1, py(y));
             Some(mul([1.0, 0.0, 0.0, 1.0, 0.0, extra], cur))
         };
         let font_by_id: HashMap<i64, &FontDesc> = dl
@@ -731,7 +733,7 @@ mod tests {
             clear: vec![],
             dark: None,
             // 20pt down, over a foot that starts at 80pt
-            other_reflow: vec![crate::document::ReflowShift {
+            other_reflow: vec![ReflowShift {
                 after_y: 10.0 * pt,
                 foot_y: 80.0 * pt,
                 live_y: 15.0 * pt,

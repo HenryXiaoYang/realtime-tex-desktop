@@ -133,7 +133,7 @@ impl Workspace {
         let ask = ask.chain(
             [packages.query.clone()]
                 .into_iter()
-                .filter(|q| preamble::is_package_name(q)),
+                .filter(|q| crate::engine::packages::is_package_name(q)),
         );
         let ask: Vec<String> = ask.filter(|n| !packages.there.contains_key(n)).collect();
         if ask.is_empty() || packages.task.is_some() {
@@ -209,7 +209,7 @@ impl Workspace {
                 )
         });
         let typed = packages.query.trim().to_string();
-        let other = preamble::is_package_name(&typed)
+        let other = crate::engine::packages::is_package_name(&typed)
             && !PACKAGES.contains(&typed.as_str())
             && !names.contains(&typed);
         let listed = PACKAGES.iter().map(|p| p.to_string());
