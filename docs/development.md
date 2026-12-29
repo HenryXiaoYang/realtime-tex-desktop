@@ -26,6 +26,8 @@ src/
                        comments, groups, environments; text escaped as TeX
     caret.rs           where a caret stands among glyphs; typing, Enter, Tab, Backspace as edits
     main_file.rs       which file of a project LaTeX runs: main.tex, \documentclass, % !TEX root
+    classes.rs         what the classes of papers want: references, abstract, keywords, tables
+    front.rs           a paper's abstract and keywords: where they are, and where new ones go
     find.rs            find and replace over the printed text
     search.rs          what Find would match in a file, with no pages, for Search Project
     html.rs            rich text pasted from other apps (their HTML) as TeX
