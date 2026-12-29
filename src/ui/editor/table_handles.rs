@@ -11,6 +11,7 @@ use crate::document::element::{self, Element, Kind};
 use crate::document::preamble;
 use crate::document::table;
 use crate::document::table_lines::{self, Lines};
+use crate::document::{caret, insert};
 
 const PT: f64 = 65536.0;
 /// The least and most a dragged column is wide, in points.
@@ -653,7 +654,10 @@ impl Doc {
                     "Choose a starting cell with enough unmerged cells to fit the selection".into();
             }
         } else {
-            self.insert_block(&grid.tabular(), &[], cx);
+            let (label, class) = self.new_table(cx);
+            let caption = format!("Table{}", caret::MARK);
+            let tex = insert::table_of(&grid.0, &caption, &label, class);
+            self.insert_block(&tex, class.table_packages(), cx);
         }
         cx.notify();
     }

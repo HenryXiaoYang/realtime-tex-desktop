@@ -4,6 +4,7 @@
 // are copied into figures/ beside the document.
 use super::*;
 use document::caret::{self, Edit, MARK};
+use document::classes::{self, Class};
 use document::insert::{self, BibEntry, IMAGE_TYPES, Label, Place};
 use document::scan;
 
@@ -441,14 +442,20 @@ impl Doc {
         self.edit_in_box(String::new(), 0, window, cx);
     }
 
-    /// A `rows` × `cols` table at the caret.
+    /// A `rows` × `cols` table at the caret, as the document's class has its own.
     pub fn insert_table(&mut self, rows: usize, cols: usize, cx: &mut Context<Self>) {
-        let label = insert::new_label(
-            &self.document_texts(cx).join("\n"),
-            "tab",
-            &(self.labels(cx).len() + 1).to_string(),
-        );
-        self.insert_block(&insert::table(rows, cols, &label), &[], cx);
+        let (label, class) = self.new_table(cx);
+        let tex = insert::table(rows, cols, &label, class);
+        self.insert_block(&tex, class.table_packages(), cx);
+    }
+
+    /// The label of a new table, and the class of the document it goes in.
+    pub(super) fn new_table(&self, cx: &App) -> (String, &'static Class) {
+        let texts = self.document_texts(cx);
+        let stem = (self.labels(cx).len() + 1).to_string();
+        let label = insert::new_label(&texts.join("\n"), "tab", &stem);
+        // (the main file is the first)
+        (label, classes::of(texts.first().map_or("", String::as_str)))
     }
 
     /// A link to `url` at the caret: over the selection, the selection becomes its text; else

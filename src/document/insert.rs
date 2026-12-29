@@ -2,7 +2,7 @@
 // citation, a link; and what it offers to point at — the labels in the document and the
 // entries of its .bib files.
 use super::caret::{Edit, GAP, MARK};
-use super::classes;
+use super::classes::{self, Class, Tables};
 use super::scan::{Tok, envs_at, group_close, tokens};
 use std::ops::Range;
 use std::path::Path;
@@ -225,27 +225,56 @@ pub fn figure(file: &str, label: &str, caption: &str) -> String {
     )
 }
 
-/// A `rows` × `cols` table with lines, its header row named, the caret in its first cell.
-pub fn table(rows: usize, cols: usize, label: &str) -> String {
-    let mut t = format!(
-        "\\begin{{table}}[htbp]\n  \\centering\n  \\begin{{tabular}}{{|{}}}\n    \\hline\n",
-        "l|".repeat(cols)
-    );
-    for r in 0..rows {
-        let cells: Vec<String> = (0..cols)
-            .map(|c| match (r, c) {
-                (0, 0) => format!("Column 1{MARK}"),
-                (0, c) => format!("Column {}", c + 1),
-                _ => String::new(),
-            })
-            .collect();
-        t.push_str(&format!("    {} \\\\\n    \\hline\n", cells.join(" & ")));
-    }
-    t.push_str(&format!(
-        "  \\end{{tabular}}\n  \\caption{{Table}}\n  \\label{{{label}}}\n\\end{{table}}"
-    ));
-    t
+/// An empty table of `rows` and `cols` as `class` has its own, the caret in its first cell.
+pub fn table(rows: usize, cols: usize, label: &str, class: &Class) -> String {
+    let cell = |r, c| match (r, c) {
+        (0, 0) => format!("Column 1{MARK}"),
+        (0, c) => format!("Column {}", c + 1),
+        _ => String::new(),
+    };
+    let cells: Vec<Vec<String>> = (0..rows)
+        .map(|r| (0..cols).map(|c| cell(r, c)).collect())
+        .collect();
+    table_of(&cells, "Table", label, class)
 }
+
+/// The rows `cells` as a table with its caption over it, as `class` has its own.
+pub fn table_of(cells: &[Vec<String>], caption: &str, label: &str, class: &Class) -> String {
+    let Tables {
+        rules: [over, header, under],
+        within,
+        place,
+        tight,
+    } = class.tables;
+    let place = match place {
+        "" => String::new(),
+        p => format!("[{p}]"),
+    };
+    let mut lines = vec![
+        format!("\\begin{{table}}{place}"),
+        "  \\centering".into(),
+        format!("  \\caption{{{caption}}}"),
+        format!("  \\label{{{label}}}"),
+    ];
+    lines.extend(tight.then(|| format!("  {ROOM}")));
+    lines.extend(within.map(|env| format!("  \\begin{{{env}}}")));
+    let cols = cells.first().map_or(0, Vec::len);
+    lines.push(format!("  \\begin{{tabular}}{{{}}}", "l".repeat(cols)));
+    let rule = |r: &str| (!r.is_empty()).then(|| format!("    {r}"));
+    lines.extend(rule(over));
+    for (i, row) in cells.iter().enumerate() {
+        lines.push(format!("    {} \\\\", row.join(" & ")));
+        lines.extend(rule(header).filter(|_| i == 0 && cells.len() > 1));
+    }
+    lines.extend(rule(under));
+    lines.push("  \\end{tabular}".into());
+    lines.extend(within.map(|env| format!("  \\end{{{env}}}")));
+    lines.push("\\end{table}".into());
+    lines.join("\n")
+}
+
+/// The room between a caption and the table under it, in a class that leaves none.
+pub const ROOM: &str = "\\medskip";
 
 /// A label `prefix:name` not yet in `src` (name from `stem`, kept to letters, digits, `-`).
 pub fn new_label(src: &str, prefix: &str, stem: &str) -> String {
@@ -1385,9 +1414,71 @@ mod tests {
             link(" https://x.org/a b{c} ", "t"),
             "\\href{https://x.org/a\\%20b\\%7Bc\\%7D}{t}"
         );
-        let t = table(2, 2, "tab:1");
-        assert!(t.contains("{|l|l|}"));
-        assert!(t.contains(&format!("Column 1{MARK} & Column 2 \\\\")));
-        assert!(t.contains("     &  \\\\"));
+    }
+
+    /// A new table as the guide of each class has its own, to the byte.
+    #[test]
+    fn a_new_table_is_its_journals() {
+        let new = |class: &str, rows| table(rows, 2, "tab:1", classes::named(class));
+        assert_eq!(
+            new("article", 2),
+            format!(
+                r"\begin{{table}}[htbp]
+  \centering
+  \caption{{Table}}
+  \label{{tab:1}}
+  \medskip
+  \begin{{tabular}}{{ll}}
+    \toprule
+    Column 1{MARK} & Column 2 \\
+    \midrule
+     &  \\
+    \bottomrule
+  \end{{tabular}}
+\end{{table}}"
+            )
+        );
+        assert_eq!(
+            new("IEEEtran", 3),
+            format!(
+                r"\begin{{table}}[!t]
+  \centering
+  \caption{{Table}}
+  \label{{tab:1}}
+  \begin{{tabular}}{{ll}}
+    \hline
+    Column 1{MARK} & Column 2 \\
+    \hline
+     &  \\
+     &  \\
+    \hline
+  \end{{tabular}}
+\end{{table}}"
+            )
+        );
+        assert_eq!(
+            new("revtex4-2", 2),
+            format!(
+                r"\begin{{table}}[htbp]
+  \centering
+  \caption{{Table}}
+  \label{{tab:1}}
+  \begin{{ruledtabular}}
+  \begin{{tabular}}{{ll}}
+    Column 1{MARK} & Column 2 \\
+    \hline
+     &  \\
+  \end{{tabular}}
+  \end{{ruledtabular}}
+\end{{table}}"
+            )
+        );
+        // a header with nothing under it has no line of its own; mnras prints a placement
+        assert!(!new("article", 1).contains("midrule"));
+        assert!(new("mnras", 2).starts_with("\\begin{table}\n"));
+        // elsewhere the class leaves the room under the caption itself
+        for (class, room) in [("elsarticle", true), ("acmart", false), ("llncs", false)] {
+            assert_eq!(new(class, 2).contains(ROOM), room, "{class}");
+        }
     }
 }

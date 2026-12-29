@@ -336,7 +336,13 @@ fn what_is_added_in_a_chapter_splits_nothing(cx: &mut TestAppContext) {
             t.p.settle();
             let source = t.p.source();
             let tex = match table {
-                true => crate::document::insert::table(3, 3, "tab:1").replace('\u{E001}', ""),
+                true => crate::document::insert::table(
+                    3,
+                    3,
+                    "tab:1",
+                    crate::document::classes::named("article"),
+                )
+                .replace('\u{E001}', ""),
                 false => "\\newpage".into(),
             };
             let want = match before {

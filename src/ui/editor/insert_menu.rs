@@ -899,7 +899,7 @@ mod tests {
     /// byte for byte, in one undo step; and nothing before there is something in it.
     #[gpui_kit::test]
     fn each_item_writes_clean_latex(cx: &mut TestAppContext) {
-        let table = "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{|l|}\n    \\hline\n    Column 1 \\\\\n    \\hline\n     \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{Table}\n  \\label{tab:1}\n\\end{table}";
+        let table = "\\begin{table}[htbp]\n  \\centering\n  \\caption{Table}\n  \\label{tab:1}\n  \\medskip\n  \\begin{tabular}{l}\n    \\toprule\n    Column 1 \\\\\n    \\midrule\n     \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}";
         let figure = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
         let written: &[(&str, &str)] = &[
             ("Paragraph", "50\\% \\& more"),
@@ -931,6 +931,7 @@ mod tests {
                 "Picture" => "\\usepackage{graphicx}\n",
                 "Graph" => "\\usepackage{pgfplots}\n",
                 "Diagram" => "\\usepackage{tikz}\n",
+                "Table" => "\\usepackage{booktabs}\n",
                 _ => "",
             };
             let head = HEAD.replace(
@@ -1008,7 +1009,7 @@ mod tests {
         type Add = fn(&mut Doc, &mut Window, &mut Context<Doc>);
         const GRAPH: &str = "\\begin{tikzpicture}\\end{tikzpicture}";
         const FIGURE: &str = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
-        const TABLE: &str = "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{|l|}\n    \\hline\n    Column 1 \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{Table}\n  \\label{tab:1}\n\\end{table}";
+        const TABLE: &str = "\\begin{table}[htbp]\n  \\centering\n  \\caption{Table}\n  \\label{tab:1}\n  \\medskip\n  \\begin{tabular}{l}\n    \\toprule\n    Column 1 \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}";
         let ways: &[(&str, Add, &str)] = &[
             (
                 "break",
@@ -1388,7 +1389,7 @@ mod tests {
         cx.run_until_parked();
         cx.read(|cx| {
             let d = doc.read(cx);
-            assert!(d.source.contains("{|l|l|l|l|}"), "{}", d.source);
+            assert!(d.source.contains("{llll}"), "{}", d.source);
             assert_eq!(d.source.matches("\\\\\n").count(), 2, "{}", d.source);
             assert!(d.insert_menu.is_none());
             assert_eq!(d.selected_text(), "Column 1");
