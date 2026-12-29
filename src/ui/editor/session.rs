@@ -344,7 +344,7 @@ impl Doc {
     /// too: it is removed, and a run made without it, once for what the source is now.
     fn clear_broken_aux(&mut self) {
         let name = self.problems.iter().find_map(|p| {
-            let path = &p.message[..p.message.find(".aux:")? + 4];
+            let path = p.message[..p.message.find(".aux:")? + 4].replace('\\', "/");
             let (_, path) = path.rsplit_once("/bg/pass-")?;
             Some(path.split_once('/')?.1.to_string())
         });
