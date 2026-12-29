@@ -2048,10 +2048,12 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 mod tests {
     use super::{Doc, Overlay};
     use crate::document;
-    use crate::ui::editor::text_selection::BLOCKS_TAG;
+    use crate::engine::{ByteRange, Fragment, Placement, Span};
+    use crate::ui::editor::{page_px, text_selection::BLOCKS_TAG};
     use crate::ui::settings::AppSettings;
     use gpui_kit::{
-        ClipboardItem, Context, Entity, Focusable, TestAppContext, VisualTestContext, Window,
+        Bounds, ClipboardItem, Context, Entity, Focusable, TestAppContext, VisualTestContext,
+        Window, point, px,
     };
     use std::path::Path;
     use std::time::Duration;
@@ -2071,6 +2073,8 @@ mod tests {
         )
         .unwrap();
         crate::engine::configure("/nonexistent/rtex", "");
+        // that it is not there is told from another thread
+        cx.executor().allow_parking();
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
@@ -2081,12 +2085,12 @@ mod tests {
         })
     }
 
-    /// Page 1 as if typeset: `lines` of 10pt text (baseline in pt), each glyph 5pt wide, all of
-    /// one block with the source `block`.
-    fn typeset(d: &mut Doc, block: &str, lines: &[(&str, f64)]) {
-        let json: Vec<_> = lines
-            .iter()
-            .map(|(text, y)| {
+    /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
+    /// each glyph 5pt wide.
+    fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
+        let (mut json, mut placements, mut spans) = (vec![], vec![], vec![]);
+        for (id, (block, lines)) in (1..).zip(blocks) {
+            json.extend(lines.iter().map(|(text, y)| {
                 let items: Vec<_> = text
                     .char_indices()
                     .filter(|(_, c)| *c != ' ')
@@ -2095,21 +2099,35 @@ mod tests {
                         serde_json::json!(["g", 1, c as u32, 1, x, y * PT, 5.0 * PT, 0])
                     })
                     .collect();
-                serde_json::json!({"unit": 1, "x": 72.0 * PT, "y": y * PT, "w": 200.0 * PT,
+                serde_json::json!({"unit": id, "x": 72.0 * PT, "y": y * PT, "w": 200.0 * PT,
                     "h": 7.0 * PT, "d": 2.0 * PT, "items": items})
-            })
-            .collect();
+            }));
+            placements.push(Placement {
+                par_id: id,
+                fragments: vec![Fragment {
+                    page: 1,
+                    first_line: 1,
+                    x: 72.0 * PT,
+                    xs: vec![],
+                    baselines: lines.iter().map(|l| l.1 * PT).collect(),
+                }],
+            });
+            let start = d.source.find(block).unwrap();
+            let end = start + block.len();
+            spans.push(Span {
+                id,
+                range: ByteRange { start, end },
+                kind: "Body".into(),
+            });
+        }
         let page = serde_json::json!({"page": 1, "dl": {
             "fonts": {"1": {"id": 1, "size": 10.0 * PT}}, "lines": json}});
         let page = serde_json::from_value(page).unwrap();
-        d.preview.apply_layout(vec![page], 1, vec![], None);
-        let start = d.source.find(block).unwrap();
-        d.blocks = vec![document::Block {
-            span: 1,
-            range: start..start + block.len(),
-            rows: d.preview.unplaced_rows(),
-        }];
+        d.preview.apply_layout(vec![page], 1, placements, None);
+        d.blocks = document::blocks(&spans, &d.source, &d.preview);
+        d.spans = spans;
         d.maps.borrow_mut().clear();
+        d.blocks_changed();
     }
 
     /// What one act does to a selection is one undo step, with a few steps kept and with as many as
@@ -2159,6 +2177,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// What each way to go somewhere else while typing leaves there: the caret, blocks selected, a
+    /// box or panel open, the undo step the typing is in, and the typed text drawn over the pages.
+    #[gpui_kit::test]
+    fn each_way_out_of_typing_leaves_this(cx: &mut TestAppContext) {
+        type Way = fn(&mut Doc, &mut Window, &mut Context<Doc>);
+        fn click(x: f64, d: &mut Doc, window: &mut Window, cx: &mut Context<Doc>) {
+            d.page_bounds.set(vec![(1, Bounds::default())]);
+            let at = |pt: f64| px(page_px(pt * PT, d.zoom));
+            d.on_page_click(1, point(at(x), at(98.0)), 1, false, window, cx);
+        }
+        let ways: [(&str, Way, &str); 14] = [
+            ("nowhere", |_, _, _| {}, "caret step typed"),
+            (
+                "a click in the text",
+                |d, w, cx| click(80.0, d, w, cx),
+                "caret typed",
+            ),
+            (
+                "a click after its line",
+                |d, w, cx| click(400.0, d, w, cx),
+                "caret typed",
+            ),
+            ("an arrow", |d, _, cx| d.move_h(-1, cx), "caret typed"),
+            (
+                "Escape",
+                |d, _, cx| d.select_caret_block(cx),
+                "blocks step typed",
+            ),
+            (
+                "another block",
+                |d, _, cx| d.select_block(1, cx),
+                "blocks step typed",
+            ),
+            (
+                "its LaTeX",
+                |d, w, cx| d.activate(0, 0, w, cx),
+                "caret box step typed",
+            ),
+            (
+                "a formula",
+                |d, w, cx| {
+                    let at = d.source.find("$x$").unwrap() + 1;
+                    assert!(d.open_formula(at, at, false, w, cx));
+                },
+                "panel",
+            ),
+            (
+                "a drawing's LaTeX",
+                |d, w, cx| assert!(d.open_source_panel(2, w, cx)),
+                "panel",
+            ),
+            ("a page", |d, w, cx| d.visit_page(1, w, cx), "step typed"),
+            ("Undo", |d, w, cx| d.undo(w, cx), "caret"),
+            (
+                "a margin",
+                |d, _, cx| d.page_field("margin", "2cm", cx),
+                "caret",
+            ),
+            ("Enter", |d, _, cx| d.enter(false, cx), "caret"),
+            (
+                "the window's keys",
+                |d, _, cx| d.drop_caret(cx),
+                "step typed",
+            ),
+        ];
+        for (way, go, left) in ways {
+            let dir = std::env::temp_dir().join(format!("rtd-ways-{}", std::process::id()));
+            let drawing = "\\begin{tikzpicture}\\end{tikzpicture}";
+            let (doc, cx) = doc_of(
+                &dir,
+                &format!("first words\n\nwith $x$ in\n\n{drawing}"),
+                cx,
+            );
+            doc.update_in(cx, |d, window, cx| {
+                typeset(
+                    d,
+                    &[
+                        ("first words", &[("first words", 100.0)]),
+                        ("with $x$ in", &[("with x in", 120.0)]),
+                        (drawing, &[("node", 140.0)]),
+                    ],
+                );
+                d.set_caret(d.blocks[0].range.start + "first".len(), cx);
+                d.type_text("a", false, cx);
+                d.type_text("b", false, cx);
+                go(d, window, cx);
+                let there = [
+                    (d.caret.is_some(), "caret"),
+                    (d.selected.is_some(), "blocks"),
+                    (d.active.as_ref().is_some_and(|a| a.panel.is_none()), "box"),
+                    (
+                        d.active.as_ref().is_some_and(|a| a.panel.is_some()),
+                        "panel",
+                    ),
+                    (d.typing.is_some(), "step"),
+                    (d.overlay.is_some(), "typed"),
+                ];
+                let there = there.iter().filter(|t| t.0).map(|t| t.1);
+                assert_eq!(there.collect::<Vec<_>>().join(" "), left, "{way}");
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     #[gpui_kit::test]
     fn a_click_between_wide_lines_places_the_caret(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-wide-click-{}", std::process::id()));
@@ -2171,7 +2293,7 @@ mod tests {
                 ("second words", 115.6),
                 ("third words", 131.2),
             ];
-            typeset(d, body, &lines);
+            typeset(d, &[(body, &lines)]);
             for i in 0..=62 {
                 let y = 100.0 + 0.5 * i as f64;
                 assert!(
@@ -2185,7 +2307,7 @@ mod tests {
                 ("Quisque ullamcorper", 115.6),
                 ("Vestibulum", 131.2),
             ];
-            typeset(d, body, &lines);
+            typeset(d, &[(body, &lines)]);
             for (y, placed) in [(98.0, true), (104.0, true), (112.0, false), (128.0, false)] {
                 assert_eq!(
                     d.caret_click(0, 1, 90.0 * PT, y * PT, cx),
@@ -2203,7 +2325,7 @@ mod tests {
         let (doc, cx) = doc_of(&dir, "Hello new", cx);
         doc.update(cx, |d, _| {
             // "new" was typed a letter at a time; the page has the first two
-            typeset(d, "Hello new", &[("Hello ne", 100.0)]);
+            typeset(d, &[("Hello new", &[("Hello ne", 100.0)])]);
             let key = (0, (0, None));
             let img = crate::ui::editor::to_image(1, 1, vec![0; 4]);
             d.images
@@ -2309,7 +2431,7 @@ mod tests {
         let body = "Words \\emph{here}.";
         let (doc, cx) = doc_of(&dir, body, cx);
         doc.update(cx, |d, cx| {
-            typeset(d, body, &[("Words here.", 200.0)]);
+            typeset(d, &[(body, &[("Words here.", 200.0)])]);
             cx.notify();
         });
         let button = |cx: &mut VisualTestContext| {
