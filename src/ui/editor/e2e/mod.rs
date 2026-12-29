@@ -6,6 +6,7 @@
 mod blocks;
 mod comment;
 mod disk;
+mod elsewhere;
 mod errors;
 mod files;
 mod formula;

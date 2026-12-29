@@ -784,3 +784,138 @@ fn a_sentence_in_a_chapter_costs_few_runs(cx: &mut TestAppContext) {
     assert_eq!(count(&mut t), shown, "nothing new, no run");
     t.end();
 }
+
+/// A click on text of another file names it, and Return or the button goes to the word there, as far
+/// down the view: from the main file to a chapter, to another, back, and to the .bib file; also with
+/// text not saved. Escape, a click elsewhere, scrolling away and the keys going elsewhere close it.
+#[gpui_kit::test]
+#[ignore]
+fn a_click_on_another_files_text_leads_there(cx: &mut TestAppContext) {
+    const MAIN: &str = "\\documentclass{article}\n\\begin{document}\nOpening words of the paper.\n\n\\input{ch/one}\n\n\\input{ch/two}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n";
+    const ONE: &str = "\\section{Rods}\n\nCopper spreads heat faster than steel does.\n\n\\newpage\nIt cools in the end~\\cite{fourier}.\n";
+    const TWO: &str = "\\section{Plates}\n\nThe other chapter is about thin plates.\n";
+    const BIB: &str = "@book{fourier,\n  author = {Fourier, Joseph},\n  title = {The Analytical Theory of Heat},\n  publisher = {Dover},\n  year = 1822,\n}\n";
+    let files = [
+        ("main.tex", MAIN),
+        ("ch/one.tex", ONE),
+        ("ch/two.tex", TWO),
+        ("refs.bib", BIB),
+    ];
+    let mut t = Thesis::new("elsewhere", &files, cx);
+    t.p.cx.update(|w, _| w.activate_window());
+    t.prints("Analytical Theory", "main.tex opened");
+    t.calm();
+    let none = gpui_kit::Modifiers::default();
+    fn click(t: &mut Thesis, text: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
+        let doc = t.doc();
+        doc.update(t.p.cx, |d, cx| d.bring(text, cx));
+        t.p.settle();
+        let at = t.p.cx.read(|cx| doc.read(cx).printed_at(text));
+        t.p.cx.simulate_click(at, gpui_kit::Modifiers::default());
+        t.p.settle();
+        at
+    }
+    let noted = |t: &mut Thesis| {
+        let doc = t.doc();
+        t.p.cx.read(|cx| doc.read(cx).noted().map(|n| n.0))
+    };
+    let at = |t: &mut Thesis, file: &str, before: &str| {
+        let doc = t.doc();
+        let (path, source, caret) = t.p.cx.read(|cx| {
+            let d = doc.read(cx);
+            (d.path.clone(), d.source.clone(), d.location(cx).1)
+        });
+        assert_eq!(path, file);
+        let caret = caret.expect("a caret");
+        assert!(source[..caret].ends_with(before), "{:?}", &source[..caret]);
+    };
+
+    // unsaved in both, and nothing typed goes in while the note is there
+    t.show("ch/two.tex");
+    t.edit("thin", "very thin");
+    t.show("main.tex");
+    t.edit("Opening", "The opening");
+    t.prints("very thin plates", "typed in a chapter");
+    t.calm();
+    let main = t.p.source();
+    let clicked = click(&mut t, "plates");
+    assert_eq!(noted(&mut t).as_deref(), Some("two.tex"));
+    t.p.type_text("xyz");
+    assert_eq!(t.p.source(), main);
+    assert_eq!(noted(&mut t).as_deref(), Some("two.tex"));
+    t.p.press("enter");
+    t.calm();
+    at(&mut t, "ch/two.tex", "very thin pla");
+    let doc = t.doc();
+    let drawn = t.p.cx.read(|cx| doc.read(cx).caret_drawn()).unwrap();
+    let off = f32::from(drawn.center().y - clicked.y).abs();
+    assert!(off < 6.0, "the line moved by {off}");
+    t.p.type_text("x");
+    assert!(t.p.source().contains("very thin plaxtes"));
+    t.p.press("backspace");
+    t.calm();
+
+    // to the main file, and between chapters, by the button
+    click(&mut t, "opening");
+    assert_eq!(noted(&mut t).as_deref(), Some("main.tex"));
+    t.p.click("edit-there");
+    t.calm();
+    at(&mut t, "main.tex", "The ope");
+    t.show("ch/two.tex");
+    click(&mut t, "Copper");
+    assert_eq!(noted(&mut t).as_deref(), Some("one.tex"));
+    t.p.press("enter");
+    t.calm();
+    at(&mut t, "ch/one.tex", "Cop");
+
+    // what closes it
+    for how in ["escape", "its own text", "scrolled", "another tab"] {
+        click(&mut t, "plates");
+        assert_eq!(noted(&mut t).as_deref(), Some("two.tex"), "{how}");
+        match how {
+            "escape" => t.p.press("escape"),
+            "its own text" => {
+                // (over the note)
+                click(&mut t, "cools");
+            }
+            "scrolled" => {
+                let doc = t.doc();
+                doc.update(t.p.cx, |d, cx| d.scroll_by(500.0, cx));
+                t.p.settle();
+                assert_eq!(noted(&mut t), None, "{how}");
+                doc.update(t.p.cx, |d, cx| d.scroll_by(-500.0, cx));
+                t.p.settle();
+            }
+            _ => {
+                t.show("ch/two.tex");
+                t.show("ch/one.tex");
+            }
+        }
+        assert_eq!(noted(&mut t), None, "{how}");
+    }
+
+    // the right-click menu has it first, and nothing that changes the text
+    let doc = t.doc();
+    doc.update(t.p.cx, |d, cx| d.bring("opening", cx));
+    t.p.settle();
+    let place = t.p.cx.read(|cx| doc.read(cx).printed_at("opening"));
+    t.p.cx.simulate_mouse_down(place, MouseButton::Right, none);
+    t.p.cx.simulate_mouse_up(place, MouseButton::Right, none);
+    t.p.settle();
+    let names = t.p.cx.read(|cx| doc.read(cx).menu_names());
+    assert_eq!(names, "Edit in main.tex | Copy");
+    doc.update_in(t.p.cx, |d, w, cx| d.choose(&["Copy"], w, cx));
+    let copied = t.p.cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+    assert_eq!(copied.text().unwrap(), "The opening words of the paper.");
+    doc.update_in(t.p.cx, |d, w, cx| d.choose(&["Edit in main.tex"], w, cx));
+    t.p.settle();
+    t.calm();
+    at(&mut t, "main.tex", "The ope");
+
+    // a source, from the file that prints the list
+    click(&mut t, "Analytical");
+    assert_eq!(noted(&mut t).as_deref(), Some("refs.bib"));
+    t.p.press("enter");
+    at(&mut t, "refs.bib", "The Analy");
+    t.end();
+}
