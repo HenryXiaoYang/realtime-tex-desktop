@@ -110,13 +110,13 @@ fn the_table_lines(cx: &mut TestAppContext) {
     assert!(!status.contains("LaTeX"), "{status}");
     // a click that moves nothing writes nothing and leaves no undo step
     let before = src(cx);
-    let steps = cx.read(|cx| doc.read(cx).undo.len());
+    let steps = cx.read(|cx| doc.read(cx).source.steps().len());
     doc.update(cx, |d, cx| {
         d.hold_line(page, Edge::Col(1), 0.0, 10.0, cx);
         d.line_drag_end(cx);
     });
     assert_eq!(src(cx), before);
-    assert_eq!(cx.read(|cx| doc.read(cx).undo.len()), steps);
+    assert_eq!(cx.read(|cx| doc.read(cx).source.steps().len()), steps);
 }
 
 /// A double-click on a cell's text selects the word; one in the cell beside its text leaves the
@@ -384,7 +384,7 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
 
     let before = src(cx);
     click_plus(cx, &doc, Insert::Row(2));
-    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    let undo = cx.read(|cx| doc.read(cx).source.steps().last().cloned());
     assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
     assert_eq!(cells(cx).len(), 4, "{}", src(cx));
     cx.simulate_input("zz");
@@ -399,7 +399,7 @@ fn table_buttons_add_rows_and_columns(cx: &mut TestAppContext) {
 
     let before = src(cx);
     click_plus(cx, &doc, Insert::Col(1));
-    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    let undo = cx.read(|cx| doc.read(cx).source.steps().last().cloned());
     assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
     assert!(src(cx).contains("{|p{4cm}|l|p{4cm}|}"), "{}", src(cx));
     cx.simulate_input("yy");
@@ -946,7 +946,7 @@ fn word_like_insert_controls(cx: &mut TestAppContext) {
     }
     let before = src(cx);
     click_plus(cx, &doc, Insert::Row(2));
-    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    let undo = cx.read(|cx| doc.read(cx).source.steps().last().cloned());
     assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
     typed(cx, "New");
     assert_eq!(
@@ -1050,7 +1050,7 @@ fn tab_goes_cell_to_cell(cx: &mut TestAppContext) {
     assert_eq!(caret(cx), Some((4, 1, true)), "the last cell");
     let before = cx.read(|cx| doc.read(cx).source.clone());
     key(cx, "tab");
-    let undo = cx.read(|cx| doc.read(cx).undo.last().cloned());
+    let undo = cx.read(|cx| doc.read(cx).source.steps().last().cloned());
     assert_eq!(undo.as_ref(), Some(&before), "one undo step back to before");
     assert_eq!(caret(cx).map(|c| (c.0, c.1)), Some((5, 0)), "a new row");
     cx.simulate_input("Sun");

@@ -352,22 +352,14 @@ impl Doc {
         }
         let mut caret = Caret::at(c.off);
         caret.blank.clone_from(&c.blank);
-        let (source, dirty) = (self.source.clone(), self.dirty);
+        let dirty = self.dirty;
         // (its own step, from the empty block, is none)
-        let (undo, redo) = (
-            std::mem::take(&mut self.undo),
-            std::mem::take(&mut self.redo),
-        );
-        self.write_blank(cx);
-        let outcome = self.track_prose(Some(text), false, cx);
-        self.undo = undo;
-        if outcome == authoring::TrackOutcome::Blocked {
-            self.replace(0..self.source.len(), &source, cx);
-            (self.caret, self.dirty, self.redo) = (Some(caret), dirty, redo);
-        } else {
-            let now = std::mem::replace(&mut self.source, source);
-            self.checkpoint();
-            self.source = now;
+        let tracked = self.one_step_or_none(cx, |d, cx| {
+            d.write_blank(cx);
+            d.track_prose(Some(text), false, cx) != authoring::TrackOutcome::Blocked
+        });
+        if !tracked {
+            (self.caret, self.dirty) = (Some(caret), dirty);
         }
         true
     }

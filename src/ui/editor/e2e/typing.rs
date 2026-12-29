@@ -428,7 +428,7 @@ fn edit_everywhere(cx: &mut TestAppContext) {
             if status.contains("LaTeX") {
                 let edit = cx.read(|cx| {
                     let d = doc.read(cx);
-                    let r = d.last_edit.clone();
+                    let r = d.source.last_edit();
                     d.source[r.start.saturating_sub(20)..(r.end + 20).min(d.source.len())]
                         .to_string()
                 });
@@ -441,7 +441,7 @@ fn edit_everywhere(cx: &mut TestAppContext) {
                 cx.read(|cx| {
                     let d = doc.read(cx);
                     let c = d.caret.as_ref().unwrap().off;
-                    let r = d.last_edit.clone();
+                    let r = d.source.last_edit();
                     println!("edit {r:?} caret {c} before {before:?} after {after:?}");
                     println!(
                         "around: {:?}",
@@ -587,7 +587,7 @@ fn command_in_a_new_paragraph(cx: &mut TestAppContext) {
     doc.update_in(cx, |d, window, cx| d.leave(window, cx));
     assert!(cx.read(|cx| doc.read(cx).source.contains("\\title{AAA} \\date")));
     doc.update_in(cx, |d, window, cx| {
-        while d.source != base && !d.undo.is_empty() {
+        while d.source != base && !d.source.steps().is_empty() {
             d.undo(window, cx);
         }
     });

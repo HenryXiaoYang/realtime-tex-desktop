@@ -408,15 +408,12 @@ impl Doc {
         if !apart && blocks.is_none() {
             return self.insert_inline(&ins, &packages, cx);
         }
-        let Some(replaced) = self.delete_selection_checked(cx) else {
-            return;
-        };
         // one undo step with the selection it replaces
-        let steps = replaced.then(|| std::mem::take(&mut self.undo));
-        self.insert_block(&ins, &packages, cx);
-        if let Some(steps) = steps {
-            self.undo = steps;
-        }
+        self.one_step(|d| {
+            if d.delete_selection_checked(cx).is_some() {
+                d.insert_block(&ins, &packages, cx);
+            }
+        });
     }
 }
 

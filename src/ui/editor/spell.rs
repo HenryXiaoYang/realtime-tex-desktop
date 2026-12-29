@@ -188,7 +188,7 @@ impl Doc {
     /// source as it is now.
     pub(super) fn misspelled_at(&self, off: usize) -> Option<(Range<usize>, String)> {
         let s = &self.spelling;
-        if s.of != self.source {
+        if self.source != s.of {
             return None;
         }
         s.found
@@ -210,7 +210,7 @@ impl Doc {
     /// The misspelled words in the blocks with lines on page `n` (`found` is in source order).
     fn misspelled_on(&self, n: u32) -> impl Iterator<Item = &Range<usize>> {
         let s = &self.spelling;
-        let current = !s.found.is_empty() && s.of == self.source;
+        let current = !s.found.is_empty() && self.source == s.of;
         self.blocks
             .iter()
             .filter(move |b| current && b.rows.iter().any(|r| r.page == n))
@@ -231,7 +231,7 @@ impl Doc {
             .as_ref()
             .map_or(0, |c| c.off.max(c.anchor.unwrap_or(c.off)));
         let s = &self.spelling;
-        let found = (s.of == self.source)
+        let found = (self.source == s.of)
             .then(|| {
                 s.found
                     .iter()

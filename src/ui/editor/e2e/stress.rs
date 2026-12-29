@@ -240,7 +240,7 @@ fn run(cx: &mut TestAppContext, steps: &[Step]) -> Result<(), (usize, String, Ve
         }
     }
     // every step taken back: the document it began as
-    let depth = cx.read(|cx| doc.read(cx).undo.len());
+    let depth = cx.read(|cx| doc.read(cx).source.steps().len());
     if depth < 190 {
         for _ in 0..depth + 5 {
             doc.update_in(cx, |d, window, cx| d.undo(window, cx));

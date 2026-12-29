@@ -252,7 +252,7 @@ fn insert_everywhere(cx: &mut TestAppContext) {
             });
             // a citation of a key no .bib has warns, it does not fail
             if status.contains("LaTeX") {
-                let r = cx.read(|cx| doc.read(cx).last_edit.clone());
+                let r = cx.read(|cx| doc.read(cx).source.last_edit());
                 let around = &s[r.start.saturating_sub(40).min(s.len())..(r.end + 40).min(s.len())];
                 failures.push(format!("{what} → {status} (around {around:?})"));
             }

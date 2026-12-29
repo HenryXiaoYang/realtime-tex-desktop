@@ -40,6 +40,7 @@ mod session;
 mod source_box;
 mod spell;
 mod table_handles;
+mod text;
 mod text_selection;
 mod tikz_points;
 mod typing;
@@ -76,6 +77,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use text::Source;
 use typing::*;
 
 pub(super) const SP_PER_BP: f64 = 65781.76;
@@ -495,7 +497,7 @@ pub struct Doc {
     pub tex: bool,
     deferred: bool,
     pub tracking: Option<String>,
-    pub source: String,
+    pub source: Source,
     pub dirty: bool,
     recovery_due: Option<Instant>,
     /// The file as last read or written here, to tell a change someone else made.
@@ -599,10 +601,6 @@ pub struct Doc {
     table_insert: Option<(usize, u32, table_handles::Insert)>,
     /// The last single click's page, point (sp) and block: the first half of a double-click.
     first_click: Option<(u32, f64, f64, Option<usize>)>,
-    /// The source before each edit made on the pages (a source box, a menu action), for ⌘Z
-    /// outside the box; the box and Source mode have their own undo while focused.
-    undo: Vec<String>,
-    redo: Vec<String>,
     /// The pages', so actions reach the workspace while no editor is focused.
     focus: FocusHandle,
     /// What the last right-click was on, for its menu.
@@ -700,8 +698,6 @@ pub struct Doc {
     unanswered: u64,
     /// When the last edit was made.
     edited_at: Instant,
-    /// What the last edit made: the bytes it wrote.
-    last_edit: Range<usize>,
     _tasks: Vec<Task<()>>,
     _subs: [Subscription; 7],
 }
@@ -811,7 +807,7 @@ impl Doc {
             path,
             file,
             tex,
-            source: String::new(),
+            source: Source::default(),
             dirty: false,
             recovery_due: None,
             disk: Default::default(),
@@ -888,8 +884,6 @@ impl Doc {
             edited_at: Instant::now(),
             menu: None,
             selected: None,
-            undo: vec![],
-            redo: vec![],
             focus,
             input,
             preamble,
@@ -935,7 +929,6 @@ impl Doc {
             pending_page: None,
             reference: None,
             elsewhere: None,
-            last_edit: 0..0,
             _tasks: vec![],
             _subs: [
                 sub,
@@ -962,7 +955,7 @@ impl Doc {
         }
         let crlf = match source {
             Ok((s, crlf)) => {
-                this.source = s;
+                this.source = Source::opened(s);
                 crlf
             }
             Err(e) => {

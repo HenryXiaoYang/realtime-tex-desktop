@@ -1211,10 +1211,15 @@ impl Doc {
             self.plain_blank(cx);
             return;
         }
+        // one undo step with the selection it replaces (as typing over it is)
+        self.one_step(|d| d.enter_over_selection(line, cx));
+    }
+
+    fn enter_over_selection(&mut self, line: bool, cx: &mut Context<Self>) {
         // (Track Changes can refuse the deletion: then nothing changes)
-        let Some(replaced) = self.delete_selection_checked(cx) else {
+        if self.delete_selection_checked(cx).is_none() {
             return;
-        };
+        }
         let Some(off) = self.caret.as_ref().map(|c| c.off) else {
             return;
         };
@@ -1237,12 +1242,7 @@ impl Doc {
             }),
         };
         if let Some(e) = e {
-            // over a selection, one undo step with its deletion (as typing over it is)
-            let steps = replaced.then(|| std::mem::take(&mut self.undo));
             self.apply(e, cx);
-            if let Some(steps) = steps {
-                self.undo = steps;
-            }
         }
     }
 
@@ -2160,7 +2160,8 @@ mod tests {
             let base = d.source.clone();
             for (name, act) in acts {
                 for kept in [3, 200] {
-                    d.undo = (0..kept).map(|i| format!("step {i}")).collect();
+                    d.source
+                        .set_steps((0..kept).map(|i| format!("step {i}")).collect(), vec![]);
                     d.lay_paragraphs();
                     let word = base.find("second").unwrap();
                     d.set_caret(word, cx);
@@ -2169,7 +2170,7 @@ mod tests {
                     assert_ne!(d.source, base, "{name}");
                     d.undo(window, cx);
                     assert_eq!(d.source, base, "{name}, {kept} steps kept");
-                    let before = d.undo.last().map(String::as_str);
+                    let before = d.source.steps().last().map(String::as_str);
                     assert_eq!(before, Some(&*format!("step {}", kept - 1)), "{name}");
                 }
             }

@@ -139,7 +139,7 @@ impl Doc {
     /// The caret, the scroll and the undo steps.
     pub(crate) fn marks(&self) -> (Option<usize>, Point<Pixels>, usize) {
         let caret = self.caret.as_ref().map(|c| c.off);
-        (caret, self.scroll.offset(), self.undo.len())
+        (caret, self.scroll.offset(), self.source.steps().len())
     }
 
     /// The LaTeX box, or Source mode, with the caret at `at` of the source.

@@ -281,21 +281,17 @@ impl Doc {
         // (the place moves by what an empty block with the caret takes)
         let blank = self.caret.as_ref().and_then(|c| c.blank.as_ref());
         let after = blank.is_some_and(|b| at > b.place.range.start);
-        let before = self.source.len();
-        if !self.fill_blank(cx) {
-            self.checkpoint();
-        }
-        let at = if after {
-            at + self.source.len() - before
-        } else {
-            at
-        };
-        self.replace(at..at, label, cx);
-        let with_label = self.source.clone();
-        self.insert_reference(tex, cx);
-        if self.undo.last() == Some(&with_label) {
-            self.undo.pop();
-        }
+        self.one_step(|d| {
+            let before = d.source.len();
+            d.fill_blank(cx);
+            let at = if after {
+                at + d.source.len() - before
+            } else {
+                at
+            };
+            d.replace(at..at, label, cx);
+            d.insert_reference(tex, cx);
+        });
     }
 
     /// Whether `file` (its real path) is the one open here.
@@ -371,10 +367,7 @@ impl Doc {
             cx,
         );
         // (the box's own step would be one with the package alone)
-        let step = self.undo.len();
-        if step > 1 && self.undo[step - 1] == with_package && self.undo[step - 2] != with_package {
-            self.undo.pop();
-        }
+        self.source.join_last_step(&with_package);
         let text = self.input.read(cx).value().replace(complete::MARK, "");
         self.new_comment = self.active.is_some().then_some(text);
     }

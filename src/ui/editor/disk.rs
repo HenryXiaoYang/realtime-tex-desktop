@@ -182,7 +182,7 @@ impl Doc {
         self.disk.text = text.clone();
         // what is typed in an open box is part of what is here
         self.leave(window, cx);
-        if text == self.source {
+        if self.source == text {
             self.dirty = false;
             self.clear_draft();
             self.conflict = None;
@@ -308,7 +308,7 @@ impl Doc {
         self.disk.stamp = now;
         self.disk.crlf = crlf;
         // only touched, or already what is here: nothing to lose
-        if text == self.disk.text || text == self.source {
+        if text == self.disk.text || self.source == text {
             self.disk.text = text;
             return false;
         }

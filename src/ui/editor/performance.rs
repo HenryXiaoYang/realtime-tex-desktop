@@ -143,7 +143,7 @@ impl Doc {
             if let Err(e) = fs::create_dir_all(base)
                 .and_then(|_| fs::create_dir(&dir))
                 .and_then(|_| fs::write(dir.join("preview.tex"), wrapper))
-                .and_then(|_| fs::write(dir.join("chapter.tex"), &self.source))
+                .and_then(|_| fs::write(dir.join("chapter.tex"), self.source.as_str()))
             {
                 return error(self, &format!("Could not prepare chapter preview. {e}"), cx);
             }

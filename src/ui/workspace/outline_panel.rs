@@ -181,7 +181,7 @@ impl Workspace {
             if same && *asked == file && *toc == when && !disk {
                 return None;
             }
-            let edited = |d: &&Doc| texts.iter().any(|t| t.0 == d.path && t.1 != d.source);
+            let edited = |d: &&Doc| texts.iter().any(|t| t.0 == d.path && d.source != t.1);
             if docs.iter().any(edited) {
                 self.headings.edited = Some(SystemTime::now());
             }

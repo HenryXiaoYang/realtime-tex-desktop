@@ -14,7 +14,7 @@ window around it. The first comment of a file says more.
 
 | What the writer does | `src/document/` | `src/ui/editor/` | `src/ui/workspace/` |
 |---|---|---|---|
-| types, moves the caret, undoes | `caret.rs` | `typing.rs`, `editing.rs` | |
+| types, moves the caret, undoes | `caret.rs` | `typing.rs`, `text.rs` | |
 | selects, copies, pastes | `html.rs` | `text_selection.rs`, `selection.rs` | |
 | edits TeX in a box or as source | | `source_box.rs`, `editing.rs`, `complete.rs`, `gutter.rs` | |
 | adds a block (+, `/`, the Insert tab) | `insert.rs` | `blank.rs`, `insert_menu.rs`, `inserting.rs` | `insert_tab.rs`, `library.rs` |
@@ -49,6 +49,7 @@ What these stand on:
 | In `src/ui/editor/` | |
 |---|---|
 | `mod.rs` | `Doc`, one open file: its state, opening and saving, starting rtex, drawing |
+| `text.rs` | `Source`, the text and its undo steps; `Doc::replace`, the one way the text changes |
 | `session.rs` | what rtex answers: layouts, live paragraphs, page images |
 | `saved_pages.rs` | the last typeset pages, shown while a document reopens |
 | `e2e/` | tests with a real rtex, run by hand |

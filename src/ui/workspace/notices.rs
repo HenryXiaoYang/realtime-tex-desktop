@@ -604,8 +604,7 @@ mod e2e {
             cx.update(|cx| {
                 let doc = ws.read(cx).tabs[0].clone();
                 doc.update(cx, |d, cx| {
-                    d.source.insert_str(0, "more ");
-                    d.dirty = true;
+                    d.type_at_start("more ", cx);
                     d.save(cx);
                 });
             });
