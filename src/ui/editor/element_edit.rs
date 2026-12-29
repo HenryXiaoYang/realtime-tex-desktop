@@ -216,7 +216,7 @@ impl Doc {
 
     /// Load package `name` (already loaded: nothing), as an undo step.
     pub fn add_package(&mut self, name: &str, cx: &mut Context<Self>) {
-        if preamble::is_package_name(name) {
+        if crate::engine::packages::is_package_name(name) {
             self.load_packages(&[name.to_string()], cx);
         }
     }

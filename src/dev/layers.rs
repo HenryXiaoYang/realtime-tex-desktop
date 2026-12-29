@@ -17,10 +17,6 @@ const LAYERS: &[&[&str]] = &[
 /// The uses there still are of a layer above: the file, and how the path it uses starts. An entry
 /// goes once its use is gone; none is to be added.
 const KNOWN: &[(&str, &str)] = &[
-    ("engine/packages.rs", "document::preamble::is_package_name"),
-    ("render/mod.rs", "document::ReflowShift"),
-    ("render/mod.rs", "document::reflow_dy"),
-    ("render/mod.rs", "document::waits"),
     ("ui/editor/insert_menu.rs", "ui::workspace::saved_blocks"),
     ("ui/editor/insert_menu.rs", "ui::workspace::self"),
     ("ui/editor/insert_menu.rs", "ui::workspace::table_size"),

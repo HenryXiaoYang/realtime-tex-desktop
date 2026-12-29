@@ -205,14 +205,6 @@ pub fn remove_package(src: &str, name: &str) -> Option<Change> {
     )
 }
 
-/// A package name as LaTeX has them: letters, digits, `-` and `_`.
-pub fn is_package_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
 /// The paper and its margins, in millimetres, for drawing the page to scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageShape {
@@ -335,12 +327,6 @@ mod tests {
             s.contains("\\documentclass[a4paper, landscape]{article}"),
             "{s}"
         );
-    }
-
-    #[test]
-    fn package_names_are_plain() {
-        assert!(is_package_name("amsmath") && is_package_name("pgf-plots_2"));
-        assert!(!is_package_name("") && !is_package_name("a b") && !is_package_name("a}{b"));
     }
 
     #[test]

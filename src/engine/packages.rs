@@ -1,13 +1,20 @@
 // A project's TeX packages: installed for it alone, looked for in TeX, and how long each takes to
 // load.
 use super::{find_lualatex, kpsewhich_all, project::directory, tex_path};
-use crate::document::preamble::is_package_name;
 use std::{
     fs,
     path::Path,
     process::Stdio,
     time::{Duration, Instant},
 };
+
+/// A package name as LaTeX has them: letters, digits, `-` and `_`.
+pub fn is_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
 
 fn valid(name: &str) -> bool {
     name.len() < 150
@@ -221,6 +228,15 @@ mod tests {
         let rows = super::profile(&["amsmath".into(), "graphicx".into()]).unwrap();
         assert!(rows.iter().any(|r| r.starts_with("amsmath ")), "{rows:?}");
         assert!(rows.iter().any(|r| r.starts_with("graphicx ")), "{rows:?}");
+    }
+    #[test]
+    fn package_names_are_plain() {
+        assert!(super::is_package_name("amsmath") && super::is_package_name("pgf-plots_2"));
+        assert!(
+            !super::is_package_name("")
+                && !super::is_package_name("a b")
+                && !super::is_package_name("a}{b")
+        );
     }
     #[test]
     fn package_names_are_files() {
