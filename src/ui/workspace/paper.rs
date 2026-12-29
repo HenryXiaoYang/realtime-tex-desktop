@@ -1135,6 +1135,98 @@ fn an_abstract_and_keywords_are_typed_on_the_page(cx: &mut TestAppContext) {
     }
 }
 
+/// With Track Changes on, a comma between keywords is what the class has there, and Backspace takes
+/// it back as one: just typed, or there before.
+#[gpui_kit::test]
+fn tracked_keywords_are_kept_apart(cx: &mut TestAppContext) {
+    without_rtex();
+    for (class, sep) in [("elsarticle", " \\sep"), ("mnras", " --")] {
+        let keywords = match class {
+            "mnras" => "keywords",
+            _ => "keyword",
+        };
+        let front = format!("\\maketitle\n\\begin{{{keywords}}}\nrods@\n\\end{{{keywords}}}\n");
+        let paper = REPORT.replace("{article}", &format!("{{{class}}}"));
+        let paper = paper.replace("\\maketitle\n", &front);
+        let src = paper.replace('@', "");
+        let mut p = Paper::new("tracked", &[("main.tex", &src)], "\n\\end{key", cx);
+        p.cx.update(|w, _| w.activate_window());
+        p.laid();
+        p.ws.update_in(p.cx, |s, _, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, _| d.tracking = Some("Al".into()));
+        });
+        let with = |t: &str| match t {
+            "" => src.clone(),
+            t => paper.replace('@', &format!("\\added[id=Al]{{{t}}}")),
+        };
+        for (key, now) in [
+            (",", sep.to_string()),
+            (" ", format!("{sep} ")),
+            ("a", format!("{sep} a")),
+            (",", format!("{sep} a{sep}")),
+            ("b", format!("{sep} a{sep} b")),
+            ("backspace", format!("{sep} a{sep} ")),
+            ("backspace", format!("{sep} a")),
+            ("backspace", format!("{sep} ")),
+            ("backspace", String::new()),
+        ] {
+            match key {
+                "backspace" => p.keys(key),
+                _ => p.type_text(key),
+            }
+            // (`--` takes no space to be told from a letter)
+            let now = match class {
+                "mnras" => now.replace("a -- b", "a --b").replace("a -- ", "a --"),
+                _ => now,
+            };
+            assert_eq!(p.source(), with(&now), "{class} {key}");
+        }
+        // one there before is marked whole
+        let there = paper.replace('@', &format!("{sep} heat"));
+        let mut p = Paper::new("tracked-there", &[("main.tex", &there)], "heat\n", p.cx);
+        p.cx.update(|w, _| w.activate_window());
+        p.laid();
+        p.ws.update_in(p.cx, |s, _, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, _| d.tracking = Some("Al".into()));
+        });
+        p.keys("backspace");
+        let gone = paper.replace('@', &format!("\\deleted[id=Al]{{{sep} }}heat"));
+        assert_eq!(p.source(), gone, "{class}");
+    }
+}
+
+/// What waits for the pages is not done once the writer has gone on elsewhere.
+#[gpui_kit::test]
+fn a_writer_gone_on_is_not_taken_to_the_abstract(cx: &mut TestAppContext) {
+    without_rtex();
+    let files = [("main.tex", REPORT), ("other.tex", CHAPTER)];
+    let mut p = Paper::new("front-late", &files, "Heat spreads", cx);
+    p.cx.update(|w, _| w.activate_window());
+    let blank = |p: &mut Paper| p.cx.read(|cx| p.ws.read(cx).tabs[0].read(cx).in_blank());
+    // (the pages have no blocks yet)
+    p.open(Workspace::add_abstract);
+    p.caret("Rods");
+    p.laid();
+    assert!(!blank(&mut p), "clicked elsewhere");
+    p.keys("H");
+    assert_eq!(p.source(), REPORT.replace("Rods", "HRods"));
+    drop(p);
+    // to another file
+    let mut p = Paper::new("front-left", &files, "Heat spreads", cx);
+    p.open(Workspace::add_abstract);
+    p.ws.update_in(p.cx, |s, w, c| s.open("other.tex".into(), w, c));
+    p.settle();
+    p.ws.update_in(p.cx, |s, w, c| {
+        s.tabs[0].clone().update(c, |d, c| {
+            d.lay_paragraphs();
+            d.go_on(w, c)
+        })
+    });
+    assert!(!blank(&mut p), "another file");
+}
+
 /// From a chapter both go to the main file, or to the file that has them; a class with no place for
 /// them is named, and nothing opens.
 #[gpui_kit::test]

@@ -3,7 +3,7 @@
 use super::*;
 use document::{
     element::{self, Kind},
-    preamble, scan,
+    front, preamble, scan,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -78,6 +78,12 @@ impl Doc {
             format!("[id={id}]")
         };
         let src = &self.source;
+        // what is typed, its commas between keywords as the class has them
+        let tex = |typed: &str| {
+            let tex = scan::escape(typed);
+            front::commas(src, at, &tex).unwrap_or(tex)
+        };
+        let mut comma = false;
         let added = format!("\\added{id}{{");
         let last = src.get(self.source.last_edit()).unwrap_or("");
         let continuation = range.is_empty()
@@ -92,7 +98,14 @@ impl Doc {
                     cx.notify();
                     return TrackOutcome::Blocked;
                 }
-                value.push_str(&scan::escape(t));
+                let tex = tex(t);
+                // (no letter goes on the name of a separator)
+                if tex.starts_with(char::is_alphabetic) {
+                    value.push_str(document::caret::apart(&value, &tex));
+                }
+                value.push_str(&tex);
+            } else if let Some(comma) = front::comma_before(src, at - 1) {
+                value.truncate(value.len() - comma.len());
             } else if let Some((i, _)) = value.grapheme_indices(true).next_back() {
                 if value[i..].contains(['{', '}']) || value[..i].ends_with('\\') {
                     self.status = "Undo to remove the last escaped symbol".into();
@@ -109,7 +122,9 @@ impl Doc {
             }
         } else {
             if input.is_none() && range.is_empty() {
-                if back {
+                if let Some(r) = back.then(|| front::comma_before(src, at)).flatten() {
+                    (range, comma) = (r, true);
+                } else if back {
                     let Some((i, _)) = src[..at].grapheme_indices(true).next_back() else {
                         return TrackOutcome::Blocked;
                     };
@@ -145,7 +160,7 @@ impl Doc {
                     })
             });
             if !safe
-                || old.contains(['\\', '{', '}', '%', '$', '\n', '&', '#', '^', '_', '~'])
+                || !comma && old.contains(['\\', '{', '}', '%', '$', '\n', '&', '#', '^', '_', '~'])
                 || src[..range.start].ends_with('\\')
                 || input.is_some_and(|s| s.contains("\n\n"))
             {
@@ -153,7 +168,7 @@ impl Doc {
                 cx.notify();
                 return TrackOutcome::Blocked;
             }
-            let typed = input.map(scan::escape).unwrap_or_default();
+            let typed = input.map(tex).unwrap_or_default();
             if typed == old {
                 return TrackOutcome::Applied;
             }

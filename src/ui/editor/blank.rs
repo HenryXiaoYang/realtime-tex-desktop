@@ -287,8 +287,16 @@ impl Doc {
         };
         let unread = self.blocks.is_empty() && !Place::none_yet(&self.source);
         if self.spans_pending > 0 || unread {
+            // (not once the writer has gone on elsewhere)
+            let now = |d: &Self| {
+                let caret = d.caret.as_ref().map(|c| c.off);
+                (caret, d.selected, d.source_mode, d.edited_at)
+            };
+            let then = now(self);
             self.held = Some(Box::new(move |d, window, cx| {
-                d.go_front(part, class, window, cx)
+                if now(d) == then {
+                    d.go_front(part, class, window, cx)
+                }
             }));
             return;
         }
@@ -306,6 +314,11 @@ impl Doc {
                 cx.notify();
             }
         }
+    }
+
+    /// Nothing is done when the pages have the blocks.
+    pub fn wait_no_more(&mut self) {
+        self.held = None;
     }
 
     /// The caret in the paper's abstract, or its keywords, which `opening` is the place of: nothing
