@@ -677,19 +677,16 @@ impl Workspace {
                 None => vec![],
             }
         });
-        let beside = cx.listener({
-            let target = target.clone();
-            move |this, _: &MouseDownEvent, _, cx| {
-                *target.borrow_mut() = Some(this.target_of(vec![], cx))
-            }
+        // the project's folder, unless a row then takes the press (the menu opens before anything
+        // around it hears of the press, and on Windows only as the button is let go)
+        let folder = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            *target.borrow_mut() = Some(this.target_of(vec![], cx))
         });
         div()
             .relative()
             .size_full()
-            .capture_any_mouse_down(move |_, _, _| *target.borrow_mut() = None)
+            .capture_any_mouse_down(folder)
             .child(menu)
-            // (a press beside the rows: theirs come first)
-            .on_mouse_down(MouseButton::Right, beside)
             .child(rows::scrolls(list, &self.files.list.scroll))
             .children(nothing)
     }
@@ -1043,13 +1040,7 @@ fn tree_menu(
     let line = || MenuEntry::from(MenuSeparator::new());
     let one = target.paths.len() == 1;
     let paste = item("Paste".into(), fixed("cmd-v"), |this, paths, window, cx| {
-        // into the folder, or beside the file
-        let dir = match &paths[..] {
-            [one] if this.files.is_folder(one) => one.clone(),
-            [first, ..] => parent(first).to_string(),
-            [] => String::new(),
-        };
-        this.paste_files(dir, window, cx)
+        this.paste_files(this.folder_for(&paths), window, cx)
     })
     .disabled(!target.paste);
     let undo = target.undo.map(|what| {
@@ -1076,12 +1067,12 @@ fn tree_menu(
     }
     if target.paths.len() < 2 {
         menu.extend([
-            plain("New File", |this, _, window, cx| {
-                this.new_entry(&this.target_folder(), false, window, cx)
+            plain("New File", |this, paths, window, cx| {
+                this.new_entry(&this.folder_for(&paths), false, window, cx)
             })
             .into(),
-            plain("New Folder", |this, _, window, cx| {
-                this.new_entry(&this.target_folder(), true, window, cx)
+            plain("New Folder", |this, paths, window, cx| {
+                this.new_entry(&this.folder_for(&paths), true, window, cx)
             })
             .into(),
             line(),

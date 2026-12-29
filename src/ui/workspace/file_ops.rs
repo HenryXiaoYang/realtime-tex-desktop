@@ -269,7 +269,13 @@ impl Workspace {
 
     /// The folder that new files go to: the one selected, or that of the file selected.
     pub(super) fn target_folder(&self) -> String {
-        match &self.files.picked()[..] {
+        self.folder_for(&self.files.picked())
+    }
+
+    /// Where what is added at `paths` goes: into the folder, or beside the file; the project's
+    /// folder for none.
+    pub(super) fn folder_for(&self, paths: &[String]) -> String {
+        match paths {
             [one] if self.files.is_folder(one) => one.clone(),
             [first, ..] => parent(first).to_string(),
             [] => String::new(),

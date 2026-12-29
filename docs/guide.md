@@ -410,7 +410,7 @@ Images and linked files still need to be available in the destination project.
   since the last commit, a plus for one that is not in Git yet, two branches for a conflict. A folder
   has the signs of what is in it, and a tooltip says each in words. The open book is the main file.
 - Right-click for these and Open in Default App, New File, New Folder, Reveal in Finder, Copy Path and
-  Copy Relative Path.
+  Copy Relative Path. In the empty space under the files the menu is about the project's folder.
 
 ### The outline
 

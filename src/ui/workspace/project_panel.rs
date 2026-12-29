@@ -359,13 +359,13 @@ mod tests {
         let (ws, cx) = untouched(&dir, Some("a.txt"), cx);
         let header = cx.debug_bounds("fold-files-header").unwrap();
         let first = point(header.left() + px(60.0), header.bottom() + px(ROW / 2.0));
-        for (y, want) in [(0.0, Some("a.txt")), (ROW, Some("b.txt")), (200.0, None)] {
+        for (y, want) in [(0.0, &["a.txt"][..]), (ROW, &["b.txt"]), (200.0, &[])] {
             let at = first + point(px(0.0), px(y));
             cx.simulate_mouse_move(at, None, Modifiers::default());
             cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
             cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
             let on = cx.read(|cx| ws.read(cx).files.target.borrow().clone());
-            assert_eq!(on.map(|t| t.paths), want.map(|p| vec![p.to_string()]));
+            assert_eq!(on.unwrap().paths, want);
             cx.simulate_keystrokes("escape");
         }
         // its first command, by the keys
@@ -395,6 +395,32 @@ mod tests {
         cx.simulate_keystrokes("enter");
         settle(cx);
         assert!(dir.join("c.txt").exists() && !dir.join("b.txt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A right-click beside the rows is about the project's folder, whatever is selected.
+    #[gpui_kit::test]
+    fn a_right_click_beside_the_files_is_about_the_folder(cx: &mut TestAppContext) {
+        let dir = project("tree-beside", &[("sub/a.txt", b"one")]);
+        let (ws, cx) = untouched(&dir, None, cx);
+        let header = cx.debug_bounds("fold-files-header").unwrap();
+        let first = point(header.left() + px(60.0), header.bottom() + px(ROW / 2.0));
+        cx.simulate_click(first, Modifiers::default());
+        settle(cx);
+        assert_eq!(cx.read(|cx| ws.read(cx).files.picked()), ["sub"]);
+        let at = first + point(px(0.0), px(200.0));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        // New File
+        for keys in ["", "home enter", "", ""] {
+            cx.simulate_keystrokes(keys);
+            settle(cx);
+        }
+        cx.simulate_input("new");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        assert!(dir.join("new.tex").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
