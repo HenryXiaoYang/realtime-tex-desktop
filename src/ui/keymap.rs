@@ -42,7 +42,7 @@ macro_rules! cmd {
             group: $group,
             label: $label,
             contexts: $ctx,
-            key: platform_key($key),
+            key: default_key($key),
             action: || Box::new($action),
         }
     };
@@ -706,11 +706,19 @@ pub fn platform_key(key: &str) -> String {
         "cmd-shift-down" => "ctrl-shift-end",
         k => k,
     };
-    moved
-        .split('-')
-        .map(|p| if p == "cmd" { "ctrl" } else { p })
-        .collect::<Vec<_>>()
-        .join("-")
+    default_key(moved)
+}
+
+/// A command's default `key` for this platform, as recording it would write it: off the Mac ⌘ is
+/// Ctrl. ⌥ stays Alt, where `platform_key` takes ⌥ and an arrow for a move by words.
+fn default_key(key: &str) -> String {
+    let key = if cfg!(target_os = "macos") {
+        key.to_string()
+    } else {
+        key.replace("cmd-", "ctrl-")
+    };
+    let mac = OperatingSystem::Mac;
+    Keystroke::parse_with_os(&key, mac).map_or(key, |k| k.unparse(mac))
 }
 
 /// `platform_key` for a key bound once at launch (GPUI keeps the text): kept for good off the
@@ -845,6 +853,29 @@ pub fn record(id: &'static str, cx: &mut App) {
     });
 }
 
+#[cfg(test)]
+mod default_tests {
+    use super::{clash, commands, refusal};
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::TestAppContext;
+
+    /// On this platform no command starts with another's key, or with an editing one.
+    #[gpui_kit::test]
+    fn every_default_is_free(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(AppSettings::default());
+            let all = commands();
+            for c in &all {
+                let other = clash(c.id, &c.key, &all, cx).map(|c| c.id);
+                assert_eq!(other, None, "{} has {}", c.id, c.key);
+                // (in the outline the Mac's ⌥⇧← and ⌥⇧→ select no words)
+                let headings = c.contexts == super::HEADINGS;
+                assert!(headings || refusal(c.id, &c.key).is_none(), "{}", c.id);
+            }
+        });
+    }
+}
+
 // the Mac: the tests press ⌘ keys
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
@@ -899,6 +930,8 @@ mod tests {
             assert_eq!(other("back", "cmd-b"), Some("bold"));
             assert_eq!(other("bold", "cmd-]"), Some("forward"));
             assert_eq!(other("move-up", "ctrl-shift-up"), None);
+            // as the recorder writes ⌥⌘B
+            assert_eq!(other("bold", "alt-cmd-b"), Some("bookmark"));
         });
     }
 
