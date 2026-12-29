@@ -21,6 +21,10 @@
 - Add a paragraph, equation, picture, table, section or list from a + beside the text, with ⌘↩,
   or with / in an empty paragraph, and type it on the page. Click under the text to go on writing.
   A document with no text opens as an empty page.
+- Click text that is in another file of the paper, and a note beside it names the file. **Edit
+  There**, or Return, opens it with the caret at the same word and the page where it was; a source
+  in the list of references leads to its entry in the .bib file. The status bar no longer lists the
+  files to open for a main file with no text of its own.
 - A picture, table, graph, equation or page break from the ribbon, the menu bar or a shortcut goes
   beside the caret's paragraph, as from the +, and no longer splits a word or a sentence. An
   equation has no blank line over it, which LaTeX would print as an empty line.

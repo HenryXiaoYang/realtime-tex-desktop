@@ -20,6 +20,8 @@ src/
     outline.rs         the section outline, and renaming, promoting and moving headings
     file_refs.rs       the names of files in the TeX, followed when the files move
     glyphmap.rs        click-to-source: glyph text aligned with the visible source
+    whose.rs           whose text a printed line is: the file and place a click is on, in a
+                       document of several files
     scan.rs            reading TeX without typesetting it: verbatim, formulas, pictures,
                        comments, groups, environments; text escaped as TeX
     caret.rs           where a caret stands among glyphs; typing, Enter, Tab, Backspace as edits
@@ -109,6 +111,7 @@ src/
       editing.rs       opening, typing in and leaving the box; undo
       selection.rs     block selection and block commands
       navigation.rs    hit-testing, clicks, scrolling, zoom
+      elsewhere.rs     the note beside text of another file, and going there
       menu.rs          the right-click menu: what the click was on, its rows, the Add templates
       spell.rs         spell checking with the system's checker
       export_progress.rs  how far a PDF export has got

@@ -177,6 +177,14 @@ fonts and ticks. Check the typeset pages for the final result.
   with its first letter: leave it empty and the document stays as it was. An equation opens the
   formula editor, a table asks for its size, a picture for its file. In an empty block the ribbon's
   styles and lists choose what it is, and Backspace makes a list or a heading a paragraph again.
+- In a paper split into files, the pages show all of it and you type in the file that is open. Click
+  text that is in another one and a note beside it says which: “This text is in results.tex”.
+  **Edit There**, or Return, opens that file with the caret at the same word, the page where it was.
+  It works from the main file, from any chapter and with edits not saved, on headings, captions,
+  tables, formulas and footnotes too; a source in the list of references leads to its entry in the
+  .bib file. Escape or a click elsewhere closes the note, and Go Back (⌘[) returns. A right-click on
+  such text has **Edit in** that file, and **Copy** for the paragraph as printed. There is no note
+  where the app cannot tell the file, as for words that a class or a macro prints on their own.
 - A click in the empty space under the last block starts a new last paragraph. A document with no
   text yet shows an empty page to type on.
 - The preamble (`\documentclass` … `\begin{document}`) prints nothing: it is edited as text at
