@@ -2,18 +2,18 @@
 
 ## Unreleased
 
-- A paper whose whole body is in one environment (`spacing`, `multicols`, `CJK*`) is edited paragraph
-  by paragraph like any other: a click puts the caret on the word clicked, and typing no longer
-  freezes the window. The same in long lists and paragraphs, and at the last words of a page.
-- A format over everything, or over text with an equation or a table in it, goes on the text alone,
-  headings, captions and cells included, and the document still typesets.
+- A paper whose whole body is in one environment (`spacing`, `multicols`, `CJK*`), a long list or a
+  long paragraph no longer freezes the window as you type, and a click puts the caret on the word
+  clicked.
+- Bold, a color or another format over a whole paper goes on its text alone, also in headings,
+  captions and tables, and the paper still typesets. Bold, italic and the like pressed again take it
+  off every paragraph.
 - Enter after a web address with a percent sign no longer closes the app, nor does a table or a
   `\usepackage` that is not finished.
-- Insert a table or a cross-reference into a long paper without a wait.
-- A figure made anew by its script shows on the pages after Recompile, not only in the exported PDF.
-- Photos and plots of many pixels are drawn smoother on the pages, and a page with several no longer
-  falls behind while you type. A large photo opened in a tab takes a small part of the memory it did.
-- The window no longer stops for a moment when the caret first enters a title, bold or italic text.
+- Insert a table or a cross-reference into a long paper, open a search result, type in a large table
+  or put the caret in a title or bold text without a wait.
+- A figure made anew by its script shows on the pages after Recompile. Photos and dense plots are
+  drawn smoother, a page with several keeps up as you type, and an opened photo takes less memory.
 - The terminal goes on after an accent key or an empty paste.
 - Replace All, its undo, paste and reload keep each paragraph of a long paper in place on the
   pages, and no longer freeze the window.
