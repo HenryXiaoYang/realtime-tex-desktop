@@ -222,10 +222,13 @@ fn front_end(src: &str) -> Option<usize> {
         "\\section",
         "\\chapter",
     ];
-    let ends = ends
-        .into_iter()
-        .filter_map(|e| super::preamble::find_live(&src[begin..], e));
-    Some(ends.min().map_or(begin, |e| begin + e))
+    // one pass, which the first of them stops: a long paper's text is not searched to its end
+    // for each one it does not have
+    let text = &src[begin..];
+    let end = text.match_indices('\\').map(|(i, _)| i).find(|&i| {
+        ends.iter().any(|e| text[i..].starts_with(e)) && !super::preamble::commented(text, i)
+    });
+    Some(end.map_or(begin, |e| begin + e))
 }
 
 /// How many `\author` commands the title page has: a journal's may have one for each.
@@ -495,6 +498,14 @@ pub fn set_head_foot(src: &str, key: &str, v: &str) -> Option<Change> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_title_page_ends_at_the_first_command_that_is_not_commented_out() {
+        let src =
+            "\\begin{document}\n% \\maketitle\n\\author{A}\n\\maketitle\n\\author{B}\n\\section{S}";
+        assert_eq!(authors(src), 1);
+        assert_eq!(meta(src, "author"), "A");
+    }
 
     const DOC: &str = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\nText.\n\\end{document}\n";
 
