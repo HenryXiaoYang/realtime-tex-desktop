@@ -1568,6 +1568,36 @@ mod tests {
         });
     }
 
+    /// Bold over several paragraphs and pressed again: as it was, and each press one undo step.
+    #[gpui_kit::test]
+    fn a_format_over_paragraphs_is_taken_off_by_pressing_it_again(cx: &mut TestAppContext) {
+        let (doc, cx) = doc(
+            "again",
+            "One.\n\n\\section{Two}\n\nThree \\emph{and} on.",
+            cx,
+        );
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.to_string();
+            for cmd in ["textbf", "textit", "underline", "sout", "texttt"] {
+                spans(d);
+                let (lo, hi) = (d.source.find("One").unwrap(), d.source.find(TAIL).unwrap());
+                d.set_caret(lo, cx);
+                d.extending(cx, |d, cx| d.set_caret(hi, cx));
+                d.format(FormatOp::Inline(cmd), window, cx);
+                let on = d.source.to_string();
+                assert_eq!(on.matches(&format!("\\{cmd}{{")).count(), 3, "{on}");
+                spans(d);
+                d.format(FormatOp::Inline(cmd), window, cx);
+                let body = |s: &str| s[s.find("\\begin{document}").unwrap()..].to_string();
+                assert_eq!(body(&d.source), body(&base));
+                d.undo(window, cx);
+                assert_eq!(d.source, on);
+                d.undo(window, cx);
+                assert_eq!(d.source, base);
+            }
+        });
+    }
+
     /// While rtex has not told where the last edit's blocks are, a block waits; with no rtex to
     /// tell, the status bar says so.
     #[gpui_kit::test]

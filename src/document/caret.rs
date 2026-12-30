@@ -927,6 +927,11 @@ fn extra_arguments(name: &str) -> usize {
     }
 }
 
+/// Whether `name` is formatting that takes its text and nothing else (`\textbf{…}`).
+pub(super) fn takes_one(name: &str) -> bool {
+    FORMAT.contains(&name) && extra_arguments(name) == 0
+}
+
 /// Deleting the selection `lo..hi` of `src` (offsets of caret stops): everything in it goes
 /// except the markup it only partly holds, which stays whole — the `}` of a group opened
 /// before it, the `\\textbf{` of one closed after it, an environment's `\\begin` or `\\end` whose

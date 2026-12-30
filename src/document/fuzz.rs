@@ -927,7 +927,16 @@ fn fuzz_formatting() {
                     src: out,
                     sel: fm.select,
                 };
-                if let Some(kind) = judge(&next, name, op) {
+                let again = judge(&next, name, op).or_else(|| {
+                    let cmd = name.strip_prefix("toggle ")?;
+                    let new = |s: &str| !s.contains(&format!("\\{cmd}")) && !s.contains("\\emph");
+                    let off = op(&next.src, 0..next.src.len(), next.sel.clone())?;
+                    let mut back = next.src.clone();
+                    back.replace_range(off.range, &off.text);
+                    let stays = !case.sel.is_empty() && new(&case.src) && back != case.src;
+                    stays.then(|| format!("{name}: is not taken off"))
+                });
+                if let Some(kind) = again {
                     let kind = format!("{kind} (the second time)");
                     if seen.insert(kind.clone()) {
                         f.note(kind, &next.marked());

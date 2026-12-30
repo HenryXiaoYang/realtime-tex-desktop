@@ -411,8 +411,10 @@ fn segments(src: &str, sel: Range<usize>, open: &str) -> Vec<Range<usize>> {
                     && let Some(opening) = &g.opening
                     && g.before == between.len()
                 {
-                    // (the command may take another)
-                    command = Some(opening.start);
+                    // (the command may take another, but `\textbf` or none does not)
+                    let name = text[opening.clone()].trim_matches(['\\', '{', ' ']);
+                    let more = !name.is_empty() && !caret::takes_one(name);
+                    command = more.then_some(opening.start);
                     continue;
                 }
                 let group = group.map(|g| (g.opening, g.declared));
@@ -599,44 +601,139 @@ fn word_at(src: &str, off: usize) -> Option<Range<usize>> {
     Some(start..off + after)
 }
 
-/// Toggle inline command `cmd` (`textbf`…) over `sel` in `block`: off, by splitting the group of
-/// it that holds the selection; else on, wrapping it. With no selection: the word at the caret,
+/// `src[r]` without `cuts`, which are in order and apart.
+fn without(src: &str, r: Range<usize>, cuts: &[Range<usize>]) -> String {
+    let (mut out, mut at) = (String::new(), r.start);
+    let from = cuts.partition_point(|c| c.end <= r.start);
+    for c in cuts[from..].iter().take_while(|c| c.start < r.end) {
+        out.push_str(&src[at..c.start.max(at)]);
+        at = c.end;
+    }
+    out.push_str(&src[at.min(r.end)..r.end]);
+    out
+}
+
+/// Take commands `names` off `sel` when all of its text is in their groups: what of those is outside
+/// `sel` is wrapped again.
+fn take_off(src: &str, block: Range<usize>, sel: Range<usize>, names: &[&str]) -> Option<Fmt> {
+    struct Group {
+        start: usize,
+        open: usize,
+        close: usize,
+    }
+    let verbatim = super::scan::verbatim_regions(&src[block.clone()]);
+    let mut verbatim = verbatim.into_iter().peekable();
+    let mut found = vec![];
+    let mut i = block.start;
+    while i < sel.end {
+        if let Some(v) = verbatim.next_if(|v| block.start + v.start <= i) {
+            i = i.max(block.start + v.end);
+            continue;
+        }
+        let start = i;
+        i += 1;
+        if src.as_bytes()[start] == b'%' {
+            i += src[i..].find('\n').unwrap_or(src.len() - i);
+        }
+        if src.as_bytes()[start] != b'\\' {
+            continue;
+        }
+        if let Some(Some(end)) = super::preamble::literal_end(src, start) {
+            i = end;
+            continue;
+        }
+        let letters = src.as_bytes()[i..].iter();
+        let name = letters.take_while(|c| c.is_ascii_alphabetic()).count();
+        let name = &src[i..i + name];
+        i += name.len().max(1);
+        if !names.contains(&name) {
+            continue;
+        }
+        let open = src.len() - src[i..].trim_start().len();
+        let group = src[open..].starts_with('{').then(|| group_close(src, open));
+        if let Some(close) = group.flatten() {
+            let around = open < sel.start && sel.end <= close;
+            if around || sel.start.max(open + 1) < sel.end.min(close) {
+                found.push(Group { start, open, close });
+            }
+        }
+    }
+    // one in another goes too, but an `\emph` in an `\textit` was there before it
+    let (mut groups, mut markup) = (Vec::<Group>::new(), vec![]);
+    for g in found {
+        let outer = groups.last().is_none_or(|o| o.close < g.start);
+        if outer || src[g.start + 1..].starts_with(names[0]) {
+            markup.extend([g.start..g.open + 1, g.close..g.close + 1]);
+        }
+        if outer {
+            groups.push(g);
+        }
+    }
+    markup.sort_by_key(|m| m.start);
+    let (first, last) = (groups.first()?, groups.last()?);
+    let plain = |r: Range<usize>| without(src, r, &markup);
+    let sel = match first.start < sel.start {
+        true => sel.start.max(first.open + 1)..sel.end,
+        false => sel,
+    };
+    let command = |g: &Group| &src[g.start..=g.open];
+    if !(first.open < sel.start && sel.end <= first.close) {
+        let runs = segments(src, sel.clone(), command(first));
+        let whole: Vec<_> = groups.iter().map(|g| g.start..g.close + 1).collect();
+        let bare = |r: &Range<usize>| has_visible(&without(src, r.clone(), &whole));
+        if runs.is_empty() || runs.iter().any(bare) {
+            return None;
+        }
+    }
+    let again = |g: &Group, r: Range<usize>| {
+        let mut runs = segments(src, r.clone(), command(g));
+        let blank = |r: Range<usize>| src[r].bytes().all(|c| c == b' ');
+        if let Some(run) = runs.first_mut().filter(|run| blank(r.start..run.start)) {
+            run.start = r.start;
+        }
+        if let Some(run) = runs.last_mut().filter(|run| blank(run.end..r.end)) {
+            run.end = r.end;
+        }
+        let (mut out, mut at) = (String::new(), r.start);
+        for run in runs {
+            out += &plain(at..run.start);
+            out += &[command(g), &src[run.clone()], "}"].concat();
+            at = run.end;
+        }
+        out + &plain(at..r.end)
+    };
+    let (mut range, mut text) = (sel.clone(), String::new());
+    if first.start < sel.start {
+        range.start = first.start;
+        text = again(first, first.open + 1..sel.start);
+    }
+    let from = range.start + text.len();
+    text += &plain(sel.clone());
+    let to = range.start + text.len();
+    if last.close >= sel.end {
+        range.end = last.close + 1;
+        text += &again(last, sel.end..last.close);
+    }
+    Some(Fmt {
+        range,
+        text,
+        select: from..to,
+        packages: vec![],
+    })
+}
+
+/// Toggle inline command `cmd` (`textbf`…) over `sel` in `block`: off, by splitting the groups of
+/// it that hold all of the selection; else on, wrapping it. With no selection: the word at the caret,
 /// else an empty group to type into (or, inside such a group, a split there to type out of it).
 pub fn toggle_inline(src: &str, block: Range<usize>, sel: Range<usize>, cmd: &str) -> Option<Fmt> {
-    let same = |n: &str| n == cmd || (cmd == "textit" && n == "emph");
-    let packages: Vec<&'static str> = inline_package(cmd).into_iter().collect();
-    if let Some((start, open, close)) = enclosing(src, block, sel.clone(), same) {
-        let prefix = &src[start..=open];
-        let (before, mid, after) = (
-            &src[open + 1..sel.start],
-            &src[sel.clone()],
-            &src[sel.end..close],
-        );
-        let mut text = String::new();
-        if has_visible(before) {
-            text.push_str(prefix);
-            text.push_str(before);
-            text.push('}');
-        } else {
-            text.push_str(before);
-        }
-        let from = start + text.len();
-        text.push_str(mid);
-        let to = start + text.len();
-        if has_visible(after) {
-            text.push_str(prefix);
-            text.push_str(after);
-            text.push('}');
-        } else {
-            text.push_str(after);
-        }
-        return Some(Fmt {
-            range: start..close + 1,
-            text,
-            select: from..to,
-            packages: vec![],
-        });
+    let names: &[&str] = match cmd {
+        "textit" => &["textit", "emph"],
+        _ => &[cmd],
+    };
+    if let Some(off) = take_off(src, block, sel.clone(), names) {
+        return Some(off);
     }
+    let packages: Vec<&'static str> = inline_package(cmd).into_iter().collect();
     let sel = if sel.is_empty() {
         match word_at(src, sel.start) {
             Some(w) => w,
@@ -1771,6 +1868,15 @@ c &=& d
                 "{\\small One\n\ntwo} {\\large three}",
                 "{\\small \\textbf{One}\n\n\\textbf{two}} \\textbf{{\\large three}}",
             ),
+            (
+                "{\\large One} {\\small two\n\nthree}",
+                "\\textbf{{\\large One}} {\\small \\textbf{two}\n\n\\textbf{three}}",
+            ),
+            // and what is beside it is not left out
+            (
+                "\\emph{One} {\\small two\n\nthree}",
+                "\\textbf{\\emph{One}} {\\small \\textbf{two}\n\n\\textbf{three}}",
+            ),
         ] {
             assert_eq!(bold(src), want);
         }
@@ -1783,6 +1889,83 @@ c &=& d
         // nothing but a formula
         let src = "\\[ a \\]";
         assert_eq!(bold(src, 0..src.len(), 0..src.len()), None);
+    }
+
+    #[test]
+    fn a_second_press_takes_a_format_off_every_paragraph() {
+        let bold = |s: &str, b, r| toggle_inline(s, b, r, "textbf");
+        let it = |s: &str, b, r| toggle_inline(s, b, r, "textit");
+        let on = "one \\textbf{[two}\n\n\\textbf{three]} four";
+        assert_eq!(run(on, bold), "one [two\n\nthree] four");
+        // selected from outside, or only a part of the first and the last
+        let on = "[\\textbf{one}\n\n\\section{\\textbf{two}}\\label{a}\n$$ x $$\n\\textbf{three}]";
+        assert_eq!(
+            run(on, bold),
+            "[one\n\n\\section{two}\\label{a}\n$$ x $$\nthree]"
+        );
+        assert_eq!(
+            run(
+                "\\textbf{one t[wo}\n\n\\textbf{three}\n\n\\textbf{fo]ur}",
+                bold
+            ),
+            "\\textbf{one t}[wo\n\nthree\n\nfo]\\textbf{ur}"
+        );
+        // one paragraph is not bold yet: all of them are made so
+        assert_eq!(
+            run("[\\textbf{one}\n\ntwo]", bold),
+            "\\textbf{[\\textbf{one}}\n\n\\textbf{two]}"
+        );
+        // bold in bold goes as well, and other formats stay
+        assert_eq!(
+            run("\\textbf{[a \\textbf{b} \\emph{c}]}", bold),
+            "[a b \\emph{c}]"
+        );
+        assert_eq!(
+            run("[\\emph{\\textbf{a}}\n\nb]", it)
+                .matches("emph")
+                .count(),
+            1
+        );
+        assert_eq!(
+            run("[\\emph{a}\n\n\\textit{b \\emph{c}}]", it),
+            "[a\n\nb \\emph{c}]"
+        );
+        // a group that is only begun before the selection
+        assert_eq!(
+            run("\\textbf{a \\emph{b [c} d]}", bold),
+            "\\textbf{a} \\emph{\\textbf{b }[c} d]"
+        );
+        // a comment's or a listing's is not a format
+        let src = "% \\textbf{a}\n[\\textbf{b}\n\n\\verb|\\textbf{c}|]";
+        assert_eq!(run(src, bold), "% \\textbf{a}\n[b\n\n\\verb|\\textbf{c}|]");
+    }
+
+    /// Pressed again, over what it left selected or over everything, a format leaves each paper as
+    /// it was.
+    #[test]
+    fn a_format_put_on_a_paper_and_taken_off_changes_nothing() {
+        for src in PAPERS {
+            for cmd in ["textbf", "textit", "underline", "uline", "sout"] {
+                // (with none of it before)
+                let own = ["\\textbf{", "\\emph{"];
+                let src = own
+                    .iter()
+                    .fold(src.to_string(), |s, c| s.replace(c, "\\textsf{"));
+                let begin = src.find("\\begin{document}").unwrap() + 17;
+                let end = src.find("\\end{document}").unwrap();
+                let body = super::super::trim(&src, begin..end);
+                let on = toggle_inline(&src, body.clone(), body.clone(), cmd).unwrap();
+                let mut out = src.clone();
+                out.replace_range(on.range, &on.text);
+                let all = body.start..body.end + out.len() - src.len();
+                for sel in [on.select, all.clone()] {
+                    let off = toggle_inline(&out, all.clone(), sel, cmd).unwrap();
+                    let mut back = out.clone();
+                    back.replace_range(off.range, &off.text);
+                    assert_eq!(back, src, "{cmd}");
+                }
+            }
+        }
     }
 
     /// Every paper compiles with all of its text formatted:

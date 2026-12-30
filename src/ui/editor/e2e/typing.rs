@@ -1093,21 +1093,40 @@ fn a_format_over_everything_typesets(cx: &mut TestAppContext) {
     use super::super::FormatOp;
     use crate::document::format::Size;
     let tex = "\\documentclass{article}\n\\usepackage{amsmath,graphicx}\n\\begin{document}\n\\section{Heat}\\label{s}\nText before \\ref{e}.\n\\begin{equation}\\label{e}\n  E = mc^2\n\\end{equation}\nText after.\n\n\\begin{align*}\n  a &= b \\\\\n  c &= d\n\\end{align*}\n\n\\begin{table}[ht]\n  \\centering\n  \\caption{Rates}\n  \\begin{tabular}{lr}\n    \\hline\n    Name & \\multicolumn{1}{c}{Rate} \\\\\n    \\hline\n    One & 2 \\\\\n  \\end{tabular}\n\\end{table}\n\n\\begin{figure}[ht]\n  \\centering\n  \\includegraphics[width=2cm]{pic.png}\n  \\caption{A picture}\n\\end{figure}\n\nThe end.\n\\end{document}\n";
-    let (doc, cx) = open(cx, scratch("format-all", tex), "main.tex", 4);
-    for op in [
-        FormatOp::Inline("textbf"),
-        FormatOp::Inline("sout"),
-        FormatOp::Color("red".into()),
-        FormatOp::Size(Size::Named("large")),
-    ] {
-        let what = format!("{op:?}");
-        doc.update_in(cx, |d, window, cx| {
-            d.select_all_text(cx);
-            d.format(op, window, cx);
-        });
-        let new = super::src(cx, &doc);
-        assert!(new.contains("  E = mc^2\n") && new != tex, "{what}: {new}");
-        super::typesets_and_undoes(cx, &doc, tex, &what);
+    // (its paragraphs are found by the app where they are all in an environment)
+    let wrapped = tex.replace("\\begin{document}", "\\begin{document}\n\\begin{sloppypar}");
+    let wrapped = wrapped.replace("\\end{document}", "\\end{sloppypar}\n\\end{document}");
+    for (name, tex) in [("format-all", tex), ("format-wrapped", &wrapped)] {
+        let (doc, cx) = open(cx, scratch(name, tex), "main.tex", 4);
+        for op in [
+            FormatOp::Inline("textbf"),
+            FormatOp::Inline("sout"),
+            FormatOp::Color("red".into()),
+            FormatOp::Size(Size::Named("large")),
+        ] {
+            let what = format!("{name} {op:?}");
+            let press = |cx: &mut gpui_kit::VisualTestContext| {
+                doc.update_in(cx, |d, window, cx| {
+                    d.select_all_text(cx);
+                    d.format(op.clone(), window, cx);
+                });
+                super::src(cx, &doc)
+            };
+            let new = press(cx);
+            assert!(new.contains("  E = mc^2\n") && new != tex, "{what}: {new}");
+            super::typesets_and_undoes(cx, &doc, tex, &what);
+            if let FormatOp::Inline(cmd) = op {
+                press(cx);
+                calm(cx, &doc);
+                let off = press(cx);
+                assert!(!off.contains(&format!("\\{cmd}{{")), "{what}, again: {off}");
+                for _ in 0..2 {
+                    doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+                }
+                assert_eq!(super::src(cx, &doc), tex, "{what}, undone");
+                calm(cx, &doc);
+            }
+        }
     }
 }
 
