@@ -438,7 +438,6 @@ impl Resources {
             .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         let page = info.page.unwrap_or(1).max(1) - 1;
         let stamp = stamp(&file);
-        // what is left of the file was drawn from it as it is now
         self.pictures.retain(|p| p.file != file || p.stamp == stamp);
         // a bitmap goes between the page's pixels, which softens the thin lines of a plot with no
         // more pixels than its place; at half as many again they stay as sharp
@@ -452,7 +451,6 @@ impl Resources {
                     let drawn = pdf_page(&file, page, w, h, false);
                     ((u32::MAX, u32::MAX), drawn)
                 } else {
-                    // (one that cannot be read is not in any size)
                     bitmap(&file, w, h).map_or(((0, 0), None), |(own, pm)| (own, Some(pm)))
                 };
                 Picture {

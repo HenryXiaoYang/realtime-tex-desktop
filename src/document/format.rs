@@ -411,7 +411,6 @@ fn segments(src: &str, sel: Range<usize>, open: &str) -> Vec<Range<usize>> {
                     && let Some(opening) = &g.opening
                     && g.before == between.len()
                 {
-                    // (the command may take another, but `\textbf` or none does not)
                     let name = text[opening.clone()].trim_matches(['\\', '{', ' ']);
                     let more = !name.is_empty() && !caret::takes_one(name);
                     command = more.then_some(opening.start);

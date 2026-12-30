@@ -1071,7 +1071,7 @@ pub fn unpaired(src: &str, lo: usize, hi: usize) -> (Vec<Range<usize>>, Vec<Rang
     items.sort_by_key(|r| r.start);
     keep.extend(open.into_iter().map(|(a, b, _)| a..b));
     keep.sort_by_key(|r| r.start);
-    // (a group's command, found over what is before the group, can be over another that stays)
+    // (`group_command` steps back over the groups before, so the `}` of `}{` can be in both)
     keep.dedup_by(|next, r| {
         let over = next.start < r.end;
         r.end = if over { r.end.max(next.end) } else { r.end };
@@ -2260,7 +2260,6 @@ mod tests {
         assert_eq!(delete_range(src, lo, hi).text, "\n\\begin{verbatim}\n");
     }
 
-    /// The command of a group is looked for before it, which can be over a brace that stays.
     #[test]
     fn markup_that_stays_does_so_once_where_a_group_opens_after_one_that_closes() {
         let src = "\\textcolor{red\n\n}{One.\n\nTwo.}";

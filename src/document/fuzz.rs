@@ -2142,8 +2142,7 @@ fn fuzz_wrapped_papers() {
         }
     }
     f.report();
-    // (what is known only by its place among other lines can be taken for the one beside it: a few
-    // words in ten thousand)
+    // (a line known only by its place among others can go to the piece beside its own)
     assert!(wrong * 1000 < known, "{wrong} words of {known} are others");
     assert!(known * 10 > seen * 6, "{known} words of {seen} are known");
 }

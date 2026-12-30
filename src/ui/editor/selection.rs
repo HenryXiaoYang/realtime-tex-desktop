@@ -152,8 +152,7 @@ impl Doc {
         }
     }
 
-    /// The source of blocks `lo..=hi`, marked as such for a paste back here. (Of an environment
-    /// around only some of them the copy has neither end.)
+    /// The source of blocks `lo..=hi`, marked as such for a paste back here.
     pub(super) fn copy_blocks(&self, lo: usize, hi: usize, cx: &mut App) {
         if let Some((r, _)) = self.blocks_source(lo, hi) {
             let t = caret::copied(&self.source, r);
@@ -178,7 +177,6 @@ impl Doc {
             .bytes()
             .take_while(|c| c.is_ascii_whitespace())
             .count();
-        // (of an environment around only some of them, its `\begin` or `\end` stays)
         let kept = caret::delete_range(&self.source, r.start, r.end).text;
         let end = r.end + if kept.is_empty() { ws } else { 0 };
         self.leave(window, cx);

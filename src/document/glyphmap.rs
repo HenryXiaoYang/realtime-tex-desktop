@@ -787,8 +787,8 @@ fn align(a: &[char], b: &[char]) -> Vec<i64> {
     out
 }
 
-/// `align` for what a page ends with, after words that surely match: of two places as good it takes
-/// the first, beside those words, as the block can go on over the next page.
+/// `align`, but of two places as good it takes the first, not the last: the block can go on over the
+/// next page.
 fn align_after(a: &[char], b: &[char]) -> Vec<i64> {
     let turn = |s: &[char]| s.iter().rev().copied().collect::<Vec<_>>();
     let last = b.len() as i64 - 1;

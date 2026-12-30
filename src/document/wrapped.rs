@@ -15,9 +15,8 @@ use std::sync::Arc;
 /// document's own.
 pub(super) const EDGE: &str = "Edge";
 
-/// Environments that set what is in them otherwise and are nothing themselves (starred too).
-/// Others are when a section begins in them. Each with how many `{…}` it takes: a group after them
-/// is of the text.
+/// Environments that only change how their text is set (starred too), and how many `{…}` each takes:
+/// a group after them is of the text. Any other wraps text when a section begins in it.
 const WRAPPERS: &[(&str, usize)] = &[
     ("spacing", 1),
     ("singlespace", 0),
@@ -79,7 +78,7 @@ pub(super) fn wrapper_arguments(env: &str) -> Option<usize> {
     Some(WRAPPERS.iter().find(|w| w.0 == name)?.1)
 }
 
-/// Begins a part of a paper, which only an environment around its text has in it.
+/// Commands that an environment has in it only when it is around the text of a paper.
 const SECTIONS: &[&str] = &["\\section", "\\chapter", "\\subsection"];
 
 /// `spans` with each that wraps other text cut into what is in it, if there is one: then the lines
@@ -119,7 +118,6 @@ pub(super) fn unwrap(
     let nobodys = free.drain(..);
     lines.extend(nobodys.filter_map(|r| Some((place(&r)?, None, r))));
     lines.sort_by_key(|l| l.0);
-    // the lines of a paragraph go together
     let groups: Vec<&[Placed]> = lines.chunk_by(same_paragraph).collect();
     let printed: Vec<Vec<char>> = groups
         .iter()
@@ -164,7 +162,7 @@ fn pieces(span: &Span, src: &str) -> Option<Vec<Span>> {
         return None;
     }
     let cut = cut(text).0;
-    // (around one paragraph or table alone it is edited with it)
+    // (an environment around one paragraph or table alone is one block with it)
     let edges = cut.iter().filter(|p| p.1 == EDGE).count();
     let piece = |(at, kind): (Range<usize>, &str)| Span {
         id: span.id,
@@ -459,11 +457,10 @@ fn share_out(
         known.map(|k| (k, false)).or(voted).or_else(|| noted(g))
     };
     let at: Vec<Option<(usize, bool)>> = votes.iter().enumerate().map(place).collect();
-    // (what each piece has, less its notes)
-    let texts_of: Vec<usize> = (0..from.len()).filter(|&t| !from[t].1).collect();
+    let own_text: Vec<usize> = (0..from.len()).filter(|&t| !from[t].1).collect();
     let titles: Vec<Vec<&[char]>> = (0..pieces.len())
         .map(|k| match pieces[k].kind == "Heading" {
-            true => written.text(texts_of[k]),
+            true => written.text(own_text[k]),
             false => vec![],
         })
         .collect();
@@ -587,8 +584,7 @@ fn fill(
         let after = (to..at.len()).find(|g| known[*g].is_some() && !note(*g));
         let after = after.and_then(|g| at[g]);
         let (lo, hi) = (before.unwrap_or(0), after.unwrap_or(pieces.len() - 1));
-        // (beside a float from further on or before they are of what goes on after the one, or leads
-        // to the other)
+        // (when `lo > hi` a float written elsewhere is beside them: the pieces next to each are tried)
         let (next, prev) = match lo <= hi {
             true => (hi, hi + 1),
             false => {
@@ -607,8 +603,8 @@ fn fill(
             let or_none = |yes: bool, v: f64| if yes { v } else { 0.0 };
             same as f64 / words.max(1) as f64 + or_none(empty[k], 0.2) + or_none(formula, 0.5)
         };
-        // shortcut: past a million pairs (no word of the pages is in the source) all go to the
-        // first; a banded search if such a document turns up
+        // shortcut: past a million pairs in one gap all its lines go to the first; a banded search
+        // if such a document turns up
         if between.is_empty() || between.len() * (to - from) > 1_000_000 {
             at[from..to].fill(between.first().copied().or(before).or(after));
             from = to;

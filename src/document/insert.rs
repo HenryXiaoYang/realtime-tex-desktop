@@ -494,7 +494,7 @@ struct Envs<'a> {
     src: &'a str,
     /// The backslashes not read yet.
     ahead: std::iter::Peekable<std::str::MatchIndices<'a, char>>,
-    /// Their names, without a star, outermost first.
+    /// The names of the open environments, without a star, outermost first.
     open: Vec<&'a str>,
 }
 

@@ -75,7 +75,7 @@ pub(super) fn kill_group(pid: u32) {
         .status();
 }
 
-/// (in one write: `v` straight into the pipe is a system call for each of its pieces)
+/// Sends `v` as one line in one write: straight into the pipe each of its pieces is a system call.
 fn write_command(stdin: &mut impl Write, v: &Value) {
     if std::env::var_os("RTD_LOG").is_some() {
         eprintln!("-> {v}");
