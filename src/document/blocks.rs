@@ -440,10 +440,11 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         } else {
             vec![]
         };
-        // runs of rows with the same display flag, matched to the pieces in order
+        // runs of rows with the same display flag, matched to the pieces in order (TeX sets an
+        // empty line, of no height, over an equation that starts its paragraph)
         let mut runs: Vec<(bool, Vec<PlacedRow>)> = vec![];
         if segs.len() > 1 {
-            for r in rows.iter().cloned() {
+            for r in rows.iter().filter(|r| r.bbox[1] < r.bbox[3]).cloned() {
                 match runs.last_mut() {
                     Some((d, v)) if *d == r.display => v.push(r),
                     _ => runs.push((r.display, vec![r])),
@@ -1020,6 +1021,64 @@ mod tests {
                 );
             }
             assert!(kept > 500, "{kept}");
+        }
+    }
+
+    /// TeX sets an empty line over an equation that starts its paragraph: the text after the
+    /// equation is a block of its own all the same, which takes the caret.
+    #[test]
+    fn text_after_an_equation_that_starts_its_paragraph_is_a_block() {
+        use crate::engine::{ByteRange, PageUpdate};
+        let (shown, after) = ("\\[ a = b \\]", "Text after it.");
+        let body = format!("{shown}\n{after}");
+        for (open, close) in [
+            ("", ""),
+            ("\\begin{spacing}{1.2}\nOne.\n\n", "\n\\end{spacing}"),
+        ] {
+            let src = format!("{open}{body}{close}");
+            let line = |n: usize, h: f64, gsign: i64, text: &str| {
+                let y = n as f64 * 1e6;
+                let glyphs = text.chars().enumerate().filter(|g| g.1 != ' ');
+                let glyphs = glyphs.map(|(i, c)| {
+                    serde_json::json!(["g", 1, c as u32, 1, i as f64 * 4e5, y, 3e5, 0])
+                });
+                serde_json::json!({"unit": 1, "par": n, "x": 0, "y": y, "w": 1e7, "h": h, "d": 0,
+                    "gsign": gsign, "items": glyphs.collect::<Vec<_>>()})
+            };
+            let mut lines = vec![
+                line(2, 0.0, 1, ""),
+                line(3, 5e5, 0, "a = b"),
+                line(4, 5e5, 1, after),
+            ];
+            if !open.is_empty() {
+                lines.insert(0, line(1, 5e5, 1, "One."));
+            }
+            let page: PageUpdate = serde_json::from_value(serde_json::json!({"page": 1,
+                "dl": {"fonts": {"1": {"id": 1, "size": 655360.0}}, "lines": lines}}))
+            .unwrap();
+            let placed = serde_json::from_value(serde_json::json!({"par_id": 1, "fragments":
+                [{"page": 1, "first_line": 1, "x": 0, "xs": [0], "baselines": [2e6]}]}));
+            let mut preview = Preview::default();
+            preview.apply_layout(vec![page], 1, vec![placed.unwrap()], None);
+            let span = Span {
+                id: 1,
+                range: ByteRange {
+                    start: 0,
+                    end: src.len(),
+                },
+                kind: if open.is_empty() { "Body" } else { "Env" }.into(),
+            };
+            let all = blocks(&[span], &src, &preview);
+            let told: Vec<_> = all
+                .iter()
+                .map(|b| {
+                    let rows: Vec<_> = b.rows.iter().map(|r| &r.row).collect();
+                    let printed = crate::document::glyphmap::plain_text_of(&rows);
+                    (&src[b.range.clone()], printed)
+                })
+                .collect();
+            let last: Vec<_> = told.iter().rev().take(2).rev().cloned().collect();
+            assert_eq!(last, [(shown, "a = b".into()), (after, after.into())]);
         }
     }
 
