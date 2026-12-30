@@ -61,7 +61,7 @@ pub(super) fn literal_end(src: &str, at: usize) -> Option<Option<usize>> {
             .trim_start_matches(|c: char| c.is_ascii_alphabetic())
             .len()];
     let braced = ["url", "nolinkurl", "path", "href"].contains(&name);
-    if !braced && !["verb", "lstinline"].contains(&name) {
+    if !braced && !["verb", "Verb", "lstinline"].contains(&name) {
         return None;
     }
     let line = &rest[name.len()..];

@@ -2463,6 +2463,103 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Blocks from in an environment to outside it, moved, copied or duplicated: each environment
+    /// keeps its two ends, and no text is lost.
+    #[gpui_kit::test]
+    fn blocks_over_an_environments_edge_keep_it_whole(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-over-edge-{}", std::process::id()));
+        let parts = [
+            ("First.", "Body"),
+            (
+                "\\begin{spacing}{1.5}\nSecond.\n\nThird.\n\\end{spacing}",
+                "Env",
+            ),
+            ("Fourth.", "Body"),
+            (
+                "\\begin{multicols}{2}\nFifth.\n\nSixth.\n\\end{multicols}",
+                "Env",
+            ),
+        ];
+        let body = parts.map(|p| p.0).join("\n\n");
+        let (doc, cx) = doc_of(&dir, &body, cx);
+        let words = |s: &str| -> Vec<String> {
+            let body = &s[s.find("\\begin{document}").unwrap()..];
+            let words = body.split_whitespace().filter(|w| w.ends_with('.'));
+            words.map(str::to_string).collect()
+        };
+        doc.update_in(cx, |d, window, cx| {
+            let was = d.source.to_string();
+            let spans = parts.iter().zip(1..).map(|((text, kind), id)| {
+                let start = was.find(text).unwrap();
+                let range = ByteRange {
+                    start,
+                    end: start + text.len(),
+                };
+                let kind = kind.to_string();
+                Span { id, range, kind }
+            });
+            let spans: Vec<Span> = spans.collect();
+            let all = words(&was);
+            for (lo, hi) in (0..6).flat_map(|lo| (lo..6).map(move |hi| (lo, hi))) {
+                for act in ["duplicate", "up", "down", "copy", "cut"] {
+                    d.blocks.take_spans(spans.clone());
+                    d.blocks.rebuild(&d.source, &d.preview);
+                    assert_eq!(d.blocks.len(), 6);
+                    let start = |d: &Doc, i: usize| d.blocks[i].range.start;
+                    d.select_blocks(start(d, lo), start(d, hi));
+                    let mut want = all.clone();
+                    let chosen = all[lo..=hi].to_vec();
+                    match act {
+                        "duplicate" => {
+                            d.duplicate_blocks(lo, hi, cx);
+                            want.splice(hi + 1..hi + 1, chosen);
+                        }
+                        "up" => {
+                            d.move_blocks(lo, hi, true, cx);
+                            want[lo.saturating_sub(1)..=hi].rotate_left(usize::from(lo > 0));
+                        }
+                        "down" => {
+                            d.move_blocks(lo, hi, false, cx);
+                            want[lo..=(hi + 1).min(5)].rotate_right(usize::from(hi < 5));
+                        }
+                        "copy" => {
+                            d.copy_blocks(lo, hi, cx);
+                            d.select_blocks(start(d, 5), start(d, 5));
+                            d.paste(false, true, cx);
+                            want.extend(chosen);
+                        }
+                        _ => {
+                            d.copy_blocks(lo, hi, cx);
+                            d.delete_blocks(lo, hi, window, cx);
+                            assert!(crate::document::scan::balanced(&d.source), "{}", d.source);
+                            want.drain(lo..=hi);
+                            assert_eq!(words(&d.source), want, "cut {lo} to {hi}");
+                            let end = d.source.find("\\end{document}").unwrap();
+                            d.set_caret(end, cx);
+                            d.paste(false, true, cx);
+                            want.extend(chosen);
+                        }
+                    }
+                    let now = d.source.to_string();
+                    assert_eq!(words(&now), want, "{act} {lo} to {hi}: {now}");
+                    assert!(
+                        crate::document::scan::balanced(&now),
+                        "{act} {lo} to {hi}: {now}"
+                    );
+                    if matches!(act, "up" | "down") && now != was {
+                        let (a, b) = d.selected.unwrap();
+                        let at = [(a, lo), (b, hi)];
+                        assert!(at.iter().all(|(o, i)| now[*o..].starts_with(&all[*i])));
+                    }
+                    while d.source != was {
+                        d.undo(window, cx);
+                    }
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// What one act does to a selection is one undo step, with a few steps kept and with as many as
     /// are kept (200).
     #[gpui_kit::test]
