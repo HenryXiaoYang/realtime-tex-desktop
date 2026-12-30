@@ -600,7 +600,7 @@ impl Workspace {
                                 "PDF exported",
                             )),
                             None => d.child(
-                                beui::loader::Loader::new("export-progress")
+                                crate::ui::controls::waiting("export-progress")
                                     .size(px(14.0))
                                     .aria_label("Exporting the PDF"),
                             ),

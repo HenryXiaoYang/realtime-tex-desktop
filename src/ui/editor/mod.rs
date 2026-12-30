@@ -54,7 +54,6 @@ use crate::ui::actions::*;
 use crate::ui::controls::{Button, context_menu, tooltip};
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 use crate::ui::{MONO, palette};
-use beui::loader::Loader;
 use blank::{Blank, Hover, Room};
 use blocks::Blocks;
 pub(crate) use disk::read as read_text;
@@ -1434,7 +1433,11 @@ impl Doc {
                     .items_center()
                     .gap_2()
                     .when(self.rtex.is_some(), |d| {
-                        d.child(Loader::new("typesetting").size(px(24.0)).text_color(muted))
+                        d.child(
+                            crate::ui::controls::waiting("typesetting")
+                                .size(px(24.0))
+                                .text_color(muted),
+                        )
                     })
                     .child(div().text_sm().child(title))
                     .child(

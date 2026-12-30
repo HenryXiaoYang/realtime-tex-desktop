@@ -2196,6 +2196,25 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// LaTeX can run for a long time: the spinner that says so must not ask for every frame of
+    /// the screen, as each one draws the whole window.
+    #[gpui_kit::test]
+    fn compiling_does_not_redraw_every_frame(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-spinner-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "text.", cx);
+        doc.update(cx, |d, cx| {
+            typeset(d, &[("text.", &[("text.", 100.0)])]);
+            d.compiling = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // (what a first drawing asks for once is run first)
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| assert_eq!(window.simulate_next_frame(cx), 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
     /// each glyph 5pt wide.
     fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {

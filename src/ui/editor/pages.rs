@@ -52,7 +52,7 @@ impl Doc {
         let muted = cx.theme().muted_foreground;
         let spinner = compiling.then(|| {
             div().absolute().top_2().right_2().child(
-                Loader::new(("compiling", n as usize))
+                crate::ui::controls::waiting(("compiling", n as usize))
                     .size(px(16.0))
                     .text_color(muted),
             )
