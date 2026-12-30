@@ -17,7 +17,9 @@ pub(super) fn uses(src: &str) -> Vec<(super::command::Cmd, Vec<String>)> {
     let (mut out, mut from) = (vec![], 0);
     while let Some(c) = find_cmd(src, from..begin, "usepackage") {
         from = c.end;
-        let Some(arg) = c.arg.clone().filter(|_| !commented(src, c.start)) else {
+        // (one still being typed may close at a `}` of the text)
+        let whole = c.end <= begin && !commented(src, c.start);
+        let Some(arg) = c.arg.clone().filter(|_| whole) else {
             continue;
         };
         let names = src[arg]
@@ -248,6 +250,15 @@ mod tests {
     fn lists_the_packages_the_preamble_loads() {
         assert_eq!(packages(DOC), ["amsmath", "inputenc", "fontenc"]);
         assert!(packages("no document yet").is_empty());
+    }
+
+    #[test]
+    fn a_package_still_being_typed_is_not_loaded() {
+        let src = "\\usepackage{b}\n\\usepackage{a\n\\begin{document}\nHi }\n";
+        assert_eq!(packages(src), ["b"]);
+        assert_eq!(remove_package(src, "b").unwrap().range, 0..15);
+        let (at, text) = super::super::format::add_package(src, "c").unwrap();
+        assert_eq!((at, text.as_str()), (15, "\\usepackage{c}\n"));
     }
 
     #[test]
