@@ -1071,6 +1071,12 @@ pub fn unpaired(src: &str, lo: usize, hi: usize) -> (Vec<Range<usize>>, Vec<Rang
     items.sort_by_key(|r| r.start);
     keep.extend(open.into_iter().map(|(a, b, _)| a..b));
     keep.sort_by_key(|r| r.start);
+    // (a group's command, found over what is before the group, can be over another that stays)
+    keep.dedup_by(|next, r| {
+        let over = next.start < r.end;
+        r.end = if over { r.end.max(next.end) } else { r.end };
+        over
+    });
     (keep, items)
 }
 
@@ -2252,6 +2258,15 @@ mod tests {
         let src = "One two.\n\\begin{verbatim}\na { b\nc } d\n\\end{verbatim}";
         let (lo, hi) = (src.find("two").unwrap(), src.find(" } d").unwrap());
         assert_eq!(delete_range(src, lo, hi).text, "\n\\begin{verbatim}\n");
+    }
+
+    /// The command of a group is looked for before it, which can be over a brace that stays.
+    #[test]
+    fn markup_that_stays_does_so_once_where_a_group_opens_after_one_that_closes() {
+        let src = "\\textcolor{red\n\n}{One.\n\nTwo.}";
+        let (lo, hi) = (src.find("}{").unwrap(), src.find("One.").unwrap() + 4);
+        assert_eq!(delete_range(src, lo, hi).text, "}{");
+        assert_eq!(copied(src, lo..hi), "One.");
     }
 
     #[test]
