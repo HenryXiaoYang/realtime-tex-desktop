@@ -90,7 +90,7 @@ pub(super) fn unwrap(
     if cut.iter().all(Option::is_none) {
         return;
     }
-    // each line with where it comes in the pages, and its piece where rtex tells it
+    // each line with where it comes in the pages, and the span it is of where rtex tells it
     let mut lines = vec![];
     let mut whole = vec![];
     let mut last = (0, 0);
@@ -100,7 +100,7 @@ pub(super) fn unwrap(
         typeset.then_some((r.page, r.row.line))
     };
     for ((sp, cut), rows) in spans.drain(..).zip(cut).zip(rows.drain(..)) {
-        let known = cut.is_none().then_some(whole.len());
+        let known = cut.is_none().then_some(sp.id);
         for r in rows {
             // (a live paragraph's follow those before it)
             last = place(&r).unwrap_or(last);
@@ -361,8 +361,9 @@ fn has_section(text: &str) -> bool {
         .any(|s| scan::find_live_token(text, 0..text.len(), s, &[]).is_some())
 }
 
-/// A line: where it comes in the pages, its piece if that is known, and what is on it.
-type Placed = ((u32, usize), Option<usize>, PlacedRow);
+/// A line: where it comes in the pages, the id of the span it is of if that is known (pieces are
+/// joined as the lines are shared out, so no index of one is kept), and what is on it.
+type Placed = ((u32, usize), Option<u64>, PlacedRow);
 
 /// Which of `pieces` prints each of `groups`, the lines as they come in the pages. Where a line
 /// prints several, they are one: then the first of those each piece is of.
@@ -397,12 +398,13 @@ fn share_out(
     if first.iter().enumerate().any(|(k, &to)| to < k) {
         return Err(first);
     }
+    let own: HashMap<u64, usize> = (0..pieces.len()).map(|k| (pieces[k].id, k)).collect();
     let mut at: Vec<Option<usize>> = votes
         .iter()
         .zip(groups)
         .map(|(v, g)| {
             let voted = v.iter().max_by_key(|e| (e.1, Reverse(e.0))).map(|e| *e.0);
-            g[0].1.or(voted)
+            g[0].1.and_then(|id| own.get(&id).copied()).or(voted)
         })
         .collect();
     fill(&mut at, groups, pieces, src, (&printed, &written));
