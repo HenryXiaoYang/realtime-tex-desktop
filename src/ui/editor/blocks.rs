@@ -59,15 +59,15 @@ impl Blocks {
             r.start < r.end && r.end > start && r.start < end.max(start + 1)
         });
         // An edit over several spans: each end within it stays on its own paragraph, found by
-        // matching the lines it touches, whole (a piece of one reads like another).
+        // matching the paragraphs it touches, whole (a piece of one reads like another).
         let inside = |o: usize| start < o && o < end;
         let across = self
             .spans
             .iter()
             .any(|s| inside(s.range.start) || inside(s.range.end));
         let lines = if across {
-            src[..start].rfind('\n').map_or(0, |i| i + 1)
-                ..src[end..].find('\n').map_or(src.len(), |i| end + i + 1)
+            src[..start].rfind("\n\n").map_or(0, |i| i + 2)
+                ..src[end..].find("\n\n").map_or(src.len(), |i| end + i + 1)
         } else {
             start..end
         };
@@ -321,10 +321,15 @@ mod tests {
 
     #[test]
     fn spans_stay_on_their_paragraphs_through_large_edits() {
-        let seed = &mut std::env::var("SEED")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(1);
+        let given = std::env::var("SEED").ok().and_then(|s| s.parse().ok());
+        // (a short paragraph beside a formula that is another's now is in the last two)
+        for seed in given.map_or(vec![1, 5, 99], |seed| vec![seed]) {
+            large_edits(seed);
+        }
+    }
+
+    fn large_edits(mut seed: u64) {
+        let seed = &mut seed;
         for case in 0..3000 {
             let mut tag = 0;
             let mut fresh = |seed: &mut u64| {

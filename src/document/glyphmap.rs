@@ -849,22 +849,7 @@ pub(super) fn spelled<'a>(text: &'a [char], words: &[Range<usize>]) -> Vec<&'a [
 
 /// Where three words in a row are the same in `a` and `b` and nowhere else in either.
 pub(super) fn shared_words(a: &[&[char]], b: &[&[char]]) -> Vec<(usize, usize)> {
-    // (times in `a`, times in `b`, where in `b`)
-    let mut seen: HashMap<&[&[char]], (usize, usize, usize)> = HashMap::new();
-    for w in a.windows(3) {
-        seen.entry(w).or_default().0 += 1;
-    }
-    for (j, w) in b.windows(3).enumerate() {
-        if let Some(e) = seen.get_mut(w) {
-            (e.1, e.2) = (e.1 + 1, j);
-        }
-    }
-    let a = a.windows(3).enumerate();
-    a.filter_map(|(i, w)| match seen[w] {
-        (1, 1, j) => Some((i, j)),
-        _ => None,
-    })
-    .collect()
+    super::blocks::once_in_both(a.windows(3), b.windows(3))
 }
 
 /// Matches of `align` that tell nothing, taken out.

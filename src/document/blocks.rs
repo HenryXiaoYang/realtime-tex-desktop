@@ -5,6 +5,7 @@ use super::{PlacedRow, Preview};
 use crate::engine::Span;
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::ops::Range;
 
 #[derive(Clone)]
@@ -147,34 +148,65 @@ pub fn moved_offsets<'a>(old: &'a str, new: &'a str) -> impl Fn(usize) -> usize 
 /// A piece of the old text: where it starts, where it starts now, what it read and what it reads.
 type Part<'a> = (usize, usize, &'a str, &'a str);
 
-/// The lines that are once in `a` and once in `b`, as many of them as are in the same order in
-/// both: they are the same line, whatever changed around them. A blank line, or one that only
-/// opens or closes an environment, says too little to be one.
-fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+/// Where each of what is once in `a` and once in `b` is in both.
+pub(super) fn once_in_both<T: Eq + Hash>(
+    a: impl Iterator<Item = T> + Clone,
+    b: impl Iterator<Item = T>,
+) -> Vec<(usize, usize)> {
     // (times in `a`, times in `b`, where in `b`)
-    let mut seen: HashMap<&str, (usize, usize, usize)> = HashMap::new();
-    for line in a {
-        seen.entry(line).or_default().0 += 1;
+    let mut seen: HashMap<T, (usize, usize, usize)> = HashMap::new();
+    for x in a.clone() {
+        seen.entry(x).or_default().0 += 1;
     }
-    for (j, line) in b.iter().enumerate() {
-        if let Some(e) = seen.get_mut(line) {
+    for (j, x) in b.enumerate() {
+        if let Some(e) = seen.get_mut(&x) {
             (e.1, e.2) = (e.1 + 1, j);
+        }
+    }
+    a.enumerate()
+        .filter_map(|(i, x)| match seen[&x] {
+            (1, 1, j) => Some((i, j)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The paragraphs that are whole once in `a` and once in `b`, line by line, and the other lines that
+/// are, as many of them as are in the same order in both: they are the same, whatever changed around
+/// them. A blank line, or one that only opens or closes an environment, says too little to be one.
+fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+    fn paragraphs<'a>(lines: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> + Clone {
+        let edge = |line: &str| line == "\\begin{document}" || line == "\\end{document}";
+        lines.split(move |line| line.trim().is_empty() || edge(line.trim()))
+    }
+    let starts = |lines: &[&str]| -> Vec<usize> {
+        let next = |at: &mut usize, p: &[&str]| Some(std::mem::replace(at, *at + p.len() + 1));
+        paragraphs(lines).scan(0, next).collect()
+    };
+    let (in_a, in_b) = (starts(a), starts(b));
+    let mut whole = vec![false; a.len()];
+    let mut pairs = vec![];
+    for (p, q) in once_in_both(paragraphs(a), paragraphs(b)) {
+        let blank = in_a.get(p + 1).map_or(a.len(), |next| next - 1);
+        for k in 0..blank - in_a[p] {
+            whole[in_a[p] + k] = true;
+            pairs.push((in_a[p] + k, in_b[q] + k));
         }
     }
     let tells = |line: &str| {
         let line = line.trim_start();
         !line.is_empty() && !line.starts_with("\\begin{") && !line.starts_with("\\end{")
     };
-    let pairs: Vec<(usize, usize)> = a
-        .iter()
-        .enumerate()
-        .filter_map(|(i, line)| match seen[line] {
-            (1, 1, j) if tells(line) => Some((i, j)),
-            _ => None,
-        })
-        .collect();
-    // (one long line outweighs a short `\]` that happens to be alone)
-    rising(&pairs, b.len(), |i| a[i].len())
+    let mut lines = once_in_both(a.iter(), b.iter());
+    lines.retain(|&(i, _)| !whole[i] && tells(a[i]));
+    pairs.extend(lines);
+    pairs.sort();
+    // a whole paragraph outweighs any line of one that changed, which may be another's now
+    // (`\[ a = 1 \]`), and one long line a short one that happens to be alone
+    let all: usize = a.iter().map(|line| line.len()).sum();
+    rising(&pairs, b.len(), |i| {
+        a[i].len() * if whole[i] { all } else { 1 }
+    })
 }
 
 /// Of `pairs`, in the order of their first, the heaviest run in which the second (under `width`)
