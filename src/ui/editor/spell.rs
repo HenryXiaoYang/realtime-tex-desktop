@@ -104,10 +104,14 @@ pub(super) struct Spelling {
     pub of: String,
     /// What the checker said about each word asked.
     cache: HashMap<String, bool>,
+    /// The same, asked in whichever language it takes the word for.
+    cache_any: HashMap<String, bool>,
     /// What the document says it is in (`document::spell::languages`), once asked.
     declared: Option<Option<Vec<&'static str>>>,
     /// The languages words are checked in; none for whichever the checker takes each word for.
     languages: Vec<String>,
+    /// Whether the last check found the document in none of `languages`.
+    foreign: bool,
     /// Words left alone for this session (lower case).
     pub ignored: HashSet<String>,
     /// A check of a long document, done a few words at a time so the window stays alive.
@@ -121,7 +125,14 @@ struct Run {
     words: Vec<(String, Range<usize>)>,
     next: usize,
     found: Vec<(Range<usize>, String)>,
+    /// The document is not in the user's language: each word is checked in whichever the checker
+    /// takes it for.
+    foreign: bool,
 }
+
+/// How many different words a document has before it can be told to be in another language: fewer
+/// may be a title and its authors.
+const TELLING: usize = 50;
 
 impl Spelling {
     /// Check the document without stopping.
@@ -145,18 +156,20 @@ impl Spelling {
 
     /// The language the checker's guesses are asked in.
     pub fn language(&self) -> Option<&str> {
-        self.languages.first().map(String::as_str)
+        let first = self.languages.first().filter(|_| !self.foreign);
+        first.map(String::as_str)
     }
 
     /// Whether the user's language was taken for a document it is not in: more than a third of
-    /// its words unknown, which no amount of mistyping does.
+    /// its words unknown, which no amount of mistyping does. Asked at every check, as what a paper
+    /// starts with may not be what it goes on with.
     fn wrong_language(&self, run: &Run) -> bool {
-        if self.declared != Some(None) || self.languages.is_empty() {
+        if run.foreign || self.declared != Some(None) || self.languages.is_empty() {
             return false;
         }
         let distinct: HashSet<&str> = run.words.iter().map(|w| w.0.as_str()).collect();
         let wrong: HashSet<&str> = run.found.iter().map(|f| f.1.as_str()).collect();
-        wrong.len() >= 8 && wrong.len() * 3 > distinct.len()
+        distinct.len() >= TELLING && wrong.len() * 3 > distinct.len()
     }
 
     /// Ask the checker about up to `budget` words it has not been asked about yet; true when the
@@ -168,21 +181,26 @@ impl Spelling {
                 words: document::spell::words(source, blocks),
                 next: 0,
                 found: vec![],
+                foreign: false,
             });
         }
         let Some(run) = self.run.as_mut() else {
             return true;
         };
+        let (languages, cache) = match run.foreign {
+            true => (&[][..], &mut self.cache_any),
+            false => (&self.languages[..], &mut self.cache),
+        };
         let mut asked = 0;
         while let Some((word, range)) = run.words.get(run.next) {
             if !self.ignored.contains(&word.to_lowercase()) {
-                if !self.cache.contains_key(word) {
+                if !cache.contains_key(word) {
                     if asked >= budget {
                         return false;
                     }
                     asked += 1;
                 }
-                if !known(word, &self.languages, &mut self.cache) {
+                if !known(word, languages, cache) {
                     run.found.push((range.clone(), word.clone()));
                 }
             }
@@ -190,9 +208,7 @@ impl Spelling {
         }
         if let Some(mut run) = self.run.take() {
             if self.wrong_language(&run) {
-                (run.next, run.found) = (0, vec![]);
-                self.languages.clear();
-                self.cache.clear();
+                (run.next, run.found, run.foreign) = (0, vec![], true);
                 self.run = Some(run);
                 return false;
             }
@@ -204,6 +220,7 @@ impl Spelling {
                 .filter(|(_, w)| !ignored.contains(&w.to_lowercase()))
                 .collect();
             self.of = run.of;
+            self.foreign = run.foreign;
         }
         true
     }
@@ -381,6 +398,7 @@ impl Doc {
     pub(super) fn learn_word(&mut self, word: &str, cx: &mut Context<Self>) {
         learn(word);
         self.spelling.cache.remove(word);
+        self.spelling.cache_any.remove(word);
         self.ignore_word(word, cx);
     }
 }
@@ -406,8 +424,65 @@ mod tests {
         assert_eq!(flagged(english, typos), ["teh", "speling", "sentense"]);
         let german = "Wir prüfen die Rechtschreibung dieser wenigen deutschen Wörter sehr genau.";
         assert!(flagged(Some(vec!["de"]), german).is_empty());
-        // nothing said, the user's language not the text's: it is not all flagged
-        assert!(flagged(None, german).len() < 3);
+    }
+
+    /// What is flagged in a paper that does not say its language, by a user of English, after each
+    /// of `parts` is added to it.
+    #[cfg(target_os = "macos")]
+    fn flagged_growing(parts: &[&str]) -> Vec<Vec<String>> {
+        let mut spelling = Spelling::default();
+        spelling.speak(None);
+        spelling.languages = vec!["en_US".into()];
+        let mut text = String::new();
+        let mut flagged = |part: &&str| {
+            text.push_str(part);
+            spelling.check(&text, std::slice::from_ref(&(0..text.len())));
+            spelling.found.iter().map(|f| f.1.clone()).collect()
+        };
+        parts.iter().map(&mut flagged).collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    const TYPOS: &str = "We fix teh speling of this sentense. ";
+
+    /// Names at the top of a paper do not make it one in another language.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn typos_are_flagged_below_a_title_and_its_authors() {
+        const NAMES: &str = "Heat in Thin Rods. Kowalczyk, Szymborska, Bhattacharyya, Venkataraman, \
+            Papadopoulos, Georgiou, Takahashi, Wojciechowski, Nakagawa. ";
+        let after = flagged_growing(&[NAMES, TYPOS]).pop().unwrap();
+        assert!(
+            after.ends_with(&["teh", "speling", "sentense"].map(String::from)),
+            "{after:?}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_paper_in_another_language_is_not_flagged_until_it_is_mostly_english() {
+        const GERMAN: &str = "Wir prüfen die Rechtschreibung dieser wenigen deutschen Wörter sehr \
+            genau. Zuerst beschreiben wir das Verfahren, danach zeigen wir einige Ergebnisse und \
+            vergleichen sie mit früheren Arbeiten. Die Wärme breitet sich in dünnen Stäben langsam \
+            aus, weil das Metall seine Umgebung kaum erwärmt. Schließlich fassen wir zusammen, welche \
+            Fragen noch offen bleiben und wie man sie künftig beantworten könnte. ";
+        const ENGLISH: &str = "The heat equation describes how temperature changes over time in a solid \
+            body. When one end of the rod is held at a constant value, energy moves along its \
+            length until every part reaches the same state. Our method divides the domain into \
+            small cells and solves a linear system at each step. Results agree with known \
+            solutions, and errors become smaller as more points are used. Because materials \
+            differ, we also measure copper, iron, glass and wood under equal conditions, then \
+            report which model fits best. Future work could consider curved shapes, moving \
+            boundaries, or sources placed near an open surface where cooling dominates. Readers \
+            who want further details should look at the appendix, which gives full proofs, tables \
+            and program code for several related problems studied during recent years. ";
+        let flagged = flagged_growing(&[GERMAN, ENGLISH, TYPOS]);
+        assert!(flagged[0].len() < 5, "{:?}", flagged[0]);
+        assert!(
+            flagged[2].contains(&"speling".to_string()),
+            "{:?}",
+            flagged[2]
+        );
     }
 
     #[test]
