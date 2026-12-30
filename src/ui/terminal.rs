@@ -186,9 +186,12 @@ impl Terminal {
         cx.notify();
     }
 
+    /// (never no bytes: the terminal's thread takes those for a write the shell had no room for,
+    /// and tries them again without rest, everything typed later waiting behind them)
     fn write(&self, bytes: impl Into<Vec<u8>>) {
-        if let Some(s) = &self.session {
-            let _ = s.sender.send(Msg::Input(Cow::Owned(bytes.into())));
+        let bytes = bytes.into();
+        if let Some(s) = self.session.as_ref().filter(|_| !bytes.is_empty()) {
+            let _ = s.sender.send(Msg::Input(Cow::Owned(bytes)));
         }
     }
 
@@ -408,7 +411,7 @@ impl Terminal {
     }
 }
 
-/// What a key sends to the program: `None` for the app's own shortcuts.
+/// What a key sends to the program: `None` for the app's own shortcuts, and one that types nothing.
 fn encode(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
     let m = &ks.modifiers;
     if m.platform {
@@ -495,7 +498,7 @@ fn encode(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
             text.into_bytes()
         }
     };
-    Some(out)
+    (!out.is_empty()).then_some(out)
 }
 
 /// The colour `c` is drawn in, on the theme's text and background (`ix` names one by number).
@@ -825,6 +828,13 @@ mod tests {
         assert_eq!(key("f5"), b"\x1b[15~");
         // the app's own shortcuts are not the terminal's
         assert!(encode(&Keystroke::parse("cmd-s").unwrap(), TermMode::NONE).is_none());
+        // a key that types nothing (a dead one, waiting for the letter its accent goes on)
+        let dead = Keystroke {
+            key: "´".into(),
+            key_char: Some(String::new()),
+            ..Default::default()
+        };
+        assert!(encode(&dead, TermMode::NONE).is_none());
         // application cursor keys
         let k = Keystroke::parse("up").unwrap();
         assert_eq!(encode(&k, TermMode::APP_CURSOR).unwrap(), b"\x1bOA");
@@ -877,6 +887,13 @@ mod tests {
         });
         let dir = std::env::temp_dir();
         let (term, cx) = cx.add_window_view(|window, cx| Terminal::new(dir.clone(), window, cx));
+        // it goes on after an empty paste
+        term.update_in(cx, |t, _, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+            t.write("");
+            t.paste(cx);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
         term.update(cx, |t, _| t.write(b"echo shell-says-$((6*7))\r".to_vec()));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         loop {
