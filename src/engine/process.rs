@@ -74,11 +74,12 @@ pub(super) fn kill_group(pid: u32) {
         .status();
 }
 
-fn write_command(stdin: &mut ChildStdin, v: &Value) {
+/// (in one write: `v` straight into the pipe is a system call for each of its pieces)
+fn write_command(stdin: &mut impl Write, v: &Value) {
     if std::env::var_os("RTD_LOG").is_some() {
         eprintln!("-> {v}");
     }
-    let _ = writeln!(stdin, "{v}");
+    let _ = stdin.write_all(format!("{v}\n").as_bytes());
 }
 
 enum Proc {
@@ -822,6 +823,31 @@ pub fn tex_path() -> std::ffi::OsString {
 mod tests {
     use super::{Os, TexCandidate, TexSource, candidates, clear_builds, try_lock, usual_bins};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_command_goes_to_the_engine_as_one_line_in_one_write() {
+        struct Pipe(Vec<Vec<u8>>);
+        impl std::io::Write for Pipe {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.push(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut pipe = Pipe(vec![]);
+        let text = "a \"quoted\" word\n\\section{é}\n".repeat(100);
+        let v = serde_json::json!({"cmd": "set_document", "text": text});
+        super::write_command(&mut pipe, &v);
+        assert_eq!(pipe.0.len(), 1);
+        let line = pipe.0[0].strip_suffix(b"\n").expect("a whole line");
+        assert!(!line.contains(&b'\n'));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(line).unwrap(),
+            v
+        );
+    }
 
     /// A TeX's bin folder under `root`: lualatex, and kpsewhich unless `half`.
     fn tex_at(root: &Path, dir: &str, half: bool) -> PathBuf {
