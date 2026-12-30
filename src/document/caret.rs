@@ -538,6 +538,10 @@ pub struct Item {
 
 /// The innermost list item holding `off`.
 pub fn item_at(src: &str, off: usize) -> Option<Item> {
+    // (asked for the document as a whole, there is nothing to read)
+    if off == 0 {
+        return None;
+    }
     let toks = tokens(src);
     // open lists: env, \begin start, current item start, items so far
     let mut stack: Vec<(String, usize, Option<usize>, usize)> = vec![];

@@ -843,8 +843,10 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
+    use super::super::text::Source;
     use super::super::{AppSettings, Doc, FormatOp, Spot, e2e};
     use super::{ITEMS, Item, Style, TEXT, What};
+    use crate::document::element::Kind;
     use crate::engine::{ByteRange, Span};
     use crate::ui::dialog::window_root;
     use gpui_kit::{
@@ -1540,6 +1542,29 @@ mod tests {
                 d.source,
                 format!("{HEAD}One \\cite{{a}}\n\n\\cite{{b}}{TAIL}")
             );
+        });
+    }
+
+    /// What the caret is in is told from the source as it is now, after an edit that leaves the
+    /// caret where it was and the text as long.
+    #[gpui_kit::test]
+    fn the_list_at_the_caret_follows_an_edit(cx: &mut TestAppContext) {
+        let list = "\\begin{itemize}\n\\item One\n\\end{itemize}";
+        let (doc, cx) = doc("list", list, cx);
+        doc.update_in(cx, |d, _, cx| {
+            let at = d.source.find("One").unwrap() + 1;
+            let mut shown = |d: &mut Doc| {
+                spans(d);
+                d.set_caret(at, cx);
+                (d.ribbon_state().list, d.element().kind)
+            };
+            let bullets = (Some("itemize".to_string()), Kind::List);
+            assert_eq!(shown(d), bullets);
+            let source = d.source.to_string();
+            d.source = Source::opened(source.replace("itemize", "wrapped"));
+            assert_eq!(shown(d), (None, Kind::Document));
+            d.source = Source::opened(source);
+            assert_eq!(shown(d), bullets);
         });
     }
 

@@ -116,7 +116,7 @@ impl Doc {
                 ..b.item.shown()
             };
         }
-        let item = document::caret::item_at(&self.source, t.start);
+        let item = self.item_at(t.start);
         let (font, color) = format::font_and_color_at(&self.source, blocks.clone(), t.start);
         RibbonState {
             font,
