@@ -426,7 +426,9 @@ impl Painter<'_> {
                     let m = mul(self.base, cur);
                     let (ax, ay, aw, ah) =
                         (m[0] * x + m[4], m[3] * y + m[5], iw_sp * m[0], ih_sp * m[3]);
-                    let (iw, ih) = (aw.round().max(1.0) as u32, ah.round().max(1.0) as u32);
+                    // (a mirrored or turned picture goes left or up from there)
+                    let px = |v: f64| v.abs().round().max(1.0) as u32;
+                    let (iw, ih) = (px(aw), px(ah));
                     let img = image_info(dl, a[1].as_i64().unwrap_or(0))
                         .filter(|i| !i.cached_picture)
                         .and_then(|i| self.fonts.image(i, iw, ih));
@@ -444,9 +446,12 @@ impl Painter<'_> {
                             ..Default::default()
                         };
                         self.pix.draw_pixmap(0, 0, img.as_ref(), &paint, t, None);
-                    } else if let Some(r) =
-                        Rect::from_xywh(ax as f32, ay as f32, aw as f32, ah as f32)
-                    {
+                    } else if let Some(r) = Rect::from_ltrb(
+                        ax.min(ax + aw) as f32,
+                        ay.min(ay + ah) as f32,
+                        ax.max(ax + aw) as f32,
+                        ay.max(ay + ah) as f32,
+                    ) {
                         // missing or unreadable file: a grey box where it goes
                         let mut paint = Paint::default();
                         paint.set_color_rgba8(128, 128, 128, 40);
@@ -726,6 +731,49 @@ mod tests {
         assert_eq!(picture_pdf("again", "1 g 0 0 40 20 re f"), black);
         assert_eq!(shown(&black), [255; 3], "pdf");
         std::fs::remove_file(black).unwrap();
+    }
+
+    /// A picture mirrored (`\reflectbox`) or turned over (`angle=180`) has all its pixels, the other
+    /// way round; one that cannot be read has its grey box.
+    #[test]
+    fn a_mirrored_picture_is_drawn_in_full() {
+        let file = std::env::temp_dir().join(format!("rtd-mirror-{}.png", std::process::id()));
+        let left_red_top_dark = |x: u32, y: u32| {
+            let light = if y < 40 { 0 } else { 200 };
+            image::Rgb(if x < 40 {
+                [255, light, 0]
+            } else {
+                [0, light, 255]
+            })
+        };
+        let picture = image::RgbImage::from_fn(80, 80, left_red_top_dark);
+        picture.save(&file).unwrap();
+        let pt = 65536.0;
+        let shown = |matrix: &str, file: &Path| {
+            let mut job = figure_job(file, 80.0);
+            // about the middle of the page
+            let dl: DisplayList = serde_json::from_value(serde_json::json!({
+                "other": [["M", "save", 0, 0], ["M", "set", 40.0 * pt, 40.0 * pt, matrix],
+                    ["i", 1, 0, 0, 80.0 * pt, 80.0 * pt], ["M", "restore", 0, 0]],
+                "images_info": {"1": {"file": file}},
+            }))
+            .unwrap();
+            job.other = Some(Arc::new(dl));
+            let (w, _, px) = render(&mut Resources::default(), &job);
+            [(20, 20), (60, 20), (20, 60), (60, 60)].map(|(x, y): (usize, usize)| {
+                let i = (y * w as usize + x) * 4;
+                [px[i + 2], px[i + 1], px[i]]
+            })
+        };
+        let (a, b, c, d) = ([255, 0, 0], [0, 0, 255], [255, 200, 0], [0, 200, 255]);
+        assert_eq!(shown("1 0 0 1", &file), [a, b, c, d]);
+        assert_eq!(shown("-1 0 0 1", &file), [b, a, d, c]);
+        assert_eq!(shown("-1 0 0 -1", &file), [d, c, b, a]);
+        assert_eq!(shown("1 0 0 -1", &file), [c, d, a, b]);
+        std::fs::remove_file(&file).unwrap();
+        let grey = shown("1 0 0 1", &file);
+        assert_ne!(grey[0], [255; 3]);
+        assert_eq!(shown("-1 0 0 -1", &file), grey);
     }
 
     #[test]
