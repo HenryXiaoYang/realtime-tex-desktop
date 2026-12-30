@@ -106,6 +106,8 @@ actions!(
         InsertCitation,
         InsertPageBreak,
         InsertContents,
+        InsertAbstract,
+        InsertKeywords,
         InsertGraph,
         InsertDiagram,
         FitWidth,
@@ -659,6 +661,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &InsertContents, _, cx| {
                 this.insert_block("\\tableofcontents", cx)
             }))
+            .on_action(cx.listener(|this, _: &InsertAbstract, w, cx| this.add_abstract(w, cx)))
+            .on_action(cx.listener(|this, _: &InsertKeywords, w, cx| this.add_keywords(w, cx)))
             .on_action(|_: &MinimizeWindow, window, _| window.minimize_window())
             .on_action(|_: &ZoomWindow, window, _| window.zoom_window())
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())

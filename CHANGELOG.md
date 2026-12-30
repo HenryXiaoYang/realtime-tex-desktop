@@ -21,6 +21,12 @@
 - Add a paragraph, equation, picture, table, section or list from a + beside the text, with ⌘↩,
   or with / in an empty paragraph, and type it on the page. Click under the text to go on writing.
   A document with no text opens as an empty page.
+- Add an abstract and keywords from the +, a right-click, the Insert tab or the Insert menu. They are
+  typed on the page and go where the paper's class wants them, in its own form, and into the main file
+  from a chapter. A paper that has them takes you to them.
+- A new table, or spreadsheet cells pasted as one, has the lines journals ask for and its caption
+  above: `booktabs`, or what IEEE, MNRAS and REVTeX use. Tables you have stay as they are; **Caption
+  position** in the side panel moves a caption above or below.
 - Click text that is in another file of the paper, and a note beside it names the file. **Edit
   There**, or Return, opens it with the caret at the same word and the page where it was; a source
   in the list of references leads to its entry in the .bib file. The status bar no longer lists the

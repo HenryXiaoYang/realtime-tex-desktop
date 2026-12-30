@@ -85,7 +85,12 @@ impl Workspace {
     }
 
     pub(super) fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let was = self.doc().cloned();
         self.active = ix;
+        // what waits for the pages of a file left would take the keys from this one
+        if let Some(was) = was.filter(|d| self.doc() != Some(d)) {
+            was.update(cx, |d, _| d.wait_no_more());
+        }
         if let Some(doc) = self.doc() {
             doc.update(cx, |d, cx| {
                 d.touch_tab();

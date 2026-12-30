@@ -177,6 +177,16 @@ fonts and ticks. Check the typeset pages for the final result.
   with its first letter: leave it empty and the document stays as it was. An equation opens the
   formula editor, a table asks for its size, a picture for its file. In an empty block the ribbon's
   styles and lists choose what it is, and Backspace makes a list or a heading a paragraph again.
+- **Abstract** and **Keywords** are in the same menu, in **Add** on a right-click, on the Insert tab
+  and in the Insert menu. Each opens under the title, whatever you clicked, and goes where the class
+  of the paper wants it: after `\maketitle` in `article`, `report`, the Japanese classes (`jsarticle`,
+  `ltjsarticle`, `jlreq`, `bxjsarticle`), IEEE, MNRAS and Springer's `llncs`, before it in REVTeX, ACM, AMS, APA (`apa6`, `apa7`) and ASME
+  (`asmejour`) classes, inside `frontmatter` in Elsevier's. A paper that
+  has one takes you to it, in whichever file it is; from a chapter a new one goes into the main file.
+  Type keywords with commas between them: they become what the class has there (`\sep`, `\and`), and
+  a class with no markup for them gets a line that begins **Keywords:**. In REVTeX the option
+  `showkeys` is added, without which it does not print them. A class with no place for one says so, and so does
+  one not known here whose own abstract may not print there.
 - In a paper split into files, the pages show all of it and you type in the file that is open. Click
   text that is in another one and a note beside it says which: “This text is in results.tex”.
   **Edit There**, or Return, opens that file with the caret at the same word, the page where it was.
@@ -216,7 +226,7 @@ fonts and ticks. Check the typeset pages for the final result.
 
 ## Insert blocks and change their settings
 
-- The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), a table (sized on a grid, as in
+- The Insert tab: a page break, space, the table of contents (or a list of figures or of tables), the abstract and the keywords, a table (sized on a grid, as in
   Word), a picture, a formula
   (⌘M) or a numbered equation, a link (⌘K: over the selection it becomes the link's text), a
   symbol (a grid of signs a keyboard lacks, put in as TeX), a cross-reference (to any heading, figure, table or equation, in the document's other files too; it goes in as "Figure~\\ref{…}"),
@@ -229,14 +239,16 @@ fonts and ticks. Check the typeset pages for the final result.
   a heading, a caption or a table's cell it goes after them. A picture
   (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
   beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, BMP, WebP and, on a Mac, HEIC converted to PNG) and goes in as a figure with
-  its caption and label, graphicx added. Right-click a picture or a table for its settings, which the sidebar shows
+  its caption and label, graphicx added. A new table is set as journals want it, with its caption
+  above, a line over it, one under its header and one under it: `booktabs`, or `\hline` in IEEE and
+  MNRAS papers and `ruledtabular` in REVTeX. Tables you have stay as they are. Right-click a picture or a table for its settings, which the sidebar shows
   (in the terminal's place when that is open).
 - The sidebar on the right (Visual mode; ⌘⌥\\ or its × hides it, remembered) shows the settings
   of what the caret is in or what is selected — a figure (its file from the project's
   pictures, with a warning when it is not there; its width as a number, or the width of a column or
   of the full text; whether text wraps around it, caption, label, and where it goes: near here,
   exactly here, at the top or bottom of a page or on its own page), an image, a table (its columns'
-  alignment, and its lines: all, journal style with booktabs, or none), a heading (level, numbered, short title, label), an equation (numbered,
+  alignment, its lines: all, journal style as the paper's class has it, or none, and its caption above or below), a heading (level, numbered, short title, label), an equation (numbered,
   environment, label), a list, or the document (class, font size, paper, orientation, columns, margins) — common ones
   first, the rest under Advanced. Changes apply as they are made, adding any package they need;
   a value that cannot go into the TeX (a width that is not a number, a label with a `#`) is
@@ -268,7 +280,7 @@ Images and linked files still need to be available in the destination project.
 - Copy a rectangular range from a spreadsheet and choose **Insert → Paste Spreadsheet Cells**
   in visual mode. Click in an existing table first to fill cells starting at the caret.
   The range must fit without overwriting merged cells. Elsewhere the command creates a
-  tabular environment. It reads tab-separated text, escapes LaTeX characters and converts
+  table in the journal's style, the caret in its caption. It reads tab-separated text, escapes LaTeX characters and converts
   line breaks inside quoted cells to spaces. Undo reverses the paste in one step.
 
 - Formulas have their own editor: double-click one (`$…$`, `\(…\)`, `$$…$$`, `\[…\]` or an

@@ -617,6 +617,12 @@ impl Preview {
             .collect()
     }
 
+    /// Every line of `page`.
+    pub fn rows_of(&self, page: u32) -> Vec<PlacedRow> {
+        let lines = self.pages.get(&page).map_or(0, |dl| dl.lines.len());
+        (0..lines).map(|i| self.layout_row((page, i))).collect()
+    }
+
     /// Captured lines without a placement, in page order. Running heads have no unit.
     pub fn unplaced_rows(&self) -> Vec<PlacedRow> {
         self.free_lines

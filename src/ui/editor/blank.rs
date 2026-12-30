@@ -2,9 +2,11 @@
 // and the empty block it opens, typed into where it goes. The empty block is not in the source: it
 // belongs to the caret, and its first letter writes it. The page makes room for it by drawing what is
 // under it lower down, until rtex has typeset it there.
-use super::insert_menu::{Item, TEXT};
+use super::insert_menu::{ABSTRACT, Item, KEYWORDS, TEXT};
 use super::*;
 use beui::motion::{Ease, Transition, animated_from};
+use document::classes::Class;
+use document::front::{self, Opening, Part, There};
 use document::{caret, insert::Place};
 
 /// An empty block at the caret, not in the source yet.
@@ -14,12 +16,20 @@ pub(super) struct Blank {
     pub(super) item: &'static Item,
     /// It goes over the block after it, not under the one before.
     pub(super) above: bool,
+    /// It is the paper's abstract or its keywords, whose place is their own.
+    pub(super) front: Option<Opening>,
 }
 
 impl Blank {
+    /// Its source around the text.
+    fn around(&self) -> (&'static str, &'static str) {
+        let front = self.front.as_ref().map(|f| f.around);
+        front.unwrap_or(self.item.around())
+    }
+
     /// Where the text typed in it goes, with the markup around it.
     pub(super) fn filled(&self) -> Place {
-        let (open, close) = self.item.around();
+        let (open, close) = self.around();
         Place {
             range: self.place.range.clone(),
             before: format!("{}{open}", self.place.before),
@@ -136,6 +146,12 @@ impl Doc {
         self.caret.as_ref().is_some_and(|c| c.blank.is_some())
     }
 
+    /// That is the paper's abstract, or its keywords.
+    pub(super) fn in_front(&self) -> bool {
+        let blank = self.caret.as_ref().and_then(|c| c.blank.as_ref());
+        blank.is_some_and(|b| b.front.is_some())
+    }
+
     /// Where a new block at `spot` goes in the source, and whether that is over a block.
     pub(super) fn place(&self, spot: Spot) -> Option<(Place, bool)> {
         let (ix, above) = match spot {
@@ -246,9 +262,78 @@ impl Doc {
                 place,
                 item: &TEXT,
                 above,
+                front: None,
             });
         }
         // now that the caret is where it is drawn
+        self.scroll_to(at, true, cx);
+    }
+
+    /// The caret in the abstract or the keywords of this file, or in an empty one where `class` wants
+    /// it, once the pages have the blocks.
+    pub fn go_front(
+        &mut self,
+        part: Part,
+        class: &'static Class,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_source_mode(false, window, cx);
+        self.leave(window, cx);
+        let opening = match front::find(&self.source, part) {
+            Some(There::Text(at)) => return self.visit_offset(at, window, cx),
+            Some(There::Empty(opening)) => Ok(opening),
+            None => front::opening(&self.source, part, class),
+        };
+        let unread = self.blocks.is_empty() && !Place::none_yet(&self.source);
+        if self.spans_pending > 0 || unread {
+            // (not once the writer has gone on elsewhere)
+            let now = |d: &Self| {
+                let caret = d.caret.as_ref().map(|c| c.off);
+                (caret, d.selected, d.source_mode, d.edited_at)
+            };
+            let then = now(self);
+            self.held = Some(Box::new(move |d, window, cx| {
+                if now(d) == then {
+                    d.go_front(part, class, window, cx)
+                }
+            }));
+            return;
+        }
+        match opening {
+            Ok(opening) => {
+                let item = match part {
+                    Part::Abstract => &ABSTRACT,
+                    Part::Keywords => &KEYWORDS,
+                };
+                self.enter_front(item, opening, cx);
+                self.focus.focus(window, cx);
+            }
+            Err(why) => {
+                self.status = why;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Nothing is done when the pages have the blocks.
+    pub fn wait_no_more(&mut self) {
+        self.held = None;
+    }
+
+    /// The caret in the paper's abstract, or its keywords, which `opening` is the place of: nothing
+    /// is written before the first letter.
+    pub(super) fn enter_front(
+        &mut self,
+        item: &'static Item,
+        opening: Opening,
+        cx: &mut Context<Self>,
+    ) {
+        self.enter_blank(opening.place.clone(), false, cx);
+        let at = opening.place.range.start;
+        if let Some(b) = self.caret.as_mut().and_then(|c| c.blank.as_mut()) {
+            (b.item, b.front) = (item, Some(opening));
+        }
         self.scroll_to(at, true, cx);
     }
 
@@ -312,6 +397,11 @@ impl Doc {
             c.off = place.range.start + place.before.len();
             c.goal_x = None;
         }
+        if let Some(option) = blank.front.and_then(|f| f.option)
+            && let Some((range, text)) = document::front::with_option(&self.source, option)
+        {
+            self.replace(range, &text, cx);
+        }
     }
 
     /// `text` in the empty block at the caret with Track Changes on: one undo step with the block,
@@ -352,7 +442,7 @@ impl Doc {
     /// The empty block at the caret a paragraph again; false when it is one.
     pub(super) fn plain_blank(&mut self, cx: &mut Context<Self>) -> bool {
         let blank = self.caret.as_mut().and_then(|c| c.blank.as_mut());
-        let Some(b) = blank.filter(|b| !b.item.is(&TEXT)) else {
+        let Some(b) = blank.filter(|b| !b.item.is(&TEXT) && b.front.is_none()) else {
             return false;
         };
         b.item = &TEXT;
@@ -418,7 +508,8 @@ impl Doc {
     pub(super) fn blank_room(&self) -> Option<Room> {
         let c = self.caret.as_ref()?;
         let blank = c.blank.as_ref()?;
-        let at = &blank.place.range;
+        let front = blank.front.as_ref().map(|f| f.shown..f.shown);
+        let at = &front.unwrap_or(blank.place.range.clone());
         let (font, size) = self.blank_font(blank.item, at.start);
         let shown = |b: &&document::Block| !b.rows.is_empty();
         let mut before = self.blocks.iter().rev().filter(shown);
@@ -455,7 +546,10 @@ impl Doc {
         let middle = (of[1] + of[3]) / 2.0;
         // a line as high as LaTeX would make it, in the space around such a block; under the last
         // one nothing has to move
-        let (air, under_it) = blank.item.air();
+        let (air, under_it) = match blank.front {
+            Some(_) => (0.8, 0.8),
+            None => blank.item.air(),
+        };
         let line = (LINE + air + under_it) * size;
         let (cut, gap, top) = if under {
             let next = rows.map(|r| r[1]).filter(|t| *t > middle);
@@ -486,9 +580,11 @@ impl Doc {
             mark: blank.item.hint().0,
             need: 0,
             seen: false,
-            was: (!blank.item.around().0.is_empty() || self.preview.inexact.contains(&page))
-                .then(|| self.images.get(&page).map(|im| im.img.clone()))
-                .flatten(),
+            was: (blank.front.is_some()
+                || !blank.item.around().0.is_empty()
+                || self.preview.inexact.contains(&page))
+            .then(|| self.images.get(&page).map(|im| im.img.clone()))
+            .flatten(),
         })
     }
 

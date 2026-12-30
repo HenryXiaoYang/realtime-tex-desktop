@@ -9,7 +9,9 @@ use super::{
 };
 use crate::document::{
     academic::{self, Operation, Revision},
+    classes::{self, Class, Front},
     element::{self, Kind},
+    front::{self, Part},
     insert, preamble, refer, scan,
 };
 use crate::ui::dialog::WindowExt;
@@ -823,6 +825,86 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    pub(super) fn add_abstract(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        self.add_front(Part::Abstract, w, c)
+    }
+
+    pub(super) fn add_keywords(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        self.add_front(Part::Keywords, w, c)
+    }
+
+    /// The caret in the paper's abstract or its keywords, in whichever of its files has them, else
+    /// in an empty one where its class wants it, in the main file.
+    fn add_front(&mut self, part: Part, w: &mut Window, c: &mut Context<Self>) {
+        if !self.visual_ready(c) {
+            return;
+        }
+        let Some(doc) = self.doc().cloned() else {
+            return;
+        };
+        let files = self.document_files(&doc, c);
+        if let Some((file, _)) = files.iter().find(|f| front::find(&f.1, part).is_some()) {
+            return self.go_front(file.clone(), part, classes::named(""), w, c);
+        }
+        let main = crate::document::main_for(&self.root, &doc.read(c).path);
+        let text = files.into_iter().find(|f| f.0 == main).map(|f| f.1);
+        let text = text.unwrap_or_default();
+        let class = classes::of(&text);
+        if class.front != Front::Unsure || preamble::begin_document(&text).is_none() {
+            return self.new_front(main, &text, part, class, w, c);
+        }
+        // what the class says of itself
+        let (dir, main_text) = (doc.read(c).dir(), text.clone());
+        let house = c
+            .background_executor()
+            .spawn(async move { house_text(&dir, &main_text) });
+        c.spawn_in(w, async move |this, c| {
+            let house = house.await;
+            let _ = this.update_in(c, |s, w, c| {
+                // (not over what was turned to meanwhile)
+                if s.doc() == Some(&doc) {
+                    s.new_front(main, &text, part, front::made_from(&house), w, c)
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn new_front(
+        &mut self,
+        main: String,
+        text: &str,
+        part: Part,
+        class: &'static Class,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        match front::opening(text, part, class) {
+            Ok(_) => self.go_front(main, part, class, w, c),
+            Err(why) => {
+                self.status = why;
+                c.notify();
+            }
+        }
+    }
+
+    fn go_front(
+        &mut self,
+        file: String,
+        part: Part,
+        class: &'static Class,
+        w: &mut Window,
+        c: &mut Context<Self>,
+    ) {
+        if self.doc().is_none_or(|d| d.read(c).path != file) {
+            self.remember(c);
+            self.open(file, w, c);
+        }
+        if let Some(doc) = self.doc().cloned() {
+            doc.update(c, |d, c| d.go_front(part, class, w, c));
+        }
     }
 
     pub(super) fn import_doi(&mut self, w: &mut Window, c: &mut Context<Self>) {

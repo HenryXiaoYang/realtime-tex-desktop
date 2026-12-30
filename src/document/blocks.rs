@@ -159,7 +159,9 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         })
         .collect();
     let mut rows: Vec<Vec<PlacedRow>> = spans.iter().map(|sp| preview.unit_rows(sp.id)).collect();
-    give_unplaced_rows(&spans, src, &mut rows, preview.unplaced_rows());
+    let mut free = preview.unplaced_rows();
+    give_front(&spans, src, &mut rows, &mut free, preview);
+    give_unplaced_rows(&spans, src, &mut rows, free);
     give_unplaced_images(&spans, src, &mut rows, preview.unplaced_images());
     // a span that only \input's or breaks a page prints nothing itself, so unplaced lines are
     // not its own
@@ -305,6 +307,99 @@ fn prints_nothing(text: &str) -> bool {
             _ => return false,
         }
     }
+}
+
+/// The lines the abstract and the keywords print on, given to the span they are written in: a class
+/// prints them with its title, as `\maketitle`'s lines or nobody's.
+fn give_front(
+    spans: &[&Span],
+    src: &str,
+    rows: &mut [Vec<PlacedRow>],
+    free: &mut Vec<PlacedRow>,
+    preview: &Preview,
+) {
+    use super::front::Part;
+    for part in [Part::Abstract, Part::Keywords] {
+        let Some(words) = super::front::inside(src, part) else {
+            continue;
+        };
+        let holds = |sp: &&Span| sp.range.start <= words.start && words.end <= sp.range.end;
+        let Some(own) = spans.iter().position(holds) else {
+            continue;
+        };
+        let bare = rows[own].is_empty();
+        let done = match part {
+            Part::Abstract => !bare,
+            // (in an abstract with no lines yet: they are given theirs with it)
+            Part::Keywords => {
+                let within = |a: Range<usize>| a.start <= words.start && words.end <= a.end;
+                bare && super::front::inside(src, Part::Abstract).is_some_and(within)
+            }
+        };
+        if done {
+            continue;
+        }
+        let words = super::glyphmap::plain_text(&src[words]);
+        // (what else reads the same, as a title may, is not theirs)
+        if printed_in(&words, &rows[own]).is_some() {
+            continue;
+        }
+        let mut pages = preview.pages.keys().take(3);
+        let Some(found) = pages.find_map(|p| printed_in(&words, &preview.rows_of(*p))) else {
+            continue;
+        };
+        let is = |r: &PlacedRow| {
+            let same = |f: &PlacedRow| (f.page, f.row.line) == (r.page, r.row.line);
+            found.iter().any(same)
+        };
+        if !rows[own].iter().any(is) {
+            rows.iter_mut().for_each(|r| r.retain(|r| !is(r)));
+            free.retain(|r| !is(r));
+            rows[own].extend(found);
+        }
+    }
+}
+
+/// Those of `lines`, a page's, that print `words`, which begin a line or follow their name on it
+/// (`Keywords: heat`) and end one. A long text is known by how it begins and ends.
+fn printed_in(words: &str, lines: &[PlacedRow]) -> Option<Vec<PlacedRow>> {
+    const KNOWN: usize = 20;
+    let letters = |s: &str| -> Vec<char> { s.chars().filter(|c| c.is_alphanumeric()).collect() };
+    let wanted = letters(words);
+    let known = wanted.len().min(KNOWN);
+    if known == 0 {
+        return None;
+    }
+    let (begins, ends) = (&wanted[..known], &wanted[wanted.len() - known..]);
+    let texts: Vec<String> = lines
+        .iter()
+        .map(|r| super::glyphmap::plain_text_of(&[&r.row]))
+        .collect();
+    (0..lines.len()).find_map(|first| {
+        // where on the line they can begin: at its start, or after a name
+        let line = &texts[first];
+        let named = line.find([':', '.', '—', '–']).map(|i| &line[..i]);
+        let starts = [Some(""), named].into_iter().flatten();
+        let starts: Vec<usize> = starts.map(|s| letters(s).len()).collect();
+        let mut said = vec![];
+        for (last, text) in texts.iter().enumerate().skip(first) {
+            said.extend(letters(text));
+            let from = starts
+                .iter()
+                .find(|&&at| said.get(at..).is_some_and(|s| s.starts_with(begins)));
+            let whole = |at: &usize| match wanted.len() <= KNOWN {
+                true => said.len() == at + wanted.len(),
+                false => said.len() >= at + 2 * KNOWN || said.len() >= at + wanted.len(),
+            };
+            if said.ends_with(ends) && from.is_some_and(whole) {
+                return Some(lines[first..=last].to_vec());
+            }
+            if from.is_none() && said.len() > starts.iter().max()? + KNOWN {
+                return None;
+            }
+        }
+        None
+    })
 }
 
 /// Lowercase alphanumeric words (length >= 3) in `text`.
@@ -665,6 +760,111 @@ mod tests {
         let mut rows = vec![vec![row(0)], vec![], vec![], vec![row(3)]];
         give_unplaced_rows(&[], "", &mut rows, vec![row(1), row(2)]);
         assert_eq!((rows[1][0].row.line, rows[2][0].row.line), (1, 2));
+    }
+
+    /// A page with these lines, each the text of a unit or nobody's.
+    fn printed(lines: &[(String, Option<u64>)]) -> Preview {
+        use crate::engine::{PageUpdate, Placement};
+        let drawn = lines.iter().enumerate().map(|(n, (text, unit))| {
+            let y = n as f64 * 1e6;
+            let letters = text.chars().enumerate().filter(|g| g.1 != ' ');
+            let glyphs: Vec<_> = letters
+                .map(|(i, c)| serde_json::json!(["g", 1, c as u32, 1, i as f64 * 4e5, y, 3e5, 0]))
+                .collect();
+            serde_json::json!({"unit": unit, "x": 0, "y": y, "w": 1e7, "h": 5e5, "d": 0, "items": glyphs})
+        });
+        let page: PageUpdate = serde_json::from_value(serde_json::json!({
+            "page": 1,
+            "dl": {"fonts": {"1": {"id": 1, "size": 655360.0}}, "lines": drawn.collect::<Vec<_>>()}
+        }))
+        .unwrap();
+        let placed = lines.iter().enumerate().filter_map(|(n, (_, unit))| {
+            let placed: Placement = serde_json::from_value(serde_json::json!({
+                "par_id": (*unit)?,
+                "fragments": [{"page": 1, "first_line": n + 1, "x": 0, "xs": [0], "baselines": [n as f64 * 1e6]}]
+            }))
+            .unwrap();
+            Some(placed)
+        });
+        let mut preview = Preview::default();
+        preview.apply_layout(vec![page], 1, placed.collect(), None);
+        preview
+    }
+
+    /// A class that prints the abstract and the keywords with its title: their lines are theirs,
+    /// whether rtex says they are the title's (REVTeX) or nobody's (elsarticle).
+    #[test]
+    fn an_abstract_and_keywords_have_the_lines_they_print_on() {
+        use crate::engine::ByteRange;
+        let long = "Heat moves along a rod and faster than was thought";
+        let typed = "heat, copper, rods and plates";
+        let src = format!(
+            "\\begin{{abstract}}\n{long}\n\\end{{abstract}}\n\\keywords{{{typed}}}\n\\maketitle\n"
+        );
+        let ends: Vec<usize> = src.match_indices(['\n']).map(|(i, _)| i + 1).collect();
+        let spans: Vec<Span> = [(0, ends[2]), (ends[2], ends[3]), (ends[3], ends[4])]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (start, end))| Span {
+                id: i as u64 + 1,
+                kind: "Body".into(),
+                range: ByteRange { start, end },
+            })
+            .collect();
+        for (keywords, own) in [(typed, true), (typed, false), ("Heat", true)] {
+            let src = src.replace(typed, keywords);
+            let cut = typed.len() - keywords.len();
+            let mut spans = spans.clone();
+            spans[1].range.end -= cut;
+            (spans[2].range.start, spans[2].range.end) =
+                (spans[2].range.start - cut, spans[2].range.end - cut);
+            let (first, second) = match keywords.split_once(" and ") {
+                Some((a, b)) => (format!("Keywords: {a}"), format!("and {b}")),
+                None => (format!("Key words. {keywords}"), "Received in May".into()),
+            };
+            let lines = [
+                "The Heat",
+                "Heat moves along a rod and",
+                "faster than was thought",
+            ];
+            let lines = lines.iter().map(|s| s.to_string()).chain([first, second]);
+            let lines: Vec<_> = lines.map(|l| (l, own.then_some(3))).collect();
+            let preview = printed(&lines);
+            let blocks = blocks(&spans, &src, &preview);
+            let lines = |b: &Block| b.rows.iter().map(|r| r.row.line).collect::<Vec<_>>();
+            assert_eq!(lines(&blocks[0]), [1, 2], "{keywords} {own}");
+            let both = keywords == typed;
+            assert_eq!(lines(&blocks[1]), if both { vec![3, 4] } else { vec![3] });
+            let rest = match (own, both) {
+                (true, true) => vec![0],
+                (true, false) => vec![0, 4],
+                _ => vec![],
+            };
+            assert_eq!(lines(&blocks[2]), rest, "{keywords} {own}");
+        }
+    }
+
+    /// Keywords whose own line prints them leave the title that reads the same its line.
+    #[test]
+    fn keywords_with_a_line_of_their_own_take_no_other() {
+        use crate::engine::ByteRange;
+        let title = "\\maketitle\n";
+        let src = format!("{title}\\begin{{IEEEkeywords}}\nHeat\n\\end{{IEEEkeywords}}\n");
+        let spans =
+            [(1, 0, title.len()), (2, title.len(), src.len())].map(|(id, start, end)| Span {
+                id,
+                kind: "Body".into(),
+                range: ByteRange { start, end },
+            });
+        let preview = printed(&[
+            ("Heat".into(), Some(1)),
+            ("Ada".into(), Some(1)),
+            ("Index Terms—Heat".into(), Some(2)),
+        ]);
+        let blocks = blocks(&spans, &src, &preview);
+        let lines = |b: &Block| b.rows.iter().map(|r| r.row.line).collect::<Vec<_>>();
+        assert_eq!(lines(&blocks[0]), [0, 1]);
+        assert_eq!(lines(&blocks[1]), [2]);
     }
 
     #[test]

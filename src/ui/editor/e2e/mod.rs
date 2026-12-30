@@ -10,6 +10,7 @@ mod elsewhere;
 mod errors;
 mod files;
 mod formula;
+mod front;
 mod image;
 mod image_move;
 mod insert;

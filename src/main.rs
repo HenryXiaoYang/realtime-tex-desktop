@@ -129,6 +129,8 @@ fn main() {
                     MenuItem::action("Footnote", InsertFootnote),
                     MenuItem::action("Citation…", InsertCitation),
                     MenuItem::separator(),
+                    MenuItem::action("Abstract", InsertAbstract),
+                    MenuItem::action("Keywords", InsertKeywords),
                     MenuItem::action("Page Break", InsertPageBreak),
                     MenuItem::action("Table of Contents", InsertContents),
                 ],

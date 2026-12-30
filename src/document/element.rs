@@ -4,6 +4,7 @@
 // edit that sets one. Edits touch only the part of the source a field lives in (an
 // \includegraphics option, the \caption, a [placement]), never the rest of what the user wrote.
 use super::caret::item_at;
+use super::classes::{self, Class};
 use super::format::{add_package, heading_levels};
 use super::pagelayout;
 use super::scan::group_close;
@@ -856,10 +857,7 @@ pub fn two_columns(src: &str) -> bool {
         "acmtog",
         "sigchi-a",
     ];
-    let by_class = ["IEEEtran", "ieeeconf", "mnras", "cas-dc", "quantumarticle"];
-    has(&by_option)
-        || super::preamble::class(src).is_some_and(|c| by_class.contains(&c))
-        || head.contains("\\twocolumn")
+    has(&by_option) || classes::of(src).columns || head.contains("\\twocolumn")
 }
 
 /// A figure's or a table's environment, when it can go over one column or both.
@@ -872,6 +870,111 @@ fn spans(src: &str, el: &Element) -> Option<&'static str> {
 }
 
 const SPANS: &[(&str, &str)] = &[("one", "One column"), ("both", "Both columns")];
+
+const CAPTIONS: &[(&str, &str)] = &[("above", "Above"), ("below", "Below")];
+
+/// The class that a table's lines go by: the document's, or in a chapter, which does not name it,
+/// what the table shows of it.
+fn lines_class(src: &str, t: &table::Table) -> &'static Class {
+    match t.within(src, "ruledtabular") {
+        Some(_) => classes::named("revtex4-2"),
+        None => classes::of(src),
+    }
+}
+
+/// Which of `table::LINES` a table has.
+fn lines_now(src: &str, t: &table::Table) -> &'static str {
+    let Class { tables, .. } = lines_class(src, t);
+    let now = t.lines(src, &tables.rules);
+    // (the environment draws the outer ones)
+    match (now, tables.within.map(|env| t.within(src, env).is_some())) {
+        ("none", Some(true)) => "journal",
+        // booktabs is a journal's in any class, and so is \hline where the class is not named
+        ("", _) | ("journal", Some(false)) => {
+            let chapter = super::preamble::class(src).is_none();
+            let hline = chapter.then_some(&["\\hline"; 3]);
+            let mut others = [&classes::BOOKTABS].into_iter().chain(hline);
+            match others.any(|rules| t.lines(src, rules) == "journal") {
+                true => "journal",
+                false => "",
+            }
+        }
+        _ => now,
+    }
+}
+
+/// A table's caption, with the label right after it: where they are, the head they go under when
+/// over the table, and where that ends.
+struct CaptionPlace {
+    range: Range<usize>,
+    above: bool,
+    top: usize,
+    bottom: usize,
+}
+
+/// None where they cannot change sides: in a box of their own, or with no table to go by.
+fn caption_place(src: &str, el: &Element) -> Option<CaptionPlace> {
+    let (_, _, head) = env_head(src, el)?;
+    let c = find_cmd(src, el.range.clone(), "caption")?;
+    let label = find_cmd(src, c.end..el.range.end, "label");
+    let label = label.filter(|l| src[c.end..l.start].trim().is_empty());
+    let range = c.start..label.map_or(c.end, |l| l.end);
+    let t = table::find(src, el.range.clone())?;
+    let above = range.end <= t.spec.start;
+    if !super::scan::balanced(src.get(head..range.start)?) {
+        return None;
+    }
+    let gap = src[head..].len() - src[head..].trim_start().len();
+    let centering = src[head + gap..].starts_with("\\centering");
+    let top = head
+        + if centering {
+            gap + "\\centering".len()
+        } else {
+            0
+        };
+    let from = if above { range.end } else { head };
+    let bottom = shown_end(src, from..el.range.end)?;
+    Some(CaptionPlace {
+        range,
+        above,
+        top,
+        bottom,
+    })
+}
+
+fn move_caption(src: &str, el: &Element, above: bool) -> Option<Change> {
+    use super::insert::ROOM;
+    let c = caption_place(src, el).filter(|c| c.above != above)?;
+    let text = &src[c.range.clone()];
+    // the lines they are on, and the room under them
+    let mut cut = src[..c.range.start].trim_end().len()..c.range.end;
+    let rest = src[cut.end..].trim_start();
+    if c.above && rest.starts_with(ROOM) {
+        cut.end = src.len() - rest.len() + ROOM.len();
+    }
+    // (a comment before them keeps its line end, or it would go on over what comes next)
+    if super::preamble::commented(src, cut.start)
+        && !src[cut.end..]
+            .trim_start_matches([' ', '\t'])
+            .starts_with(['\n', '\r'])
+    {
+        cut.start += src[cut.start..].find('\n')? + 1;
+    }
+    match above {
+        true => {
+            let room = match classes::of(src).tables.tight {
+                true => format!("\n  {ROOM}"),
+                false => String::new(),
+            };
+            let between = &src[c.top..cut.start];
+            change(c.top..cut.end, format!("\n  {text}{room}{between}"))
+        }
+        false => {
+            let between = &src[cut.end..c.bottom];
+            change(cut.start..c.bottom, format!("{between}\n  {text}"))
+        }
+    }
+}
 
 /// Where a float goes, as LaTeX takes it and in words; those for one over both columns.
 const PLACES: &[(&str, &str)] = &[
@@ -1152,13 +1255,24 @@ pub fn fields(src: &str, el: &Element) -> Vec<Field> {
                     false,
                     text_of("caption"),
                 ));
+                if let Some(c) = caption_place(src, el) {
+                    let input = Input::Choice(CAPTIONS.to_vec());
+                    let now = if c.above { "above" } else { "below" };
+                    out.push(f(
+                        "caption_at",
+                        "Caption position",
+                        input,
+                        false,
+                        now.into(),
+                    ));
+                }
                 out.push(f("label", "Label", Input::Text, false, text_of("label")));
             }
             if let Some(t) = table::find(src, el.range.clone())
-                && t.set_lines(src, "none").is_some()
+                && t.set_lines(src, "none", &classes::BOOKTABS).is_some()
             {
                 let mut lines = table::LINES.to_vec();
-                let now = t.lines(src);
+                let now = lines_now(src, &t);
                 if now.is_empty() {
                     lines.insert(0, ("", "Its own"));
                 }
@@ -1835,10 +1949,30 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
         }
         (Kind::Table, "lines") => {
             let t = table::find(src, el.range.clone())?;
-            if t.lines(src) == v || !table::LINES.iter().any(|(l, _)| *l == v) {
+            let class = lines_class(src, &t);
+            if lines_now(src, &t) == v || !table::LINES.iter().any(|(l, _)| *l == v) {
                 return None;
             }
-            let changes = t.set_lines(src, v)?;
+            let journal = v == "journal";
+            let mut changes = t.set_lines(src, v, &class.tables.rules)?;
+            if let Some(env) = class.tables.within {
+                match t.within(src, env) {
+                    Some(around) if !journal => changes.extend(around.map(|range| table::Change {
+                        range,
+                        text: String::new(),
+                    })),
+                    None if journal => {
+                        let all = t.whole(src)?;
+                        let put = |at, text| table::Change {
+                            range: at..at,
+                            text,
+                        };
+                        changes.push(put(all.start, format!("\\begin{{{env}}}\n  ")));
+                        changes.push(put(all.end, format!("\n  \\end{{{env}}}")));
+                    }
+                    _ => {}
+                }
+            }
             let from = changes.iter().map(|c| c.range.start).min()?;
             let to = changes.iter().map(|c| c.range.end).max()?;
             let left = src.len() - to;
@@ -1846,13 +1980,13 @@ pub fn set(src: &str, el: &Element, key: &str, value: &str) -> Option<Change> {
             Some(Change {
                 range: from..to,
                 text: new[from..new.len() - left].to_string(),
-                packages: if v == "journal" {
-                    vec!["booktabs"]
-                } else {
-                    vec![]
+                packages: match journal {
+                    true => class.table_packages().to_vec(),
+                    false => vec![],
                 },
             })
         }
+        (Kind::Table, "caption_at") => move_caption(src, el, v == "above"),
         (Kind::Figure | Kind::Table, "caption") => set_cmd_arg(src, el, "caption", v),
         (Kind::Figure | Kind::Table | Kind::Equation, "label") => set_cmd_arg(src, el, "label", v),
         (Kind::Figure | Kind::Table, "placement") => {
@@ -2422,6 +2556,121 @@ mod tests {
         assert_eq!(value(&g, &el, "margin"), "1in");
         let c = set(&g, &el, "margin", "2").unwrap();
         assert_eq!(apply(&g, c), g.replace("1in", "2in"));
+    }
+
+    /// The Lines and the caption's place of a new table in each class: read as the class has them,
+    /// changed and put back to the byte.
+    #[test]
+    fn a_new_tables_lines_and_caption_go_there_and_back() {
+        use crate::document::{caret::mark_end, classes, insert};
+        for (class, package) in [
+            ("article", "booktabs"),
+            ("IEEEtran", ""),
+            ("revtex4-2", ""),
+            ("acmart", "booktabs"),
+        ] {
+            for rows in [1, 3] {
+                let new = insert::table(rows, 2, "tab:1", classes::named(class));
+                let new = mark_end(&new).replace(crate::document::caret::MARK, "");
+                let head = format!("\\documentclass{{{class}}}\n\\begin{{document}}\n");
+                // (an empty first cell, as a change of the lines leaves it)
+                let new = new.replace("     &", "    &");
+                let doc = format!("{head}{new}\n\\end{{document}}\n");
+                let el = |s: &str| {
+                    let end = s.find("\\end{table}").unwrap() + "\\end{table}".len();
+                    element_at(s, Some(head.len()..end), head.len())
+                };
+                let go = |s: &str, key: &str, v: &str| {
+                    let c = set(s, &el(s), key, v).unwrap();
+                    (c.packages.clone(), apply(s, c))
+                };
+                assert_eq!(value(&doc, &el(&doc), "lines"), "journal", "{class}");
+                assert_eq!(value(&doc, &el(&doc), "caption_at"), "above", "{class}");
+                assert_eq!(set(&doc, &el(&doc), "caption_at", "above"), None);
+                for style in ["all", "none"] {
+                    let (_, other) = go(&doc, "lines", style);
+                    assert!(!other.contains("ruled"), "{other}");
+                    assert_eq!(value(&other, &el(&other), "lines"), style, "{other}");
+                    let (packages, back) = go(&other, "lines", "journal");
+                    assert_eq!(back, doc, "{class} {style}");
+                    assert_eq!(packages.join(""), package, "{class}");
+                }
+                let (_, below) = go(&doc, "caption_at", "below");
+                assert_eq!(value(&below, &el(&below), "caption_at"), "below");
+                let under = "\n  \\caption{Table}\n  \\label{tab:1}\n\\end{table}";
+                assert!(below.contains(under), "{below}");
+                assert!(!below.contains("medskip"), "{below}");
+                assert_eq!(go(&below, "caption_at", "above").1, doc, "{class}");
+            }
+        }
+        // lines read as they are: another class's own, and in a chapter, which names none
+        let rows = |over: &str, mid: &str, under: &str| {
+            format!(
+                "\\begin{{table}}\n\\begin{{tabular}}{{l}}{over}\na \\\\{mid}\nb \\\\{under}\n\\end{{tabular}}\n\\end{{table}}"
+            )
+        };
+        let hlines = rows("\\hline", "\\hline", "\\hline");
+        let booktabs = rows("\\toprule", "\\midrule", "\\bottomrule");
+        let ruled = rows("", "\\hline", "")
+            .replace("\\begin{tabular}", "\\begin{ruledtabular}\\begin{tabular}")
+            .replace("\\end{tabular}", "\\end{tabular}\\end{ruledtabular}");
+        for (head, table, now) in [
+            (
+                "\\documentclass{IEEEtran}\n\\begin{document}\n",
+                &booktabs,
+                "journal",
+            ),
+            (
+                "\\documentclass{revtex4-2}\n\\begin{document}\n",
+                &booktabs,
+                "journal",
+            ),
+            ("\\documentclass{article}\n\\begin{document}\n", &hlines, ""),
+            ("", &hlines, "journal"),
+            ("", &ruled, "journal"),
+        ] {
+            let s = format!("{head}{table}");
+            let el = element_at(&s, Some(head.len()..s.len()), head.len());
+            assert_eq!(value(&s, &el, "lines"), now, "{s}");
+        }
+        // a comment beside it takes nothing of the table with it
+        let cells = "\\begin{tabular}{l}a\\end{tabular}";
+        for (v, from, to) in [
+            (
+                "below",
+                format!("% note\n\\caption{{A}}{cells}\n"),
+                format!("% note\n{cells}\n  \\caption{{A}}\n"),
+            ),
+            (
+                "below",
+                format!("% note\n\\caption{{A}}\n{cells}\n"),
+                format!("% note\n{cells}\n  \\caption{{A}}\n"),
+            ),
+            (
+                "above",
+                format!("{cells} % note\n\\caption{{A}}"),
+                format!("  \\caption{{A}}\n  \\medskip\n{cells} % note\n"),
+            ),
+        ] {
+            let table = |body: &str| format!("\\begin{{table}}\n{body}\\end{{table}}");
+            let s = table(&from);
+            let el = element_at(&s, Some(0..s.len()), 0);
+            let moved = apply(&s, set(&s, &el, "caption_at", v).unwrap());
+            assert_eq!(moved, table(&to));
+        }
+        // one in a box of its own, or with no table to go by, has no side to choose
+        for body in [
+            "\\parbox{3cm}{\\caption{A}}\\begin{tabular}{l}a\\end{tabular}",
+            "\\begin{minipage}{3cm}\\caption{A}\\end{minipage}\\begin{tabular}{l}a\\end{tabular}",
+            "\\caption{A}\\includegraphics{a}",
+        ] {
+            let s = format!("\\begin{{table}}\n{body}\n\\end{{table}}");
+            let el = element_at(&s, Some(0..s.len()), 0);
+            assert!(
+                !fields(&s, &el).iter().any(|f| f.key == "caption_at"),
+                "{s}"
+            );
+        }
     }
 
     #[test]

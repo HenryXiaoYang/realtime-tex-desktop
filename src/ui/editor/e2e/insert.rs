@@ -72,7 +72,7 @@ fn insert_on_pages(cx: &mut TestAppContext) {
         at(d, cx);
         d.insert_table(3, 3, cx);
     });
-    assert!(src(cx, &doc).contains("\\begin{tabular}{|l|l|l|}"));
+    assert!(src(cx, &doc).contains("\\begin{tabular}{lll}\n    \\toprule"));
     typesets_and_undoes(cx, &doc, &base, "table");
 
     // a link over the selected word

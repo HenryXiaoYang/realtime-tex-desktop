@@ -895,7 +895,10 @@ impl Doc {
         let esc = match text {
             " " if blank => "~".to_string(),
             _ if blank => return,
-            _ => scan::escape(text),
+            _ => {
+                let tex = scan::escape(text);
+                document::front::commas(src, off, &tex).unwrap_or(tex)
+            }
         };
         let (at, font) = match &room {
             Some(r) => (Some((r.page, r.x, r.base, r.size)), r.font.clone()),
@@ -1016,6 +1019,29 @@ impl Doc {
             }
             if let Some(t) = self.burst.step.as_mut() {
                 t.end = off - n;
+            }
+            return;
+        }
+        // the comma between two keywords, whatever its class has there; and what was just typed in an
+        // abstract or keywords whose lines the page has only with its title's
+        let comma = back.then(|| document::front::comma_before(&self.source, off));
+        let undrawn = || {
+            if self.caret_stop().is_some() {
+                return None;
+            }
+            let inner = document::front::around(&self.source, off)?;
+            let r = caret::source_deletion(&self.source, off, back)?;
+            (inner.start <= r.start && r.end <= inner.end).then_some(r)
+        };
+        if let Some(r) = comma.flatten().or_else(undrawn) {
+            self.burst.overlay = None;
+            self.step("", true, false);
+            self.replace(r.clone(), "", cx);
+            if let Some(c) = self.caret.as_mut() {
+                (c.off, c.goal_x) = (r.start, None);
+            }
+            if let Some(t) = self.burst.step.as_mut() {
+                t.end = r.start;
             }
             return;
         }

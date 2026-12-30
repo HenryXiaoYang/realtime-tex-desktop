@@ -550,7 +550,7 @@ fn equations(
             }
         }
         // (a `\\` after the last line begins none)
-        if rows.is_empty() || !uncommented(&src[from..stop]).trim().is_empty() {
+        if rows.is_empty() || !scan::uncommented(&src[from..stop]).trim().is_empty() {
             rows.push(from..stop);
         }
         let subequations = scan::envs_at(src, at)
@@ -558,7 +558,7 @@ fn equations(
             .then(|| src[..at].rfind("\\begin{subequations}"))
             .flatten();
         for row in rows {
-            let tex = uncommented(&src[row.clone()]);
+            let tex = scan::uncommented(&src[row.clone()]);
             let arg = |cmd: &str| {
                 let at = tex.find(cmd)? + cmd.len() - 1;
                 Some(tex[group(&tex, at)?].trim().to_string())
@@ -588,7 +588,7 @@ fn equations(
             };
             // after the last of what it says (a comment ends the line), or under `\begin`
             let spot = match lines {
-                true => (row.start + last(&src[row.clone()]), " ".into()),
+                true => (row.start + scan::last(&src[row.clone()]), " ".into()),
                 false => (begin, "\n  ".into()),
             };
             let shown = words(&tex);
@@ -604,27 +604,6 @@ fn equations(
         }
     }
     out
-}
-
-/// `tex` without its comments.
-fn uncommented(tex: &str) -> String {
-    let lines = tex
-        .lines()
-        .map(|l| &l[..scan::comment_start(l).unwrap_or(l.len())]);
-    lines.collect::<Vec<_>>().join("\n")
-}
-
-/// Where what `tex` prints ends: before the space and the comments at its end.
-fn last(tex: &str) -> usize {
-    let (mut at, mut end) = (0, 0);
-    for line in tex.split_inclusive('\n') {
-        let shown = line[..scan::comment_start(line).unwrap_or(line.len())].trim_end();
-        if !shown.is_empty() {
-            end = at + shown.len();
-        }
-        at += line.len();
-    }
-    end
 }
 
 #[cfg(test)]

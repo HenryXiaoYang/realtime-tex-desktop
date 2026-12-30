@@ -24,6 +24,7 @@ window around it. The first comment of a file says more.
 | diagrams and graphs | `tikz.rs` | `tikz_points.rs` | `designer.rs`, `designer/` |
 | formulas | `math.rs` | `formula.rs` | `insert_tab.rs` |
 | cites and refers | `refer.rs`, `academic.rs` | `references.rs`, `numbers.rs` | `insert_tab/`, `academic.rs` |
+| writes the abstract and keywords, in what the journal's class has for them | `front.rs`, `classes.rs` | `blank.rs` | `academic.rs` |
 | formats text | `format.rs`, `styles.rs` | `formatting.rs`, `authoring.rs` | `ribbon.rs`, `widgets.rs` |
 | sets up the page | `preamble.rs`, `pagelayout.rs` | `preamble_panel.rs` | `page_setup.rs`, `layout_edit.rs`, `authoring.rs` |
 | writes in several files | `main_file.rs`, `whose.rs` | `chapters.rs`, `elsewhere.rs`, `performance.rs` | `main_file.rs` |

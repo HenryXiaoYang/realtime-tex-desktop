@@ -3,10 +3,12 @@
 pub mod academic;
 mod blocks;
 pub mod caret;
+pub mod classes;
 pub mod element;
 pub mod file_refs;
 pub mod find;
 pub mod format;
+pub mod front;
 #[cfg(test)]
 mod fuzz;
 pub mod glyphmap;

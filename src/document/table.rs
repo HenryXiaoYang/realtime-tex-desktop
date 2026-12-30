@@ -595,8 +595,8 @@ impl Table {
     }
 }
 
-/// The lines of a table: every one, those of journals (booktabs: over it, under its header and
-/// under it) or none.
+/// The lines of a table: every one, those of journals (over it, under its header and under it) or
+/// none.
 pub const LINES: &[(&str, &str)] = &[
     ("journal", "Journal style"),
     ("all", "All"),
@@ -604,24 +604,22 @@ pub const LINES: &[(&str, &str)] = &[
 ];
 
 impl Table {
-    /// Which of LINES the table has; "" for lines of its own.
-    pub fn lines(&self, src: &str) -> &'static str {
+    /// Which of LINES the table has, `rules` being a journal's; "" for lines of its own.
+    pub fn lines(&self, src: &str, rules: &[&str; 3]) -> &'static str {
         let slots: Vec<&str> = self.rule_slots(src).into_iter().map(|r| &src[r]).collect();
         let spec = spelled_out(&src[self.spec.clone()]);
         let bars = spec.matches('|').count();
-        let (drawn, mid) = (
-            slots.iter().filter(|s| s.contains("\\")).count(),
-            &slots[1..],
-        );
+        let drawn = slots.iter().filter(|s| s.contains("\\")).count();
+        let mid = slots.get(1..slots.len() - 1).unwrap_or_default();
         let full = slots.len() > self.rows.len() && slots.iter().all(|s| s.contains("\\hline"));
         let ends = |s: Option<&&str>, rule| s.is_some_and(|s| s.contains(rule));
         match () {
             _ if drawn == 0 && bars == 0 => "none",
             _ if full && bars > spec_tokens(&spec).len() => "all",
             _ if bars == 0
-                && ends(slots.first(), "\\toprule")
-                && ends(slots.last(), "\\bottomrule")
-                && mid.iter().filter(|s| s.contains("\\midrule")).count() <= 1 =>
+                && ends(slots.first(), rules[0])
+                && ends(slots.last(), rules[2])
+                && mid.iter().filter(|s| s.contains(rules[1])).count() <= 1 =>
             {
                 "journal"
             }
@@ -629,10 +627,12 @@ impl Table {
         }
     }
 
-    /// The edit that gives it `style` of LINES. A line under some columns only (`\cline`, or
-    /// booktabs' `\cmidrule`) stays, but in a table without any. None for a table with lines where
-    /// this does not see them: after a comment, of a thickness of their own, or in a table inside.
-    pub fn set_lines(&self, src: &str, style: &str) -> Option<Vec<Change>> {
+    /// The edit that gives it `style` of LINES, `rules` being a journal's. A line under some columns
+    /// only (`\cline`, or booktabs' `\cmidrule`) stays, but in a table without any. None for a table
+    /// with lines where this does not see them: after a comment, of a thickness of their own, or in a
+    /// table inside.
+    pub fn set_lines(&self, src: &str, style: &str, rules: &[&str; 3]) -> Option<Vec<Change>> {
+        let [over, header_rule, under] = *rules;
         let hidden = |r: &Range<usize>| {
             let t = &src[r.clone()];
             t.starts_with('[') || RULES.iter().any(|rule| t.contains(rule))
@@ -680,7 +680,7 @@ impl Table {
                 let open = rest.find('{')?;
                 let cols = &rest[open..=rest[open..].find('}')? + open];
                 Some(match style {
-                    "all" => format!("\\cline{cols}"),
+                    _ if style == "all" || header_rule == "\\hline" => format!("\\cline{cols}"),
                     _ if *name == "\\cmidrule" => rest[..open + cols.len()].to_string(),
                     _ => format!("\\cmidrule(lr){cols}"),
                 })
@@ -712,9 +712,9 @@ impl Table {
             let last = i == rows;
             let rule = match (style, i) {
                 ("all", _) => "\\hline",
-                ("journal", 0) => "\\toprule",
-                ("journal", _) if last => "\\bottomrule",
-                ("journal", i) if i == header => "\\midrule",
+                ("journal", 0) => over,
+                ("journal", _) if last => under,
+                ("journal", i) if i == header => header_rule,
                 _ => "",
             };
             // the last row has no `\\` to put a line after
@@ -776,6 +776,24 @@ impl Table {
         }
         out.retain(|c| src[c.range.clone()] != c.text);
         Some(out)
+    }
+
+    /// The `\begin{env}` and the `\end{env}` right around it, with what is between them and it.
+    pub fn within(&self, src: &str, env: &str) -> Option<[Range<usize>; 2]> {
+        let all = self.whole(src)?;
+        let open = src[..all.start].trim_end();
+        let start = open.strip_suffix(&format!("\\begin{{{env}}}"))?.len();
+        let close = format!("\\end{{{env}}}");
+        let gap = src[all.end..].len() - src[all.end..].trim_start().len();
+        src[all.end + gap..]
+            .starts_with(&close)
+            .then_some([start..all.start, all.end..all.end + gap + close.len()])
+    }
+
+    /// From its `\begin{tabular}` to its `\end{tabular}`.
+    pub fn whole(&self, src: &str) -> Option<Range<usize>> {
+        let start = src[..self.spec.start].rfind("\\begin{tabular}")?;
+        Some(start..self.body.end + "\\end{tabular}".len())
     }
 
     /// The columns in `cols` aligned `a` (`l`, `c` or `r`), a fixed width kept; whether that takes
@@ -1034,6 +1052,7 @@ pub fn apply(src: &str, mut changes: Vec<Change>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::classes::BOOKTABS;
 
     #[test]
     fn a_table_takes_the_lines_of_a_journal_of_a_grid_or_none() {
@@ -1042,16 +1061,18 @@ mod tests {
         let none = "\\begin{tabular}{lr}\n    A & B \\\\\n    1 & 2 \\\\\n    3 & 4 \\\\\n  \\end{tabular}";
         let all = [("all", grid), ("journal", journal), ("none", none)];
         for (style, src) in all {
-            assert_eq!(table(src).lines(src), style);
+            assert_eq!(table(src).lines(src, &BOOKTABS), style);
             for (to, want) in all {
                 assert_eq!(
-                    apply(src, table(src).set_lines(src, to).unwrap()),
+                    apply(src, table(src).set_lines(src, to, &BOOKTABS).unwrap()),
                     want,
                     "{style} to {to}"
                 );
             }
         }
-        let set = |src: &str, style: &str| apply(src, table(src).set_lines(src, style).unwrap());
+        let set = |src: &str, style: &str| {
+            apply(src, table(src).set_lines(src, style, &BOOKTABS).unwrap())
+        };
         // the last row without its end, on one line, a cell over two columns, a grouped header
         assert_eq!(
             set(
@@ -1069,10 +1090,10 @@ mod tests {
         );
         for lines in ["% note\n\\hline\n", "\\midrule[1pt]\n"] {
             let src = format!("\\begin{{tabular}}{{l}}\na \\\\ {lines}b \\\\\n\\end{{tabular}}");
-            assert!(table(&src).set_lines(&src, "none").is_none());
+            assert!(table(&src).set_lines(&src, "none", &BOOKTABS).is_none());
         }
         let grouped = "\\begin{tabular}{|l|p{3cm}|@{|}c|}\n\\hline\n\\multicolumn{2}{|c|}{A} & B \\\\\n\\cline{1-2}\na & b & c \\\\\n\\hline\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n\\hline\n\\end{tabular}";
-        assert_eq!(table(grouped).lines(grouped), "");
+        assert_eq!(table(grouped).lines(grouped, &BOOKTABS), "");
         assert_eq!(
             set(grouped, "journal"),
             "\\begin{tabular}{lp{3cm}@{|}c}\n\\toprule\n\\multicolumn{2}{c}{A} & B \\\\\n\\cmidrule(lr){1-2}\na & b & c \\\\\n\\midrule\n1 & 2 & 3 \\\\\n4 & 5 & 6 \\\\\n\\bottomrule\n\\end{tabular}"
@@ -1403,7 +1424,7 @@ mod tests {
 }
 /// Tab-separated spreadsheet data. Quoted cells may contain literal separators,
 /// doubled quotes and line breaks. Reject incomplete rows before making any edit.
-pub struct Grid(Vec<Vec<String>>);
+pub struct Grid(pub Vec<Vec<String>>);
 
 impl Grid {
     pub fn parse(input: &str) -> Result<Self, &'static str> {
@@ -1452,16 +1473,6 @@ impl Grid {
         Ok(Self(rows))
     }
 
-    pub fn tabular(&self) -> String {
-        let spec = "l".repeat(self.0[0].len());
-        let mut out = format!("\\begin{{tabular}}{{{spec}}}\n");
-        for row in &self.0 {
-            out.push_str(&format!("  {} \\\\\n", row.join(" & ")));
-        }
-        out.push_str("\\end{tabular}");
-        out
-    }
-
     pub fn paste(&self, t: &Table, src: &str, row: usize, col: usize) -> Option<Vec<Change>> {
         let mut changes = vec![];
         for (i, values) in self.0.iter().enumerate() {
@@ -1488,10 +1499,11 @@ impl Grid {
 #[cfg(test)]
 mod grid_tests {
     use super::{Grid, apply, find};
+    use crate::document::{classes, insert};
     #[test]
     fn spreadsheet_paste_keeps_rules_and_escapes_tex() {
         let g = Grid::parse("A&B\t50%\r\n\"one\nline\"\t\r\n").unwrap();
-        let src = g.tabular();
+        let src = insert::table_of(&g.0, "Table", "tab:1", classes::of(""));
         assert!(src.contains(r"A\&B & 50\%"));
         assert!(src.contains("one line"));
         let t = find(&src, 0..src.len()).unwrap();

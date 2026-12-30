@@ -76,6 +76,24 @@ pub(super) const TEXT: Item = text(
 /// A numbered equation's source around it.
 pub(super) const EQUATION: (&str, &str) = ("\\begin{equation}\n  ", "\n\\end{equation}");
 
+/// The paper's abstract and its keywords, once their place is found.
+pub(super) static ABSTRACT: Item = text(
+    "Abstract",
+    "icons/text-initial.svg",
+    "summary",
+    ("", ""),
+    ("", "Abstract"),
+    (0.0, 1.0),
+);
+pub(super) static KEYWORDS: Item = text(
+    "Keywords",
+    "icons/tags.svg",
+    "index terms",
+    ("", ""),
+    ("", "Keywords, with commas between them"),
+    (0.0, 1.0),
+);
+
 /// Everything that can be added, as often as a paper needs it.
 pub(super) const ITEMS: &[Item] = &[
     TEXT,
@@ -119,6 +137,14 @@ pub(super) const ITEMS: &[Item] = &[
         ("", "Subsection title"),
         (0.0, 1.2),
     ),
+    Item {
+        what: What::Ask(|| Box::new(workspace::InsertAbstract)),
+        ..ABSTRACT
+    },
+    Item {
+        what: What::Ask(|| Box::new(workspace::InsertKeywords)),
+        ..KEYWORDS
+    },
     text(
         "Bulleted List",
         "icons/list.svg",
@@ -560,6 +586,9 @@ impl Doc {
     /// The menu for a new block after the caret's, or the selected ones; with neither, in the
     /// middle of what is on screen.
     pub(super) fn add_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_front() {
+            self.drop_blank(cx);
+        }
         if self.in_blank() {
             return self.open_menu_here(false, window, cx);
         }
@@ -658,7 +687,7 @@ impl Doc {
     /// A formatting command in an empty block: a style or a list makes it one of those (a list's
     /// again, a paragraph); the rest is for text.
     pub(super) fn format_blank(&mut self, op: &FormatOp, cx: &mut Context<Self>) {
-        let item = Item::formatted(op);
+        let item = Item::formatted(op).filter(|_| !self.in_front());
         if let Some(b) = self.caret.as_mut().and_then(|c| c.blank.as_mut())
             && let Some(item) = item.filter(|i| i.fits(&self.source, &b.place))
         {
@@ -899,7 +928,7 @@ mod tests {
     /// byte for byte, in one undo step; and nothing before there is something in it.
     #[gpui_kit::test]
     fn each_item_writes_clean_latex(cx: &mut TestAppContext) {
-        let table = "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{|l|}\n    \\hline\n    Column 1 \\\\\n    \\hline\n     \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{Table}\n  \\label{tab:1}\n\\end{table}";
+        let table = "\\begin{table}[htbp]\n  \\centering\n  \\caption{Table}\n  \\label{tab:1}\n  \\medskip\n  \\begin{tabular}{l}\n    \\toprule\n    Column 1 \\\\\n    \\midrule\n     \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}";
         let figure = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
         let written: &[(&str, &str)] = &[
             ("Paragraph", "50\\% \\& more"),
@@ -923,7 +952,8 @@ mod tests {
             ("Graph", "\\begin{tikzpicture}\\end{tikzpicture}"),
             ("Diagram", "\\begin{tikzpicture}\\end{tikzpicture}"),
         ];
-        assert_eq!(written.len(), ITEMS.len());
+        // (the abstract and the keywords have places of their own: workspace/paper.rs)
+        assert_eq!(written.len() + 2, ITEMS.len());
         let (doc, cx) = doc("each", "One.\n\nTwo.", cx);
         let base = cx.read(|cx| doc.read(cx).source.clone());
         for (name, tex) in written {
@@ -931,6 +961,7 @@ mod tests {
                 "Picture" => "\\usepackage{graphicx}\n",
                 "Graph" => "\\usepackage{pgfplots}\n",
                 "Diagram" => "\\usepackage{tikz}\n",
+                "Table" => "\\usepackage{booktabs}\n",
                 _ => "",
             };
             let head = HEAD.replace(
@@ -1008,7 +1039,7 @@ mod tests {
         type Add = fn(&mut Doc, &mut Window, &mut Context<Doc>);
         const GRAPH: &str = "\\begin{tikzpicture}\\end{tikzpicture}";
         const FIGURE: &str = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
-        const TABLE: &str = "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{|l|}\n    \\hline\n    Column 1 \\\\\n    \\hline\n  \\end{tabular}\n  \\caption{Table}\n  \\label{tab:1}\n\\end{table}";
+        const TABLE: &str = "\\begin{table}[htbp]\n  \\centering\n  \\caption{Table}\n  \\label{tab:1}\n  \\medskip\n  \\begin{tabular}{l}\n    \\toprule\n    Column 1 \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}";
         let ways: &[(&str, Add, &str)] = &[
             (
                 "break",
@@ -1391,7 +1422,7 @@ mod tests {
         cx.run_until_parked();
         cx.read(|cx| {
             let d = doc.read(cx);
-            assert!(d.source.contains("{|l|l|l|l|}"), "{}", d.source);
+            assert!(d.source.contains("{llll}"), "{}", d.source);
             assert_eq!(d.source.matches("\\\\\n").count(), 2, "{}", d.source);
             assert!(d.insert_menu.is_none());
             assert_eq!(d.selected_text(), "Column 1");
@@ -1415,6 +1446,8 @@ mod tests {
             ("math", "Equation"),
             ("display math", "Unnumbered Equation"),
             ("text", "Paragraph"),
+            ("summary", "Abstract"),
+            ("index", "Keywords"),
         ] {
             let found = menu.update(cx, |m, cx| {
                 m.search.update(cx, |f, cx| f.set_text(typed, cx));

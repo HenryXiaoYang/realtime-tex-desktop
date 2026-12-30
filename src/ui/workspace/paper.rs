@@ -1025,3 +1025,308 @@ fn a_list_is_numbered_as_it_prints(cx: &mut TestAppContext) {
         p.undoes_to(&main);
     }
 }
+
+impl Paper<'_> {
+    /// The blocks of the file shown, which rtex would tell, and what waited for them.
+    fn laid(&mut self) {
+        self.ws.update_in(self.cx, |s, w, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, c| {
+                d.lay_paragraphs();
+                d.go_on(w, c)
+            });
+        });
+        self.settle();
+    }
+
+    fn said(&mut self) -> String {
+        self.cx.read(|cx| self.ws.read(cx).status.clone())
+    }
+}
+
+/// An rtex on this machine would have blocks of its own to tell.
+fn without_rtex() {
+    crate::engine::configure("/no-rtex", "");
+}
+
+const REPORT: &str = "\\documentclass{article}\n\\title{Heat}\n\\begin{document}\n\\maketitle\n\n\\section{Rods}\n\nHeat spreads.\n\\end{document}\n";
+
+/// The abstract and the keywords by the ribbon: nothing before the first letter,
+/// one undo step with it, and the second time the caret in the one there is.
+#[gpui_kit::test]
+fn an_abstract_and_keywords_are_typed_on_the_page(cx: &mut TestAppContext) {
+    without_rtex();
+    let elsevier = REPORT.replace("{article}", "[5p]{elsarticle}").replace(
+        "\\maketitle",
+        "\\begin{frontmatter}\n\\author{Ada}\n\\end{frontmatter}",
+    );
+    let journal = REPORT.replace("{article}", "[aps]{revtex4-2}");
+    for (src, at, abstracted, keywords) in [
+        (
+            REPORT.to_string(),
+            "\\maketitle\n",
+            "\\maketitle\n\n\\begin{abstract}\n@\n\\end{abstract}\n",
+            "\\end{abstract}\n\n\\noindent\\textbf{Keywords:} a, b\n",
+        ),
+        (
+            elsevier,
+            "Ada}\n",
+            "Ada}\n\n\\begin{abstract}\n@\n\\end{abstract}\n",
+            "\\end{abstract}\n\n\\begin{keyword}\na \\sep b\n\\end{keyword}\n",
+        ),
+        (
+            journal,
+            "\\maketitle\n",
+            "\\begin{abstract}\n@\n\\end{abstract}\n\n\\maketitle\n",
+            "\\end{abstract}\n\n\\keywords{a, b}\n",
+        ),
+    ] {
+        let mut p = Paper::new("front", &[("main.tex", &src)], "Heat spreads", cx);
+        p.cx.update(|w, _| w.activate_window());
+        p.laid();
+        let with = |text: &str| src.replace(at, &abstracted.replace('@', text));
+        // left as it is, it leaves nothing: Escape, Backspace, an undo
+        for key in ["escape", "backspace", "secondary-z"] {
+            p.open(Workspace::add_abstract);
+            assert_eq!(p.source(), src, "nothing yet");
+            let blank =
+                p.cx.read(|cx| p.ws.read(cx).doc().unwrap().read(cx).in_blank());
+            assert!(blank, "{key}");
+            p.keys(key);
+            assert_eq!(p.source(), src, "{key}");
+            let blank =
+                p.cx.read(|cx| p.ws.read(cx).doc().unwrap().read(cx).in_blank());
+            assert!(!blank, "{key}");
+        }
+        p.open(Workspace::add_abstract);
+        p.keys("H");
+        assert_eq!(p.source(), with("H"));
+        p.undoes_to(&src);
+        p.open(Workspace::add_abstract);
+        p.keys("Heat & rods");
+        let whole = with("Heat \\& rods");
+        assert_eq!(p.source(), whole);
+        p.laid();
+        // again: the one there is
+        p.caret("spreads");
+        p.open(Workspace::add_abstract);
+        p.keys("Hot. ");
+        assert_eq!(p.source(), with("Hot. Heat \\& rods"));
+        for _ in 0..9 {
+            if p.source() == whole {
+                break;
+            }
+            p.ws.update_in(p.cx, |s, w, c| {
+                let doc = s.doc().unwrap().clone();
+                doc.update(c, |d, c| d.undo(w, c))
+            });
+        }
+        p.laid();
+        p.open(Workspace::add_keywords);
+        assert_eq!(p.source(), whole);
+        for key in ["a", ",", " ", "b"] {
+            p.type_text(key);
+        }
+        let mut want = whole.replacen("\\end{abstract}\n", keywords, 1);
+        if src.contains("revtex") {
+            want = want.replace("[aps]", "[aps,showkeys]");
+        }
+        assert_eq!(p.source(), want);
+    }
+}
+
+/// With Track Changes on, a comma between keywords is what the class has there, and Backspace takes
+/// it back as one: just typed, or there before.
+#[gpui_kit::test]
+fn tracked_keywords_are_kept_apart(cx: &mut TestAppContext) {
+    without_rtex();
+    for (class, sep) in [("elsarticle", " \\sep"), ("mnras", " --")] {
+        let keywords = match class {
+            "mnras" => "keywords",
+            _ => "keyword",
+        };
+        let front = format!("\\maketitle\n\\begin{{{keywords}}}\nrods@\n\\end{{{keywords}}}\n");
+        let paper = REPORT.replace("{article}", &format!("{{{class}}}"));
+        let paper = paper.replace("\\maketitle\n", &front);
+        let src = paper.replace('@', "");
+        let mut p = Paper::new("tracked", &[("main.tex", &src)], "\n\\end{key", cx);
+        p.cx.update(|w, _| w.activate_window());
+        p.laid();
+        p.ws.update_in(p.cx, |s, _, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, _| d.tracking = Some("Al".into()));
+        });
+        let with = |t: &str| match t {
+            "" => src.clone(),
+            t => paper.replace('@', &format!("\\added[id=Al]{{{t}}}")),
+        };
+        for (key, now) in [
+            (",", sep.to_string()),
+            (" ", format!("{sep} ")),
+            ("a", format!("{sep} a")),
+            (",", format!("{sep} a{sep}")),
+            ("b", format!("{sep} a{sep} b")),
+            ("backspace", format!("{sep} a{sep} ")),
+            ("backspace", format!("{sep} a")),
+            ("backspace", format!("{sep} ")),
+            ("backspace", String::new()),
+        ] {
+            match key {
+                "backspace" => p.keys(key),
+                _ => p.type_text(key),
+            }
+            // (`--` takes no space to be told from a letter)
+            let now = match class {
+                "mnras" => now.replace("a -- b", "a --b").replace("a -- ", "a --"),
+                _ => now,
+            };
+            assert_eq!(p.source(), with(&now), "{class} {key}");
+        }
+        // one there before is marked whole
+        let there = paper.replace('@', &format!("{sep} heat"));
+        let mut p = Paper::new("tracked-there", &[("main.tex", &there)], "heat\n", p.cx);
+        p.cx.update(|w, _| w.activate_window());
+        p.laid();
+        p.ws.update_in(p.cx, |s, _, c| {
+            let doc = s.doc().unwrap().clone();
+            doc.update(c, |d, _| d.tracking = Some("Al".into()));
+        });
+        p.keys("backspace");
+        let gone = paper.replace('@', &format!("\\deleted[id=Al]{{{sep} }}heat"));
+        assert_eq!(p.source(), gone, "{class}");
+    }
+}
+
+/// What waits for the pages is not done once the writer has gone on elsewhere.
+#[gpui_kit::test]
+fn a_writer_gone_on_is_not_taken_to_the_abstract(cx: &mut TestAppContext) {
+    without_rtex();
+    let files = [("main.tex", REPORT), ("other.tex", CHAPTER)];
+    let mut p = Paper::new("front-late", &files, "Heat spreads", cx);
+    p.cx.update(|w, _| w.activate_window());
+    let blank = |p: &mut Paper| p.cx.read(|cx| p.ws.read(cx).tabs[0].read(cx).in_blank());
+    // (the pages have no blocks yet)
+    p.open(Workspace::add_abstract);
+    p.caret("Rods");
+    p.laid();
+    assert!(!blank(&mut p), "clicked elsewhere");
+    p.keys("H");
+    assert_eq!(p.source(), REPORT.replace("Rods", "HRods"));
+    drop(p);
+    // to another file
+    let mut p = Paper::new("front-left", &files, "Heat spreads", cx);
+    p.open(Workspace::add_abstract);
+    p.ws.update_in(p.cx, |s, w, c| s.open("other.tex".into(), w, c));
+    p.settle();
+    p.ws.update_in(p.cx, |s, w, c| {
+        s.tabs[0].clone().update(c, |d, c| {
+            d.lay_paragraphs();
+            d.go_on(w, c)
+        })
+    });
+    assert!(!blank(&mut p), "another file");
+}
+
+/// From a chapter both go to the main file, or to the file that has them; a class with no place for
+/// them is named, and nothing opens.
+#[gpui_kit::test]
+fn a_chapter_leads_to_the_papers_abstract(cx: &mut TestAppContext) {
+    without_rtex();
+    let main = REPORT.replace("Heat spreads.", "\\input{ch/one}");
+    let files = [("ch/one.tex", CHAPTER), ("main.tex", main.as_str())];
+    let mut p = Paper::new("front-ch", &files, "It spreads", cx);
+    p.open(Workspace::add_abstract);
+    p.laid();
+    p.keys("H");
+    let shown = |p: &mut Paper| p.cx.read(|cx| p.ws.read(cx).shown_file(cx).unwrap());
+    assert_eq!(shown(&mut p), "main.tex");
+    let with = "\\maketitle\n\n\\begin{abstract}\nH\n\\end{abstract}\n";
+    assert_eq!(p.source(), main.replace("\\maketitle\n", with));
+    assert_eq!(p.text_of("ch/one.tex").1, CHAPTER);
+    p.undoes_to(&main);
+    drop(p);
+    // in a file of its own
+    let main = main.replace("\\maketitle\n", "\\maketitle\n\\input{abs}\n");
+    let own = "\\begin{abstract}\nHeat.\n\\end{abstract}\n";
+    let files = [files[0], ("main.tex", main.as_str()), ("abs.tex", own)];
+    let mut p = Paper::new("front-own", &files, "It spreads", cx);
+    p.open(Workspace::add_abstract);
+    assert_eq!(shown(&mut p), "abs.tex");
+    drop(p);
+    let main = main.replace("{article}", "{book}").replace("abs", "none");
+    let files = [files[0], ("main.tex", main.as_str())];
+    let mut p = Paper::new("front-no", &files, "It spreads", cx);
+    p.open(Workspace::add_keywords);
+    assert_eq!(p.said(), "The book class has no place for keywords");
+    assert_eq!(shown(&mut p), "ch/one.tex");
+}
+
+/// Spreadsheet cells become a table as the class has its own, with a caption to type and what it
+/// needs loaded; in a table that is there they fill its cells and it stays as it is.
+#[gpui_kit::test]
+fn pasted_cells_are_a_journals_table(cx: &mut TestAppContext) {
+    without_rtex();
+    for (class, loads, rules) in [
+        (
+            "article",
+            "\\usepackage{booktabs}\n",
+            ["\\toprule", "\\midrule", "\\bottomrule"],
+        ),
+        ("IEEEtran", "", ["\\hline"; 3]),
+    ] {
+        let src = REPORT.replace("article", class);
+        let mut p = Paper::new("cells", &[("main.tex", &src)], "Heat spreads", cx);
+        p.laid();
+        p.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            "Metal\tk\nCopper\t50%\n".into(),
+        ));
+        p.caret("Heat spreads");
+        p.open(Workspace::paste_spreadsheet);
+        let [over, mid, under] = rules;
+        let (place, room) = match class {
+            "article" => ("htbp", "  \\medskip\n"),
+            _ => ("!t", ""),
+        };
+        let table = format!(
+            "\\begin{{table}}[{place}]\n  \\centering\n  \\caption{{Table}}\n  \\label{{tab:1}}\n{room}  \\begin{{tabular}}{{ll}}\n    {over}\n    Metal & k \\\\\n    {mid}\n    Copper & 50\\% \\\\\n    {under}\n  \\end{{tabular}}\n\\end{{table}}\n\nHeat spreads."
+        );
+        let want = src
+            .replace("\\begin{document}", &format!("{loads}\\begin{{document}}"))
+            .replace("Heat spreads.", &table);
+        assert_eq!(p.source(), want);
+        // the caret is after the caption's name
+        p.keys("s");
+        assert_eq!(p.source(), want.replace("{Table}", "{Tables}"));
+        p.undoes_to(&want);
+        p.undoes_to(&src);
+    }
+}
+
+/// A table's caption goes under it and back by the side panel's keys, one undo step each, and its
+/// field is named between those beside it.
+#[gpui_kit::test]
+fn a_tables_caption_changes_sides(cx: &mut TestAppContext) {
+    without_rtex();
+    let table = "\\begin{table}[htbp]\n  \\centering\n  \\caption{Metals}\n  \\label{tab:m}\n  \\medskip\n  \\begin{tabular}{l}\n    \\toprule\n    Copper \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}";
+    let below = "\\begin{table}[htbp]\n  \\centering\n  \\begin{tabular}{l}\n    \\toprule\n    Copper \\\\\n    \\bottomrule\n  \\end{tabular}\n  \\caption{Metals}\n  \\label{tab:m}\n\\end{table}";
+    let src = REPORT.replace("Heat spreads.", table);
+    let mut p = Paper::new("sides", &[("main.tex", &src)], "Metals", cx);
+    p.cx.update(|w, _| w.activate_window());
+    p.on("Copper");
+    p.field("caption", "tab");
+    #[cfg(debug_assertions)]
+    {
+        let stops = crate::ui::tab::walk::walk(p.cx).unwrap();
+        let at = stops.iter().position(|s| s == "Caption").unwrap();
+        let next = |i: usize| stops[(at + i) % stops.len()].as_str();
+        assert_eq!([next(1), next(2)], ["Caption position", "Label"]);
+    }
+    p.field("caption_at", "space|down|enter");
+    let moved = src.replace(table, below);
+    assert_eq!(p.source(), moved);
+    p.on("Copper");
+    p.field("caption_at", "space|up|enter");
+    assert_eq!(p.source(), src);
+    p.undoes_to(&moved);
+    p.undoes_to(&src);
+}

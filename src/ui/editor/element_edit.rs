@@ -351,6 +351,13 @@ impl Doc {
         self.blocks.rebuild(&self.source, &self.preview);
     }
 
+    /// What waited for them.
+    pub fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take() {
+            held(self, window, cx)
+        }
+    }
+
     /// Block `i` selected, as by a click beside its text.
     pub fn select_block(&mut self, i: usize, cx: &mut Context<Self>) {
         self.set_selection(i, i, cx);
