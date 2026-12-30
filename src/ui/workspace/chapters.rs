@@ -174,6 +174,7 @@ impl<'a> Thesis<'a> {
 #[ignore]
 fn recompile_ends_a_looping_run(cx: &mut TestAppContext) {
     const DOC: &str = "\\documentclass{article}\n\\begin{document}\nHello.\n\\end{document}\n";
+    let _reaper = reaper("loop");
     let mut t = Thesis::new("loop", &[("main.tex", DOC)], cx);
     let groups = engine_groups(&t.p.dir);
     const LOOP: &str = "Looping \\def\\x{\\x}\\x";
@@ -218,6 +219,7 @@ fn recompile_ends_a_looping_run(cx: &mut TestAppContext) {
 fn recompile_ends_a_looping_first_run(cx: &mut TestAppContext) {
     const DOC: &str =
         "\\documentclass{article}\n\\begin{document}\nLooping \\def\\x{\\x}\\x\n\\end{document}\n";
+    let _reaper = reaper("first-loop");
     let mut t = Thesis::new("first-loop", &[("main.tex", DOC)], cx);
     let groups = engine_groups(&t.p.dir);
     let doc = t.doc();
@@ -238,6 +240,32 @@ fn recompile_ends_a_looping_first_run(cx: &mut TestAppContext) {
     assert!(t.missing.is_empty(), "{}", t.missing.join("\n"));
     t.calm();
     t.end();
+}
+
+/// Ends the rtex on `main.tex` of the project `name` and its LaTeX runs once dropped, or once this
+/// process is gone, however it ended: a looping LaTeX outlives its rtex, and goes on for hours.
+#[cfg(unix)]
+fn reaper(name: &str) -> std::process::ChildStdin {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let build = crate::engine::build_dir(&super::search::tests::project_dir(name), "main.tex");
+    // `read` ends when the pipe closes; more than once, as a restart under way may still start one
+    Command::new("sh")
+        .args([
+            "-c",
+            "read _; for i in 1 2 3 4 5 6 7 8 9 10; do pkill -KILL -f \"$BUILD\"; sleep .5; done",
+        ])
+        // (the folder's name is a hash of the project and this process: no other run has it)
+        .env("BUILD", build.file_name().unwrap())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // Ctrl-C ends the test, not this
+        .process_group(0)
+        .spawn()
+        .unwrap()
+        .stdin
+        .unwrap()
 }
 
 /// The process groups of the rtex on `main.tex` in `dir`, its LaTeX runs in them.
