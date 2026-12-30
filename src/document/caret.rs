@@ -4,6 +4,7 @@
 use super::blocks::trim;
 use super::glyphmap::{self, GlyphText};
 use super::insert::Place;
+use super::preamble;
 use super::scan::{
     Tok, atom_regions, balanced, comment_start, depth, envs_at, group_close, is_cmd, min_depth,
     picture_regions, tokens,
@@ -815,11 +816,22 @@ pub fn open_groups(block: &str, base: usize, off: usize) -> Vec<(String, usize, 
     let s = block.as_bytes();
     let end = off.saturating_sub(base).min(s.len());
     let mut stack: Vec<usize> = vec![];
+    // (up to here a `%` is a character of an address, not a comment)
+    let mut literal = 0;
     let mut i = 0;
     while i < end {
         match s[i] {
-            b'\\' => i += 1,
-            b'%' => {
+            b'\\' => {
+                if let Some(Some(close)) = preamble::literal_end(block, i) {
+                    if close <= end {
+                        i = close;
+                        continue;
+                    }
+                    literal = close;
+                }
+                i += 1;
+            }
+            b'%' if i >= literal => {
                 while i < end && s[i] != b'\n' {
                     i += 1;
                 }
@@ -1088,10 +1100,11 @@ fn split_at(src: &str, text: Range<usize>, off: usize) -> Option<Split> {
     let mut off = off;
     let mut groups = open_groups(&src[text.clone()], text.start, off);
     while let Some(&(_, start, open)) = groups.last() {
-        let close = group_close(src, open).unwrap_or(text.end);
-        if !glyphmap::has_visible(&src[off..close]) {
-            off = close + 1;
-        } else if !glyphmap::has_visible(&src[open + 1..off]) {
+        // (a `}` in a comment before the caret is not the group's, nor one past the text)
+        let close = group_close(src, open).filter(|c| (off..text.end).contains(c));
+        if !glyphmap::has_visible(&src[off..close.unwrap_or(text.end)]) {
+            off = close.map_or(text.end, |c| c + 1);
+        } else if off <= open || !glyphmap::has_visible(&src[open + 1..off]) {
             off = start;
         } else {
             break;
@@ -1979,6 +1992,66 @@ mod tests {
             line_break(s, 5..s.len(), s.find("}{").unwrap() + 1).map(|e| apply(s, &e)),
             None
         );
+    }
+
+    #[test]
+    fn enter_after_an_address_with_a_percent_sign() {
+        let at = |s: &str| (s.replace('|', ""), s.find('|').unwrap());
+        for link in [
+            r"\url{https://a.org/my%20data}",
+            r"\href{https://a.org/a%20b}{the site}",
+            r"\href[page=1]{https://a.org/a%20b}{the site}",
+            r"\verb+50%{+",
+        ] {
+            let par = |to: &str| format!("See {link} and {to}more.");
+            let (s, off) = at(&par("|"));
+            let new = enter_in_paragraph(&s, 0..s.len(), off, false).unwrap();
+            assert_eq!(apply(&s, &new), par("\n\n|"));
+            let new = line_break(&s, 0..s.len(), off).unwrap();
+            assert_eq!(apply(&s, &new), par("\\\\\n|"));
+            // a footnote stays where it is typed
+            assert_eq!(box_spot(&s, 0..s.len(), off), off, "{link}");
+
+            let list =
+                |to: &str| format!("\\begin{{itemize}}\n\\item {}\n\\end{{itemize}}", par(to));
+            let (s, off) = at(&list("|"));
+            let it = item_at(&s, off).unwrap();
+            let new = enter_in_item(&s, &it, off).unwrap();
+            assert_eq!(apply(&s, &new), list("\n\\item |"));
+            let new = line_break(&s, it.text.clone(), off).unwrap();
+            assert_eq!(apply(&s, &new), list("\\\\\n|"));
+        }
+        // in the address itself there is no break, and no footnote
+        let (s, off) = at(r"See \url{https://a.org/my%20|data} and more.");
+        assert_eq!(enter_in_paragraph(&s, 0..s.len(), off, false), None);
+        assert_eq!(box_spot(&s, 0..s.len(), off), s.len());
+    }
+
+    #[test]
+    fn enter_where_braces_do_not_match() {
+        // a `}` in a comment closes nothing
+        assert_eq!(
+            enter("\\textbf{one % old}\ntwo |three} four").unwrap(),
+            "\\textbf{one % old}\ntwo }\n\n\\textbf{|three} four"
+        );
+        // one that is lost, or two, at every place in the text
+        for s in [
+            r"egin{\begin{\begin{\begin{\\begin{\be",
+            r"Some \textbf{bold \emph{text",
+            r"A \textbf{b} word\footnote{See \emph{this",
+            r"{{{x\item[{{\title{{]{{y{z",
+            r"\section{Heat \emph{flow \label{a}",
+        ] {
+            let doc = format!("{s}\n\nNext one.");
+            for src in [s, &doc] {
+                for off in 0..=s.len() {
+                    for soft in [false, true] {
+                        let _ = enter_in_paragraph(src, 0..s.len(), off, soft);
+                    }
+                    let _ = line_break(src, 0..s.len(), off);
+                }
+            }
+        }
     }
 
     #[test]
