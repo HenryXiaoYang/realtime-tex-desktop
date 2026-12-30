@@ -1,6 +1,9 @@
 // Files that are not TeX source: a PDF or an image, shown page by page.
 use super::*;
 
+/// The widest and highest image a window can show.
+const TEXTURE: f32 = 16384.0;
+
 impl Doc {
     /// A PDF's pages or an image, one under the other, at the zoom; each page near the view is
     /// rasterized in the background at the screen's resolution, the old image stretched
@@ -15,12 +18,15 @@ impl Doc {
         };
         let (file, pdf, pdf_doc, pages) = (v.file.clone(), v.pdf, v.doc.clone(), v.pages.clone());
         let scale = self.zoom * window.scale_factor();
-        let key = (scale * 1000.0) as u64;
         let settling = self.settling.is_some();
         let mut y = PAGES_TOP;
         for (ix, &(w, h)) in pages.iter().enumerate() {
             let (near, kept) = self.near_view(y, h * self.zoom);
             y += h * self.zoom + PAGE_GAP;
+            // an image has no more to show than its own pixels, which the window enlarges
+            let most = if pdf { scale } else { scale.min(1.0) };
+            let scale = most.min(TEXTURE / w.max(h));
+            let key = (scale * 1000.0) as u64;
             // as `ensure_images` does for the typeset pages
             if settling
                 && (!near
@@ -174,15 +180,60 @@ pub(super) mod tests {
         let dir = std::env::temp_dir().join(format!("rtd-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("long.pdf"), blank_pdf(n)).unwrap();
+        open_file(cx, dir, "long.pdf")
+    }
+
+    fn open_file<'a>(
+        cx: &'a mut TestAppContext,
+        dir: std::path::PathBuf,
+        name: &str,
+    ) -> (Entity<Doc>, &'a mut VisualTestContext) {
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
         let (doc, cx) = cx.add_window_view(|window, cx| {
-            Doc::new(dir, "long.pdf".into(), Default::default(), window, cx)
+            Doc::new(dir, name.into(), Default::default(), window, cx)
         });
         cx.simulate_resize(size(px(1000.0), px(800.0)));
         (doc, cx)
+    }
+
+    #[gpui_kit::test]
+    fn an_image_is_never_drawn_above_its_own_pixels(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-photo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("one.pdf"), blank_pdf(1)).unwrap();
+        for (name, w, h) in [("photo.png", 600, 400), ("strip.png", 20000, 10)] {
+            let photo = image::GrayImage::from_fn(w, h, |x, _| image::Luma([(x % 251) as u8]));
+            photo.save(dir.join(name)).unwrap();
+        }
+        // the size of what the window is given at each zoom
+        let mut drawn = |name: &str, zooms: &[f32]| {
+            let (doc, cx) = open_file(cx, dir.clone(), name);
+            let mut sizes = vec![];
+            for &zoom in zooms {
+                doc.update_in(cx, |d, window, cx| d.set_zoom(zoom, None, window, cx));
+                std::thread::sleep(Duration::from_millis(160));
+                cx.executor().advance_clock(Duration::from_millis(300));
+                cx.run_until_parked();
+                let img = cx.read(|cx| doc.read(cx).view_images[&0].1.clone());
+                let size = img.size(0);
+                sizes.push((size.width.0, size.height.0));
+            }
+            sizes
+        };
+        // (the window has 2 device pixels a point)
+        let photo = drawn("photo.png", &[1.0, 4.0, 0.25]);
+        assert_eq!(photo, [(600, 400), (600, 400), (300, 200)]);
+        assert_eq!(
+            drawn("strip.png", &[1.0]),
+            [(16384, 8)],
+            "as wide as a texture can be"
+        );
+        // a PDF is drawn anew at each zoom, and stays sharp
+        assert_eq!(drawn("one.pdf", &[1.0, 4.0]), [(1224, 1584), (4896, 6336)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui_kit::test]
