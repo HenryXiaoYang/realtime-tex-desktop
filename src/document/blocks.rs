@@ -3,6 +3,7 @@
 use super::scan::{DISPLAYS, is_cmd};
 use super::{PlacedRow, Preview};
 use crate::engine::Span;
+use std::collections::HashMap;
 use std::ops::Range;
 
 #[derive(Clone)]
@@ -96,6 +97,190 @@ fn can_split_display_math(kind: &str, src: &str, r: Range<usize>) -> bool {
             || segs
                 .iter()
                 .all(|(piece, _)| super::scan::balanced(&src[piece.clone()])))
+}
+
+/// Where each offset of `old` is in `new`, which replaces it: the lines are matched, so that a
+/// paragraph's ends stay its ends when an edit spans many (Replace All, its undo, a reload).
+/// A later offset is never put before an earlier one.
+pub fn moved_offsets<'a>(old: &'a str, new: &'a str) -> impl Fn(usize) -> usize + 'a {
+    let lines = |s: &'a str| -> Vec<&'a str> { s.split_inclusive('\n').collect::<Vec<&'a str>>() };
+    let (a, b) = (lines(old), lines(new));
+    let mut parts = vec![];
+    let anchors = anchors(&a, &b);
+    // as many lines, and every line known again where it was: each line is itself, changed or not
+    // (Replace All and its undo, even where it empties a line)
+    if a.len() == b.len() && anchors.iter().all(|(i, j)| i == j) {
+        let (mut at, mut new_at) = (0, 0);
+        for (was, is) in a.iter().zip(&b) {
+            parts.push((at, new_at, *was, *is));
+            (at, new_at) = (at + was.len(), new_at + is.len());
+        }
+    } else {
+        // what is between two anchors is matched on its own
+        let (mut i, mut j, mut at, mut new_at) = (0, 0, 0, 0);
+        for (to_i, to_j) in anchors.into_iter().chain([(a.len(), b.len())]) {
+            let len: usize = a[i..to_i].iter().map(|l| l.len()).sum();
+            let new_len: usize = b[j..to_j].iter().map(|l| l.len()).sum();
+            matched(
+                (at, &old[at..at + len]),
+                (new_at, &new[new_at..new_at + new_len]),
+                &mut parts,
+            );
+            (at, new_at) = (at + len, new_at + new_len);
+            if let (Some(&was), Some(&is)) = (a.get(to_i), b.get(to_j)) {
+                parts.push((at, new_at, was, is));
+                (at, new_at) = (at + was.len(), new_at + is.len());
+            }
+            (i, j) = (to_i + 1, to_j + 1);
+        }
+    }
+    move |o| {
+        let i = parts.partition_point(|p: &Part| p.0 <= o);
+        match parts.get(i.wrapping_sub(1)) {
+            Some(&(start, now, was, is)) if o < old.len() => now + moved_column(was, is, o - start),
+            _ => new.len(),
+        }
+    }
+}
+
+/// A piece of the old text: where it starts, where it starts now, what it read and what it reads.
+type Part<'a> = (usize, usize, &'a str, &'a str);
+
+/// The lines that are once in `a` and once in `b`, as many of them as are in the same order in
+/// both: they are the same line, whatever changed around them. A blank line, or one that only
+/// opens or closes an environment, says too little to be one.
+fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+    // (times in `a`, times in `b`, where in `b`)
+    let mut seen: HashMap<&str, (usize, usize, usize)> = HashMap::new();
+    for line in a {
+        seen.entry(line).or_default().0 += 1;
+    }
+    for (j, line) in b.iter().enumerate() {
+        if let Some(e) = seen.get_mut(line) {
+            (e.1, e.2) = (e.1 + 1, j);
+        }
+    }
+    let tells = |line: &str| {
+        let line = line.trim_start();
+        !line.is_empty() && !line.starts_with("\\begin{") && !line.starts_with("\\end{")
+    };
+    let pairs: Vec<(usize, usize)> = a
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| match seen[line] {
+            (1, 1, j) if tells(line) => Some((i, j)),
+            _ => None,
+        })
+        .collect();
+    // the run that rises in `b` with the most text in it, so that one long line outweighs a short
+    // `\]` that happens to be alone. `most[n]` is a Fenwick tree over `b`: (bytes, pair + 1).
+    let mut most = vec![(0, 0); b.len() + 1];
+    let mut before = vec![0; pairs.len()];
+    let mut last = (0, 0);
+    for (k, &(i, j)) in pairs.iter().enumerate() {
+        let (mut n, mut under) = (j, (0, 0));
+        while n > 0 {
+            under = under.max(most[n]);
+            n &= n - 1;
+        }
+        before[k] = under.1;
+        let here = (under.0 + a[i].len(), k + 1);
+        last = last.max(here);
+        let mut n = j + 1;
+        while n <= b.len() {
+            most[n] = most[n].max(here);
+            n = (n | (n - 1)) + 1;
+        }
+    }
+    let mut run = vec![];
+    let mut k = last.1;
+    while k > 0 {
+        run.push(pairs[k - 1]);
+        k = before[k - 1];
+    }
+    run.reverse();
+    run
+}
+
+/// The lines of `old` and of `new` matched, each given with where it starts.
+fn matched<'a>(
+    (at, old): (usize, &'a str),
+    (new_at, new): (usize, &'a str),
+    parts: &mut Vec<Part<'a>>,
+) {
+    let lines = |s: &'a str| s.split_inclusive('\n').collect::<Vec<&'a str>>();
+    let words = |s: &'a str| s.split_inclusive([' ', '\n']).collect::<Vec<&'a str>>();
+    pieces((at, old), (new_at, new), &lines, &mut |was, is| {
+        if was.1 == is.1 || is.1.is_empty() {
+            parts.push((was.0, is.0, was.1, is.1));
+        } else {
+            pieces(was, is, &words, &mut |was, is| {
+                parts.push((was.0, is.0, was.1, is.1))
+            });
+        }
+    });
+}
+
+/// `old` and `new` cut by `cut`, and `each` given what stands for what. Where there are as many
+/// pieces as there were, each gets its own; where more or fewer, they go together, so that no
+/// offset moves back past another.
+fn pieces<'a>(
+    (at, old): (usize, &'a str),
+    (new_at, new): (usize, &'a str),
+    cut: &dyn Fn(&'a str) -> Vec<&'a str>,
+    each: &mut dyn FnMut((usize, &'a str), (usize, &'a str)),
+) {
+    let (a, b) = (cut(old), cut(new));
+    let starts = |pieces: &[&str]| {
+        let mut all = vec![0];
+        all.extend(pieces.iter().scan(0, |n, p| {
+            *n += p.len();
+            Some(*n)
+        }));
+        all
+    };
+    let (old_starts, new_starts) = (starts(&a), starts(&b));
+    let mut part = |from: Range<usize>, to: Range<usize>| {
+        let (i, j) = (old_starts[from.start], new_starts[to.start]);
+        let was = (at + i, &old[i..old_starts[from.end]]);
+        each(was, (new_at + j, &new[j..new_starts[to.end]]));
+    };
+    let mut next = 0;
+    for op in similar::capture_diff_slices(similar::Algorithm::Myers, &a, &b) {
+        let (from, mut to) = (op.old_range(), op.new_range());
+        // (where `similar` says a removal lands is not to be trusted: it goes back and forth)
+        if to.is_empty() {
+            to = next..next;
+        }
+        next = to.end;
+        if from.len() == to.len() {
+            for (i, j) in from.zip(to) {
+                part(i..i + 1, j..j + 1);
+            }
+        } else if !from.is_empty() {
+            part(from, to);
+        }
+    }
+}
+
+/// Byte `c` of a line that read `was` and reads `is`.
+fn moved_column(was: &str, is: &str, c: usize) -> usize {
+    let same = |(a, b): &(u8, u8)| a == b;
+    let head = was.bytes().zip(is.bytes()).take_while(same).count();
+    if c <= head {
+        return c;
+    }
+    let most = was.len().min(is.len()) - head;
+    let tail = was.bytes().rev().zip(is.bytes().rev()).take(most);
+    let tail = tail.take_while(same).count();
+    if was.len() - c <= tail {
+        return is.len() - (was.len() - c);
+    }
+    let mut c = c.min(is.len() - tail);
+    while !is.is_char_boundary(c) {
+        c -= 1;
+    }
+    c
 }
 
 /// Until the next layout, editing one paragraph leaves the placed lines unchanged.
@@ -683,6 +868,32 @@ mod tests {
         let mut bs = blocks(&spans, src, &preview);
         assert!(!shift_blocks(&mut bs, &spans, src, 4..4, "$$x$$"));
         assert!(!shift_blocks(&mut bs, &spans, src, 3..offset + 1, ""));
+    }
+
+    #[test]
+    fn offsets_keep_their_line_through_a_large_edit() {
+        let old = "a cat sat.\n\nthe cat ran to a cat.\n\nlast.";
+        let new = "a horse sat.\n\nthe horse ran to a horse.\n\nlast.";
+        let moved = moved_offsets(old, new);
+        for para in ["a cat sat.", "the cat ran to a cat.", "last."] {
+            let at = old.find(para).unwrap();
+            let is = para.replace("cat", "horse");
+            assert_eq!(&new[moved(at)..moved(at + para.len())], is);
+        }
+        // lines added around a paragraph, and one taken out
+        let new = "\\begin{center}\na cat sat.\n\\end{center}\n\nlast.";
+        let moved = moved_offsets(old, new);
+        assert_eq!(&new[moved(0)..moved(10)], "a cat sat.");
+        assert_eq!(
+            &new[moved(old.find("last").unwrap())..moved(old.len())],
+            "last."
+        );
+        let moved = moved_offsets("é cat", "éé horse");
+        assert!(
+            "é cat"
+                .char_indices()
+                .all(|(o, _)| "éé horse".is_char_boundary(moved(o)))
+        );
     }
 
     #[test]

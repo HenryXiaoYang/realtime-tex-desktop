@@ -2120,6 +2120,52 @@ mod tests {
         })
     }
 
+    /// Replace All and its undo are one edit over many paragraphs: before rtex answers, each
+    /// block is still its own paragraph, so a click lands where it did.
+    #[gpui_kit::test]
+    fn an_edit_over_many_paragraphs_keeps_each_block_its_own(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-replace-all-{}", std::process::id()));
+        // (the heading's span ends where the first match begins, as rtex tells it)
+        let body =
+            "\\section{Pets}\nCat one.\n\nThe cat ran to a cat.\n\nNo pets.\n\nOne more cat.";
+        let parts = |s: &str| {
+            let (heading, rest) = s.split_at(s.find('\n').unwrap() + 1);
+            let mut parts = vec![heading.trim_end().to_string()];
+            parts.extend(rest.split("\n\n").map(str::to_string));
+            parts
+        };
+        let (doc, cx) = doc_of(&dir, body, cx);
+        doc.update_in(cx, |d, window, cx| {
+            let blocks = |d: &Doc| {
+                let text = |b: &crate::document::Block| d.source[b.range.clone()].to_string();
+                d.blocks.iter().map(text).collect::<Vec<_>>()
+            };
+            let mut spans = vec![];
+            for (id, part) in (1..).zip(parts(body)) {
+                let start = d.source.find(&part).unwrap();
+                let end = start + part.len() + usize::from(id == 1);
+                let (range, kind) = (ByteRange { start, end }, "Body".into());
+                spans.push(Span { id, range, kind });
+            }
+            d.blocks.take_spans(spans);
+            d.blocks.rebuild(&d.source, &d.preview);
+            d.open_find(true, window, cx);
+            let f = d.find.as_ref().unwrap();
+            let (query, with) = (f.query.clone(), f.with.clone());
+            query.update(cx, |s, cx| s.set_text("cat", cx));
+            with.update(cx, |s, cx| s.set_text("horse", cx));
+            d.refind(cx);
+            d.replace_all(cx);
+            let after = body.replace("cat", "horse").replace("Cat", "horse");
+            assert_eq!(blocks(d), parts(&after));
+            assert!(d.find.as_ref().unwrap().matches.is_empty());
+            d.undo(window, cx);
+            assert_eq!(blocks(d), parts(body));
+            assert_eq!(d.find.as_ref().unwrap().matches.len(), 4);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
     /// each glyph 5pt wide.
     fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
