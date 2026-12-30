@@ -10,6 +10,11 @@
 - Enter after a web address with a percent sign no longer closes the app, nor does a table or a
   `\usepackage` that is not finished.
 - Insert a table or a cross-reference into a long paper without a wait.
+- A figure made anew by its script shows on the pages after Recompile, not only in the exported PDF.
+- Photos and plots of many pixels are drawn smoother on the pages, and a page with several no longer
+  falls behind while you type. A large photo opened in a tab takes a small part of the memory it did.
+- The window no longer stops for a moment when the caret first enters a title, bold or italic text.
+- The terminal goes on after an accent key or an empty paste.
 - Replace All, its undo, paste and reload keep each paragraph of a long paper in place on the
   pages, and no longer freeze the window.
 - A picture's Width refuses a percentage typed with `\linewidth` after it, blue text such as
