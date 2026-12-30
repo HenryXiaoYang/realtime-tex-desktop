@@ -146,6 +146,7 @@ impl Doc {
                     self.fit_width(window, cx);
                 }
                 self.bump(dirty);
+                self.check_figures(cx);
                 self.find_fonts(cx);
                 // a layout with the latest edit in it: kept for the next time the file is opened
                 if stale_since.is_none() && source_revision >= self.expected_revision() {

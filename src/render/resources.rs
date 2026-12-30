@@ -150,16 +150,56 @@ pub struct Resources {
     pub root: PathBuf,
     map: FontMap,
     fonts: HashMap<String, Option<Loaded>>,
-    /// By file, page and width in device pixels (0 for bitmaps, drawn at their own size).
-    images: HashMap<(PathBuf, usize, u32), Option<Pixmap>>,
-    /// Insertion order and total decoded bytes for bounded FIFO eviction.
-    image_order: std::collections::VecDeque<(PathBuf, usize, u32)>,
-    image_bytes: usize,
+    /// The figures last drawn, the newest use last.
+    pictures: Vec<Picture>,
     /// The layouts' PDFs last drawn from, the newest use last.
     layouts: Vec<LayoutPdf>,
     /// The font files TeX was asked for, and where each is.
     found: HashMap<String, Option<PathBuf>>,
 }
+
+/// A file's length and time of writing: one written again has another.
+pub type Stamp = (u64, Option<std::time::SystemTime>);
+
+/// `None` for a file that is not there.
+pub fn stamp(file: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(file).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+/// The files of the figures `job` shows, as they are now. The ones rtex draws itself
+/// (`cached_picture`) are left out: it tells of those that change.
+pub fn figures(root: &Path, job: &Job) -> Vec<(PathBuf, Option<Stamp>)> {
+    let lists = job.rows.iter().map(|r| &r.dl).chain(&job.other);
+    let mut files: Vec<PathBuf> = lists
+        .flat_map(|dl| dl.images_info.values())
+        .filter(|i| !i.cached_picture)
+        .map(|i| root.join(&i.file))
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+        .into_iter()
+        .map(|f| {
+            let now = stamp(&f);
+            (f, now)
+        })
+        .collect()
+}
+
+/// A figure as it was drawn.
+struct Picture {
+    file: PathBuf,
+    stamp: Option<Stamp>,
+    page: usize,
+    /// Width in device pixels (0 for bitmaps, drawn at their own size).
+    width: u32,
+    /// `None` when the file cannot be read.
+    pixels: Option<Pixmap>,
+}
+
+/// The most the figures kept take.
+const PICTURE_BYTES: usize = 96 * 1024 * 1024;
 
 /// A page of a layout's PDF as it was rasterized: its number (from 0), width and height.
 type Drawn = (usize, u32, u32);
@@ -169,8 +209,7 @@ type Drawn = (usize, u32, u32);
 /// reading, parsing and rasterizing it each time took most of the wait for the line.
 struct LayoutPdf {
     file: PathBuf,
-    /// Its length and time of writing: a file written again is read again.
-    stamp: (u64, Option<std::time::SystemTime>),
+    stamp: Stamp,
     pdf: hayro::hayro_syntax::Pdf,
     /// The newest use last.
     pages: Vec<(Drawn, Arc<Pixmap>)>,
@@ -347,8 +386,7 @@ impl Resources {
         w: u32,
         h: u32,
     ) -> Option<Arc<Pixmap>> {
-        let meta = std::fs::metadata(file).ok()?;
-        let stamp = (meta.len(), meta.modified().ok());
+        let stamp = stamp(file)?;
         let mut layout = match self
             .layouts
             .iter()
@@ -397,40 +435,32 @@ impl Resources {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         let page = info.page.unwrap_or(1).max(1) - 1;
-        let key = (file.clone(), page, if pdf { w } else { 0 });
-        if !self.images.contains_key(&key) {
-            if pdf {
-                // Only one size of a PDF figure is kept.
-                let mut removed = 0;
-                self.images.retain(|k, v| {
-                    let drop = k.0 == file && k.1 == page;
-                    if drop && let Some(pm) = v {
-                        removed += pm.data().len();
-                    }
-                    !drop
-                });
-                self.image_bytes = self.image_bytes.saturating_sub(removed);
-                self.image_order.retain(|k| k.0 != file || k.1 != page);
-            }
-            let img = if pdf {
-                pdf_page(&file, page, w, h, false)
-            } else {
-                bitmap(&file)
-            };
-            let new_bytes = img.as_ref().map_or(0, |pm| pm.data().len());
-            const IMAGE_CACHE_BUDGET: usize = 96 * 1024 * 1024;
-            while self.image_bytes + new_bytes > IMAGE_CACHE_BUDGET
-                && let Some(old_key) = self.image_order.pop_front()
-            {
-                if let Some(Some(pm)) = self.images.remove(&old_key) {
-                    self.image_bytes = self.image_bytes.saturating_sub(pm.data().len());
-                }
-            }
-            self.image_bytes += new_bytes;
-            self.image_order.push_back(key.clone());
-            self.images.insert(key.clone(), img);
+        let (stamp, width) = (stamp(&file), if pdf { w } else { 0 });
+        // what is left of the file was drawn from it as it is now, and only one size of a PDF
+        // figure is kept
+        self.pictures
+            .retain(|p| p.file != file || p.stamp == stamp && (p.page != page || p.width == width));
+        let picture = match (self.pictures.iter()).position(|p| p.file == file && p.page == page) {
+            Some(i) => self.pictures.remove(i),
+            None => Picture {
+                pixels: if pdf {
+                    pdf_page(&file, page, w, h, false)
+                } else {
+                    bitmap(&file)
+                },
+                file,
+                stamp,
+                page,
+                width,
+            },
+        };
+        self.pictures.push(picture);
+        let bytes = |p: &Picture| p.pixels.as_ref().map_or(0, |pm| pm.data().len());
+        let mut total: usize = self.pictures.iter().map(bytes).sum();
+        while total > PICTURE_BYTES && self.pictures.len() > 1 {
+            total -= bytes(&self.pictures.remove(0));
         }
-        self.images.get(&key).and_then(Option::as_ref)
+        self.pictures.last()?.pixels.as_ref()
     }
 }
 

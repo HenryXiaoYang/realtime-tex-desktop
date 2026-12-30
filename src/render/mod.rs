@@ -680,6 +680,54 @@ mod tests {
         let _ = std::fs::remove_file(cut);
     }
 
+    /// `file` drawn over a page `size` px wide and high.
+    fn figure_job(file: &Path, size: f64) -> Job {
+        let pt = 65536.0;
+        let dl: DisplayList = serde_json::from_value(serde_json::json!({
+            "other": [["i", 1, 0, 0, size * pt, size * pt]],
+            "images_info": {"1": {"file": file}},
+        }))
+        .unwrap();
+        Job {
+            rows: vec![],
+            other: Some(Arc::new(dl)),
+            region: [0.0, 0.0, size * pt, size * pt],
+            scale: 1.0 / pt,
+            pdf: None,
+            clear: vec![],
+            dark: None,
+            other_reflow: vec![],
+        }
+    }
+
+    #[test]
+    fn a_figure_written_again_is_drawn_as_it_is_now() {
+        let mut res = Resources::default();
+        // the middle of the page, as RGB
+        let mut shown = |file: &Path| {
+            let (w, h, px) = render(&mut res, &figure_job(file, 40.0));
+            let i = ((h / 2 * w + w / 2) * 4) as usize;
+            [px[i + 2], px[i + 1], px[i]]
+        };
+        for kind in ["png", "jpg"] {
+            let file =
+                std::env::temp_dir().join(format!("rtd-again-{}.{kind}", std::process::id()));
+            for grey in [255, 0, 255] {
+                let dot = image::RgbImage::from_pixel(8, 8, image::Rgb([grey; 3]));
+                dot.save(&file).unwrap();
+                assert_eq!(shown(&file), [grey; 3], "{kind}");
+                assert_eq!(shown(&file), [grey; 3], "{kind}, drawn again as it was");
+            }
+            std::fs::remove_file(&file).unwrap();
+            assert_ne!(shown(&file), [255; 3], "{kind}: a grey box when it is gone");
+        }
+        let black = picture_pdf("again", "0 0 40 20 re f");
+        assert_eq!(shown(&black), [0; 3]);
+        assert_eq!(picture_pdf("again", "1 g 0 0 40 20 re f"), black);
+        assert_eq!(shown(&black), [255; 3], "pdf");
+        std::fs::remove_file(black).unwrap();
+    }
+
     #[test]
     fn dark_paper_draws_light_ink() {
         let pt = 65536.0;
