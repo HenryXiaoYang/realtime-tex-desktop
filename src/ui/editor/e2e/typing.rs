@@ -1085,6 +1085,32 @@ fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A format over all of a paper with a formula, a table and a picture typesets, and one undo takes
+/// it back. `cargo test --release a_format_over_everything_typesets -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn a_format_over_everything_typesets(cx: &mut TestAppContext) {
+    use super::super::FormatOp;
+    use crate::document::format::Size;
+    let tex = "\\documentclass{article}\n\\usepackage{amsmath,graphicx}\n\\begin{document}\n\\section{Heat}\\label{s}\nText before \\ref{e}.\n\\begin{equation}\\label{e}\n  E = mc^2\n\\end{equation}\nText after.\n\n\\begin{align*}\n  a &= b \\\\\n  c &= d\n\\end{align*}\n\n\\begin{table}[ht]\n  \\centering\n  \\caption{Rates}\n  \\begin{tabular}{lr}\n    \\hline\n    Name & \\multicolumn{1}{c}{Rate} \\\\\n    \\hline\n    One & 2 \\\\\n  \\end{tabular}\n\\end{table}\n\n\\begin{figure}[ht]\n  \\centering\n  \\includegraphics[width=2cm]{pic.png}\n  \\caption{A picture}\n\\end{figure}\n\nThe end.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("format-all", tex), "main.tex", 4);
+    for op in [
+        FormatOp::Inline("textbf"),
+        FormatOp::Inline("sout"),
+        FormatOp::Color("red".into()),
+        FormatOp::Size(Size::Named("large")),
+    ] {
+        let what = format!("{op:?}");
+        doc.update_in(cx, |d, window, cx| {
+            d.select_all_text(cx);
+            d.format(op, window, cx);
+        });
+        let new = super::src(cx, &doc);
+        assert!(new.contains("  E = mc^2\n") && new != tex, "{what}: {new}");
+        super::typesets_and_undoes(cx, &doc, tex, &what);
+    }
+}
+
 /// Alignment and a font change what is typeset, not only the source: a centred line starts
 /// further across, a sans word is in another font; over text that has its own, the new one wins.
 /// `cargo test --release format_changes_the_pages -- --ignored --nocapture`.

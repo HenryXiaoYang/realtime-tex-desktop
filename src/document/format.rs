@@ -4,7 +4,7 @@
 // is in; sizes, colours and fonts rewrite a group that holds exactly the selection instead of
 // nesting another; lists, alignment and paragraph styles rewrite whole blocks. Each edit says
 // which packages it needs.
-use super::caret::{self, group_command, item_at, open_groups};
+use super::caret::{self, item_at, open_groups};
 use super::glyphmap::has_visible;
 use super::scan::{comment_start, group_close};
 use std::ops::Range;
@@ -132,90 +132,403 @@ fn enclosing(
         })
 }
 
-/// The runs of `sel` a command can wrap: split where a paragraph, an item, an environment or
-/// a group from outside the selection begins or ends; blank runs dropped.
-fn segments(src: &str, sel: Range<usize>) -> Vec<Range<usize>> {
-    let s = src.as_bytes();
-    let mut out = vec![];
-    let mut start = sel.start;
-    let cut = |out: &mut Vec<Range<usize>>, a: usize, b: usize| {
-        let t = &src[a..b.max(a)];
-        let lead = t.len() - t.trim_start().len();
-        let r = a + lead..(a + lead + t.trim().len()).max(a + lead);
-        if has_visible(&src[r.clone()]) {
-            out.push(r);
+/// Commands that stand between runs of text rather than in one, and what they are given with them.
+/// First those that take no `{…}`, so that a group after one is text.
+const BETWEEN: [&[&str]; 2] = [
+    &[
+        "par",
+        "newline",
+        "linebreak",
+        "nopagebreak",
+        "pagebreak",
+        "newpage",
+        "clearpage",
+        "cleardoublepage",
+        "smallskip",
+        "medskip",
+        "bigskip",
+        "vfill",
+        "noindent",
+        "indent",
+        "centering",
+        "raggedright",
+        "raggedleft",
+        "maketitle",
+        "tableofcontents",
+        "listoffigures",
+        "listoftables",
+        "appendix",
+        "frontmatter",
+        "mainmatter",
+        "backmatter",
+        "onecolumn",
+        "twocolumn",
+        "hline",
+        "toprule",
+        "midrule",
+        "bottomrule",
+        "colrule",
+        "botrule",
+        "tabularnewline",
+        "endhead",
+        "endfirsthead",
+        "endfoot",
+        "endlastfoot",
+        "item",
+    ],
+    &[
+        "cline",
+        "cmidrule",
+        "hhline",
+        "specialrule",
+        "addlinespace",
+        "rowcolor",
+        "cellcolor",
+        "vspace",
+        "title",
+        "subtitle",
+        "author",
+        "date",
+        "affil",
+        "affiliation",
+        "institute",
+        "address",
+        "email",
+        "keywords",
+        "markboth",
+        "markright",
+        "input",
+        "include",
+        "subfile",
+        "bibitem",
+        "bibliography",
+        "bibliographystyle",
+        "printbibliography",
+        "setlength",
+        "addtolength",
+        "setcounter",
+        "addtocounter",
+        "pagestyle",
+        "thispagestyle",
+        "pagenumbering",
+        "addcontentsline",
+        "hypersetup",
+        "usepackage",
+        "lstinputlisting",
+        "inputminted",
+    ],
+];
+
+/// What holds until the group it is in ends: in a new group it would hold for less.
+const DECLARATIONS: &[&str] = &[
+    "bfseries",
+    "mdseries",
+    "itshape",
+    "slshape",
+    "scshape",
+    "upshape",
+    "ttfamily",
+    "sffamily",
+    "rmfamily",
+    "normalfont",
+    "em",
+    "bf",
+    "it",
+    "color",
+    "fontsize",
+    "selectfont",
+    "fontspec",
+];
+
+/// Commands that draw a line under or through their text, which break on what `UNLINED` lists.
+const LINES: &[&str] = &["\\uline", "\\sout", "\\underline", "\\added", "\\deleted"];
+
+const UNLINED: &[&str] = &[
+    "footnote",
+    "footnotemark",
+    "footnotetext",
+    "marginpar",
+    "todo",
+    "SI",
+    "si",
+    "qty",
+    "unit",
+    "num",
+    "parencite",
+    "autocite",
+    "textcite",
+];
+
+/// Environments that are not text and that the readers of formulas, pictures and verbatim text
+/// do not know.
+const NOT_TEXT: &[&str] = &[
+    "IEEEeqnarray",
+    "tikzcd",
+    "algorithm",
+    "algorithmic",
+    "algorithm2e",
+    "frontmatter",
+    "CCSXML",
+];
+
+/// How many `{…}` command `name` has before the one that is text of its own, which a command
+/// around `name` would break.
+fn before_own_text(name: &str) -> Option<usize> {
+    match name {
+        "caption" => Some(0),
+        "captionof" => Some(1),
+        "multicolumn" | "multirow" => Some(2),
+        _ => caret::HEADINGS.contains(&name).then_some(0),
+    }
+}
+
+/// Where the `*`, the options and up to `n` `{…}` right after `at` end.
+fn arguments(src: &str, at: usize, mut n: usize) -> usize {
+    let mut end = at + usize::from(src[at..].starts_with('*'));
+    loop {
+        let open = src.len() - src[end..].trim_start_matches([' ', '\t']).len();
+        let close = match src.as_bytes().get(open) {
+            Some(b'[') => super::scan::opts_close(src, open),
+            // (`\cmidrule(lr){2-3}`)
+            Some(b'(') => src[open..].find("){").map(|i| open + i),
+            Some(b'{') if n > 0 => {
+                n -= 1;
+                group_close(src, open)
+            }
+            _ => None,
+        };
+        match close {
+            Some(close) => end = close + 1,
+            None => return end,
         }
+    }
+}
+
+/// Where the formula in a line that opens at `at` ends; None when its paragraph does first.
+fn formula_end(src: &str, at: usize) -> Option<usize> {
+    let close = if src[at..].starts_with('$') {
+        "$"
+    } else {
+        "\\)"
     };
-    let mut i = sel.start;
-    while i < sel.end {
-        // a blank line
-        if s[i] == b'\n' {
-            let rest = &src[i + 1..sel.end];
-            let ws = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-            if rest[ws..].starts_with('\n') {
-                cut(&mut out, start, i);
-                let after = &src[i..sel.end];
-                i += after.len() - after.trim_start().len();
-                start = i;
-                continue;
+    let mut i = at + close.len();
+    while !src.get(i..)?.starts_with(close) {
+        let rest = &src[i..];
+        if rest.starts_with("\n\n") {
+            return None;
+        }
+        let escaped = usize::from(rest.starts_with('\\'));
+        i += rest
+            .chars()
+            .take(1 + escaped)
+            .map(char::len_utf8)
+            .sum::<usize>()
+            .max(1);
+    }
+    Some(i + close.len())
+}
+
+/// The runs of `sel` a command can wrap: split where a paragraph, an item, an environment, a
+/// table's cell or a group from outside the selection begins or ends, and around what is no text
+/// (a formula on its own, a picture) or does not work in an argument (`\verb`); in a heading or a
+/// caption, its own text. `open` is how the command begins. Runs that print nothing are dropped.
+fn segments(src: &str, sel: Range<usize>, open: &str) -> Vec<Range<usize>> {
+    use super::scan;
+    struct Group {
+        /// Where the command it is an argument of starts, and its `{`; None when that is in
+        /// `between` already.
+        opening: Option<Range<usize>>,
+        /// How much was between runs before it.
+        before: usize,
+        /// The declarations in it, which part runs only when the group itself is parted.
+        declared: Vec<Range<usize>>,
+    }
+    impl Group {
+        fn new(opening: Option<Range<usize>>, before: usize) -> Self {
+            let declared = vec![];
+            Self {
+                opening,
+                before,
+                declared,
             }
         }
-        if super::scan::is_cmd(s, i) {
-            let rest = &src[i..sel.end];
-            let token = ["\\item", "\\begin{", "\\end{", "\\\\", "\\par"]
-                .into_iter()
-                .find(|t| rest.starts_with(t));
-            if let Some(t) = token {
-                cut(&mut out, start, i);
-                let mut j = i + t.len();
-                if t.ends_with('{') {
-                    j = src[j..].find('}').map_or(sel.end, |k| j + k + 1);
-                    // an environment's arguments
-                    while let Some(&c) = s.get(j).filter(|_| t == "\\begin{") {
-                        let k = match c {
-                            b'[' => super::scan::opts_close(src, j).map(|k| k + 1),
-                            b'{' => group_close(src, j).map(|k| k + 1),
-                            _ => None,
-                        };
-                        match k {
-                            Some(k) if k <= sel.end => j = k,
-                            _ => break,
-                        }
-                    }
-                }
-                i = j.min(sel.end);
-                start = i;
-                continue;
-            }
-            i += 2;
+    }
+    let lined = LINES.iter().any(|l| open.starts_with(l));
+    let text = &src[sel.clone()];
+    let s = text.as_bytes();
+    let mut whole = scan::display_math_regions(text);
+    whole.extend(scan::picture_regions(text));
+    whole.extend(scan::verbatim_regions(text));
+    whole.extend(scan::env_regions(text, |n| NOT_TEXT.contains(&n)));
+    whole.sort_by_key(|r| r.start);
+    let mut whole = whole.into_iter().peekable();
+    let mut between: Vec<Range<usize>> = vec![];
+    let mut openings: Vec<Range<usize>> = vec![];
+    let mut groups: Vec<Group> = vec![];
+    // the command whose argument a `{` here would open
+    let mut command: Option<usize> = None;
+    let mut i = 0;
+    while i < s.len() {
+        while whole.next_if(|r| r.start < i).is_some() {}
+        if let Some(r) = whole.next_if(|r| r.start == i) {
+            (i, command) = (r.end, None);
+            between.push(r);
             continue;
         }
-        match s[i] {
-            b'{' => match group_close(src, i) {
-                Some(c) if c < sel.end => i = c,
-                _ => {
-                    // a group that goes on past the selection: wrap up to it, then inside it
-                    let (cmd, _) = group_command(src, i);
-                    cut(&mut out, start, cmd.max(start));
-                    start = i + 1;
-                }
-            },
-            // the end of a group that began before the selection
-            b'}' => {
-                cut(&mut out, start, i);
-                start = i + 1;
-            }
-            b'%' => {
-                while i < sel.end && s[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            _ => {}
-        }
+        let at = i;
         i += 1;
+        match s[at] {
+            b' ' | b'\t' => {}
+            b'\n' => {
+                let rest = text[i..].trim_start_matches([' ', '\t', '\r']);
+                if rest.starts_with('\n') {
+                    i = text.len() - rest.trim_start().len();
+                    between.push(at..i);
+                    command = None;
+                }
+            }
+            b'%' => i += text[i..].find('\n').unwrap_or(text.len() - i),
+            b'&' => {
+                between.push(at..i);
+                command = None;
+            }
+            b'$' => {
+                i = formula_end(text, at).unwrap_or(i);
+                command = None;
+                // (nor does a line go under a matrix)
+                if lined && text[at..i].contains('&') {
+                    between.push(at..i);
+                }
+            }
+            b'{' => {
+                let opening = command.take().unwrap_or(at)..i;
+                groups.push(Group::new(Some(opening), between.len()));
+            }
+            b'}' => {
+                let group = groups.pop();
+                command = None;
+                if let Some(g) = &group
+                    && let Some(opening) = &g.opening
+                    && g.before == between.len()
+                {
+                    // (the command may take another)
+                    command = Some(opening.start);
+                    continue;
+                }
+                let group = group.map(|g| (g.opening, g.declared));
+                let (opening, declared) = group.unwrap_or_default();
+                openings.extend(opening);
+                openings.extend(declared);
+                if s.get(i) == Some(&b'{') {
+                    i += 1;
+                    groups.push(Group::new(None, between.len()));
+                }
+                between.push(at..i);
+            }
+            b'\\' => {
+                let rest = &text[i..];
+                let letters = rest.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+                let name = &rest[..rest.len() - letters.len()];
+                i += name.len();
+                let mut own = before_own_text(name).map(|n| arguments(text, i, n));
+                if let Some(Some(end)) = super::preamble::literal_end(text, at) {
+                    i = end;
+                    // a `%` in an address in an argument is a comment
+                    if !text[at..end].contains('%') {
+                        command = Some(at);
+                        continue;
+                    }
+                    own = Some(end);
+                }
+                if let Some(end) = own {
+                    i = end;
+                    if s.get(i) == Some(&b'{') {
+                        i += 1;
+                        groups.push(Group::new(None, between.len()));
+                    }
+                    between.push(at..i);
+                    command = None;
+                    continue;
+                }
+                let end = match name {
+                    "" if rest.starts_with('\\') => {
+                        let end = arguments(text, i + 1, 0);
+                        let next = text.len() - text[end..].trim_start().len();
+                        let looks = !text[end..next].contains("\n\n");
+                        match looks && text[next..].starts_with('[') {
+                            true => arguments(text, next, 0),
+                            false => end,
+                        }
+                    }
+                    "" => {
+                        let formula = rest.starts_with('(').then(|| formula_end(text, at));
+                        let next = i + rest.chars().next().map_or(0, char::len_utf8);
+                        i = formula.flatten().unwrap_or(next);
+                        command = None;
+                        continue;
+                    }
+                    "begin" => {
+                        let end = arguments(text, i, 1);
+                        // (a group after these is text)
+                        let env = text[i..end].trim_matches(['{', '}']);
+                        let takes = !caret::BLOCKS_INSIDE.contains(&env);
+                        arguments(text, end, if takes { usize::MAX } else { 0 })
+                    }
+                    "end" => arguments(text, i, 1),
+                    _ if BETWEEN[0].contains(&name) => arguments(text, i, 0),
+                    _ if BETWEEN[1].contains(&name) => arguments(text, i, usize::MAX),
+                    _ if lined && (UNLINED.contains(&name) || name.starts_with("cite")) => {
+                        arguments(text, i, usize::MAX)
+                    }
+                    _ if caret::defines(name).is_some() => arguments(text, i, usize::MAX),
+                    _ if is_size(name) || DECLARATIONS.contains(&name) => {
+                        let takes = ["color", "fontsize", "fontspec"].contains(&name);
+                        i = arguments(text, i, if takes { 2 } else { 0 });
+                        match groups.last_mut() {
+                            Some(g) => g.declared.push(at..i),
+                            None => between.push(at..i),
+                        }
+                        command = None;
+                        continue;
+                    }
+                    _ => {
+                        command = Some(at);
+                        continue;
+                    }
+                };
+                i = end;
+                between.push(at..i);
+                command = None;
+            }
+            _ => command = None,
+        }
     }
-    cut(&mut out, start, sel.end);
+    // the groups that go on past the selection
+    for g in groups {
+        openings.extend(g.opening);
+        openings.extend(g.declared);
+    }
+    between.extend(openings);
+    between.sort_by_key(|r| r.start);
+    between.push(s.len()..s.len());
+    let (mut out, mut from) = (vec![], 0);
+    for b in between {
+        if from < b.start {
+            let run = &text[from..b.start];
+            // (a comment at its end would take the `}`)
+            let run = &run[..scan::last(run)];
+            // (a label before the text prints no space after it while it is outside)
+            let mut start = run.len() - run.trim_start().len();
+            while run[start..].starts_with("\\label{") {
+                let end = arguments(run, start + "\\label".len(), 1);
+                start = run.len() - run[end..].trim_start().len();
+            }
+            if has_visible(&run[start..]) {
+                out.push(sel.start + from + start..sel.start + from + run.len());
+            }
+        }
+        from = from.max(b.end);
+    }
     out
 }
 
@@ -238,7 +551,18 @@ fn wrap_with(
     close: &str,
     inside: impl Fn(&str) -> String,
 ) -> Option<(Range<usize>, String, Range<usize>)> {
-    let segs = segments(src, sel);
+    let mut segs = segments(src, sel, open);
+    // REVTeX puts headings in capitals: it never finishes one that sets a size or a font, and asks
+    // for a colour named RED
+    let revtex = || super::preamble::class(src).is_some_and(|c| c.starts_with("revtex"));
+    if (open.starts_with('{') || open.starts_with("\\textcolor")) && revtex() {
+        segs.retain(|r| {
+            let line = src[..r.start].rfind('\n').map_or(0, |i| i + 1);
+            let groups = open_groups(&src[line..], line, r.start);
+            let heading = |name: &str| caret::HEADINGS.contains(&name);
+            !groups.iter().any(|(name, ..)| heading(name))
+        });
+    }
     let (first, last) = (segs.first()?.start, segs.last()?.end);
     let mut text = String::new();
     let mut at = first;
@@ -1237,6 +1561,274 @@ mod tests {
             run("\\emph{[x]}", |s, b, r| toggle_inline(s, b, r, "textit")),
             "[x]"
         );
+    }
+
+    const PAPERS: [&str; 4] = [
+        r"\documentclass{article}
+\usepackage{amsmath,amsthm,booktabs,multirow,graphicx,listings,tikz,siunitx,enumitem,hyperref}
+\newtheorem{theorem}{Theorem}
+\title{A Paper}\author{A. Writer}
+\begin{document}
+\maketitle
+\begin{abstract}
+We measure $k_{cat}$, \emph{twice}.
+\end{abstract}
+\tableofcontents
+\section{Heat \emph{flow} and $x^2$}\label{sec:heat}
+Text before, with a cost of 5\% and \verb|x{%$| in it.\footnote{A note, \emph{too}.} See \url{https://a.org/b%20c}.
+\begin{equation}\label{eq:a}
+  E = mc^2
+\end{equation}
+Text after \eqref{eq:a}, \href{https://a.org/a%20b}{the site} and more. % a note {
+\[ a \text{ if } b \]
+\begin{align*}
+  a &= b \\[2pt]
+  c &= \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}
+\end{align*}
+\noindent So $\begin{pmatrix} 1 & 2 \end{pmatrix}$ is \(y\). \\[4pt]
+And {\large larger} text, {\small a small one
+
+in two paragraphs}. % the end
+
+\subsection*{Results}
+\begin{table}[ht]
+  \centering
+  \caption[Short]{The \emph{rates}, all}\label{tab:r}
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Name & \multicolumn{2}{c}{Rates \& more} \\
+    \cmidrule(lr){2-3}
+     & A & $B$ \\
+    \midrule
+    \multirow{2}{*}{Enzyme} & 1.5 & 2 \\ [2pt]
+     & \textbf{3} & \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\begin{tabular}{lS[table-format=1.2]}
+  One & {Two} \\ \hline
+  a & 1.25 \\
+\end{tabular}
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}\draw (0,0) -- (1,1) node {A \& B};\end{tikzpicture}
+  \begin{minipage}[t]{0.4\textwidth}Beside it\end{minipage}
+  \includegraphics[width=2cm]{example-image}
+  \caption{A picture}\label{fig:p}
+\end{figure}
+\begin{enumerate}[label=(\alph*)]
+  \item First \cite{one}
+  \item[(x)] Second
+  \begin{itemize}
+    \item {\bfseries Nested} one
+  \end{itemize}
+\end{enumerate}
+\begin{theorem}[Name]\label{th} All is well. \[ x \qedhere \] \end{theorem}
+\begin{proof} By Theorem~\ref{th}. \end{proof}
+\begin{lstlisting}
+if a & b { % {
+\end{lstlisting}
+\begin{center}{\Large Thanks}\end{center}
+\paragraph{Last.} The end.
+\begin{thebibliography}{9}
+  \bibitem{one} A. Writer, \emph{A Book}, 2020.
+\end{thebibliography}
+\end{document}
+",
+        r"\documentclass[aps,prl,reprint]{revtex4-2}
+\usepackage{graphicx}
+\begin{document}
+\title{A Letter}
+\author{A. Writer}
+\email{a@b.org}
+\affiliation{A Place, A \& B}
+\date{\today}
+\begin{abstract}
+Short.
+\end{abstract}
+\keywords{one, two}
+\maketitle
+\section{One}
+Text, with $x$.
+\begin{table}
+\caption{Rates}
+\begin{ruledtabular}
+\begin{tabular}{lc}
+A & B \\
+\colrule
+1 & 2
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+\end{document}
+",
+        r"\documentclass[preprint]{elsarticle}
+\begin{document}
+\begin{frontmatter}
+\title{An Article}
+\author[a]{A. Writer}
+\affiliation[a]{organization={A Place}, city={C}}
+\begin{abstract}
+Short.
+\end{abstract}
+\begin{keyword}
+one \sep two
+\end{keyword}
+\end{frontmatter}
+\section{One}
+Text.
+\end{document}
+",
+        r"\documentclass[conference]{IEEEtran}
+\usepackage{algorithmic}
+\begin{document}
+\title{A Talk}
+\author{\IEEEauthorblockN{A. Writer}\IEEEauthorblockA{A Place\\C}}
+\maketitle
+\begin{abstract}
+Short.
+\end{abstract}
+\begin{IEEEkeywords}
+one, two
+\end{IEEEkeywords}
+\section{One}
+\IEEEPARstart{T}{ext} is here.
+\begin{IEEEeqnarray}{rCl}
+a &=& b \\
+c &=& d
+\end{IEEEeqnarray}
+\begin{algorithmic}
+\STATE $x \gets 1$
+\IF{$x$} \STATE go \ENDIF
+\end{algorithmic}
+\end{document}
+",
+    ];
+
+    type Op = fn(&str, Range<usize>, Range<usize>) -> Option<Fmt>;
+    const OPS: [(&str, Op); 11] = [
+        ("bold", |s, b, r| toggle_inline(s, b, r, "textbf")),
+        ("italic", |s, b, r| toggle_inline(s, b, r, "textit")),
+        ("underline", |s, b, r| toggle_inline(s, b, r, "underline")),
+        ("uline", |s, b, r| toggle_inline(s, b, r, "uline")),
+        ("sout", |s, b, r| toggle_inline(s, b, r, "sout")),
+        ("size", |s, b, r| set_size(s, b, r, Size::Named("large"))),
+        ("points", |s, b, r| set_size(s, b, r, Size::Pt(13.0))),
+        ("colour", |s, b, r| set_color(s, b, r, "red")),
+        ("sans", |s, b, r| set_font(s, b, r, &Font::Sans)),
+        ("mono", |s, b, r| set_font(s, b, r, &Font::Mono)),
+        ("font", |s, b, r| {
+            set_font(s, b, r, &Font::Named("Latin Modern Sans".into()))
+        }),
+    ];
+
+    /// `src` with all of its text formatted, the packages for it loaded.
+    fn all_formatted(src: &str, op: Op) -> String {
+        let body =
+            src.find("\\begin{document}").unwrap() + 17..src.find("\\end{document}").unwrap();
+        let body = super::super::trim(src, body);
+        let e = op(src, body.clone(), body).unwrap();
+        let mut out = src.to_string();
+        out.replace_range(e.range, &e.text);
+        for p in e.packages {
+            if let Some((at, text)) = add_package(&out, p) {
+                out.insert_str(at, &text);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_format_over_everything_goes_on_the_text_alone() {
+        let bold = |s: &str| {
+            let e = toggle_inline(s, 0..s.len(), 0..s.len(), "textbf").unwrap();
+            let mut out = s.to_string();
+            out.replace_range(e.range, &e.text);
+            out
+        };
+        for (src, want) in [
+            // formulas on their own, and what is in them
+            (
+                "One $a$:\n\\begin{equation}\\label{e}\n  a &= b\n\\end{equation}\n\\[ c \\] two.",
+                "\\textbf{One $a$:}\n\\begin{equation}\\label{e}\n  a &= b\n\\end{equation}\n\\[ c \\] \\textbf{two.}",
+            ),
+            // a heading's own text, a caption's, a cell's
+            (
+                "\\section[A]{A \\emph{b}}\\label{s}\nText.",
+                "\\section[A]{\\textbf{A \\emph{b}}}\\label{s}\n\\textbf{Text.}",
+            ),
+            (
+                "\\begin{table}[h]\n\\centering\n\\caption{T}\\label{t}\n\\begin{tabular}{lr}\n\\toprule\na & \\multicolumn{1}{c}{b \\& c} \\\\[2pt]\n\\cmidrule(lr){1-2}\n & 5\\% \\\\\n\\bottomrule\n\\end{tabular}\n\\end{table}",
+                "\\begin{table}[h]\n\\centering\n\\caption{\\textbf{T}}\\label{t}\n\\begin{tabular}{lr}\n\\toprule\n\\textbf{a} & \\multicolumn{1}{c}{\\textbf{b \\& c}} \\\\[2pt]\n\\cmidrule(lr){1-2}\n & \\textbf{5\\%} \\\\\n\\bottomrule\n\\end{tabular}\n\\end{table}",
+            ),
+            // an address with a percent sign, verbatim text, a comment at the end
+            (
+                "See \\href{a%20b}{it}, \\verb|x%| and \\url{c} now % {",
+                "\\textbf{See} \\href{a%20b}{\\textbf{it}}\\textbf{,} \\verb|x%| \\textbf{and \\url{c} now} % {",
+            ),
+            // a group over two paragraphs keeps its size
+            (
+                "{\\small One\n\ntwo} {\\large three}",
+                "{\\small \\textbf{One}\n\n\\textbf{two}} \\textbf{{\\large three}}",
+            ),
+        ] {
+            assert_eq!(bold(src), want);
+        }
+        // part of a cell to part of the next row's
+        let bold = |s: &str, b, r| toggle_inline(s, b, r, "textbf");
+        assert_eq!(
+            run("a on[e & b \\\\ \\hline\nc & d] e", bold),
+            "a on\\textbf{[e} & \\textbf{b} \\\\ \\hline\n\\textbf{c} & \\textbf{d]} e"
+        );
+        // nothing but a formula
+        let src = "\\[ a \\]";
+        assert_eq!(bold(src, 0..src.len(), 0..src.len()), None);
+    }
+
+    /// Every paper compiles with all of its text formatted:
+    /// `cargo test all_formatted_compiles -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn all_formatted_compiles() {
+        let only = std::env::var("RTD_ONLY").unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!("rtd-formatted-{}", std::process::id()));
+        let compile = |n: usize, name: &str, src: &str| {
+            let dir = dir.join(format!("{n}-{name}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("m.tex"), src).unwrap();
+            let out = std::process::Command::new("lualatex")
+                .args(["-interaction=nonstopmode", "-halt-on-error", "m.tex"])
+                .current_dir(&dir)
+                .env("PATH", crate::engine::tex_path())
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&out.stdout).to_string();
+            let lines = log.lines().skip_while(|l| !l.starts_with('!')).take(8);
+            let error = lines.collect::<Vec<_>>().join("\n");
+            (!out.status.success() || !error.is_empty()).then(|| format!("{n} {name}: {error}"))
+        };
+        let (compile, only) = (&compile, only.as_str());
+        let failed: Vec<String> = std::thread::scope(|scope| {
+            let runs = PAPERS.iter().enumerate().map(|(n, src)| {
+                scope.spawn(move || {
+                    // (IEEEtran's abstract takes the braces off a group it begins with)
+                    let ops = OPS
+                        .iter()
+                        .filter(|(name, _)| n != 3 || !["points", "font"].contains(name));
+                    let formatted = ops.map(|(name, op)| (*name, all_formatted(src, *op)));
+                    [("plain", src.to_string())]
+                        .into_iter()
+                        .chain(formatted)
+                        .filter(|(name, _)| name.contains(only))
+                        .filter_map(|(name, src)| compile(n, name, &src))
+                        .collect::<Vec<_>>()
+                })
+            });
+            let runs: Vec<_> = runs.collect();
+            runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+        });
+        assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

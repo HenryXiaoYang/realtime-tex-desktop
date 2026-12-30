@@ -1047,7 +1047,7 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
 }
 
 /// Headings: Enter inside one splits it in two, as it splits formatting.
-const HEADINGS: &[&str] = &[
+pub(super) const HEADINGS: &[&str] = &[
     "part",
     "chapter",
     "section",
@@ -1514,7 +1514,7 @@ fn pending_format(
 }
 
 /// Environments a block that is not a float may go inside: plain alignment, quotes, lists.
-const BLOCKS_INSIDE: &[&str] = &[
+pub(super) const BLOCKS_INSIDE: &[&str] = &[
     "document",
     "center",
     "flushleft",
