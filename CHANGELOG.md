@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recompile (⌘⇧R) while a LaTeX run is under way restarts the typesetting engine, so a run that
+  loops no longer leaves the pages compiling forever. The file is saved first.
 - Right-click on the pages for a short menu about what you clicked: selected text, a misspelled
   word, a paragraph, a table's cell, a picture, a formula, several blocks or empty space. Selected
   text stays selected, and Cut and Copy take it and not its paragraph. Replace a picture with its

@@ -352,7 +352,7 @@ impl Workspace {
         if let Some(t) = &mut self.tour {
             t.since.recompiled = true;
         }
-        self.with_doc(cx, |d, cx| d.recompile(window, cx));
+        self.with_doc(cx, |d, cx| d.recompile_by_hand(window, cx));
     }
 
     fn with_doc(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Doc, &mut Context<Doc>)) {

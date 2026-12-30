@@ -166,6 +166,101 @@ impl<'a> Thesis<'a> {
     }
 }
 
+/// A run that loops is never ended by rtex: once the TeX is put right, Recompile still gets it on
+/// the pages, keeps the edits and their undo, and leaves no LaTeX looping.
+/// `cargo test recompile_ends_a_looping_run -- --ignored --nocapture`.
+#[cfg(unix)]
+#[gpui_kit::test]
+#[ignore]
+fn recompile_ends_a_looping_run(cx: &mut TestAppContext) {
+    const DOC: &str = "\\documentclass{article}\n\\begin{document}\nHello.\n\\end{document}\n";
+    let mut t = Thesis::new("loop", &[("main.tex", DOC)], cx);
+    let groups = engine_groups(&t.p.dir);
+    const LOOP: &str = "Looping \\def\\x{\\x}\\x";
+    // a second page, which only a full run makes: one paragraph is still typeset live
+    const RIGHT: &str = "Corrected.\n\\newpage\nOverleaf.";
+    t.calm();
+    t.edit("Hello.", LOOP);
+    // the full run of it: asked for here, as a pause in typing does by itself after a while
+    let recompile = crate::ui::keymap::platform_key("cmd-shift-r");
+    t.p.press(&recompile);
+    t.run(Duration::from_secs(3), |_| false);
+    t.edit(LOOP, RIGHT);
+    let right = DOC.replace("Hello.", RIGHT);
+    assert!(
+        !t.run(Duration::from_secs(5), |d| d
+            .printed()
+            .contains("Overleaf.")),
+        "rtex ended the loop itself: this test no longer tests anything"
+    );
+    let stuck = groups();
+    assert!(!stuck.is_empty(), "no rtex found");
+    t.p.press(&recompile);
+    t.prints("Overleaf.", "after Recompile");
+    assert!(t.missing.is_empty(), "{}", t.missing.join("\n"));
+    assert_eq!(t.p.source(), right);
+    t.calm();
+    assert!(groups().is_disjoint(&stuck), "the looping run goes on");
+    // the undo steps are still there, back to a document that does not loop
+    t.p.undoes_to(&DOC.replace("Hello.", LOOP));
+    t.p.undoes_to(DOC);
+    t.prints("Hello.", "undone");
+    t.calm();
+    t.end();
+}
+
+/// The first run of all loops, with no pages yet and nothing typed: one press of Recompile, once
+/// it has gone on longer than a cold start, starts the engine again.
+/// `cargo test recompile_ends_a_looping_first_run -- --ignored --nocapture`.
+#[cfg(unix)]
+#[gpui_kit::test]
+#[ignore]
+fn recompile_ends_a_looping_first_run(cx: &mut TestAppContext) {
+    const DOC: &str =
+        "\\documentclass{article}\n\\begin{document}\nLooping \\def\\x{\\x}\\x\n\\end{document}\n";
+    let mut t = Thesis::new("first-loop", &[("main.tex", DOC)], cx);
+    let groups = engine_groups(&t.p.dir);
+    assert!(
+        !t.run(Duration::from_secs(16), |d| !d.printed().is_empty()),
+        "rtex ended the loop itself: this test no longer tests anything"
+    );
+    let stuck = groups();
+    assert!(!stuck.is_empty(), "no rtex found");
+    t.p.press(&crate::ui::keymap::platform_key("cmd-shift-r"));
+    t.run(Duration::from_secs(3), |_| false);
+    assert!(groups().is_disjoint(&stuck), "the looping run goes on");
+    // and what is then typed gets on the pages
+    t.edit("Looping \\def\\x{\\x}\\x", "Corrected.");
+    t.p.press(&crate::ui::keymap::platform_key("cmd-shift-r"));
+    t.prints("Corrected.", "after the fix");
+    assert!(t.missing.is_empty(), "{}", t.missing.join("\n"));
+    t.calm();
+    t.end();
+}
+
+/// The process groups of the rtex on `main.tex` in `dir`, its LaTeX runs in them.
+#[cfg(unix)]
+fn engine_groups(dir: &std::path::Path) -> impl Fn() -> std::collections::BTreeSet<String> + use<> {
+    let build = crate::engine::build_dir(dir, "main.tex")
+        .to_string_lossy()
+        .to_string();
+    move || {
+        let ps = std::process::Command::new("ps")
+            .args(["-axo", "pgid=,stat=,command="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&ps.stdout)
+            .lines()
+            .filter(|l| l.contains(&build))
+            .filter_map(|l| {
+                let mut words = l.split_whitespace();
+                let group = words.next()?.to_string();
+                (!words.next()?.starts_with('Z')).then_some(group)
+            })
+            .collect()
+    }
+}
+
 /// The text of a PDF, as the Mac reads it.
 fn pdf_text(pdf: &std::path::Path) -> String {
     let read = "ObjC.import('Quartz'); function run(a) { \
