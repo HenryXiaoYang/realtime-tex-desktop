@@ -172,9 +172,19 @@ fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
             _ => None,
         })
         .collect();
-    // the run that rises in `b` with the most text in it, so that one long line outweighs a short
-    // `\]` that happens to be alone. `most[n]` is a Fenwick tree over `b`: (bytes, pair + 1).
-    let mut most = vec![(0, 0); b.len() + 1];
+    // (one long line outweighs a short `\]` that happens to be alone)
+    rising(&pairs, b.len(), |i| a[i].len())
+}
+
+/// Of `pairs`, in the order of their first, the heaviest run in which the second (under `width`)
+/// rises too.
+pub(super) fn rising(
+    pairs: &[(usize, usize)],
+    width: usize,
+    weight: impl Fn(usize) -> usize,
+) -> Vec<(usize, usize)> {
+    // `most[n]` is a Fenwick tree over the seconds: (weight, pair + 1)
+    let mut most = vec![(0, 0); width + 1];
     let mut before = vec![0; pairs.len()];
     let mut last = (0, 0);
     for (k, &(i, j)) in pairs.iter().enumerate() {
@@ -184,10 +194,10 @@ fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
             n &= n - 1;
         }
         before[k] = under.1;
-        let here = (under.0 + a[i].len(), k + 1);
+        let here = (under.0 + weight(i), k + 1);
         last = last.max(here);
         let mut n = j + 1;
-        while n <= b.len() {
+        while n <= width {
             most[n] = most[n].max(here);
             n = (n | (n - 1)) + 1;
         }

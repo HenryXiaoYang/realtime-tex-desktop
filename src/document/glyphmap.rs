@@ -253,19 +253,8 @@ pub fn char_fonts(gt: &GlyphText) -> Vec<Option<FontDesc>> {
 /// Each char of `gt.text`: the bytes of `src` it shows, None for text a macro printed.
 pub fn char_sources(gt: &GlyphText, src: &str) -> Vec<Option<Range<usize>>> {
     let vis = visible_source(src);
-    let n = gt.text.len();
-    // a long block aligns in windows of 600 chars (`char_map`): tile the page with them
-    let centres: Vec<usize> = if n * vis.text.len() > MAX_CELLS {
-        (300..n + 300).step_by(600).collect()
-    } else {
-        vec![n / 2]
-    };
-    let mut at = vec![-1; n];
-    for c in centres {
-        let (t, a0, a1) = char_map(gt, &vis, c);
-        at[a0..a1].copy_from_slice(&t[a0..a1]);
-    }
-    at.iter()
+    char_map(gt, &vis)
+        .iter()
         .map(|&v| usize::try_from(v).ok().map(|v| vis.start[v]..vis.end[v]))
         .collect()
 }
@@ -709,34 +698,31 @@ fn fold(c: char) -> char {
     }
 }
 
-/// Cells of the alignment table beyond which a narrower window is aligned instead.
-const MAX_CELLS: usize = 8_000_000;
+/// Cells of an alignment table filled at once: beyond them a text is cut where it surely matches.
+const MAX_CELLS: usize = 1 << 20;
 
-/// For each char of `a[a0..a1]`, the index of the char of `b[b0..b1]` it matches (LCS, breaking
+/// For each char of `a`, the index of the char of `b` it matches (LCS, breaking
 /// ties in favour of contiguous runs so macro-generated paragraphs like `\lipsum` do not scatter
 /// characters of nearby prose across unrelated words), or -1.
-fn align(a: &[char], b: &[char], (a0, a1): (usize, usize), (b0, b1): (usize, usize)) -> Vec<i64> {
-    let mut out = vec![-1; a.len()];
-    let (n, m) = (a1 - a0, b1 - b0);
+fn align(a: &[char], b: &[char]) -> Vec<i64> {
+    let (n, m) = (a.len(), b.len());
+    let mut out = vec![-1; n];
     if n == 0 || m == 0 {
         return out;
     }
     const BASE: u32 = 1 << 16;
     let step = |i: usize, j: usize| -> u32 {
-        let same_word = i > 1
-            && j > 1
-            && a[a0 + i - 1] != ' '
-            && a[a0 + i - 2] != ' '
-            && fold(a[a0 + i - 2]) == b[b0 + j - 2];
+        let same_word =
+            i > 1 && j > 1 && a[i - 1] != ' ' && a[i - 2] != ' ' && fold(a[i - 2]) == b[j - 2];
         BASE + u32::from(same_word)
     };
     let w = m + 1;
     let mut dp = vec![0u32; (n + 1) * w];
     for i in 1..=n {
-        let ca = fold(a[a0 + i - 1]);
+        let ca = fold(a[i - 1]);
         for j in 1..=m {
             let skip = dp[(i - 1) * w + j].max(dp[i * w + j - 1]);
-            dp[i * w + j] = if ca == b[b0 + j - 1] {
+            dp[i * w + j] = if ca == b[j - 1] {
                 skip.max(dp[(i - 1) * w + j - 1] + step(i, j))
             } else {
                 skip
@@ -745,10 +731,8 @@ fn align(a: &[char], b: &[char], (a0, a1): (usize, usize), (b0, b1): (usize, usi
     }
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
-        if fold(a[a0 + i - 1]) == b[b0 + j - 1]
-            && dp[i * w + j] == dp[(i - 1) * w + j - 1] + step(i, j)
-        {
-            out[a0 + i - 1] = (b0 + j - 1) as i64;
+        if fold(a[i - 1]) == b[j - 1] && dp[i * w + j] == dp[(i - 1) * w + j - 1] + step(i, j) {
+            out[i - 1] = (j - 1) as i64;
             i -= 1;
             j -= 1;
         } else if dp[(i - 1) * w + j] >= dp[i * w + j - 1] {
@@ -757,19 +741,138 @@ fn align(a: &[char], b: &[char], (a0, a1): (usize, usize), (b0, b1): (usize, usi
             j -= 1;
         }
     }
+    out
+}
+
+/// `align` for what a page ends with, after words that surely match: of two places as good it takes
+/// the first, beside those words, as the block can go on over the next page.
+fn align_after(a: &[char], b: &[char]) -> Vec<i64> {
+    let turn = |s: &[char]| s.iter().rev().copied().collect::<Vec<_>>();
+    let last = b.len() as i64 - 1;
+    let out = align(&turn(a), &turn(b)).into_iter().rev();
+    out.map(|v| if v < 0 { v } else { last - v }).collect()
+}
+
+/// `align` for a page's text and the source of a block that may go on over many pages: both are
+/// cut at the words that are once in each, and what is between them aligned.
+fn align_long(a: &[char], b: &[char]) -> Vec<i64> {
+    let mut out = vec![-1; a.len()];
+    let mut todo = vec![(0..a.len(), 0..b.len())];
+    while let Some((x, y)) = todo.pop() {
+        if x.is_empty() || y.is_empty() {
+            continue;
+        }
+        let (pa, pb) = (&a[x.clone()], &b[y.clone()]);
+        if x.len() * y.len() <= MAX_CELLS {
+            let part = match x.start > 0 && x.end == a.len() {
+                true => align_after(pa, pb),
+                false => align(pa, pb),
+            };
+            for (slot, v) in out[x].iter_mut().zip(part).filter(|(_, v)| *v >= 0) {
+                *slot = y.start as i64 + v;
+            }
+            continue;
+        }
+        let (wa, wb) = (words(pa), words(pb));
+        let sure = shared_words(&spelled(pa, &wa), &spelled(pb, &wb));
+        if sure.is_empty() {
+            // nothing to cut at: as far through the source as through the page
+            let len = x.len().min(600);
+            let width = (MAX_CELLS / len).min(y.len());
+            for from in x.clone().step_by(len) {
+                let mid = y.start + y.len() * (from + len / 2 - x.start) / x.len();
+                let start = mid.saturating_sub(width / 2).clamp(y.start, y.end - width);
+                todo.push((from..(from + len).min(x.end), start..start + width));
+            }
+            continue;
+        }
+        // the page's text before the first of them and after the last is beside them in the source,
+        // which goes on over the pages around
+        let near = |len: usize| 2 * len + 400;
+        let (mut i, mut j) = (x.start, y.start);
+        for (p, q) in super::blocks::rising(&sure, wb.len(), |_| 1) {
+            let (mut p, mut q) = (x.start + wa[p].start, y.start + wb[q].start);
+            if p < i || q < j {
+                continue;
+            }
+            let (from_p, from_q) = (p, q);
+            while p > i && q > j && fold(a[p - 1]) == b[q - 1] {
+                (p, q) = (p - 1, q - 1);
+            }
+            let start = match i {
+                0 => j.max(q.saturating_sub(near(p))),
+                _ => j,
+            };
+            todo.push((i..p, start..q));
+            (i, j) = (from_p, from_q);
+            while i < x.end && j < y.end && fold(a[i]) == b[j] {
+                (i, j) = (i + 1, j + 1);
+            }
+            for (slot, k) in out[p..i].iter_mut().zip(q..) {
+                *slot = k as i64;
+            }
+        }
+        let end = match x.end == a.len() {
+            true => y.end.min(j + near(x.end - i)),
+            false => y.end,
+        };
+        todo.push((i..x.end, j..end));
+    }
+    out
+}
+
+/// Where the words of `text` are; in a script without spaces, its characters.
+fn words(text: &[char]) -> Vec<Range<usize>> {
+    let one = |c: char| c.is_alphanumeric() && !super::caret::spaceless(c);
+    let mut end = 0;
+    text.chunk_by(|a, b| one(*a) && one(*b))
+        .filter_map(|w| {
+            end += w.len();
+            w[0].is_alphanumeric().then_some(end - w.len()..end)
+        })
+        .collect()
+}
+
+fn spelled<'a>(text: &'a [char], words: &[Range<usize>]) -> Vec<&'a [char]> {
+    words.iter().map(|w| &text[w.clone()]).collect()
+}
+
+/// Where three words in a row are the same in `a` and `b` and nowhere else in either.
+fn shared_words(a: &[&[char]], b: &[&[char]]) -> Vec<(usize, usize)> {
+    // (times in `a`, times in `b`, where in `b`)
+    let mut seen: HashMap<&[&[char]], (usize, usize, usize)> = HashMap::new();
+    for w in a.windows(3) {
+        seen.entry(w).or_default().0 += 1;
+    }
+    for (j, w) in b.windows(3).enumerate() {
+        if let Some(e) = seen.get_mut(w) {
+            (e.1, e.2) = (e.1 + 1, j);
+        }
+    }
+    let a = a.windows(3).enumerate();
+    a.filter_map(|(i, w)| match seen[w] {
+        (1, 1, j) => Some((i, j)),
+        _ => None,
+    })
+    .collect()
+}
+
+/// Matches of `align` that tell nothing, taken out.
+fn prune(a: &[char], out: &mut [i64]) {
+    let a1 = a.len();
     // Prune a lone character torn off an adjacent source token across a wide unmapped macro span.
-    let raw = out.clone();
-    for idx in a0..a1 {
+    let raw = out.to_vec();
+    for idx in 0..a1 {
         if raw[idx] < 0 {
             continue;
         }
-        let near_lo = idx.saturating_sub(16).max(a0);
+        let near_lo = idx.saturating_sub(16);
         let near_hi = (idx + 17).min(a1);
         let isolated = (near_lo..near_hi).all(|k| k == idx || raw[k] < 0 || a[k] == ' ');
         if !isolated {
             continue;
         }
-        let prev = (a0..idx).rev().find(|&k| raw[k] >= 0 && a[k] != ' ');
+        let prev = (0..idx).rev().find(|&k| raw[k] >= 0 && a[k] != ' ');
         let next = (idx + 1..a1).find(|&k| raw[k] >= 0 && a[k] != ' ');
         let torn = prev.is_some_and(|p| idx - p > 24 && (raw[idx] - raw[p]).abs() <= 2)
             || next.is_some_and(|nx| nx - idx > 24 && (raw[nx] - raw[idx]).abs() <= 2);
@@ -779,49 +882,54 @@ fn align(a: &[char], b: &[char], (a0, a1): (usize, usize), (b0, b1): (usize, usi
     }
     // A space floating inside unmatched macro text (touching no matched glyph on either side)
     // carries no position of its own.
-    for idx in a0..a1 {
+    for idx in 0..a1 {
         if out[idx] >= 0
             && a[idx] == ' '
-            && (idx == a0 || out[idx - 1] < 0)
+            && (idx == 0 || out[idx - 1] < 0)
             && (idx + 1 >= a1 || out[idx + 1] < 0)
         {
             out[idx] = -1;
         }
     }
-    out
 }
 
-/// The visible-source char each char of `gt.text` shows (-1 for none), for the stretch
-/// `[a0, a1)` around `around` (the whole text unless the block is long).
-fn char_map(gt: &GlyphText, vis: &Visible, around: usize) -> (Vec<i64>, usize, usize) {
+/// The visible-source char each char of `gt.text` shows (-1 for none).
+fn char_map(gt: &GlyphText, vis: &Visible) -> Vec<i64> {
     let (n, m) = (gt.text.len(), vis.text.len());
-    let (mut a0, mut a1, mut b0, mut b1) = (0, n, 0, m);
-    if n * m > MAX_CELLS {
-        // a long block: a few hundred chars around `around`, with the matching stretch of source
-        a0 = around.saturating_sub(300);
-        a1 = (around + 300).min(n);
-        let width = m.min(MAX_CELLS / (a1 - a0).max(1));
-        let mid = (around as f64 / n.max(1) as f64 * m as f64).round() as usize;
-        b0 = mid.saturating_sub(width / 2).min(m - width);
-        b1 = b0 + width;
-    }
-    let matched = align(&gt.text, &vis.text, (a0, a1), (b0, b1));
+    let mut matched = match n * m <= MAX_CELLS {
+        true => {
+            let mut all = align(&gt.text, &vis.text);
+            // the last words of a page whose block goes on over the next
+            let sure = |w: &[i64]| w[0] >= 0 && w.windows(2).all(|p| p[1] == p[0] + 1);
+            if let Some(i) = all.windows(12).rposition(sure).map(|i| i + 12)
+                && let j = all[i - 1] as usize + 1
+                && m - j > n - i
+            {
+                let rest = align_after(&gt.text[i..], &vis.text[j..]).into_iter();
+                let rest = rest.map(|v| if v < 0 { v } else { j as i64 + v });
+                all.splice(i.., rest);
+            }
+            all
+        }
+        false => align_long(&gt.text, &vis.text),
+    };
+    prune(&gt.text, &mut matched);
     // ties can put a letter on the same letter in nearby markup (an option, a key): each word
     // that the alignment actually matched settles as a whole, at its whole-word occurrence in the
     // source nearest where the alignment points, keeping monotonic order.
     let mut at = matched.clone();
-    let mut ws = a0;
-    while ws < a1 {
+    let mut ws = 0;
+    while ws < n {
         let mut we = ws;
-        while we < a1 && gt.text[we] != ' ' {
+        while we < n && gt.text[we] != ' ' {
             we += 1;
         }
         let word: Vec<char> = gt.text[ws..we].iter().map(|&c| fold(c)).collect();
         let matched_chars = matched[ws..we].iter().filter(|&&v| v >= 0).count();
         if !word.is_empty() && word.len() <= m && matched_chars * 2 >= word.len() {
-            let near = nearest_match(&matched, ws, a0, a1);
-            let lo_bound = (a0..ws).rev().find_map(|i| (at[i] >= 0).then_some(at[i]));
-            let hi_bound = (we..a1).find_map(|i| (matched[i] >= 0).then_some(matched[i]));
+            let near = nearest_match(&matched, ws);
+            let lo_bound = (0..ws).rev().find_map(|i| (at[i] >= 0).then_some(at[i]));
+            let hi_bound = (we..n).find_map(|i| (matched[i] >= 0).then_some(matched[i]));
             let whole_word = |k: usize| {
                 let l_ok =
                     k == 0 || !vis.text[k - 1].is_alphanumeric() || !word[0].is_alphanumeric();
@@ -831,15 +939,11 @@ fn char_map(gt: &GlyphText, vis: &Visible, around: usize) -> (Vec<i64>, usize, u
                     || !word.last().unwrap().is_alphanumeric();
                 l_ok && r_ok
             };
-            let in_order = |k: usize| {
-                lo_bound.is_none_or(|lo| k as i64 > lo)
-                    && hi_bound.is_none_or(|hi| (k + word.len()) as i64 <= hi)
-            };
+            let from = lo_bound.map_or(0, |lo| lo as usize + 1);
+            let to = hi_bound.map_or(m, |hi| hi as usize);
             let mut occ: Option<usize> = None;
-            for k in (0..=m - word.len())
-                .filter(|&k| {
-                    vis.text[k..k + word.len()] == word[..] && whole_word(k) && in_order(k)
-                })
+            for k in (from..(to + 1).saturating_sub(word.len()))
+                .filter(|&k| vis.text[k..k + word.len()] == word[..] && whole_word(k))
                 .take(256)
             {
                 if occ.is_none()
@@ -857,22 +961,22 @@ fn char_map(gt: &GlyphText, vis: &Visible, around: usize) -> (Vec<i64>, usize, u
         }
         ws = we + 1;
     }
-    (at, a0, a1)
+    at
 }
 
 /// The source index the alignment gives the matched char nearest `index`, shifted to `index`.
-fn nearest_match(m: &[i64], index: usize, a0: usize, a1: usize) -> Option<i64> {
+fn nearest_match(m: &[i64], index: usize) -> Option<i64> {
     if m[index] >= 0 {
         return Some(m[index]);
     }
     for d in 1.. {
-        if index < a0 + d && index + d >= a1 {
+        if index < d && index + d >= m.len() {
             return None;
         }
-        if index >= a0 + d && m[index - d] >= 0 {
+        if index >= d && m[index - d] >= 0 {
             return Some(m[index - d] + d as i64);
         }
-        if index + d < a1 && m[index + d] >= 0 {
+        if index + d < m.len() && m[index + d] >= 0 {
             return Some(m[index + d] - d as i64);
         }
     }
@@ -883,16 +987,16 @@ fn nearest_match(m: &[i64], index: usize, a0: usize, a1: usize) -> Option<i64> {
 /// when `after`. None when nothing around it matches.
 pub fn source_offset(gt: &GlyphText, index: usize, after: bool, src: &str) -> Option<usize> {
     let vis = visible_source(src);
-    let (at, a0, a1) = char_map(gt, &vis, index);
+    let at = char_map(gt, &vis);
     let hit = |k: usize| usize::try_from(at[k]).ok();
     if let Some(v) = hit(index) {
         return Some(if after { vis.end[v] } else { vis.start[v] });
     }
     // printed by a macro: just after the matched text before it, else before the text after it
-    (a0..index)
+    (0..index)
         .rev()
         .find_map(|k| hit(k).map(|v| vis.end[v]))
-        .or_else(|| (index + 1..a1).find_map(|k| hit(k).map(|v| vis.start[v])))
+        .or_else(|| (index + 1..at.len()).find_map(|k| hit(k).map(|v| vis.start[v])))
 }
 
 #[cfg(test)]
@@ -996,6 +1100,17 @@ mod tests {
         );
         let dash = v.text.iter().position(|&c| c == '-').unwrap();
         assert_eq!(v.end[dash] - v.start[dash], 2);
+    }
+
+    /// The last word of a page is the one after the words before it, not the same word further on
+    /// in a paragraph that goes on over the page.
+    #[test]
+    fn a_page_ends_where_its_words_do() {
+        let src = "Rods carry heat to the end of the bench and from the bench to the wall.";
+        let page = row("Rods carry heat to the", 700.0);
+        let srcs = char_sources(&glyph_text_of(&[&page]), src);
+        let whole: Vec<_> = (0..22).map(|i| Some(i..i + 1)).collect();
+        assert_eq!(srcs, whole);
     }
 
     #[test]

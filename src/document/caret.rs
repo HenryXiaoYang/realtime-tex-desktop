@@ -9,6 +9,7 @@ use super::scan::{
     picture_regions, tokens,
 };
 use crate::engine::FontDesc;
+use std::collections::HashSet;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -94,6 +95,7 @@ pub fn char_map(gt: &GlyphText, src: &str, base: usize) -> CharMap {
         });
     }
     let mut stops: Vec<Stop> = vec![];
+    let mut stood = HashSet::new();
     for k in 0..=chars.len() {
         let (l, r) = (k.checked_sub(1).map(|i| &chars[i]), chars.get(k));
         // inside a macro's text or a formula there is no spot; after one, only before a glyph
@@ -115,7 +117,7 @@ pub fn char_map(gt: &GlyphText, src: &str, base: usize) -> CharMap {
             (None, Some(c)) => (c.bbox[0], c.bbox[1], c.bbox[3]),
             (None, None) => continue,
         };
-        if stops.iter().all(|s| s.off != off) {
+        if stood.insert(off) {
             stops.push(Stop { k, off, x, y, size });
         }
     }
