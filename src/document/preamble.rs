@@ -2,14 +2,15 @@
 // margins to scale. Custom macros (`\newcommand` and the like) are not part of it: they stay in
 // the preamble's source.
 use super::classes;
-use super::element::{Change, Field, change, find_cmd};
+use super::command::find_cmd;
+use super::element::{Change, Field, change};
 
 /// What a margin is drawn as when the preamble sets none (or one that is not a plain length):
 /// about what the standard classes leave.
 const DEFAULT_MARGIN_MM: f32 = 25.4;
 
 /// Each `\usepackage` of the preamble that is not commented out, with the packages it names.
-pub(super) fn uses(src: &str) -> Vec<(super::element::Cmd, Vec<String>)> {
+pub(super) fn uses(src: &str) -> Vec<(super::command::Cmd, Vec<String>)> {
     let Some(begin) = begin_document(src) else {
         return vec![];
     };

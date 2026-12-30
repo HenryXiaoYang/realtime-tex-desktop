@@ -2,11 +2,8 @@
 // works, the overrides from the settings applied over them, and recording a new key from the
 // Settings window. Plain editing keys (arrows, Enter, Backspace, Delete, Tab, Escape, ⌘C ⌘X
 // ⌘V ⌘A) stay fixed; they are bound with the editor, and with the project panel's lists.
-use crate::ui::editor::*;
-use crate::ui::projects::{NewProject, OpenProject};
-use crate::ui::settings::AppSettings;
-use crate::ui::tab::{NextRegion, PreviousRegion};
-use crate::ui::workspace::*;
+use crate::ui::actions::*;
+use crate::ui::settings::{AppSettings, SPELL_AVAILABLE};
 use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
 
@@ -29,10 +26,13 @@ pub const WINDOW: &str = "Workspace";
 /// Anywhere too, but a text field's own use of the key comes first (⌘[ and ⌘] indent there).
 const UNDER_FIELDS: &[Option<&str>] = &[Some(WINDOW)];
 const PAGES: &[Option<&str>] = &[Some("Caret")];
-/// The project panel's file tree and outline, and the file tree alone.
+/// Among the rows of the project panel's lists, and of its file tree alone: a field there (a name
+/// being typed) keeps its own keys.
+pub const ROWS: &str = "Rows && !Input";
+pub const FILES: &str = "Files && !Input";
 const LISTS: &[Option<&str>] = &[Some(ROWS)];
 const TREE: &[Option<&str>] = &[Some(FILES)];
-const HEADINGS: &[Option<&str>] = &[Some(OUTLINE_ROWS)];
+const HEADINGS: &[Option<&str>] = &[Some("Outline && !Input")];
 const BOTH: &[Option<&str>] = &[Some("Caret"), Some("Pages")];
 
 macro_rules! cmd {
@@ -543,7 +543,7 @@ pub fn commands() -> Vec<Command> {
         ),
     ];
     // (the spelling command is for where there is a checker to ask)
-    all.retain(|c| c.id != "next-misspelling" || crate::ui::editor::SPELL_AVAILABLE);
+    all.retain(|c| c.id != "next-misspelling" || SPELL_AVAILABLE);
     all
 }
 
@@ -859,6 +859,113 @@ mod default_tests {
     use crate::ui::settings::AppSettings;
     use gpui_kit::TestAppContext;
 
+    /// The names actions go by, which key bindings and the menus find them by, and the command of
+    /// each shortcut a settings file may have: they stay what they are. (A new one is added.)
+    #[gpui_kit::test]
+    fn names_stay_as_they_are(cx: &mut TestAppContext) {
+        let named = |(module, names): (&str, &str)| -> Vec<String> {
+            let names = names.split_whitespace();
+            names.map(|n| format!("{module}::{n}")).collect()
+        };
+        let known: Vec<_> = ACTIONS.into_iter().flat_map(named).collect();
+        let mut now: Vec<_> = cx.update(|cx| {
+            let names = cx.all_action_names().iter();
+            let of = |n: &str, module: &str| n.starts_with(&format!("{module}::"));
+            let ours = names.filter(|n| ACTIONS.iter().any(|(m, _)| of(n, m)));
+            ours.map(|n| n.to_string()).collect()
+        });
+        // (the Mac's alone)
+        now.retain(|n| n != "realtime_tex::HideApp");
+        now.sort();
+        assert_eq!(now, known);
+        let commands = commands().into_iter();
+        let commands = commands.map(|c| format!("{}={}", c.id, (c.action)().name()));
+        let mac = [
+            "hide-app=realtime_tex::HideApp",
+            "next-misspelling=doc::NextMisspelling",
+        ];
+        let commands: Vec<_> = commands.filter(|c| !mac.contains(&c.as_str())).collect();
+        assert_eq!(commands.join(" "), COMMANDS);
+    }
+
+    const ACTIONS: [(&str, &str); 4] = [
+        (
+            "doc",
+            "AddBlock AlignCenter AlignJustify AlignLeft AlignRight Backspace CaretDocEnd \
+             CaretDocStart CaretDown CaretLeft CaretLineEnd CaretLineStart CaretRight CaretUp \
+             CaretWordLeft CaretWordRight ClearSelection CloseFind DeleteBlock DeleteForward \
+             DuplicateBlock EditBlock ExtendSelectionDown ExtendSelectionUp FindNext FindPrev \
+             FontBigger FontSmaller FormatBold FormatItalic FormatUnderline Heading1 Heading2 \
+             Heading3 Indent InsertMath LineBreak MoveBlockDown MoveBlockUp MoveParagraphDown \
+             MoveParagraphUp NewParagraph NextMisspelling OpenFind OpenReplace Outdent PastePlain \
+             SelectCaretBlock SelectDocEnd SelectDocStart SelectDown SelectLeft SelectLineEnd \
+             SelectLineStart SelectNextBlock SelectPrevBlock SelectRight SelectUp SelectWordLeft \
+             SelectWordRight ShowMenu",
+        ),
+        (
+            "outline_panel",
+            "DemoteHeading MoveSectionDown MoveSectionUp PromoteHeading",
+        ),
+        (
+            "project_panel",
+            "DuplicateFiles ExtendDown ExtendEnd ExtendHome ExtendUp FilterRows LeaveRows OpenRow \
+             PreviewRow RenameRow RowDown RowEnd RowHome RowLeft RowPageDown RowPageUp RowRight \
+             RowUp TrashFiles",
+        ),
+        (
+            "realtime_tex",
+            "CloseProject CloseTab CommandPalette ContentLibrary DocumentHealth EditCells Export \
+             FitWidth GitConflicts GitDiff GitHistory GitStage GoBack GoForward GoToPage \
+             InsertAbstract InsertCitation InsertContents InsertCrossReference InsertDiagram \
+             InsertEquation InsertFootnote InsertGraph InsertKeywords InsertLink InsertPageBreak \
+             InsertPicture InsertTable MinimizeWindow NewProject NextRegion OpenProject \
+             OpenSettings PageThumbnails PasteSpreadsheet PreviousRegion QuickOpen Quit Recompile \
+             ReviewChanges Save SaveCheckpoint SaveContent SearchProject SetReviewer ShowAbout \
+             ShowBookmarks ShowSettings ShowThreads ShowTour StartThread ToggleBookmark \
+             ToggleFullScreen ToggleInspector ToggleSidebar ToggleSource ToggleTerminal \
+             VersionHistory ZoomIn ZoomOut ZoomReset ZoomWindow",
+        ),
+    ];
+    const COMMANDS: &str = "new-project=realtime_tex::NewProject open=realtime_tex::OpenProject \
+         save=realtime_tex::Save close-tab=realtime_tex::CloseTab export=realtime_tex::Export \
+         recompile=realtime_tex::Recompile settings=realtime_tex::OpenSettings \
+         quit=realtime_tex::Quit undo=input::Undo redo=input::Redo \
+         paste-plain=doc::PastePlain find=doc::OpenFind replace=doc::OpenReplace \
+         find-next=doc::FindNext search-project=realtime_tex::SearchProject \
+         find-previous=doc::FindPrev math=doc::InsertMath add-block=doc::AddBlock \
+         link=realtime_tex::InsertLink picture=realtime_tex::InsertPicture \
+         table=realtime_tex::InsertTable equation=realtime_tex::InsertEquation \
+         footnote=realtime_tex::InsertFootnote \
+         cross-reference=realtime_tex::InsertCrossReference \
+         citation=realtime_tex::InsertCitation page-break=realtime_tex::InsertPageBreak \
+         move-up=doc::MoveParagraphUp move-down=doc::MoveParagraphDown \
+         move-block-up=doc::MoveBlockUp move-block-down=doc::MoveBlockDown \
+         duplicate=doc::DuplicateBlock bold=doc::FormatBold italic=doc::FormatItalic \
+         underline=doc::FormatUnderline bigger=doc::FontBigger smaller=doc::FontSmaller \
+         heading-1=doc::Heading1 heading-2=doc::Heading2 heading-3=doc::Heading3 \
+         align-left=doc::AlignLeft align-center=doc::AlignCenter align-right=doc::AlignRight \
+         justify=doc::AlignJustify zoom-in=realtime_tex::ZoomIn \
+         zoom-out=realtime_tex::ZoomOut zoom-reset=realtime_tex::ZoomReset \
+         project-panel=realtime_tex::ToggleSidebar inspector=realtime_tex::ToggleInspector \
+         terminal=realtime_tex::ToggleTerminal source=realtime_tex::ToggleSource \
+         commands=realtime_tex::CommandPalette quick-open=realtime_tex::QuickOpen \
+         go-page=realtime_tex::GoToPage next-part=realtime_tex::NextRegion \
+         previous-part=realtime_tex::PreviousRegion back=realtime_tex::GoBack \
+         save-checkpoint=realtime_tex::SaveCheckpoint versions=realtime_tex::VersionHistory \
+         health=realtime_tex::DocumentHealth paste-spreadsheet=realtime_tex::PasteSpreadsheet \
+         save-content=realtime_tex::SaveContent library=realtime_tex::ContentLibrary \
+         thumbnails=realtime_tex::PageThumbnails review-changes=realtime_tex::ReviewChanges \
+         set-reviewer=realtime_tex::SetReviewer start-thread=realtime_tex::StartThread \
+         show-threads=realtime_tex::ShowThreads git-diff=realtime_tex::GitDiff \
+         git-history=realtime_tex::GitHistory git-conflicts=realtime_tex::GitConflicts \
+         git-stage=realtime_tex::GitStage forward=realtime_tex::GoForward \
+         bookmark=realtime_tex::ToggleBookmark bookmarks=realtime_tex::ShowBookmarks \
+         panel-filter=project_panel::FilterRows panel-rename=project_panel::RenameRow \
+         heading-promote=outline_panel::PromoteHeading \
+         heading-demote=outline_panel::DemoteHeading section-up=outline_panel::MoveSectionUp \
+         section-down=outline_panel::MoveSectionDown \
+         files-duplicate=project_panel::DuplicateFiles files-trash=project_panel::TrashFiles";
+
     /// On this platform no command starts with another's key, or with an editing one.
     #[gpui_kit::test]
     fn every_default_is_free(cx: &mut TestAppContext) {
@@ -880,9 +987,8 @@ mod default_tests {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::{bind_all, display, reset_all, set_key};
-    use crate::ui::editor::FormatBold;
+    use crate::ui::actions::{FormatBold, InsertLink};
     use crate::ui::settings::AppSettings;
-    use crate::ui::workspace::InsertLink;
     use gpui_kit::{Action, App, KeyContext, Keystroke, TestAppContext};
 
     /// What `key` does in the caret's context: the action's name, if any.
@@ -897,11 +1003,11 @@ mod tests {
 
     #[gpui_kit::test]
     fn command_h_hides_the_app_in_every_context(cx: &mut TestAppContext) {
-        use crate::ui::workspace::HideApp;
+        use crate::ui::actions::HideApp;
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             bind_all(cx);
             let key = Keystroke::parse("cmd-h").unwrap();
             for context in [None, Some("Caret"), Some("Pages"), Some("Input")] {
@@ -940,7 +1046,7 @@ mod tests {
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             bind_all(cx);
             let bold = FormatBold.name().to_string();
             assert_eq!(does("cmd-b", cx), Some(bold.clone()));

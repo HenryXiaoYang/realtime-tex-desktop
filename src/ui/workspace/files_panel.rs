@@ -4,17 +4,12 @@ use super::file_ops::{Clip, Done, is_in, outermost};
 use super::marks::{GitMarks, OpenMarks, git_marks};
 use super::rows::{self, Look, Row, Rows, Side};
 use super::*;
-use crate::ui::keymap;
+use crate::ui::keymap::{self, FILES};
 use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 pub(super) type FileRow = Row<()>;
-
-actions!(project_panel, [TrashFiles, DuplicateFiles]);
-
-/// Where the keys go to the files.
-pub const FILES: &str = "Files && !Input";
 
 pub(super) fn bind_keys(cx: &mut App) {
     let on = Some(FILES);
@@ -984,15 +979,6 @@ fn file_icon(rel: &str) -> &'static str {
         _ => "icons/file.svg",
     }
 }
-
-/// What the file manager is called here.
-pub(in crate::ui) const REVEAL: &str = if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else if cfg!(windows) {
-    "Show in Explorer"
-} else {
-    "Show in File Manager"
-};
 
 /// A file command of the menu, on the files it is about.
 type FileAction = fn(&mut Workspace, Vec<String>, &mut Window, &mut Context<Workspace>);

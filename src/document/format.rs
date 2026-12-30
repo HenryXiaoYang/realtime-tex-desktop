@@ -908,7 +908,7 @@ pub enum Style {
 
 /// The heading levels the document class has, largest first.
 pub fn heading_levels(src: &str) -> Vec<&'static str> {
-    let class = super::element::find_cmd(src, 0..src.len(), "documentclass")
+    let class = super::command::find_cmd(src, 0..src.len(), "documentclass")
         .and_then(|c| c.arg)
         .map_or("article", |a| src[a].trim());
     let chapters = ["book", "report", "memoir", "scrbook", "scrreprt"].contains(&class);

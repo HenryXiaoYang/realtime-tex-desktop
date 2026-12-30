@@ -1,6 +1,6 @@
 // The abstract and the keywords of a paper: where they are, and where its class wants new ones.
 use super::classes::{self, Beside, Class, Front};
-use super::element::{find_cmd, parse_opts};
+use super::command::{find_cmd, parse_opts};
 use super::insert::Place;
 use super::scan::{
     find_live_token, group_close, last, math_regions, opts_close, uncommented, verbatim_regions,

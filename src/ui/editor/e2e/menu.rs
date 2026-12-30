@@ -56,7 +56,7 @@ fn opened<'a>(
 ) -> (PathBuf, Entity<Doc>, &'a mut VisualTestContext) {
     let dir = scratch(&format!("menu-{name}"), TEX);
     let (doc, cx) = open(cx, dir.clone(), "main.tex", 6);
-    cx.update(|_, cx| crate::ui::editor::bind_keys(cx));
+    cx.update(|_, cx| crate::ui::bind_keys(cx));
     cx.simulate_resize(size(px(1000.0), px(1400.0)));
     calm(cx, &doc);
     (dir, doc, cx)

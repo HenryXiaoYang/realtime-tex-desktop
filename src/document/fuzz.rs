@@ -1492,7 +1492,7 @@ fn fuzz_parsers() {
         f.guard("bib_entries", &t, || insert::bib_entries(&t));
         f.guard("new_label", &t, || insert::new_label(&t, "fig", "a b"));
         f.guard("escape", &t, || super::scan::escape(&t));
-        f.guard("parse_opts", &t, || super::element::parse_opts(&t));
+        f.guard("parse_opts", &t, || super::command::parse_opts(&t));
         f.guard("visible_chars", &t, || {
             (
                 super::glyphmap::visible_chars(&t),

@@ -15,32 +15,14 @@ const LAYERS: &[&[&str]] = &[
 ];
 
 /// The uses there still are of a layer above: the file, and how the path it uses starts. An entry
-/// goes once its use is gone; none is to be added.
+/// goes once its use is gone; none is to be added. These are true circles, which a callback would
+/// only hide: the app opens these windows, and they ask it for all the projects that are open.
 const KNOWN: &[(&str, &str)] = &[
-    ("ui/editor/insert_menu.rs", "ui::workspace::saved_blocks"),
-    ("ui/editor/insert_menu.rs", "ui::workspace::self"),
-    ("ui/editor/insert_menu.rs", "ui::workspace::table_size"),
-    ("ui/editor/menu.rs", "ui::workspace::EditCells"),
-    ("ui/editor/menu.rs", "ui::workspace::InsertLink"),
-    ("ui/editor/menu.rs", "ui::workspace::REVEAL"),
-    ("ui/editor/menu.rs", "ui::workspace::ShowSettings"),
-    ("ui/editor/mod.rs", "ui::workspace::bind_row_keys"),
-    ("ui/keymap.rs", "ui::editor::"),
-    ("ui/keymap.rs", "ui::projects::NewProject"),
-    ("ui/keymap.rs", "ui::projects::OpenProject"),
-    ("ui/keymap.rs", "ui::workspace::"),
+    // the cache is cleared but for theirs
     ("ui/settings/fields.rs", "ui::projects::open_build_dirs"),
-    ("ui/settings/model.rs", "ui::editor::MONO"),
+    // another rtex, or a LaTeX just installed, is for each of them
     ("ui/settings/model.rs", "ui::projects::restart_engines"),
-    ("ui/settings/pages.rs", "ui::editor::MONO"),
-    ("ui/settings/pages.rs", "ui::editor::SPELL_AVAILABLE"),
-    ("ui/settings/window.rs", "ui::workspace::CARD_RADIUS"),
-    ("ui/settings/window.rs", "ui::workspace::CloseTab"),
-    ("ui/settings/window.rs", "ui::workspace::bare_split"),
-    ("ui/settings/window.rs", "ui::workspace::round_corners"),
     ("ui/tex_setup.rs", "ui::projects"),
-    ("ui/workspace/tour.rs", "ui::projects::CloseProject"),
-    ("ui/workspace/tour.rs", "ui::projects::new_project"),
 ];
 
 /// Files that are tests as a whole.

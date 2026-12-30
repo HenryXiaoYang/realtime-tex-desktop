@@ -30,7 +30,7 @@ mod tab_walk;
 // (it finds elements by `debug_selector`, which gpui records in debug builds only)
 #[cfg(all(test, debug_assertions))]
 mod paper;
-pub use layout::{MIN_WINDOW, bare_split, round_corners};
+pub use layout::MIN_WINDOW;
 mod designer;
 mod discussions;
 mod git_review;
@@ -45,24 +45,19 @@ mod search;
 mod thumbnails;
 pub mod tour;
 mod widgets;
-pub(in crate::ui) use library::saved_blocks;
-pub(in crate::ui) use widgets::{table_size, table_size_of};
 
 use files::*;
-pub(in crate::ui) use files_panel::REVEAL;
-pub use files_panel::{DuplicateFiles, FILES, TrashFiles};
-pub use outline_panel::{
-    DemoteHeading, HEADINGS as OUTLINE_ROWS, MoveSectionDown, MoveSectionUp, PromoteHeading,
-};
-pub use rows::{FilterRows, ROWS, RenameRow, bind_keys as bind_row_keys};
+pub use rows::bind_keys as bind_row_keys;
 
 use crate::render;
 use crate::render::viewer;
+use crate::ui::actions::*;
+use crate::ui::card::{CARD_RADIUS, bare_split, round_corners};
 use crate::ui::controls::{Button, small_input, text_input};
 use crate::ui::dialog::{self, WindowExt};
-use crate::ui::editor::{Doc, InsertMath, ZOOMS};
+use crate::ui::editor::{Doc, ZOOMS};
 use crate::ui::tab::{self, TabExt as _};
-use crate::ui::{count, settings};
+use crate::ui::{MONO, REVEAL, count, settings};
 use beui::dropdown_menu::{MenuCheckboxItem, MenuEntry, MenuItem, MenuLabel, MenuSeparator};
 use beui::field::{Field as TextField, FieldEvent};
 use gpui_kit::component::input::{Redo, Undo};
@@ -76,76 +71,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-#[cfg(target_os = "macos")]
-actions!(realtime_tex, [HideApp]);
-
-actions!(
-    realtime_tex,
-    [
-        Save,
-        Quit,
-        CloseTab,
-        Export,
-        ZoomIn,
-        ZoomOut,
-        ZoomReset,
-        ToggleSidebar,
-        ToggleSource,
-        Recompile,
-        OpenSettings,
-        ToggleInspector,
-        ShowSettings,
-        EditCells,
-        ToggleTerminal,
-        InsertLink,
-        InsertPicture,
-        InsertTable,
-        InsertEquation,
-        InsertFootnote,
-        InsertCrossReference,
-        InsertCitation,
-        InsertPageBreak,
-        InsertContents,
-        InsertAbstract,
-        InsertKeywords,
-        InsertGraph,
-        InsertDiagram,
-        FitWidth,
-        MinimizeWindow,
-        ZoomWindow,
-        ToggleFullScreen,
-        SearchProject,
-        CommandPalette,
-        QuickOpen,
-        GoToPage,
-        GoBack,
-        GoForward,
-        ToggleBookmark,
-        ShowBookmarks,
-        GitStage,
-        GitConflicts,
-        GitHistory,
-        GitDiff,
-        ShowThreads,
-        StartThread,
-        SetReviewer,
-        ReviewChanges,
-        PageThumbnails,
-        ContentLibrary,
-        SaveContent,
-        PasteSpreadsheet,
-        DocumentHealth,
-        VersionHistory,
-        SaveCheckpoint,
-    ]
-);
-
 /// Taller than gpui-kit's 34px so the toolbar buttons have room; the traffic lights are centred in it.
 pub const TITLE_BAR_H: f32 = 40.0;
 /// The bar under the document's card.
 const STATUS_BAR_H: f32 = 32.0;
-/// The corners of the document's card, and the backdrop beside and under it.
-pub const CARD_RADIUS: f32 = 16.0;
+/// The backdrop beside the document's card and under it.
 const CARD_GAP: f32 = 8.0;
 
 /// The sidebar on the right, for the Tab key.
@@ -550,7 +480,7 @@ impl Render for Workspace {
                             .child(bottom),
                     ),
             )
-            .child(layout::round_corners(backdrop, theme.border));
+            .child(round_corners(backdrop, theme.border));
         let main = div()
             .relative()
             .key_context(crate::ui::keymap::WINDOW)
@@ -693,7 +623,7 @@ impl Render for Workspace {
                     // status bar under it
                     .child(
                         div().flex_1().min_h_0().child(
-                            layout::bare_split("workspace")
+                            bare_split("workspace")
                                 .child(
                                     resizable_panel()
                                         .size(px(260.0))

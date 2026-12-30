@@ -1,6 +1,6 @@
 // The Settings window's pages: the settings each lists, in its groups.
 use super::fields::{choice, clear_cache_button, font, number, path, segments, switch, text};
-use super::model::{AppSettings, OnLaunch, OutlineDepth, TexView, Zoom};
+use super::model::{AppSettings, OnLaunch, OutlineDepth, SPELL_AVAILABLE, TexView, Zoom};
 use super::rows::{Group, Page, Row, group};
 use crate::ui::controls::Button;
 use crate::ui::keymap;
@@ -303,7 +303,7 @@ pub(super) fn pages(cx: &App) -> Vec<Page> {
         ),
     ];
     // (where there is a checker to ask)
-    if crate::ui::editor::SPELL_AVAILABLE {
+    if SPELL_AVAILABLE {
         on_pages.push(
             switch(
                 "Underline misspelled words",
@@ -327,8 +327,8 @@ pub(super) fn pages(cx: &App) -> Vec<Page> {
         [
             font(
                 "Source font",
-                crate::ui::editor::MONO,
-                Some(crate::ui::editor::MONO),
+                crate::ui::MONO,
+                Some(crate::ui::MONO),
                 |s| s.source_font.clone(),
                 |s, v| s.source_font = v,
             ),

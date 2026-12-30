@@ -4,7 +4,8 @@
 // (beui's Command Palette is a window over everything, and finds the starts of words only.)
 use super::*;
 use crate::ui::controls::text_input;
-use crate::ui::workspace::{self, saved_blocks, table_size};
+use crate::ui::saved_blocks::saved_blocks;
+use crate::ui::table_size::{table_size, table_size_of};
 use beui::field::{Field as TextField, FieldEvent};
 use beui::motion::{Ease, Transition, animated, reduced_motion};
 use beui::overlay::Align;
@@ -113,7 +114,7 @@ pub(super) const ITEMS: &[Item] = &[
         name: "Picture",
         icon: "icons/image.svg",
         words: "figure image photo includegraphics",
-        what: What::Ask(|| Box::new(workspace::InsertPicture)),
+        what: What::Ask(|| Box::new(InsertPicture)),
     },
     Item {
         name: "Table",
@@ -138,11 +139,11 @@ pub(super) const ITEMS: &[Item] = &[
         (0.0, 1.2),
     ),
     Item {
-        what: What::Ask(|| Box::new(workspace::InsertAbstract)),
+        what: What::Ask(|| Box::new(InsertAbstract)),
         ..ABSTRACT
     },
     Item {
-        what: What::Ask(|| Box::new(workspace::InsertKeywords)),
+        what: What::Ask(|| Box::new(InsertKeywords)),
         ..KEYWORDS
     },
     text(
@@ -179,13 +180,13 @@ pub(super) const ITEMS: &[Item] = &[
         name: "Graph",
         icon: "icons/chart-line.svg",
         words: "plot chart pgfplots",
-        what: What::Ask(|| Box::new(workspace::InsertGraph)),
+        what: What::Ask(|| Box::new(InsertGraph)),
     },
     Item {
         name: "Diagram",
         icon: "icons/shapes.svg",
         words: "tikz drawing flowchart",
-        what: What::Ask(|| Box::new(workspace::InsertDiagram)),
+        what: What::Ask(|| Box::new(InsertDiagram)),
     },
     Item {
         name: "Page Break",
@@ -387,7 +388,7 @@ impl InsertMenu {
                 cx.subscribe_in(f, window, |m, _, ev: &FieldEvent, window, cx| {
                     if matches!(ev, FieldEvent::Submit)
                         && let Some([rows, cols]) = &m.table
-                        && let Some(size) = workspace::table_size_of(rows, cols, cx)
+                        && let Some(size) = table_size_of(rows, cols, cx)
                     {
                         let doc = m.doc.clone();
                         window.defer(cx, move |window, cx| {
@@ -1302,7 +1303,7 @@ mod tests {
     ) -> (Entity<Doc>, &'a mut VisualTestContext) {
         let (doc, cx) = doc(name, "", cx);
         cx.update(|window, cx| {
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             window.activate_window();
         });
         doc.update_in(cx, |d, window, cx| {

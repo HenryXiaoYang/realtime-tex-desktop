@@ -672,7 +672,7 @@ impl Workspace {
                                 .ghost()
                                 .small()
                                 .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(crate::ui::projects::CloseProject), cx)
+                                    window.dispatch_action(Box::new(crate::ui::actions::CloseProject), cx)
                                 }),
                         )
                         .child(
@@ -681,7 +681,9 @@ impl Workspace {
                                 .main()
                                 .primary()
                                 .small()
-                                .on_click(|_, _, cx| crate::ui::projects::new_project(cx)),
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(crate::ui::actions::NewProject), cx)
+                                }),
                         ),
                 )));
         };
@@ -883,7 +885,7 @@ mod e2e {
                 open_tex_in: TexView::Source,
                 ..Default::default()
             });
-            crate::ui::editor::bind_keys(cx);
+            crate::ui::bind_keys(cx);
             crate::ui::keymap::bind_all(cx);
         });
         crate::engine::configure("", "/Library/TeX/texbin");

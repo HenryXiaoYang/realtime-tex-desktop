@@ -24,6 +24,7 @@ mod gutter;
 pub(crate) mod history;
 mod image_move;
 mod image_resize;
+mod images;
 mod insert_menu;
 mod inserting;
 mod menu;
@@ -49,9 +50,10 @@ mod typing;
 use crate::document::{self, glyphmap, insert::Place};
 use crate::engine;
 use crate::render::{self, viewer};
+use crate::ui::actions::*;
 use crate::ui::controls::{Button, context_menu, tooltip};
-use crate::ui::palette;
 use crate::ui::settings::{AppSettings, TexView, Zoom};
+use crate::ui::{MONO, palette};
 use beui::loader::Loader;
 use blank::{Blank, Hover, Room};
 use blocks::Blocks;
@@ -69,8 +71,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use images::PageImage;
 use source_box::*;
-pub use spell::AVAILABLE as SPELL_AVAILABLE;
 use spell::Spelling;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -88,7 +90,6 @@ const PAGE_GAP: f32 = 24.0;
 /// Above the first page: the desk's padding.
 const PAGES_TOP: f32 = 32.0;
 const FRAME_H: f32 = 26.0;
-pub const MONO: &str = "Menlo";
 
 /// Something not to miss (the status bar shows it too, where it is easily missed): the
 /// workspace shows each as a notification in the window's corner.
@@ -121,19 +122,11 @@ pub enum Notice {
     },
 }
 
-struct PageImage {
-    img: Arc<RenderImage>,
-    key: (u64, (u32, Option<render::DarkPaper>)),
-}
-
 actions!(
     doc,
     [
         EditBlock,
         DeleteBlock,
-        DuplicateBlock,
-        MoveBlockUp,
-        MoveBlockDown,
         SelectPrevBlock,
         SelectNextBlock,
         ExtendSelectionUp,
@@ -156,9 +149,6 @@ actions!(
         Indent,
         Outdent,
         SelectCaretBlock,
-        InsertMath,
-        MoveParagraphUp,
-        MoveParagraphDown,
         SelectLeft,
         SelectRight,
         SelectUp,
@@ -169,27 +159,7 @@ actions!(
         SelectLineEnd,
         SelectDocStart,
         SelectDocEnd,
-        FormatBold,
-        FormatItalic,
-        FormatUnderline,
-        FontBigger,
-        FontSmaller,
-        Heading1,
-        Heading2,
-        Heading3,
-        AlignLeft,
-        AlignCenter,
-        AlignRight,
-        AlignJustify,
-        PastePlain,
-        OpenFind,
-        OpenReplace,
-        FindNext,
-        FindPrev,
-        CloseFind,
-        NextMisspelling,
         ShowMenu,
-        AddBlock
     ]
 );
 
@@ -197,8 +167,6 @@ actions!(
 /// for the selected blocks ("Pages"); commands' keys are in ui::keymap, which you can change. Inside a box the editor's own bindings win, so ⌘A, ⇧↑ and the rest act on
 /// its text.
 pub fn bind_keys(cx: &mut App) {
-    crate::ui::terminal::bind_keys(cx);
-    crate::ui::workspace::bind_row_keys(cx);
     let caret = Some("Caret");
     cx.bind_keys([
         KeyBinding::new(crate::ui::keymap::fixed_key("left"), CaretLeft, caret),
@@ -1034,19 +1002,6 @@ impl Doc {
         // a tab restored in the background was opened without them
         if first_start {
             self.load_saved(window, cx);
-        }
-    }
-
-    /// Free the page images in the window's texture atlas (when the tab closes).
-    pub fn release_images(&mut self, window: &mut Window) {
-        for (_, im) in self.images.drain() {
-            let _ = window.drop_image(im.img);
-        }
-        for (_, (_, img)) in self.view_images.drain() {
-            let _ = window.drop_image(img);
-        }
-        if let Some((img, ..)) = self.live.take() {
-            let _ = window.drop_image(img);
         }
     }
 

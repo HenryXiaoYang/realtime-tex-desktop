@@ -1,14 +1,18 @@
 // The window: the workspace around the open files, each file's editor, and the settings.
 pub mod about;
+pub mod actions;
 pub mod app_icon;
+pub mod card;
 pub mod controls;
 pub mod dialog;
 pub mod editor;
 pub mod keymap;
 pub mod palette;
 pub mod projects;
+pub mod saved_blocks;
 pub mod settings;
 pub mod tab;
+pub mod table_size;
 pub mod terminal;
 pub mod tex_setup;
 pub mod themes;
@@ -31,6 +35,14 @@ pub fn init(cx: &mut App) {
     cx.set_reduce_motion(true);
 }
 
+/// The keys that stay as they are, of the terminal, the project panel's lists and the pages. Before
+/// `keymap::bind_all`: of two bindings the later one wins.
+pub fn bind_keys(cx: &mut App) {
+    terminal::bind_keys(cx);
+    workspace::bind_row_keys(cx);
+    editor::bind_keys(cx);
+}
+
 /// A path in the project written with `/`, as TeX writes it and as tab and file-tree ids are kept,
 /// on Windows too.
 pub fn slashed(rel: &std::path::Path) -> String {
@@ -39,6 +51,9 @@ pub fn slashed(rel: &std::path::Path) -> String {
         .collect::<Vec<_>>()
         .join("/")
 }
+
+/// The font of code, and of source where the settings name no other.
+pub const MONO: &str = "Menlo";
 
 /// The installed font families, sorted, for the font menus. Listing them costs CoreText some 55 ms
 /// and showing each in its face loads it (about 140 ms for all, the first time): done once, off
@@ -107,6 +122,15 @@ pub fn clip(text: &str, max: usize) -> String {
         None => text.to_string(),
     }
 }
+
+/// What the file manager is called here.
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in File Manager"
+};
 
 /// `text` with its Mac shortcuts (⌘⇧R) as Windows and Linux write them (Ctrl+Shift+R).
 pub fn keys_in(text: &str) -> String {

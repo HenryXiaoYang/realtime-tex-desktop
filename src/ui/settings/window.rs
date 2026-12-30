@@ -1,11 +1,12 @@
 // The Settings window: its title bar over the search, the pages' names and the page picked.
 use super::pages::pages;
 use super::rows::{Group, Page};
+use crate::ui::actions::CloseTab;
+use crate::ui::card::{CARD_RADIUS, bare_split, round_corners};
 use crate::ui::controls::{Button, small_input};
 use crate::ui::dialog::{layers, window_root};
 use crate::ui::palette;
 use crate::ui::tab::{self, TabExt as _};
-use crate::ui::workspace::{CARD_RADIUS, CloseTab, bare_split, round_corners};
 use beui::ActiveTheme as _;
 use beui::bounce_sidebar::{BounceSidebar, BounceSidebarItem};
 use beui::field::{Field as TextField, FieldEvent};
@@ -700,7 +701,7 @@ mod tests {
         let font = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| AppSettings::get(cx).source_font.clone())
         };
-        for (typed, want) in [(crate::ui::editor::MONO, ""), ("nothing like it", "")] {
+        for (typed, want) in [(crate::ui::MONO, ""), ("nothing like it", "")] {
             type_in("Source font", typed, cx);
             press("enter", cx);
             assert_eq!(font(cx), want);

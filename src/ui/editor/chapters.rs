@@ -1,7 +1,9 @@
-// The other files of the document a tab's pages are typeset from. rtex has a copy of each, which it
-// reads but once: it is given each that changed, in its tab or on disk, when the tab is shown, and
-// before a run or an export asked for. A tab not shown costs nothing.
+// The files of the document a tab's pages are typeset from: `Files` reads them, those open in a tab
+// as they are there. rtex has a copy of each, which it reads but once: it is given each that
+// changed, in its tab or on disk, when the tab is shown, and before a run or an export asked for. A
+// tab not shown costs nothing.
 use super::*;
+use document::insert::{self, BibEntry, Label};
 
 /// The files open in a tab, of any window.
 #[derive(Default)]
@@ -15,6 +17,129 @@ pub(super) fn wrapper(main: &str) -> Option<String> {
     Some(format!(
         "{preamble}\\begin{{document}}\n\\input{{chapter.tex}}\n\\end{{document}}\n"
     ))
+}
+
+/// A document's files: those open in a tab with the text they have there, unsaved edits too, and
+/// the others as they are on disk.
+pub struct Files {
+    pub(super) root: PathBuf,
+    pub(super) path: String,
+    pub(super) source: String,
+    /// The file it is of.
+    pub(super) file: PathBuf,
+    /// The other open files.
+    pub(super) open: HashMap<PathBuf, String>,
+}
+
+impl Files {
+    /// The text of each file of the document, in the order LaTeX reads them: the main file and
+    /// the files it brings in. A file the main one does not bring in is the document of its own.
+    fn texts(&self) -> Vec<String> {
+        self.each().into_iter().map(|(_, t)| t).collect()
+    }
+
+    /// The texts of the files that are not the one open here.
+    pub fn others(&self) -> Vec<String> {
+        let others = self.each().into_iter().filter(|(own, _)| !own);
+        others.map(|(_, t)| t).collect()
+    }
+
+    /// Each file's text, and whether it is the one open here.
+    fn each(&self) -> Vec<(bool, String)> {
+        self.tree()
+            .into_iter()
+            .map(|(p, t)| (p == self.file, t))
+            .collect()
+    }
+
+    /// The text of the file at `path`, which is not the one open here.
+    fn text(&self, path: &Path) -> Option<String> {
+        let open = path.canonicalize().ok().and_then(|p| self.open.get(&p));
+        open.cloned().or_else(|| std::fs::read_to_string(path).ok())
+    }
+
+    pub(crate) fn tree(&self) -> Vec<(PathBuf, String)> {
+        let main = crate::document::main_for(&self.root, &self.path);
+        let main_path = self.root.join(&main);
+        let main_text = if main == self.path {
+            self.source.clone()
+        } else if let Some(text) = self.text(&main_path) {
+            text
+        } else {
+            return vec![(self.file.clone(), self.source.clone())];
+        };
+        let dir = self.dir();
+        let mut files = insert::tex_tree(&main_path, &main_text, &dir, &|p| self.text(p));
+        if !files.iter().any(|(p, _)| *p == self.file) {
+            files.push((self.file.clone(), self.source.clone()));
+        }
+        for (p, t) in &mut files {
+            if *p == self.file {
+                t.clone_from(&self.source);
+            }
+        }
+        files
+    }
+
+    /// How many words the file open here has with those it brings in, and of what that is, said
+    /// after it: the main file's are the whole document's.
+    pub(super) fn words(&self) -> (usize, &'static str) {
+        let dir = crate::document::main_dir(&self.root, &self.path);
+        let texts = insert::tex_tree(&self.file, &self.source, &dir, &|p| self.text(p));
+        let words = texts.iter().map(|(_, t)| document::spell::count_in(t));
+        let main = crate::document::main_for(&self.root, &self.path) == self.path;
+        let of = match (main, texts.len()) {
+            (false, _) => " in this chapter",
+            (true, 0 | 1) => "",
+            (true, _) => " in all",
+        };
+        (words.sum(), of)
+    }
+
+    /// The labels in the document (all its files), for a cross-reference.
+    pub fn labels(&self) -> Vec<Label> {
+        let mut seen = std::collections::HashSet::new();
+        self.texts()
+            .iter()
+            .flat_map(|t| insert::labels(t))
+            .filter(|l| seen.insert(l.key.clone()))
+            .collect()
+    }
+
+    /// The entries of the .bib files the document cites from.
+    pub fn bib_entries(&self) -> Vec<BibEntry> {
+        self.bib_files()
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .flat_map(|t| insert::bib_entries(&t))
+            .collect()
+    }
+
+    /// The same files with their texts.
+    pub(super) fn bibs(&self) -> Vec<(PathBuf, String)> {
+        let files = self.bib_files().into_iter();
+        files
+            .filter_map(|p| Some((p.canonicalize().ok()?, self.text(&p)?)))
+            .collect()
+    }
+
+    /// The folder LaTeX runs in, from which the names in the document count.
+    pub(super) fn dir(&self) -> PathBuf {
+        crate::document::main_dir(&self.root, &self.path)
+    }
+
+    /// The .bib files the document names, else those beside its main file.
+    pub fn bib_files(&self) -> Vec<PathBuf> {
+        // a chapter has its bibliography named in the document it is part of
+        let main = crate::document::main_for(&self.root, &self.path);
+        let named = if main == self.path {
+            self.source.clone()
+        } else {
+            let text = self.text(&self.root.join(&main)).unwrap_or_default();
+            format!("{text}\n{}", self.source)
+        };
+        insert::bib_files(&named, &self.dir())
+    }
 }
 
 impl Doc {
@@ -32,6 +157,26 @@ impl Doc {
         open.filter(|(file, _)| *file != self.file)
             .filter_map(|(file, d)| Some((file.clone(), d.upgrade()?.read(cx).source.clone())))
             .collect()
+    }
+
+    /// What the document's files are read with, off the UI thread too.
+    pub fn files(&self, cx: &App) -> Files {
+        Files {
+            root: self.root.clone(),
+            path: self.path.clone(),
+            source: self.source.clone(),
+            file: self.file.clone(),
+            open: self.open_elsewhere(cx),
+        }
+    }
+
+    pub(super) fn document_texts(&self, cx: &App) -> Vec<String> {
+        self.files(cx).texts()
+    }
+
+    /// The labels in the document (all its files).
+    pub fn labels(&self, cx: &App) -> Vec<Label> {
+        self.files(cx).labels()
     }
 
     /// The document's other files given to rtex as they are now, saved or not.
@@ -180,7 +325,7 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::inserting::Files;
+    use super::Files;
 
     #[test]
     fn the_files_have_their_text_in_a_tab_and_one_not_read_is_left_alone() {

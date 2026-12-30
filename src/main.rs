@@ -10,9 +10,9 @@ mod ui;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::*;
 use std::path::PathBuf;
-use ui::projects::{CloseProject, NewProject, OpenProject, ShowTour};
+use ui::actions::*;
+use ui::settings;
 use ui::workspace::*;
-use ui::{editor, settings};
 
 fn main() {
     // `realtime-tex-desktop [folder or .tex file]`; with nothing, what was open last
@@ -24,10 +24,10 @@ fn main() {
         ui::init(cx);
         settings::AppSettings::init(cx);
         cx.on_action(|_: &OpenSettings, cx| open_settings(cx));
-        cx.on_action(|_: &ui::about::ShowAbout, cx| ui::about::open_about(cx));
+        cx.on_action(|_: &ShowAbout, cx| ui::about::open_about(cx));
         // the fixed editing keys first, then every command's key (the settings may have
         // changed some): later bindings win
-        editor::bind_keys(cx);
+        ui::bind_keys(cx);
         ui::keymap::bind_all(cx);
         #[cfg(target_os = "macos")]
         cx.on_action(|_: &HideApp, cx| cx.hide());
@@ -35,11 +35,6 @@ fn main() {
         // no rtex or lualatex outlives the app
         cx.on_app_quit(|_| async { engine::stop_all() }).detach();
         // every command has a place in the menu bar, where its shortcut shows
-        use editor::{
-            AlignCenter, AlignJustify, AlignLeft, AlignRight, CloseFind, FindNext, FindPrev,
-            FontBigger, FontSmaller, FormatBold, FormatItalic, FormatUnderline, Heading1, Heading2,
-            Heading3, InsertMath, NextMisspelling, OpenFind, OpenReplace, PastePlain,
-        };
         let menu = |name: &str, items: Vec<MenuItem>| Menu {
             name: name.to_string().into(),
             items,
@@ -49,7 +44,7 @@ fn main() {
             menu(
                 "Realtime Tex Desktop",
                 vec![
-                    MenuItem::action("About Realtime Tex Desktop", ui::about::ShowAbout),
+                    MenuItem::action("About Realtime Tex Desktop", ShowAbout),
                     MenuItem::separator(),
                     MenuItem::action("Settings…", OpenSettings),
                     MenuItem::separator(),
@@ -103,7 +98,7 @@ fn main() {
                         ]
                         .into_iter()
                         .chain(
-                            ui::editor::SPELL_AVAILABLE
+                            settings::SPELL_AVAILABLE
                                 .then(|| MenuItem::action("Next Misspelled Word", NextMisspelling)),
                         )
                         .collect(),
@@ -113,7 +108,7 @@ fn main() {
             menu(
                 "Insert",
                 vec![
-                    MenuItem::action("Add Below…", editor::AddBlock),
+                    MenuItem::action("Add Below…", AddBlock),
                     MenuItem::separator(),
                     MenuItem::action("Picture…", InsertPicture),
                     MenuItem::action("Paste Spreadsheet Cells", PasteSpreadsheet),
@@ -178,8 +173,8 @@ fn main() {
                     MenuItem::action("Command Palette", CommandPalette),
                     MenuItem::action("Quick Open", QuickOpen),
                     MenuItem::action("Go to Page", GoToPage),
-                    MenuItem::action("Next Part of the Window", ui::tab::NextRegion),
-                    MenuItem::action("Previous Part of the Window", ui::tab::PreviousRegion),
+                    MenuItem::action("Next Part of the Window", NextRegion),
+                    MenuItem::action("Previous Part of the Window", PreviousRegion),
                     MenuItem::action("Go Back", GoBack),
                     MenuItem::action("Go Forward", GoForward),
                     MenuItem::action("Toggle Bookmark", ToggleBookmark),
@@ -213,7 +208,7 @@ fn main() {
                 vec![
                     MenuItem::action("Show the Tour", ShowTour),
                     MenuItem::separator(),
-                    MenuItem::action("About Realtime Tex Desktop", ui::about::ShowAbout),
+                    MenuItem::action("About Realtime Tex Desktop", ShowAbout),
                 ],
             ),
         ]);

@@ -18,15 +18,16 @@ window around it. The first comment of a file says more.
 | selects, copies, pastes | `html.rs` | `text_selection.rs`, `selection.rs` | |
 | edits TeX in a box or as source | | `source_box.rs`, `editing.rs`, `complete.rs`, `gutter.rs` | |
 | adds a block (+, `/`, the Insert tab) | `insert.rs` | `blank.rs`, `insert_menu.rs`, `inserting.rs` | `insert_tab.rs`, `library.rs` |
-| changes the element selected, in the sidebar | `element.rs` | `element_edit.rs` | `inspector.rs`, `figure_fields.rs` |
-| tables | `table.rs`, `table_lines.rs` | `table_handles.rs` | `cells.rs` |
-| pictures | `element.rs` | `image_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
+| changes the element selected, in the sidebar | `element/mod.rs`, `element/value.rs` | `element_edit.rs` | `inspector.rs`, `figure_fields.rs` |
+| tables | `table.rs`, `table_lines.rs`, `element/table.rs` | `table_handles.rs` | `cells.rs` |
+| pictures | `element/picture.rs`, `element/wrap.rs` | `image_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
+| captions, labels and where a figure or table goes | `element/caption.rs`, `element/float.rs` | `element_edit.rs` | `figure_fields.rs` |
 | diagrams and graphs | `tikz.rs` | `tikz_points.rs` | `designer.rs`, `designer/` |
-| formulas | `math.rs` | `formula.rs` | `insert_tab.rs` |
+| formulas | `math.rs`, `element/equation.rs` | `formula.rs` | `insert_tab.rs` |
 | cites and refers | `refer.rs`, `academic.rs` | `references.rs`, `numbers.rs` | `insert_tab/`, `academic.rs` |
 | writes the abstract and keywords, in what the journal's class has for them | `front.rs`, `classes.rs` | `blank.rs` | `academic.rs` |
-| formats text | `format.rs`, `styles.rs` | `formatting.rs`, `authoring.rs` | `ribbon.rs`, `widgets.rs` |
-| sets up the page | `preamble.rs`, `pagelayout.rs` | `preamble_panel.rs` | `page_setup.rs`, `layout_edit.rs`, `authoring.rs` |
+| formats text, makes headings and lists | `format.rs`, `styles.rs`, `element/heading.rs`, `element/list.rs` | `formatting.rs`, `authoring.rs` | `ribbon.rs`, `widgets.rs` |
+| sets up the page | `preamble.rs`, `pagelayout.rs`, `element/document.rs` | `preamble_panel.rs` | `page_setup.rs`, `layout_edit.rs`, `authoring.rs` |
 | writes in several files | `main_file.rs`, `whose.rs` | `chapters.rs`, `elsewhere.rs`, `performance.rs` | `main_file.rs` |
 | goes by the outline | `outline.rs` | `session.rs` | `outline_panel.rs`, `headings.rs`, `rows.rs` |
 | finds and replaces | `find.rs`, `search.rs` | `find_bar.rs` | `search.rs`, `academic.rs` |
@@ -45,6 +46,7 @@ What these stand on:
 | `blocks.rs` | the pages as blocks to edit, made from rtex's spans |
 | `glyphmap.rs` | which source a glyph on the page comes from |
 | `scan.rs` | reading TeX without typesetting it: verbatim, formulas, comments, groups |
+| `command.rs` | a command in the source with its `[options]`: found, read and changed |
 | `fuzz.rs` | randomised tests of the edits |
 
 | In `src/ui/editor/` | |
@@ -52,7 +54,8 @@ What these stand on:
 | `mod.rs` | `Doc`, one open file: its state, opening and saving, starting rtex, drawing |
 | `text.rs` | `Source`, the text and its undo steps; `Doc::replace`, the one way the text changes |
 | `blocks.rs` | `Blocks`, the blocks of the pages, with what is worked out from them: caret maps, lines, text |
-| `session.rs` | what rtex answers: layouts, live paragraphs, page images |
+| `session.rs` | what rtex answers: layouts, live paragraphs, errors |
+| `images.rs` | the pages as images, drawn as they come near the view |
 | `saved_pages.rs` | the last typeset pages, shown while a document reopens |
 | `e2e/` | tests with a real rtex, run by hand |
 
@@ -71,10 +74,11 @@ What these stand on:
 | In `src/ui/` | |
 |---|---|
 | `mod.rs`, `themes.rs`, `palette.rs` | the start of the UI, its colours, and the marks on the pages |
-| `controls.rs`, `dialog.rs`, `tab.rs` | buttons, menus and fields; dialogs; the Tab key |
-| `keymap.rs` | every command with its shortcut |
+| `controls.rs`, `card.rs`, `dialog.rs`, `tab.rs` | buttons, menus and fields; the card and the split in a window; dialogs; the Tab key |
+| `actions.rs`, `keymap.rs` | every command by name; its shortcut |
 | `settings/` | the settings (`model.rs`) and their window |
 | `projects.rs`, `welcome.rs`, `about.rs`, `unsaved.rs` | the windows open, the welcome and About windows, closing with edits not saved |
+| `table_size.rs`, `saved_blocks.rs` | what the ribbon and the + menu both have: the grid that sizes a table; the blocks saved by name |
 | `terminal.rs`, `tex_setup.rs`, `app_icon.rs` | the terminal, setting up LaTeX, the app's icon |
 
 | In `src/` | |

@@ -959,7 +959,7 @@ impl Workspace {
                         )
                         .children(p.context.filter(|c| !c.is_empty()).map(|c| {
                             div()
-                                .font_family(crate::ui::editor::MONO)
+                                .font_family(MONO)
                                 .text_color(theme.muted_foreground)
                                 .truncate()
                                 .child(c)
@@ -1104,7 +1104,7 @@ impl Workspace {
                             .track_scroll(&self.log_scroll)
                             .px_3()
                             .py_2()
-                            .font_family(crate::ui::editor::MONO)
+                            .font_family(MONO)
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(if log.is_empty() {
