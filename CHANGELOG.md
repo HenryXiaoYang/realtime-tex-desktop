@@ -3,8 +3,11 @@
 ## Unreleased
 
 - A paper whose whole body is in one environment (`spacing`, `multicols`, `CJK*`), a long list or a
-  long paragraph no longer freezes the window as you type, and a click puts the caret on the word
-  clicked.
+  long paragraph no longer freezes the window as you type. A click there puts the caret on the word
+  clicked, also after a footnote.
+- Blocks moved, copied, duplicated or deleted from inside such an environment to outside it leave
+  its `\begin` and `\end` in place, and a deleted listing or `\verb` leaves no brace behind.
+- Click in the text right after an equation that starts its paragraph to type there.
 - Bold, a color or another format over a whole paper goes on its text alone, also in headings,
   captions and tables, and the paper still typesets. Bold, italic and the like pressed again take it
   off every paragraph.
