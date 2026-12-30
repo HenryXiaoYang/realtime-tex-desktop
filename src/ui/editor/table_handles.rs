@@ -123,6 +123,9 @@ impl Doc {
         let (page, lines, held) = match &self.line_drag {
             Some(d) => (d.page, d.lines.clone(), Some(d)),
             None => {
+                // (not for each page in view: a table is on one or two)
+                let bi = self.table_block()?;
+                self.pages_of(bi).find(|page| *page == n)?;
                 let (page, lines) = self.table_lines()?;
                 (page, lines, None)
             }
