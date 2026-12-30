@@ -414,36 +414,45 @@ fn load_font(path: &Path, index: u32, cx: &App) -> Option<Font> {
     let attrs = skrifa::FontRef::from_index(&bytes, index)
         .ok()?
         .attributes();
-    let ts = cx.text_system();
-    // an installed font (Times New Roman, say) is known already; a TeX tree's is not
-    let known = |ts: &TextSystem| {
-        let all: HashSet<String> = ts.all_font_names().into_iter().collect();
-        names.iter().find(|n| all.contains(*n)).cloned()
+    let weight = FontWeight(attrs.weight.value());
+    let style = match attrs.style {
+        skrifa::attribute::Style::Normal => FontStyle::Normal,
+        _ => FontStyle::Italic,
     };
     // the families registered here, and how many of their files: a heading's bold is not there yet
     // when the family is known by its regular face
     static ADDED: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
     let mut added = ADDED.lock().unwrap_or_else(|e| e.into_inner());
-    let installed = known(ts).filter(|n| !added.contains_key(n));
-    let mut f = match installed {
-        Some(family) => font(family),
-        None => {
-            ts.add_fonts(vec![bytes.clone().into()]).ok()?;
-            let family = known(ts)?;
-            let files = added.entry(family.clone()).or_default();
-            *files += 1;
-            let mut f = font(family);
+    // an installed font (Times New Roman, say) is known already; a TeX tree's is not
+    let installed = crate::ui::font_names(cx);
+    let known = |n: &&String| installed.binary_search(n).is_ok() && !added.contains_key(*n);
+    if let Some(family) = names.iter().find(known) {
+        return Some(Font {
+            weight,
+            style,
+            ..font(family.clone())
+        });
+    }
+    let ts = cx.text_system();
+    ts.add_fonts(vec![bytes.into()]).ok()?;
+    names.into_iter().find_map(|family| {
+        let files = added.get(&family).map_or(1, |n| n + 1);
+        let f = Font {
             // GPUI keeps the faces a family had when first asked for it, by its name and
             // features: with a feature no font has, it looks again
-            f.features = FontFeatures(Arc::new(vec![("rtdx".into(), *files)]));
+            features: FontFeatures(Arc::new(vec![("rtdx".into(), files)])),
+            weight,
+            style,
+            ..font(family.clone())
+        };
+        // of the names the file gives itself, GPUI knows it by one, and draws another in its
+        // fallback font (all its names listed again take CoreText some 55 ms)
+        let drawn = ts.get_font_for_id(ts.resolve_font(&f))?;
+        (drawn.family == f.family).then(|| {
+            added.insert(family, files);
             f
-        }
-    };
-    f.weight = FontWeight(attrs.weight.value());
-    if attrs.style != skrifa::attribute::Style::Normal {
-        f.style = FontStyle::Italic;
-    }
-    Some(f)
+        })
+    })
 }
 
 /// The OpenType Latin Modern file standing in for a TFM-based font of the Latin Modern or
@@ -636,6 +645,56 @@ mod tests {
                 assert_eq!(s.scroll_offset().y, px(0.0));
             });
         }
+    }
+
+    /// Needs a TeX installation; skipped without one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tex_font_is_registered_in_less_than_the_systems_take_to_list() {
+        use super::load_font;
+        use std::time::{Duration, Instant};
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let names = [
+            "lmroman10-regular.otf",
+            "lmroman10-bold.otf",
+            "lmroman10-italic.otf",
+            "lmsans10-regular.otf",
+        ];
+        let found = crate::engine::kpsewhich_all(&names);
+        let Some(files) = names
+            .map(|n| found.get(n))
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let run = |dispatcher, _| {
+            let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+            let cx = TestAppContext::build_with_text_system(dispatcher, None, text);
+            cx.update(|cx| {
+                // (listed at launch, in the background)
+                crate::ui::font_names(cx);
+                let mut took = Duration::ZERO;
+                let ids = files.iter().map(|file| {
+                    let t = Instant::now();
+                    let font = load_font(file, 0, cx).expect("registered");
+                    took += t.elapsed();
+                    let ts = cx.text_system();
+                    // the font named is one GPUI has, not the fallback for one it has not
+                    assert!(
+                        ts.all_font_names().contains(&font.family.to_string()),
+                        "{font:?}"
+                    );
+                    ts.resolve_font(&font)
+                });
+                let ids: std::collections::HashSet<_> = ids.collect();
+                assert_eq!(ids.len(), files.len(), "each draws in a face of its own");
+                let t = Instant::now();
+                cx.text_system().all_font_names();
+                assert!(took < t.elapsed(), "{took:?} for {} fonts", files.len());
+            });
+        };
+        gpui_kit::run_test(1, &[], 0, &mut { run }, None);
     }
 
     #[test]
