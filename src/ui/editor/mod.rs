@@ -991,8 +991,13 @@ impl Doc {
         // the last rtex's messages end here: its exit must not stop this one
         self._tasks = vec![cx.spawn_in(window, async move |this, cx| {
             while let Some(msg) = rx.next().await {
+                // with all that came behind it: the pages' blocks are made once for them
+                let mut msgs = vec![msg];
+                while let Ok(msg) = rx.try_recv() {
+                    msgs.push(msg);
+                }
                 if this
-                    .update_in(cx, |this, window, cx| this.on_msg(msg, window, cx))
+                    .update_in(cx, |this, window, cx| this.on_msgs(msgs, window, cx))
                     .is_err()
                 {
                     break;

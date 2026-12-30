@@ -2166,6 +2166,36 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// rtex answers a large edit paragraph by paragraph, and they are taken together: the
+    /// blocks show all of them after, not only the last.
+    #[gpui_kit::test]
+    fn paragraphs_taken_together_all_reach_the_blocks(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-paragraphs-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "first.\n\nsecond.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            typeset(
+                d,
+                &[
+                    ("first.", &[("first.", 100.0)]),
+                    ("second.", &[("second.", 120.0)]),
+                ],
+            );
+            let lines = |d: &Doc| d.blocks.iter().map(|b| b.rows.len()).collect::<Vec<_>>();
+            assert_eq!(lines(d), [1, 1]);
+            let gone = |par_id| crate::engine::Msg::Paragraph {
+                par_id,
+                removed: true,
+                dl: serde_json::from_str("{}").unwrap(),
+                fragments: vec![],
+                source_revision: 2,
+            };
+            let log = crate::engine::Msg::Log("a line".into());
+            d.on_msgs(vec![gone(1), log, gone(2)], window, cx);
+            assert_eq!(lines(d), [0, 0]);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
     /// each glyph 5pt wide.
     fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {

@@ -25,6 +25,68 @@ fn push_log(log: &mut String, line: &str, max: usize) {
 }
 
 impl Doc {
+    /// What rtex has sent since the last time. A large edit answers with a paragraph for each one
+    /// it changed (Replace All in a long paper: thousands), and making the blocks takes the whole
+    /// document, so a run of paragraphs has them made once.
+    pub(super) fn on_msgs(
+        &mut self,
+        msgs: Vec<engine::Msg>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut due = false;
+        for msg in msgs {
+            match msg {
+                engine::Msg::Paragraph { .. } => {
+                    self.on_paragraph(msg);
+                    due = true;
+                }
+                engine::Msg::Log(_) => self.on_msg(msg, window, cx),
+                // the others find the pages as the paragraphs before them left them
+                _ => {
+                    if std::mem::take(&mut due) {
+                        self.after_msg(true, true, window, cx);
+                    }
+                    self.on_msg(msg, window, cx);
+                }
+            }
+        }
+        if due {
+            self.after_msg(true, true, window, cx);
+        }
+    }
+
+    /// One changed paragraph typeset: onto the pages, whose blocks `after_msg` then makes.
+    fn on_paragraph(&mut self, msg: engine::Msg) {
+        let engine::Msg::Paragraph {
+            par_id,
+            removed,
+            dl,
+            fragments,
+            source_revision,
+        } = msg
+        else {
+            return;
+        };
+        self.performance.answer(
+            self.edited_at,
+            self.edits_sent,
+            self.expected_revision(),
+            source_revision,
+        );
+        let dirty = self.preview.apply_paragraph(
+            par_id,
+            dl,
+            if removed { vec![] } else { fragments },
+            source_revision,
+        );
+        self.bump(dirty);
+        self.status.clear();
+        self.overlay_seen(source_revision);
+        // the fast path typesets a resized picture's paragraph with no full run after it
+        self.image_typeset(source_revision);
+    }
+
     pub(super) fn on_msg(&mut self, msg: engine::Msg, window: &mut Window, cx: &mut Context<Self>) {
         let updates_text = matches!(
             &msg,
@@ -112,31 +174,7 @@ impl Doc {
                 self.room_seen(has, true);
                 self.overlay_seen(has);
             }
-            engine::Msg::Paragraph {
-                par_id,
-                removed,
-                dl,
-                fragments,
-                source_revision,
-            } => {
-                self.performance.answer(
-                    self.edited_at,
-                    self.edits_sent,
-                    self.expected_revision(),
-                    source_revision,
-                );
-                let dirty = self.preview.apply_paragraph(
-                    par_id,
-                    dl,
-                    if removed { vec![] } else { fragments },
-                    source_revision,
-                );
-                self.bump(dirty);
-                self.status.clear();
-                self.overlay_seen(source_revision);
-                // the fast path typesets a resized picture's paragraph with no full run after it
-                self.image_typeset(source_revision);
-            }
+            engine::Msg::Paragraph { .. } => self.on_paragraph(msg),
             engine::Msg::Spans(spans) => {
                 if std::mem::take(&mut self.performance.spans_again)
                     && let Some(r) = self.rtex.as_mut()
@@ -297,6 +335,16 @@ impl Doc {
                 self.image_pending = None;
             }
         }
+        self.after_msg(rebuild, updates_text, window, cx);
+    }
+
+    fn after_msg(
+        &mut self,
+        rebuild: bool,
+        updates_text: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if rebuild {
             self.blocks.rebuild(&self.source, &self.preview);
         }
