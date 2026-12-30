@@ -166,12 +166,8 @@ impl Doc {
                         desc.subfont.unwrap_or(1).saturating_sub(1),
                     )
                 });
-                let twin = || {
-                    let name = latin_modern(desc.name.as_deref()?)?;
-                    Some((engine::kpsewhich(&name)?, 0))
-                };
                 file.and_then(|(p, i)| load_font(&p, i, cx))
-                    .or_else(|| twin().and_then(|(p, i)| load_font(&p, i, cx)))
+                    .or_else(|| load_font(&twin(desc)?, 0, cx))
             })
             .clone()
     }
@@ -455,6 +451,33 @@ fn load_font(path: &Path, index: u32, cx: &App) -> Option<Font> {
     })
 }
 
+/// Where TeX keeps each file of `latin_modern` it was asked for (`None`: it has it not).
+static TWINS: Mutex<BTreeMap<String, Option<PathBuf>>> = Mutex::new(BTreeMap::new());
+
+/// The files `twin` will name for `fonts`, looked up together: TeX takes a tenth of a second or
+/// more to say, too long to wait for as the caret first goes into a font.
+pub(super) fn find_twins<'a>(fonts: impl Iterator<Item = &'a engine::FontDesc>) {
+    let lock = || TWINS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut wanted: BTreeSet<String> = fonts
+        .filter_map(|d| latin_modern(d.name.as_deref()?))
+        .collect();
+    wanted.retain(|n| !lock().contains_key(n));
+    if wanted.is_empty() {
+        return;
+    }
+    let names: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    let mut got = engine::kpsewhich_all(&names);
+    lock().extend(names.iter().map(|n| (n.to_string(), got.remove(*n))));
+}
+
+/// The file of `desc`'s twin, `latin_modern`.
+fn twin(desc: &engine::FontDesc) -> Option<PathBuf> {
+    let name = latin_modern(desc.name.as_deref()?)?;
+    find_twins([desc].into_iter());
+    let twins = TWINS.lock().unwrap_or_else(|e| e.into_inner());
+    twins.get(&name)?.clone()
+}
+
 /// The OpenType Latin Modern file standing in for a TFM-based font of the Latin Modern or
 /// Computer Modern families (`ec-lmr12`, `cmbx10`): the same design, in a format GPUI loads.
 /// The design size nearest the one asked for.
@@ -695,6 +718,33 @@ mod tests {
             });
         };
         gpui_kit::run_test(1, &[], 0, &mut { run }, None);
+    }
+
+    /// Needs a TeX installation; skipped without one.
+    #[test]
+    fn a_tfm_fonts_twin_is_there_once_looked_up_ahead() {
+        use super::{find_twins, twin};
+        use std::time::Instant;
+        let tfm = |name: &str| crate::engine::FontDesc {
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let fonts = ["ec-lmr12", "ec-lmbx12", "ec-lmri12", "lmsy10"].map(tfm);
+        let t = Instant::now();
+        find_twins(fonts.iter());
+        let asked = t.elapsed();
+        if twin(&fonts[0]).is_none() {
+            return;
+        }
+        let t = Instant::now();
+        let files = fonts.each_ref().map(|f| {
+            let file = twin(f)?;
+            Some(file.file_name()?.to_str()?.to_string())
+        });
+        assert!(t.elapsed() < asked / 10, "TeX was asked again");
+        let twins = ["regular", "bold", "italic"].map(|s| Some(format!("lmroman12-{s}.otf")));
+        assert_eq!((&files[..3], &files[3]), (&twins[..], &None));
     }
 
     #[test]

@@ -411,13 +411,14 @@ impl Doc {
     }
 
     /// The files of the pages' fonts looked up before they are needed: a page drawn from the
-    /// PDF needs none until a line is typed on it.
+    /// PDF needs none until a line is typed on it, and what is typed is shown in their twins.
     fn find_fonts(&self, cx: &mut Context<Self>) {
         let pages: Vec<_> = self.preview.pages.values().cloned().collect();
         let fonts = self.resources.clone();
         cx.background_executor()
             .spawn(async move {
                 render::prepare_ahead(&fonts, pages.iter().flat_map(|dl| dl.fonts.values()));
+                find_twins(pages.iter().flat_map(|dl| dl.fonts.values()));
             })
             .detach();
     }
