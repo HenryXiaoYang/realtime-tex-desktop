@@ -192,8 +192,10 @@ struct Picture {
     file: PathBuf,
     stamp: Option<Stamp>,
     page: usize,
-    /// Width in device pixels (0 for bitmaps, drawn at their own size).
-    width: u32,
+    /// The size it was asked for in, no larger than its `own`.
+    size: (u32, u32),
+    /// A bitmap's size in its file; a PDF is as large as it is asked for.
+    own: (u32, u32),
     /// `None` when the file cannot be read.
     pixels: Option<Pixmap>,
 }
@@ -435,24 +437,33 @@ impl Resources {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         let page = info.page.unwrap_or(1).max(1) - 1;
-        let (stamp, width) = (stamp(&file), if pdf { w } else { 0 });
-        // what is left of the file was drawn from it as it is now, and only one size of a PDF
-        // figure is kept
-        self.pictures
-            .retain(|p| p.file != file || p.stamp == stamp && (p.page != page || p.width == width));
-        let picture = match (self.pictures.iter()).position(|p| p.file == file && p.page == page) {
+        let stamp = stamp(&file);
+        // what is left of the file was drawn from it as it is now
+        self.pictures.retain(|p| p.file != file || p.stamp == stamp);
+        // a bitmap goes between the page's pixels, which softens the thin lines of a plot with no
+        // more pixels than its place; at half as many again they stay as sharp
+        let (w, h) = if pdf { (w, h) } else { (w + w / 2, h + h / 2) };
+        let size = |own: (u32, u32)| (w.min(own.0), h.min(own.1));
+        let kept = |p: &Picture| p.file == file && p.page == page && p.size == size(p.own);
+        let picture = match self.pictures.iter().position(kept) {
             Some(i) => self.pictures.remove(i),
-            None => Picture {
-                pixels: if pdf {
-                    pdf_page(&file, page, w, h, false)
+            None => {
+                let (own, pixels) = if pdf {
+                    let drawn = pdf_page(&file, page, w, h, false);
+                    ((u32::MAX, u32::MAX), drawn)
                 } else {
-                    bitmap(&file)
-                },
-                file,
-                stamp,
-                page,
-                width,
-            },
+                    // (one that cannot be read is not in any size)
+                    bitmap(&file, w, h).map_or(((0, 0), None), |(own, pm)| (own, Some(pm)))
+                };
+                Picture {
+                    file,
+                    stamp,
+                    page,
+                    size: size(own),
+                    own,
+                    pixels,
+                }
+            }
         };
         self.pictures.push(picture);
         let bytes = |p: &Picture| p.pixels.as_ref().map_or(0, |pm| pm.data().len());
@@ -595,17 +606,23 @@ pub(crate) fn draw_page(
     )
 }
 
-pub(super) fn bitmap(file: &Path) -> Option<Pixmap> {
-    let img = image::open(file).ok()?.to_rgba8();
-    let size = tiny_skia::IntSize::from_wh(img.width(), img.height())?;
-    let mut data = img.into_raw();
-    for px in data.as_chunks_mut::<4>().0 {
+/// A PNG or JPEG at `w`×`h` pixels, or as it is where it is smaller, and its own size. A photo as it
+/// is takes tens of MB: a few would not be kept from one letter typed beside them to the next.
+fn bitmap(file: &Path, w: u32, h: u32) -> Option<((u32, u32), Pixmap)> {
+    let mut img = image::open(file).ok()?.to_rgba8();
+    for px in img.as_chunks_mut::<4>().0 {
         let a = px[3] as u16;
         for c in &mut px[..3] {
             *c = ((*c as u16 * a + 127) / 255) as u8;
         }
     }
-    Pixmap::from_vec(data, size)
+    let own = img.dimensions();
+    let (w, h) = (w.min(own.0), h.min(own.1));
+    if (w, h) != own {
+        img = image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle);
+    }
+    let size = tiny_skia::IntSize::from_wh(w, h)?;
+    Some((own, Pixmap::from_vec(img.into_raw(), size)?))
 }
 
 /// The image an IMAGE item refers to. Items carry LuaTeX's image index (1, 2, … in creation

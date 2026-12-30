@@ -729,6 +729,59 @@ mod tests {
     }
 
     #[test]
+    fn a_shrunk_photo_is_even_and_an_enlarged_one_has_all_its_pixels() {
+        let file = std::env::temp_dir().join(format!("rtd-shrunk-{}.png", std::process::id()));
+        // stripes a pixel wide, black and white: grey from afar, stripes from near
+        let stripes =
+            image::GrayImage::from_fn(800, 800, |x, _| image::Luma([(x % 2) as u8 * 255]));
+        stripes.save(&file).unwrap();
+        let mut res = Resources::default();
+        // from the darkest to the lightest of the page's middle row
+        let mut range = |size: f64| {
+            let (w, h, px) = render(&mut res, &figure_job(&file, size));
+            let row = &px[(h / 2 * w * 4) as usize..][..(w * 4) as usize];
+            let middle = row.chunks(4).skip(4).take(w as usize - 8).map(|p| p[0]);
+            (middle.clone().min().unwrap(), middle.max().unwrap())
+        };
+        let (dark, light) = range(90.0);
+        assert!(dark > 110 && light < 145, "{dark} to {light}: not even");
+        // drawn small first, it is as sharp as it is once zoomed in on, and even again after
+        assert_eq!(range(800.0), (0, 255));
+        assert_eq!(range(90.0), (dark, light));
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_page_of_large_photos_is_not_read_again_for_each_letter() {
+        use std::time::{Duration, Instant};
+        // six of 9 megapixels, 36 MB each as they are
+        let files: Vec<PathBuf> = (0..6)
+            .map(|i| std::env::temp_dir().join(format!("rtd-large-{i}-{}.png", std::process::id())))
+            .collect();
+        let photo = image::RgbImage::from_fn(3000, 3000, |x, y| {
+            image::Rgb([(x / 12) as u8, (y / 12) as u8, 90])
+        });
+        photo.save(&files[0]).unwrap();
+        for f in &files[1..] {
+            std::fs::copy(&files[0], f).unwrap();
+        }
+        let mut res = Resources::default();
+        let mut page = || {
+            let t = Instant::now();
+            for f in &files {
+                render(&mut res, &figure_job(f, 500.0));
+            }
+            t.elapsed()
+        };
+        let first = page();
+        let again = (0..3).map(|_| page()).min().unwrap_or(Duration::MAX);
+        assert!(again * 4 < first, "{first:?}, then {again:?}");
+        for f in files {
+            std::fs::remove_file(f).unwrap();
+        }
+    }
+
+    #[test]
     fn dark_paper_draws_light_ink() {
         let pt = 65536.0;
         let dl: DisplayList = serde_json::from_value(serde_json::json!({
