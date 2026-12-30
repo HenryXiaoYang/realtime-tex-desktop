@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A paper whose whole body is in one environment (`spacing`, `multicols`, `CJK*`) is edited paragraph
+  by paragraph like any other: a click puts the caret on the word clicked, and typing no longer
+  freezes the window. The same in long lists and paragraphs, and at the last words of a page.
 - Replace All, its undo, paste and reload keep each paragraph of a long paper in place on the
   pages, and no longer freeze the window.
 - A picture's Width refuses a percentage typed with `\linewidth` after it, blue text such as

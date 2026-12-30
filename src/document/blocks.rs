@@ -3,6 +3,7 @@
 use super::scan::{DISPLAYS, is_cmd};
 use super::{PlacedRow, Preview};
 use crate::engine::Span;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -295,7 +296,7 @@ fn moved_column(was: &str, is: &str, c: usize) -> usize {
 
 /// Until the next layout, editing one paragraph leaves the placed lines unchanged.
 /// Re-trim just that span and shift later offsets. Fall back to full placement for
-/// multi-span edits, stale spans, input-only spans and display-math splits.
+/// multi-span edits, stale spans, input-only spans and an edit that cuts a block or joins two.
 pub fn shift_blocks(
     blocks: &mut [Block],
     spans: &[Span],
@@ -319,20 +320,49 @@ pub fn shift_blocks(
     let Some(old) = src.get(start..sp.range.end) else {
         return false;
     };
-    let mut candidates = blocks.iter().enumerate().filter(|(_, b)| b.span == sp.id);
-    let Some((ix, block)) = candidates.next() else {
+    let mut own = blocks.iter().enumerate().filter(|(_, b)| b.span == sp.id);
+    let Some((mut ix, first)) = own.next() else {
         return false;
     };
-    if candidates.next().is_some()
-        || block.range != trim(src, start..sp.range.end)
-        || prints_nothing(old)
-    {
+    // (its formulas and what is in it are blocks of their own)
+    let several = own.next().is_some();
+    let mut start = start;
+    let mut old = old;
+    if several {
+        // the block with the edit in it, or in the spaces after it on its line
+        let holds = |b: &Block| {
+            let after = src.get(b.range.end..edit.end);
+            b.span == sp.id
+                && b.range.start <= edit.start
+                && (edit.end <= b.range.end
+                    || after.is_some_and(|s| s.trim_matches([' ', '\t']).is_empty()))
+        };
+        let Some(k) = blocks.iter().position(holds) else {
+            return false;
+        };
+        (ix, start) = (k, blocks[k].range.start);
+        old = &src[start..blocks[k].range.end.max(edit.end)];
+    } else if first.range != trim(src, start..sp.range.end) {
+        return false;
+    }
+    if prints_nothing(old) {
         return false;
     }
     let mut new = old.to_owned();
     new.replace_range(edit.start - start..edit.end - start, text);
     let range = trim(&new, 0..new.len());
-    if prints_nothing(&new) || can_split_display_math(&sp.kind, &new, range.clone()) {
+    let cut = match several {
+        true => {
+            let whole = |t: &str| {
+                let parts = split_display_math(t, 0..t.len()).into_iter();
+                let shown: Vec<bool> = parts.map(|p| p.1).collect();
+                super::wrapped::one_piece(t).then(|| (shown, super::scan::depth(t)))
+            };
+            whole(old).is_none() || whole(old) != whole(&new)
+        }
+        false => can_split_display_math(&sp.kind, &new, range.clone()),
+    };
+    if prints_nothing(&new) || cut {
         return false;
     }
     for b in &mut *blocks {
@@ -346,15 +376,17 @@ pub fn shift_blocks(
 }
 
 pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
-    let spans: Vec<&Span> = spans
+    let mut spans: Vec<Cow<Span>> = spans
         .iter()
         .filter(|sp| {
             !matches!(sp.kind.as_str(), "Preamble" | "Trailer")
                 && src.get(sp.range.start..sp.range.end).is_some()
         })
+        .map(Cow::Borrowed)
         .collect();
     let mut rows: Vec<Vec<PlacedRow>> = spans.iter().map(|sp| preview.unit_rows(sp.id)).collect();
     let mut free = preview.unplaced_rows();
+    super::wrapped::unwrap(&mut spans, src, &mut rows, &mut free, preview);
     give_front(&spans, src, &mut rows, &mut free, preview);
     give_unplaced_rows(&spans, src, &mut rows, free);
     give_unplaced_images(&spans, src, &mut rows, preview.unplaced_images());
@@ -366,9 +398,9 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         }
     }
     let mut out = vec![];
-    for (sp, rows) in spans.into_iter().zip(rows) {
+    for (sp, rows) in spans.iter().zip(rows) {
         let whole = trim(src, sp.range.start..sp.range.end);
-        if whole.is_empty() {
+        if whole.is_empty() || sp.kind == super::wrapped::EDGE {
             continue;
         }
         let segs = if can_split_display_math(&sp.kind, src, whole.clone()) {
@@ -433,7 +465,7 @@ fn only_inputs(text: &str) -> bool {
 
 /// Whether `text` typesets no lines of its own: `\input`s, comments, page breaks, matter switches
 /// and counter/page-style declarations.
-fn prints_nothing(text: &str) -> bool {
+pub(super) fn prints_nothing(text: &str) -> bool {
     if only_inputs(text) {
         return true;
     }
@@ -507,7 +539,7 @@ fn prints_nothing(text: &str) -> bool {
 /// The lines the abstract and the keywords print on, given to the span they are written in: a class
 /// prints them with its title, as `\maketitle`'s lines or nobody's.
 fn give_front(
-    spans: &[&Span],
+    spans: &[Cow<Span>],
     src: &str,
     rows: &mut [Vec<PlacedRow>],
     free: &mut Vec<PlacedRow>,
@@ -518,7 +550,7 @@ fn give_front(
         let Some(words) = super::front::inside(src, part) else {
             continue;
         };
-        let holds = |sp: &&Span| sp.range.start <= words.start && words.end <= sp.range.end;
+        let holds = |sp: &Cow<Span>| sp.range.start <= words.start && words.end <= sp.range.end;
         let Some(own) = spans.iter().position(holds) else {
             continue;
         };
@@ -610,7 +642,7 @@ fn word_set(text: &str) -> Vec<String> {
 /// abstract expanded by `\maketitle`) match the span whose words they print, and remaining units
 /// distribute across the unplaced macro/body spans in order.
 fn give_unplaced_rows(
-    spans: &[&Span],
+    spans: &[Cow<Span>],
     src: &str,
     rows: &mut [Vec<PlacedRow>],
     free: Vec<PlacedRow>,
@@ -750,7 +782,7 @@ fn give_unplaced_rows(
 /// ships in `dl.other` with no `dl.lines` entry) get the unowned image box between their placed
 /// neighbours.
 fn give_unplaced_images(
-    spans: &[&Span],
+    spans: &[Cow<Span>],
     src: &str,
     rows: &mut [Vec<PlacedRow>],
     images: Vec<(u32, [f64; 4])>,
@@ -790,6 +822,7 @@ fn give_unplaced_images(
         used[idx] = true;
         let line = crate::engine::Line {
             unit: None,
+            par: None,
             x: bbox[0],
             y: bbox[3],
             w: bbox[2] - bbox[0],
@@ -878,6 +911,84 @@ mod tests {
         let mut bs = blocks(&spans, src, &preview);
         assert!(!shift_blocks(&mut bs, &spans, src, 4..4, "$$x$$"));
         assert!(!shift_blocks(&mut bs, &spans, src, 3..offset + 1, ""));
+    }
+
+    /// A paper in one environment: its paragraphs, headings, lists and formulas are blocks, as they
+    /// are without it, and an edit in one leaves the blocks that finding them again gives.
+    #[test]
+    fn a_body_in_one_environment_is_cut_into_its_blocks() {
+        let parts = [
+            "\\maketitle",
+            "\\section{One \\emph{b}}\\label{a}",
+            "First words, \\verb|{| 5\\% of them.\n% why\nand more.",
+            "Text \\[ a = b \\] after it.",
+            "\\begin{itemize}\n\\item one\n\n\\item two\n\\end{itemize}",
+            "\\begin{verbatim}\n\\section{no}\n\n\\end{verbatim}",
+            "{\\small In a group.",
+            "And on.}",
+            "\\begin{table}\nx & y\n\\end{table}",
+            "Last é.",
+        ];
+        let body = parts.join("\n\n") + "\n";
+        for (open, close) in [
+            ("\\begin{spacing}{1.5}", "\\end{spacing}"),
+            ("\\begin{CJK*}{UTF8}{gbsn}", "\\end{CJK*}"),
+            ("\\begin{mine}[a]", "\\end{mine}"),
+        ] {
+            let src = format!("{open}\n{body}{close}\n");
+            let all = |src: &str| {
+                let range = crate::engine::ByteRange {
+                    start: 0,
+                    end: src.len(),
+                };
+                let kind = "Env".into();
+                let span = [Span { id: 1, range, kind }];
+                (blocks(&span, src, &Preview::default()), span)
+            };
+            let ranges = |bs: &[Block]| bs.iter().map(|b| b.range.clone()).collect::<Vec<_>>();
+            let (whole, span) = all(&src);
+            let texts: Vec<&str> = whole.iter().map(|b| &src[b.range.clone()]).collect();
+            assert_eq!(texts, parts);
+            let mut kept = 0;
+            for (at, c) in src.char_indices() {
+                for (len, text) in [
+                    (0, "x"),
+                    (0, " "),
+                    (0, "\n"),
+                    (0, "\n\n"),
+                    (0, "%"),
+                    (0, "\\"),
+                    (0, "}"),
+                    (0, "\\["),
+                    (0, "\\begin{quote}"),
+                    (0, "\\end{spacing}"),
+                    (c.len_utf8(), ""),
+                    (c.len_utf8(), "x y"),
+                ] {
+                    let edit = at..at + len;
+                    let mut now = src.clone();
+                    now.replace_range(edit.clone(), text);
+                    let mut shifted = whole.clone();
+                    if shift_blocks(&mut shifted, &span, &src, edit, text) {
+                        kept += 1;
+                        assert_eq!(
+                            ranges(&shifted),
+                            ranges(&all(&now).0),
+                            "{at} {text:?} {now}"
+                        );
+                    }
+                }
+            }
+            // typing in the text finds nothing again
+            for word in ["words", "more", "after", "one", "two", "Last"] {
+                let at = src.find(word).unwrap() + 1;
+                assert!(
+                    shift_blocks(&mut whole.clone(), &span, &src, at..at, "x"),
+                    "{word}"
+                );
+            }
+            assert!(kept > 500, "{kept}");
+        }
     }
 
     #[test]

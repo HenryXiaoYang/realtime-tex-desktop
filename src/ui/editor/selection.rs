@@ -156,9 +156,12 @@ impl Doc {
             .bytes()
             .take_while(|c| c.is_ascii_whitespace())
             .count();
+        // (of an environment around only some of them, its `\begin` or `\end` stays)
+        let kept = document::caret::delete_range(&self.source, r.start, r.end).text;
+        let end = r.end + if kept.is_empty() { ws } else { 0 };
         self.leave(window, cx);
         self.checkpoint();
-        if self.replace(r.start..r.end + ws, "", cx) {
+        if self.replace(r.start..end, &kept, cx) {
             self.selected = Some((r.start, r.start));
         }
     }

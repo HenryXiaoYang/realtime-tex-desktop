@@ -19,6 +19,9 @@ pub struct FontDesc {
 pub struct Line {
     #[serde(default)]
     pub unit: Option<i64>,
+    /// The TeX paragraph it is a line of; 0 for a display formula or a caption.
+    #[serde(default)]
+    pub par: Option<i64>,
     pub x: f64,
     pub y: f64,
     pub w: f64,

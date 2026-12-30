@@ -135,7 +135,8 @@ impl Preview {
                     .map(|f| f.page)
             })
             .collect();
-        for p in pages {
+        for mut p in pages {
+            super::columns::cut_columns(&mut p.dl);
             dirty.insert(p.page);
             if p.exact {
                 self.inexact.remove(&p.page);

@@ -114,7 +114,12 @@ pub fn glyph_text_of(rows: &[&Row]) -> GlyphText {
 /// The text `glyph_text_of` gives, for what only reads the words: nothing is kept about where
 /// the glyphs are (a whole document's pages go through here after every change).
 pub fn plain_text_of(rows: &[&Row]) -> String {
-    walk(rows, |_| {}).into_iter().collect()
+    glyph_chars(rows).into_iter().collect()
+}
+
+/// The same, char by char.
+pub(super) fn glyph_chars(rows: &[&Row]) -> Vec<char> {
+    walk(rows, |_| {})
 }
 
 /// A glyph as `walk` meets it: where it is (sp), its font, and where its text is.
@@ -337,6 +342,11 @@ pub fn plain_text(src: &str) -> String {
         .join("\n")
 }
 
+/// The text `src` prints, its paragraphs run together.
+pub(super) fn visible_text(src: &str) -> Vec<char> {
+    visible_source(src).text
+}
+
 /// Whether `src` prints any text (markup and spaces do not).
 pub fn has_visible(src: &str) -> bool {
     visible_source(src).text.iter().any(|c| *c != ' ')
@@ -425,7 +435,6 @@ const SILENT_ARGS: &[&str] = &[
     "tabulary",
     "array",
     "longtable",
-    "multicols",
     "wrapfigure",
     "figure",
     "table",
@@ -625,6 +634,7 @@ fn visible_source(src: &str) -> Visible {
                             .collect();
                         if name == "begin"
                             && (SILENT_ARGS.contains(&env.as_str())
+                                || super::wrapped::is_wrapper(&env)
                                 || last_entry.is_some_and(|at| at >= pos(k)))
                         {
                             loop {
@@ -822,7 +832,7 @@ fn align_long(a: &[char], b: &[char]) -> Vec<i64> {
 }
 
 /// Where the words of `text` are; in a script without spaces, its characters.
-fn words(text: &[char]) -> Vec<Range<usize>> {
+pub(super) fn words(text: &[char]) -> Vec<Range<usize>> {
     let one = |c: char| c.is_alphanumeric() && !super::caret::spaceless(c);
     let mut end = 0;
     text.chunk_by(|a, b| one(*a) && one(*b))
@@ -833,12 +843,12 @@ fn words(text: &[char]) -> Vec<Range<usize>> {
         .collect()
 }
 
-fn spelled<'a>(text: &'a [char], words: &[Range<usize>]) -> Vec<&'a [char]> {
+pub(super) fn spelled<'a>(text: &'a [char], words: &[Range<usize>]) -> Vec<&'a [char]> {
     words.iter().map(|w| &text[w.clone()]).collect()
 }
 
 /// Where three words in a row are the same in `a` and `b` and nowhere else in either.
-fn shared_words(a: &[&[char]], b: &[&[char]]) -> Vec<(usize, usize)> {
+pub(super) fn shared_words(a: &[&[char]], b: &[&[char]]) -> Vec<(usize, usize)> {
     // (times in `a`, times in `b`, where in `b`)
     let mut seen: HashMap<&[&[char]], (usize, usize, usize)> = HashMap::new();
     for w in a.windows(3) {
@@ -1031,6 +1041,7 @@ mod tests {
         let dl: DisplayList = serde_json::from_value(serde_json::json!({"fonts": {"1": {"id": 1, "size": 10.0 * PT}}, "lines": [], "other": []})).unwrap();
         let line = Line {
             unit: None,
+            par: None,
             x: 0.0,
             y: y * PT,
             w: x,
@@ -1076,6 +1087,8 @@ mod tests {
             "\\begin{minipage}[t]{0.52\\textwidth}x \\begin{tabular}{@{}cc@{}}a & b\\end{tabular}",
         );
         assert_eq!(v.text.iter().collect::<String>(), "x a b");
+        let v = visible_source("\\begin{spacing}{1.5}x\\end{spacing}");
+        assert_eq!(v.text.iter().collect::<String>(), "x");
         // a theorem-like environment's title prints
         let v = visible_source("\\begin{definition}{Flowchart} text");
         assert_eq!(v.text.iter().collect::<String>(), "Flowchart text");

@@ -898,6 +898,7 @@ fn large_edit_costs(cx: &mut TestAppContext) {
                 baselines.push(y);
                 dl.lines.push(Line {
                     unit: Some(id as i64),
+                    par: None,
                     x: 0.,
                     y,
                     w: 12000000.,
