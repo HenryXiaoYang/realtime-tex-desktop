@@ -16,19 +16,20 @@ use std::sync::Arc;
 pub(super) const EDGE: &str = "Edge";
 
 /// Environments that set what is in them otherwise and are nothing themselves (starred too).
-/// Others are when a section begins in them.
-const WRAPPERS: &[&str] = &[
-    "spacing",
-    "singlespace",
-    "onehalfspace",
-    "doublespace",
-    "multicols",
-    "CJK",
-    "sloppypar",
-    "landscape",
-    "adjustwidth",
-    "linenumbers",
-    "otherlanguage",
+/// Others are when a section begins in them. Each with how many `{…}` it takes: a group after them
+/// is of the text.
+const WRAPPERS: &[(&str, usize)] = &[
+    ("spacing", 1),
+    ("singlespace", 0),
+    ("onehalfspace", 0),
+    ("doublespace", 0),
+    ("multicols", 1),
+    ("CJK", 2),
+    ("sloppypar", 0),
+    ("landscape", 0),
+    ("adjustwidth", 2),
+    ("linenumbers", 0),
+    ("otherlanguage", 1),
 ];
 
 /// Environments that a paragraph ends with, as rtex has them (and theorems, which it reads in the
@@ -61,6 +62,8 @@ const ENDS_PARAGRAPH: &[&str] = &[
     "example",
 ];
 
+const FLOATS: &[&str] = &["figure", "table"];
+
 const HEADINGS: &[&str] = &[
     "part",
     "chapter",
@@ -70,8 +73,10 @@ const HEADINGS: &[&str] = &[
     "tableofcontents",
 ];
 
-pub(super) fn is_wrapper(env: &str) -> bool {
-    WRAPPERS.contains(&env.trim_end_matches('*'))
+/// How many `{…}` the wrapper `env` takes; None for another environment.
+pub(super) fn wrapper_arguments(env: &str) -> Option<usize> {
+    let name = env.trim_end_matches('*');
+    Some(WRAPPERS.iter().find(|w| w.0 == name)?.1)
 }
 
 /// Begins a part of a paper, which only an environment around its text has in it.
@@ -153,12 +158,12 @@ fn pieces(span: &Span, src: &str) -> Option<Vec<Span>> {
     // (most are a list or a table, and this is asked at each change)
     let named = |(at, open): (usize, &str)| {
         let name = &text[at + open.len()..];
-        WRAPPERS.iter().any(|w| name.starts_with(w))
+        WRAPPERS.iter().any(|w| name.starts_with(w.0))
     };
     if !SECTIONS.iter().any(|s| text.contains(s)) && !text.match_indices("\\begin{").any(named) {
         return None;
     }
-    let cut = cut(text);
+    let cut = cut(text).0;
     // (around one paragraph or table alone it is edited with it)
     let edges = cut.iter().filter(|p| p.1 == EDGE).count();
     let piece = |(at, kind): (Range<usize>, &str)| Span {
@@ -172,21 +177,31 @@ fn pieces(span: &Span, src: &str) -> Option<Vec<Span>> {
     (edges > 0 && cut.len() > edges + 1).then(|| cut.into_iter().map(piece).collect())
 }
 
-/// Whether `text` is one piece, or a part of one beside a formula, with no `\begin` or `\end` that
-/// pairs with one outside it.
-pub(super) fn one_piece(text: &str) -> bool {
-    let ends = tokens(text).iter().filter(|t| t.2 != Tok::Item).count();
-    ends == 2 * environments(text, &[]).len() && cut(text).len() == 1
+/// Whether a span of `kind` that reads `text` is cut into what is in it.
+pub(super) fn is_cut(kind: &str, text: &str) -> bool {
+    let (id, end) = (0, text.len());
+    let range = ByteRange { start: 0, end };
+    let kind = kind.into();
+    pieces(&Span { id, range, kind }, text).is_some()
 }
 
-/// The pieces of `text`, and what each is.
-fn cut(text: &str) -> Vec<(Range<usize>, &'static str)> {
+/// What `text` is, the groups open at its end, and whether a section begins in it, if it is one
+/// piece, or a part of one beside a formula, with no `\begin` or `\end` that pairs with one outside.
+pub(super) fn one_piece(text: &str) -> Option<(&'static str, i32, bool)> {
+    let ends = tokens(text).iter().filter(|t| t.2 != Tok::Item).count();
+    let (cut, depth) = cut(text);
+    let one = ends == 2 * environments(text, &[]).len() && cut.len() == 1;
+    one.then(|| (cut[0].1, depth, has_section(text)))
+}
+
+/// The pieces of `text`, and what each is; and how many groups are open at its end.
+fn cut(text: &str) -> (Vec<(Range<usize>, &'static str)>, i32) {
     let verbatim = verbatim_regions(text);
     let envs = environments(text, &verbatim);
     let verbatim: HashMap<_, _> = verbatim.into_iter().map(|v| (v.start, v.end)).collect();
     let wraps = |e: &Env| {
         let name = e.name.trim_end_matches('*');
-        is_wrapper(name)
+        wrapper_arguments(name).is_some()
             || !ENDS_PARAGRAPH.contains(&name) && has_section(&text[e.open.end..e.close.start])
     };
     let mut cut = Cut {
@@ -242,6 +257,11 @@ fn cut(text: &str) -> Vec<(Range<usize>, &'static str)> {
                         around.push(env.close.clone());
                         (i, ends) = (env.open.end, false);
                     } else {
+                        // (a float is printed apart from the text it is in)
+                        if depth == 0 && FLOATS.contains(&env.name.trim_end_matches('*')) {
+                            cut.end(i);
+                            cut.begin(i);
+                        }
                         if cut.kind == "Body" {
                             cut.kind = "Env";
                         }
@@ -253,7 +273,7 @@ fn cut(text: &str) -> Vec<(Range<usize>, &'static str)> {
                     cut.begin(i);
                     cut.kind = "Heading";
                     ends = true;
-                    i = after_arguments(text, i + 1 + name.len());
+                    i = after_arguments(text, i + 1 + name.len(), usize::MAX);
                 } else {
                     // (a control symbol: `\%`, `\{`; the end of a line still ends it)
                     let symbol = text[i + 1..].chars().next().filter(|c| *c != '\n');
@@ -265,7 +285,7 @@ fn cut(text: &str) -> Vec<(Range<usize>, &'static str)> {
         }
     }
     cut.end(text.len());
-    cut.out
+    (cut.out, depth)
 }
 
 /// The pieces so far, and the one being read.
@@ -328,9 +348,11 @@ fn environments<'a>(text: &'a str, verbatim: &[Range<usize>]) -> HashMap<usize, 
                 };
                 let (start, end, _) = open.swap_remove(k);
                 open.truncate(k);
+                let name = &text[start + "\\begin{".len()..end - 1];
+                let takes = wrapper_arguments(name).unwrap_or(usize::MAX);
                 let env = Env {
-                    name: &text[start + "\\begin{".len()..end - 1],
-                    open: start..after_arguments(text, end),
+                    name,
+                    open: start..after_arguments(&text[..a], end, takes),
                     close: a..b,
                 };
                 out.insert(start, env);
@@ -341,15 +363,20 @@ fn environments<'a>(text: &'a str, verbatim: &[Range<usize>]) -> HashMap<usize, 
     out
 }
 
-/// Where the arguments (and star) that follow at `at` end.
-fn after_arguments(text: &str, at: usize) -> usize {
+/// Where the arguments (and star) that follow at `at` end, at most `takes` of them in braces. (One
+/// with a paragraph's end in it is a group of the text.)
+fn after_arguments(text: &str, at: usize, mut takes: usize) -> usize {
     let mut at = at + text[at..].starts_with('*') as usize;
     loop {
         let close = match text.as_bytes().get(at) {
             Some(b'[') => opts_close(text, at),
-            Some(b'{') => group_close(text, at),
+            Some(b'{') if takes > 0 => {
+                takes -= 1;
+                group_close(text, at)
+            }
             _ => None,
         };
+        let close = close.filter(|&c| !text[at..c].contains("\n\n"));
         let Some(close) = close else { return at };
         at = close + 1;
     }
@@ -373,22 +400,33 @@ fn share_out(
     groups: &[&[Placed]],
     printed: &[Vec<char>],
 ) -> Result<Vec<Option<usize>>, Vec<usize>> {
-    let read = |p: &Cow<Span>| glyphmap::visible_text(&src[p.range.start..p.range.end]);
-    let written: Vec<Vec<char>> = pieces.iter().map(read).collect();
-    let (printed, written) = (Words::of(printed), Words::of(&written));
+    // (a footnote is a text of its own: it is at the foot of the page)
+    let (mut texts, mut from) = (vec![], vec![]);
+    for (k, p) in pieces.iter().enumerate() {
+        for (n, text) in glyphmap::texts(&src[p.range.start..p.range.end])
+            .into_iter()
+            .enumerate()
+        {
+            texts.push(text);
+            from.push((k, n > 0));
+        }
+    }
+    let (printed, mut written) = (Words::of(printed), Words::of(&texts));
 
     // known by three words in a row that are nowhere else, whatever the order (a float can be
     // pages from where it is written)
-    let mut votes: Vec<HashMap<usize, usize>> = groups.iter().map(|_| HashMap::new()).collect();
-    for (i, j) in glyphmap::shared_words(&printed.words, &written.words) {
+    let mut votes = vec![HashMap::<(usize, bool), usize>::new(); groups.len()];
+    let in_one = |j: &usize| written.of[*j] == written.of[*j + 2];
+    let shared = glyphmap::shared_words(&printed.words, &written.words);
+    for (i, j) in shared.into_iter().filter(|(_, j)| in_one(j)) {
         for (i, j) in (i..i + 3).zip(j..) {
-            *votes[printed.of[i]].entry(written.of[j]).or_default() += 1;
+            *votes[printed.of[i]].entry(from[written.of[j]]).or_default() += 1;
         }
     }
     let mut first: Vec<usize> = (0..pieces.len()).collect();
     for v in &votes {
         // (a few can agree by chance)
-        let sure = v.iter().filter(|e| *e.1 > 3).map(|e| *e.0);
+        let sure = v.iter().filter(|e| *e.1 > 3 && !e.0.1).map(|e| e.0.0);
         if let Some((a, b)) = sure.clone().min().zip(sure.max())
             && pieces[a].id == pieces[b].id
         {
@@ -399,16 +437,63 @@ fn share_out(
         return Err(first);
     }
     let own: HashMap<u64, usize> = (0..pieces.len()).map(|k| (pieces[k].id, k)).collect();
-    let mut at: Vec<Option<usize>> = votes
-        .iter()
-        .zip(groups)
-        .map(|(v, g)| {
-            let voted = v.iter().max_by_key(|e| (e.1, Reverse(e.0))).map(|e| *e.0);
-            g[0].1.and_then(|id| own.get(&id).copied()).or(voted)
+    // the notes of few words, which are known by all of them, in the order they come in
+    let mut short: HashMap<Vec<&[char]>, Vec<usize>> = HashMap::new();
+    for (t, (k, _)) in from.iter().enumerate().rev().filter(|e| e.1.1) {
+        let words = written.text(t);
+        if !words.is_empty() {
+            short.entry(words).or_default().push(*k);
+        }
+    }
+    let mut noted = |g: usize| {
+        let mut words = printed.text(g);
+        let found = short.get_mut(&words).and_then(Vec::pop);
+        // (after its number)
+        let rest = words.split_off(1.min(words.len()));
+        let found = found.or_else(|| short.get_mut(&rest).and_then(Vec::pop));
+        found.map(|k| (k, true))
+    };
+    let place = |(g, v): (usize, &HashMap<(usize, bool), usize>)| {
+        let known = groups[g][0].1.and_then(|id| own.get(&id).copied());
+        let voted = v.iter().max_by_key(|e| (e.1, Reverse(e.0))).map(|e| *e.0);
+        known.map(|k| (k, false)).or(voted).or_else(|| noted(g))
+    };
+    let at: Vec<Option<(usize, bool)>> = votes.iter().enumerate().map(place).collect();
+    // (what each piece has, less its notes)
+    let texts_of: Vec<usize> = (0..from.len()).filter(|&t| !from[t].1).collect();
+    let titles: Vec<Vec<&[char]>> = (0..pieces.len())
+        .map(|k| match pieces[k].kind == "Heading" {
+            true => written.text(texts_of[k]),
+            false => vec![],
         })
         .collect();
-    fill(&mut at, groups, pieces, src, (&printed, &written));
-    Ok(at)
+    written.of.iter_mut().for_each(|t| *t = from[*t].0);
+    let at = fill(&at, groups, pieces, src, (&printed, &written));
+    // a heading of few words that no line prints is one the text after it goes on beside
+    let mut lines = vec![None; pieces.len()];
+    for (g, k) in at.iter().enumerate().rev() {
+        k.iter().for_each(|&k| lines[k] = Some(g));
+    }
+    for (k, title) in titles.iter().enumerate().filter(|t| !t.1.is_empty()) {
+        // (after its number: `III-A1)`)
+        let runs_in = |g| {
+            printed
+                .text(g)
+                .windows(title.len())
+                .take(4)
+                .any(|w| w == title)
+        };
+        if lines[k].is_none()
+            && pieces.get(k + 1).is_some_and(|p| p.id == pieces[k].id)
+            && lines[k + 1].is_some_and(runs_in)
+        {
+            first[k + 1] = first[k];
+        }
+    }
+    match first.iter().enumerate().any(|(k, &to)| to < k) {
+        true => Err(first),
+        false => Ok(at),
+    }
 }
 
 fn same_paragraph((at, known, a): &Placed, (next, next_known, b): &Placed) -> bool {
@@ -435,6 +520,12 @@ impl<'a> Words<'a> {
         Self { words, of }
     }
 
+    /// Those of text `k`, while they are in the order of the texts.
+    fn text(&self, k: usize) -> Vec<&'a [char]> {
+        let at = |k: usize| self.of.partition_point(|of| *of < k);
+        self.words[at(k)..at(k + 1)].to_vec()
+    }
+
     fn sets(&self, texts: usize) -> Vec<HashSet<&'a [char]>> {
         let mut out = vec![HashSet::new(); texts];
         for (w, &k) in self.words.iter().zip(&self.of) {
@@ -445,14 +536,16 @@ impl<'a> Words<'a> {
 }
 
 /// Lines known by nothing of their own (a formula, a short heading, a title) go to the pieces
-/// between those of the lines around them, in order, by what they share.
+/// between those of the lines around them, in order, by what they share. `known` is the piece of
+/// each of `groups`, and whether it is a footnote of it, which is around nothing.
 fn fill(
-    at: &mut [Option<usize>],
+    known: &[Option<(usize, bool)>],
     groups: &[&[Placed]],
     pieces: &[Cow<Span>],
     src: &str,
     (printed, written): (&Words, &Words),
-) {
+) -> Vec<Option<usize>> {
+    let mut at: Vec<Option<usize>> = known.iter().map(|k| Some((*k)?.0)).collect();
     let said = printed.sets(groups.len());
     let mut has = written.sets(pieces.len());
     let text = |k: usize| &src[pieces[k].range.start..pieces[k].range.end];
@@ -489,8 +582,10 @@ fn fill(
         let to = (from..at.len())
             .find(|&g| at[g].is_some())
             .unwrap_or(at.len());
-        let before = from.checked_sub(1).and_then(|g| at[g]);
-        let after = at.get(to).copied().flatten();
+        let note = |g: usize| known[g].is_some_and(|k| k.1);
+        let before = (0..from).rev().find(|g| !note(*g)).and_then(|g| at[g]);
+        let after = (to..at.len()).find(|g| known[*g].is_some() && !note(*g));
+        let after = after.and_then(|g| at[g]);
         let (lo, hi) = (before.unwrap_or(0), after.unwrap_or(pieces.len() - 1));
         // (a float between them is before the one or after the other)
         let between: Vec<usize> = match lo <= hi {
@@ -535,4 +630,5 @@ fn fill(
         }
         from = to;
     }
+    at
 }

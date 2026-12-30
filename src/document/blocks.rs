@@ -388,17 +388,26 @@ pub fn shift_blocks(
             let whole = |t: &str| {
                 let parts = split_display_math(t, 0..t.len()).into_iter();
                 let shown: Vec<bool> = parts.map(|p| p.1).collect();
-                super::wrapped::one_piece(t).then(|| (shown, super::scan::depth(t)))
+                // (an opened formula goes on to the end of the next one, and a comment or a `\` at
+                // the end over what is after the block on its line)
+                let marks = ["\\[", "\\]", "$$"].map(|m| t.matches(m).count());
+                let last = t.rsplit('\n').next().unwrap_or(t);
+                let goes_on = t.ends_with('\\') || super::scan::comment_start(last).is_some();
+                super::wrapped::one_piece(t).map(|is| (is, shown, marks, goes_on))
             };
             whole(old).is_none() || whole(old) != whole(&new)
         }
-        false => can_split_display_math(&sp.kind, &new, range.clone()),
+        false => {
+            can_split_display_math(&sp.kind, &new, range.clone())
+                || super::wrapped::is_cut(&sp.kind, &new)
+        }
     };
     if prints_nothing(&new) || cut {
         return false;
     }
     for b in &mut *blocks {
-        if b.range.start > edit.end {
+        // (one may begin right where the other ends)
+        if b.range.start >= edit.end {
             b.range.start = b.range.start - edit.len() + text.len();
             b.range.end = b.range.end - edit.len() + text.len();
         }
@@ -443,8 +452,15 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         // runs of rows with the same display flag, matched to the pieces in order (TeX sets an
         // empty line, of no height, over an equation that starts its paragraph)
         let mut runs: Vec<(bool, Vec<PlacedRow>)> = vec![];
+        // (a footnote's are at the foot, after all of them)
+        let mut notes = vec![None; rows.len()];
+        if segs.len() > 1 && src[whole.clone()].contains("\\footnote") {
+            let rows: Vec<_> = rows.iter().map(|r| &r.row).collect();
+            notes = super::glyphmap::note_rows(&rows, &src[whole.clone()]);
+        }
         if segs.len() > 1 {
-            for r in rows.iter().filter(|r| r.bbox[1] < r.bbox[3]).cloned() {
+            let text = rows.iter().zip(&notes).filter(|(_, note)| note.is_none());
+            for r in text.map(|r| r.0).filter(|r| r.bbox[1] < r.bbox[3]).cloned() {
                 match runs.last_mut() {
                     Some((d, v)) if *d == r.display => v.push(r),
                     _ => runs.push((r.display, vec![r])),
@@ -455,11 +471,16 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
             && runs.len() == segs.len()
             && runs.iter().zip(&segs).all(|((d, _), (_, m))| d == m)
         {
-            for ((_, rows), (range, _)) in runs.into_iter().zip(segs) {
+            for ((_, mut lines), (range, _)) in runs.into_iter().zip(segs) {
+                let here = |note: &Option<usize>| {
+                    note.is_some_and(|at| range.contains(&(whole.start + at)))
+                };
+                let own = rows.iter().zip(&notes).filter(|(_, note)| here(note));
+                lines.extend(own.map(|r| r.0.clone()));
                 out.push(Block {
                     span: sp.id,
                     range,
-                    rows,
+                    rows: lines,
                 });
             }
         } else {

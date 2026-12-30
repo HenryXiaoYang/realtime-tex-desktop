@@ -5,7 +5,7 @@
 // nothing and map to the source just after the matched text before them.
 use crate::engine::FontDesc;
 use crate::render::Row;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// A glyph that has text, in sp.
@@ -23,6 +23,8 @@ struct Glyph {
 pub struct GlyphText {
     pub text: Vec<char>,
     glyphs: Vec<Glyph>,
+    /// Where each run of lines of one paragraph starts in `text`: a footnote's are its own.
+    paragraphs: Vec<usize>,
 }
 
 // OT1/T1 slots of TFM fonts that are not their ASCII character (ligatures, quotes, dashes)
@@ -97,7 +99,11 @@ pub fn main_font(rows: &[&Row]) -> Option<FontDesc> {
 /// sixth of the font size.
 pub fn glyph_text_of(rows: &[&Row]) -> GlyphText {
     let mut glyphs = vec![];
+    let (mut paragraphs, mut last) = (vec![], None);
     let text = walk(rows, |g| {
+        if last.replace(g.par) != Some(g.par) {
+            paragraphs.push(g.at.start);
+        }
         glyphs.push(Glyph {
             x: g.x,
             y: g.y,
@@ -108,7 +114,11 @@ pub fn glyph_text_of(rows: &[&Row]) -> GlyphText {
             len: g.at.len(),
         })
     });
-    GlyphText { text, glyphs }
+    GlyphText {
+        text,
+        glyphs,
+        paragraphs,
+    }
 }
 
 /// The text `glyph_text_of` gives, for what only reads the words: nothing is kept about where
@@ -129,6 +139,7 @@ struct Met<'a> {
     adv: f64,
     size: f64,
     font: Option<&'a FontDesc>,
+    par: Option<i64>,
     at: Range<usize>,
 }
 
@@ -188,6 +199,7 @@ fn walk<'a>(rows: &[&'a Row], mut on: impl FnMut(Met<'a>)) -> Vec<char> {
                 adv,
                 size,
                 font,
+                par: line.par,
                 at: start..out.len(),
             });
             prev = Some((y, x + adv));
@@ -347,6 +359,15 @@ pub(super) fn visible_text(src: &str) -> Vec<char> {
     visible_source(src).text
 }
 
+/// The text `src` prints without its footnotes, then each footnote's.
+pub(super) fn texts(src: &str) -> Vec<Vec<char>> {
+    let vis = visible_source(src);
+    if vis.notes.is_empty() {
+        return vec![vis.text];
+    }
+    sides(&vis).into_iter().map(|s| s.text).collect()
+}
+
 /// Whether `src` prints any text (markup and spaces do not).
 pub fn has_visible(src: &str) -> bool {
     visible_source(src).text.iter().any(|c| *c != ' ')
@@ -358,6 +379,8 @@ struct Visible {
     pub text: Vec<char>,
     start: Vec<usize>,
     end: Vec<usize>,
+    /// The bytes that print as footnotes.
+    notes: Vec<Range<usize>>,
 }
 
 // commands whose arguments are not running text (a label, a key, a file, an environment name, or
@@ -536,6 +559,7 @@ fn visible_source(src: &str) -> Visible {
         text: vec![],
         start: vec![],
         end: vec![],
+        notes: vec![],
     };
     let emit = |v: &mut Visible, ch: char, a: usize, b: usize| {
         v.text.push(ch);
@@ -615,6 +639,10 @@ fn visible_source(src: &str) -> Visible {
                     if at(k) == '\n' {
                         k += 1;
                     }
+                    if name == "footnote" || name == "footnotetext" {
+                        k = group(k, '[', ']');
+                        v.notes.push(pos(k)..pos(group(k, '{', '}')));
+                    }
                     if is_hidden_cmd(&name) {
                         loop {
                             let j = group(k, '[', ']');
@@ -632,18 +660,23 @@ fn visible_source(src: &str) -> Visible {
                             .map(|c| c.1)
                             .filter(|c| *c != '{' && *c != '}')
                             .collect();
+                        let silent = SILENT_ARGS.contains(&env.as_str())
+                            || last_entry.is_some_and(|at| at >= pos(k));
+                        let takes = match silent {
+                            true => Some(usize::MAX),
+                            false => super::wrapped::wrapper_arguments(&env),
+                        };
                         if name == "begin"
-                            && (SILENT_ARGS.contains(&env.as_str())
-                                || super::wrapped::is_wrapper(&env)
-                                || last_entry.is_some_and(|at| at >= pos(k)))
+                            && let Some(takes) = takes
                         {
-                            loop {
+                            for _ in 0..takes {
                                 let j = group(group(k, '[', ']'), '{', '}');
                                 if j == k {
                                     break;
                                 }
                                 k = j;
                             }
+                            k = group(k, '[', ']');
                         }
                         // a table cell's span and column spec: \multicolumn{2}{c}{text}
                         if name == "multicolumn" || name == "multirow" {
@@ -890,25 +923,103 @@ fn prune(a: &[char], out: &mut [i64]) {
 
 /// The visible-source char each char of `gt.text` shows (-1 for none).
 fn char_map(gt: &GlyphText, vis: &Visible) -> Vec<i64> {
-    let (n, m) = (gt.text.len(), vis.text.len());
+    if vis.notes.is_empty() || gt.paragraphs.len() < 2 {
+        return matches(&gt.text, &vis.text);
+    }
+    // a footnote is at the foot of the page and in the middle of its paragraph's source: it is
+    // matched on its own, or one of the two would be with nothing
+    let sides = sides(vis);
+    let mut printed: Vec<Vec<usize>> = vec![vec![]; sides.len()];
+    let ends = gt.paragraphs[1..].iter().copied().chain([gt.text.len()]);
+    for (start, end) in gt.paragraphs.iter().copied().zip(ends) {
+        printed[side_of(&sides, &gt.text[start..end])].extend(start..end);
+    }
+    let mut out = vec![-1; gt.text.len()];
+    for (side, printed) in sides.iter().zip(printed) {
+        let text: Vec<char> = printed.iter().map(|&k| gt.text[k]).collect();
+        for (k, v) in printed.into_iter().zip(matches(&text, &side.text)) {
+            out[k] = usize::try_from(v).map_or(-1, |v| side.at[v] as i64);
+        }
+    }
+    out
+}
+
+/// The text of a source, or of a footnote in it: its chars, where they are in the whole, and its
+/// words.
+#[derive(Default)]
+struct Side {
+    text: Vec<char>,
+    at: Vec<usize>,
+    words: HashSet<Vec<char>>,
+}
+
+/// The text of `vis` without its footnotes, then each footnote.
+fn sides(vis: &Visible) -> Vec<Side> {
+    let mut out = vec![Side::default()];
+    out.resize_with(1 + vis.notes.len(), Side::default);
+    let mut note = 0;
+    for (at, (&c, start)) in vis.text.iter().zip(&vis.start).enumerate() {
+        while vis.notes.get(note).is_some_and(|n| n.end <= *start) {
+            note += 1;
+        }
+        let inside = vis.notes.get(note).is_some_and(|n| n.start <= *start);
+        let side = &mut out[if inside { note + 1 } else { 0 }];
+        side.text.push(c);
+        side.at.push(at);
+    }
+    for side in &mut out {
+        side.words = word_set(&side.text);
+    }
+    out
+}
+
+fn word_set(text: &[char]) -> HashSet<Vec<char>> {
+    words(text).into_iter().map(|w| text[w].to_vec()).collect()
+}
+
+/// Which of `sides` a printed paragraph is, by the words they share; the text when that is as near.
+fn side_of(sides: &[Side], printed: &[char]) -> usize {
+    let words = word_set(printed);
+    let shared = |k: &usize| words.intersection(&sides[*k].words).count();
+    (0..sides.len()).rev().max_by_key(shared).unwrap_or(0)
+}
+
+/// For each of `rows`, where in `src` the footnote it is a line of is written.
+pub(super) fn note_rows(rows: &[&Row], src: &str) -> Vec<Option<usize>> {
+    let vis = visible_source(src);
+    let sides = sides(&vis);
+    let par = |r: &&Row| r.dl.lines[r.line].par;
+    let paragraphs = rows.chunk_by(|a, b| par(a) == par(b));
+    let mut out = vec![];
+    for lines in paragraphs {
+        let note = side_of(&sides, &glyph_chars(lines)).checked_sub(1);
+        let at = note.map(|n| vis.notes[n].start);
+        out.resize(out.len() + lines.len(), at);
+    }
+    out
+}
+
+/// For each char of `printed` the char of `written` it shows (-1 for none).
+fn matches(printed: &[char], written: &[char]) -> Vec<i64> {
+    let (n, m) = (printed.len(), written.len());
     let mut matched = match n * m <= MAX_CELLS {
         true => {
-            let mut all = align(&gt.text, &vis.text);
+            let mut all = align(printed, written);
             // the last words of a page whose block goes on over the next
             let sure = |w: &[i64]| w[0] >= 0 && w.windows(2).all(|p| p[1] == p[0] + 1);
             if let Some(i) = all.windows(12).rposition(sure).map(|i| i + 12)
                 && let j = all[i - 1] as usize + 1
                 && m - j > n - i
             {
-                let rest = align_after(&gt.text[i..], &vis.text[j..]).into_iter();
+                let rest = align_after(&printed[i..], &written[j..]).into_iter();
                 let rest = rest.map(|v| if v < 0 { v } else { j as i64 + v });
                 all.splice(i.., rest);
             }
             all
         }
-        false => align_long(&gt.text, &vis.text),
+        false => align_long(printed, written),
     };
-    prune(&gt.text, &mut matched);
+    prune(printed, &mut matched);
     // ties can put a letter on the same letter in nearby markup (an option, a key): each word
     // that the alignment actually matched settles as a whole, at its whole-word occurrence in the
     // source nearest where the alignment points, keeping monotonic order.
@@ -916,10 +1027,10 @@ fn char_map(gt: &GlyphText, vis: &Visible) -> Vec<i64> {
     let mut ws = 0;
     while ws < n {
         let mut we = ws;
-        while we < n && gt.text[we] != ' ' {
+        while we < n && printed[we] != ' ' {
             we += 1;
         }
-        let word: Vec<char> = gt.text[ws..we].iter().map(|&c| fold(c)).collect();
+        let word: Vec<char> = printed[ws..we].iter().map(|&c| fold(c)).collect();
         let matched_chars = matched[ws..we].iter().filter(|&&v| v >= 0).count();
         if !word.is_empty() && word.len() <= m && matched_chars * 2 >= word.len() {
             let near = nearest_match(&matched, ws);
@@ -927,10 +1038,10 @@ fn char_map(gt: &GlyphText, vis: &Visible) -> Vec<i64> {
             let hi_bound = (we..n).find_map(|i| (matched[i] >= 0).then_some(matched[i]));
             let whole_word = |k: usize| {
                 let l_ok =
-                    k == 0 || !vis.text[k - 1].is_alphanumeric() || !word[0].is_alphanumeric();
+                    k == 0 || !written[k - 1].is_alphanumeric() || !word[0].is_alphanumeric();
                 let end = k + word.len();
                 let r_ok = end == m
-                    || !vis.text[end].is_alphanumeric()
+                    || !written[end].is_alphanumeric()
                     || !word.last().unwrap().is_alphanumeric();
                 l_ok && r_ok
             };
@@ -938,7 +1049,7 @@ fn char_map(gt: &GlyphText, vis: &Visible) -> Vec<i64> {
             let to = hi_bound.map_or(m, |hi| hi as usize);
             let mut occ: Option<usize> = None;
             for k in (from..(to + 1).saturating_sub(word.len()))
-                .filter(|&k| vis.text[k..k + word.len()] == word[..] && whole_word(k))
+                .filter(|&k| written[k..k + word.len()] == word[..] && whole_word(k))
                 .take(256)
             {
                 if occ.is_none()
@@ -1057,6 +1168,38 @@ mod tests {
         let plain = plain_text_of(&rows);
         assert_eq!(plain, "office hours, 5 pm then home");
         assert_eq!(plain, glyph_text_of(&rows).text.iter().collect::<String>());
+    }
+
+    /// Where a page has the lines of a footnote after those of the paragraph it is in, each word of
+    /// both is the source's.
+    #[test]
+    fn a_footnote_is_matched_apart_from_its_paragraph() {
+        let note = "Read from the second table of the first report, not the later one.";
+        let src = format!("We kept the rate\\footnote{{{note}}} at two heats for each sample.");
+        let of = |mut row: Row, par: i64| {
+            let mut dl = (*row.dl).clone();
+            dl.lines[0].par = Some(par);
+            row.dl = Arc::new(dl);
+            row
+        };
+        let rows = [
+            of(row("We kept the rate 1 at two", 10.0), 2),
+            of(row("heats for each sample.", 22.0), 2),
+            of(row(&format!("1 {note}"), 600.0), 1),
+        ];
+        let gt = glyph_text_of(&rows.iter().collect::<Vec<_>>());
+        let from = char_sources(&gt, &src);
+        let mut at = 0;
+        for word in text(&gt).split(' ') {
+            if word != "1" {
+                let is = from[at].clone().unwrap().start;
+                assert_eq!(src.get(is..is + word.len()), Some(word), "{at}");
+                let noted = src.find(note).unwrap()..src.find(note).unwrap() + note.len();
+                let in_note = at > "We kept the rate 1 at two heats for each sample.".len();
+                assert_eq!(noted.contains(&is), in_note, "{word}");
+            }
+            at += word.chars().count() + 1;
+        }
     }
 
     #[test]
