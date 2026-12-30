@@ -1123,6 +1123,11 @@ impl Doc {
         cx.notify();
     }
 
+    /// Whether the engine's first run is under way: no pages of it yet.
+    pub fn first_run(&self) -> bool {
+        self.rtex.is_some() && self.preview.pages.is_empty() && self.full_since.is_some()
+    }
+
     /// A full LaTeX run started now rather than when typing pauses.
     pub(super) fn run_now(&mut self) {
         if let Some(r) = self.rtex.as_mut() {

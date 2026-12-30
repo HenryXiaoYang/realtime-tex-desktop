@@ -336,9 +336,9 @@ impl Workspace {
                     status,
                     format!("{} · {}", first.author, brief(&first.text)),
                     format!(
-                        "{status} · {} · {} messages · {}",
+                        "{status} · {} · {} · {}",
                         t.file,
-                        t.messages.len(),
+                        crate::ui::count(t.messages.len(), "message", "messages"),
                         brief(&t.summary())
                     ),
                     i.to_string(),

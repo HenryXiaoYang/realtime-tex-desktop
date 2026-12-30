@@ -220,6 +220,8 @@ fn recompile_ends_a_looping_first_run(cx: &mut TestAppContext) {
         "\\documentclass{article}\n\\begin{document}\nLooping \\def\\x{\\x}\\x\n\\end{document}\n";
     let mut t = Thesis::new("first-loop", &[("main.tex", DOC)], cx);
     let groups = engine_groups(&t.p.dir);
+    let doc = t.doc();
+    assert!(t.p.cx.read(|cx| doc.read(cx).first_run()));
     assert!(
         !t.run(Duration::from_secs(16), |d| !d.printed().is_empty()),
         "rtex ended the loop itself: this test no longer tests anything"

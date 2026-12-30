@@ -246,7 +246,7 @@ fn set_graphics_opt(src: &str, el: &Element, key: &str, value: Option<String>) -
 }
 
 /// A width option as a percentage of the line: `0.8\linewidth` is 80.
-fn width_percent(v: &str) -> Option<String> {
+pub(super) fn width_percent(v: &str) -> Option<String> {
     for unit in ["\\linewidth", "\\textwidth", "\\columnwidth"] {
         if let Some(f) = v.strip_suffix(unit) {
             let f: f64 = if f.trim().is_empty() {
@@ -505,6 +505,15 @@ mod tests {
         );
         let s = apply(FIG, set(FIG, &el, "keepaspectratio", "true").unwrap());
         assert!(s.contains("keepaspectratio]"));
+    }
+
+    #[test]
+    fn a_width_of_dozens_of_lines_is_refused() {
+        use super::super::hint;
+        for ok in ["60.4", "1.2\\linewidth", "6cm"] {
+            assert_eq!(hint(Kind::Figure, "width", ok), None, "{ok}");
+        }
+        assert!(hint(Kind::Figure, "width", "60.4\\linewidth").is_some());
     }
 
     #[test]

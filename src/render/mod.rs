@@ -85,12 +85,21 @@ pub const DARK: DarkPaper = DarkPaper {
     ink: [224, 224, 224],
 };
 
-/// The ink for a colour on dark paper: black and near-black text turn light, colours stay.
+/// The ink for a colour on dark paper: black and near-black text turn light, colours stay,
+/// blue ones lighter.
 fn on_paper(c: [u8; 3], dark: Option<DarkPaper>) -> [u8; 3] {
     match dark {
         Some(d) if c.iter().all(|&v| v < 40) => d.ink,
-        _ => c,
+        Some(_) => lift_blue(c.map(i32::from)).map(|v| v as u8),
+        None => c,
     }
+}
+
+/// Blue is the one hue too dark to read on dark paper (the `changes` package's insertions are
+/// it): half of what a colour has of blue over the rest is lent to the others.
+fn lift_blue([r, g, b]: [i32; 3]) -> [i32; 3] {
+    let more = (b - r.max(g)).max(0) / 2;
+    [r + more, g + more, b]
 }
 
 /// RGBA pixels of a white page turned onto dark paper: white to the paper, black to the ink,
@@ -102,14 +111,15 @@ fn onto_dark(px: &mut [u8], d: DarkPaper) {
         let rgb = [px[0], px[1], px[2]].map(i32::from);
         let (hi, lo) = (rgb.into_iter().max(), rgb.into_iter().min());
         let turn = 255 - hi.unwrap_or(0) - lo.unwrap_or(0);
+        // (between 255 - hi and 255 - lo, lifted towards the most of them: never out of range)
+        let turned = lift_blue(rgb.map(|v| v + turn));
         for ((c, v), (p, i)) in px[..3]
             .iter_mut()
-            .zip(rgb)
+            .zip(turned)
             .zip(d.paper.into_iter().zip(d.ink))
         {
             let (p, i) = (i32::from(p), i32::from(i));
-            // (between 255 - hi and 255 - lo: never out of range)
-            *c = (p + (i - p) * (v + turn) / 255) as u8;
+            *c = (p + (i - p) * v / 255) as u8;
         }
     }
 }
@@ -796,7 +806,13 @@ mod tests {
         let mut px = [255, 0, 0, 255, 0, 0, 255, 255, 255, 255, 200, 255];
         onto_dark(&mut px, DARK);
         assert_eq!(px[..3], [224, 0, 0], "red stays red, not cyan");
-        assert_eq!(px[4..7], [0, 0, 224], "blue stays blue, not orange");
+        assert_eq!(
+            px[4..7],
+            [111, 111, 224],
+            "blue stays blue, light enough to read"
+        );
+        assert_eq!(on_paper([0, 0, 255], Some(DARK)), [127, 127, 255]);
+        assert_eq!(on_paper([0, 0, 255], None), [0, 0, 255]);
         assert_eq!(
             px[8..11],
             [48, 48, 0],
