@@ -4,42 +4,82 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-/// Whether the system's checker knows `word`, remembered (it is asked about each word once).
+/// Whether the system's checker knows `word` in one of `languages` (in whichever language it
+/// takes it for, when there are none: that lets most of a mistyped word through).
 #[cfg(target_os = "macos")]
-fn known(word: &str, cache: &mut HashMap<String, bool>) -> bool {
+fn check(word: &str, languages: &[String]) -> bool {
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::NSString;
+    let checker = NSSpellChecker::sharedSpellChecker();
+    let text = NSString::from_str(word);
+    // no misspelled range: NSNotFound
+    let none = |wrong: objc2_foundation::NSRange| wrong.location == isize::MAX as usize;
+    if languages.is_empty() {
+        return none(checker.checkSpellingOfString_startingAt(&text, 0));
+    }
+    languages.iter().any(|l| {
+        // SAFETY: no word count is asked for, so the pointer may be null
+        none(unsafe {
+            checker.checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
+                &text,
+                0,
+                Some(&NSString::from_str(l)),
+                false,
+                0,
+                std::ptr::null_mut(),
+            )
+        })
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn check(_: &str, _: &[String]) -> bool {
+    true
+}
+
+/// The language the user types in, as the system has it.
+fn system_language() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let checker = objc2_app_kit::NSSpellChecker::sharedSpellChecker();
+        let first = checker.userPreferredLanguages().iter().next();
+        first.map(|l| l.to_string()).into_iter().collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    vec![]
+}
+
+/// Whether the system's checker knows `word`, remembered (it is asked about each word once).
+fn known(word: &str, languages: &[String], cache: &mut HashMap<String, bool>) -> bool {
     if let Some(k) = cache.get(word) {
         return *k;
     }
-    let checker = NSSpellChecker::sharedSpellChecker();
-    let wrong = checker.checkSpellingOfString_startingAt(&NSString::from_str(word), 0);
-    // no misspelled range: NSNotFound
-    let k = wrong.location == isize::MAX as usize;
+    let k = check(word, languages);
     cache.insert(word.to_string(), k);
     k
 }
 
-#[cfg(not(target_os = "macos"))]
-fn known(_: &str, _: &mut HashMap<String, bool>) -> bool {
-    true
-}
-
 /// The checker's guesses for `word`, best first.
 #[cfg(target_os = "macos")]
-pub(super) fn suggestions(word: &str) -> Vec<String> {
+pub(super) fn suggestions(word: &str, language: Option<&str>) -> Vec<String> {
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSRange, NSString};
     let s = NSString::from_str(word);
     let range = NSRange::new(0, s.length());
+    let language = language.map(NSString::from_str);
     NSSpellChecker::sharedSpellChecker()
-        .guessesForWordRange_inString_language_inSpellDocumentWithTag(range, &s, None, 0)
+        .guessesForWordRange_inString_language_inSpellDocumentWithTag(
+            range,
+            &s,
+            language.as_deref(),
+            0,
+        )
         .map(|a| a.iter().map(|g| g.to_string()).collect())
         .unwrap_or_default()
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn suggestions(_: &str) -> Vec<String> {
+pub(super) fn suggestions(_: &str, _: Option<&str>) -> Vec<String> {
     vec![]
 }
 
@@ -64,6 +104,10 @@ pub(super) struct Spelling {
     pub of: String,
     /// What the checker said about each word asked.
     cache: HashMap<String, bool>,
+    /// What the document says it is in (`document::spell::languages`), once asked.
+    declared: Option<Option<Vec<&'static str>>>,
+    /// The languages words are checked in; none for whichever the checker takes each word for.
+    languages: Vec<String>,
     /// Words left alone for this session (lower case).
     pub ignored: HashSet<String>,
     /// A check of a long document, done a few words at a time so the window stays alive.
@@ -84,6 +128,35 @@ impl Spelling {
     #[cfg(test)]
     fn check(&mut self, source: &str, blocks: &[Range<usize>]) {
         while !self.step(source, blocks, usize::MAX) {}
+    }
+
+    /// Check in the languages the document says it is in, the user's own when it says nothing.
+    fn speak(&mut self, declared: Option<Vec<&'static str>>) {
+        if self.declared.as_ref() == Some(&declared) {
+            return;
+        }
+        self.languages = match &declared {
+            Some(codes) => codes.iter().map(|c| c.to_string()).collect(),
+            None => system_language(),
+        };
+        self.declared = Some(declared);
+        (self.cache, self.run) = Default::default();
+    }
+
+    /// The language the checker's guesses are asked in.
+    pub fn language(&self) -> Option<&str> {
+        self.languages.first().map(String::as_str)
+    }
+
+    /// Whether the user's language was taken for a document it is not in: more than a third of
+    /// its words unknown, which no amount of mistyping does.
+    fn wrong_language(&self, run: &Run) -> bool {
+        if self.declared != Some(None) || self.languages.is_empty() {
+            return false;
+        }
+        let distinct: HashSet<&str> = run.words.iter().map(|w| w.0.as_str()).collect();
+        let wrong: HashSet<&str> = run.found.iter().map(|f| f.1.as_str()).collect();
+        wrong.len() >= 8 && wrong.len() * 3 > distinct.len()
     }
 
     /// Ask the checker about up to `budget` words it has not been asked about yet; true when the
@@ -109,13 +182,20 @@ impl Spelling {
                     }
                     asked += 1;
                 }
-                if !known(word, &mut self.cache) {
+                if !known(word, &self.languages, &mut self.cache) {
                     run.found.push((range.clone(), word.clone()));
                 }
             }
             run.next += 1;
         }
-        if let Some(run) = self.run.take() {
+        if let Some(mut run) = self.run.take() {
+            if self.wrong_language(&run) {
+                (run.next, run.found) = (0, vec![]);
+                self.languages.clear();
+                self.cache.clear();
+                self.run = Some(run);
+                return false;
+            }
             // words ignored while the check ran are not flagged
             let ignored = &self.ignored;
             self.found = run
@@ -154,6 +234,10 @@ impl Doc {
         }
         self.spell_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SPELL_AFTER).await;
+            let _ = this.update(cx, |d, _| {
+                let declared = d.declared_languages();
+                d.spelling.speak(declared);
+            });
             loop {
                 let done = this.update(cx, |d, cx| {
                     let ranges: Vec<Range<usize>> =
@@ -173,6 +257,16 @@ impl Doc {
                 cx.background_executor().timer(BREATH).await;
             }
         }));
+    }
+
+    /// What the document's preamble says it is written in: a chapter's is its main file's.
+    fn declared_languages(&self) -> Option<Vec<&'static str>> {
+        if document::preamble::begin_document(&self.source).is_some() {
+            return document::spell::languages(&self.source);
+        }
+        let main = document::main_for(&self.root, &self.path);
+        let main = std::fs::read_to_string(self.root.join(main)).ok()?;
+        document::spell::languages(&main)
     }
 
     /// The settings switch for spelling was turned on or off.
@@ -238,7 +332,14 @@ impl Doc {
             })
             .flatten();
         let Some(r) = found else {
-            self.status = "No misspelled words".to_string();
+            let why = if !AppSettings::get(cx).spell_check {
+                "Spell check is off: turn on Underline misspelled words in Settings"
+            } else if self.source != s.of {
+                "Still checking the spelling"
+            } else {
+                "No misspelled words"
+            };
+            self.status = why.to_string();
             cx.notify();
             return;
         };
@@ -288,6 +389,26 @@ impl Doc {
 mod tests {
     use super::{Spelling, near_view};
     use gpui_kit::{bounds, point, px, size};
+
+    fn flagged(declared: Option<Vec<&'static str>>, text: &str) -> Vec<String> {
+        let mut spelling = Spelling::default();
+        spelling.speak(declared);
+        spelling.check(text, std::slice::from_ref(&(0..text.len())));
+        spelling.found.into_iter().map(|f| f.1).collect()
+    }
+
+    /// With the system's dictionaries.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn words_are_checked_in_the_documents_language() {
+        let english = Some(vec!["en_US"]);
+        let typos = "We fix teh speling of this sentense.";
+        assert_eq!(flagged(english, typos), ["teh", "speling", "sentense"]);
+        let german = "Wir prüfen die Rechtschreibung dieser wenigen deutschen Wörter sehr genau.";
+        assert!(flagged(Some(vec!["de"]), german).is_empty());
+        // nothing said, the user's language not the text's: it is not all flagged
+        assert!(flagged(None, german).len() < 3);
+    }
 
     #[test]
     fn pages_far_from_the_view_are_not_marked() {

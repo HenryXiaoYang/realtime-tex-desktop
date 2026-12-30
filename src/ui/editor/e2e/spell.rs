@@ -38,7 +38,7 @@ fn misspelled_words_are_found(cx: &mut TestAppContext) {
     calm(cx, &doc);
     found(cx, &doc, &["wrold", "texxt"]);
     // the guesses include the right word
-    let guesses = super::super::spell::suggestions("wrold");
+    let guesses = super::super::spell::suggestions("wrold", Some("en_US"));
     assert!(guesses.iter().any(|g| g == "world"), "{guesses:?}");
     // the next misspelled word is selected, and the one after it, and round again
     for want in ["wrold", "texxt", "wrold"] {

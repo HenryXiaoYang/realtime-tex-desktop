@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Spell check reads the document's language from babel, polyglossia or the class, else takes
+  yours, so mistypings such as “teh” are underlined.
 - Recompile (⌘⇧R) while a LaTeX run is under way restarts the typesetting engine, so a run that
   loops no longer leaves the pages compiling forever. The file is saved first.
 - Right-click on the pages for a short menu about what you clicked: selected text, a misspelled
