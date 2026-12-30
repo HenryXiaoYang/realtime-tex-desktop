@@ -7,7 +7,8 @@ use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -82,10 +83,22 @@ fn write_command(stdin: &mut impl Write, v: &Value) {
     let _ = stdin.write_all(format!("{v}\n").as_bytes());
 }
 
+/// What sends commands to an engine's `stdin`, in the order given: from a thread, for the engine
+/// takes a moment to start reading, and the pipe holds less than a paper.
+fn commands(mut stdin: impl Write + Send + 'static) -> Sender<Value> {
+    let (to, given) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for v in given {
+            write_command(&mut stdin, &v);
+        }
+    });
+    to
+}
+
 enum Proc {
     /// An older rtex is still ending in the build folder: the commands for when this one starts.
     Waiting(Vec<Value>),
-    Running(Child, ChildStdin),
+    Running(Child, Sender<Value>),
     Ended,
 }
 
@@ -136,11 +149,11 @@ impl Rtex {
                     return;
                 };
                 match Self::spawn(&root, &main, tx.clone(), &build, inputs.as_deref()) {
-                    Ok((child, mut stdin)) => {
+                    Ok((child, to)) => {
                         for v in queued {
-                            write_command(&mut stdin, v);
+                            let _ = to.send(v.clone());
                         }
-                        *proc = Proc::Running(child, stdin);
+                        *proc = Proc::Running(child, to);
                     }
                     Err(e) => {
                         *proc = Proc::Ended;
@@ -150,8 +163,8 @@ impl Rtex {
             });
             proc
         } else {
-            let (child, stdin) = Self::spawn(root, main, tx, build, inputs)?;
-            Arc::new(Mutex::new(Proc::Running(child, stdin)))
+            let (child, to) = Self::spawn(root, main, tx, build, inputs)?;
+            Arc::new(Mutex::new(Proc::Running(child, to)))
         };
         Ok(Self {
             proc,
@@ -169,7 +182,7 @@ impl Rtex {
         tx: futures::channel::mpsc::UnboundedSender<Msg>,
         build: &Path,
         inputs: Option<&Path>,
-    ) -> Result<(Child, ChildStdin), String> {
+    ) -> Result<(Child, Sender<Value>), String> {
         let bin = find_binary().ok_or("rtex isn’t downloaded yet: the app gets it when it starts and is online. Or choose an rtex binary in Settings › Typesetting")?;
         let mut cmd = Command::new(&bin);
         let project = inputs.unwrap_or(root);
@@ -214,7 +227,7 @@ impl Rtex {
                 )
             })?;
         RUNNING.lock().unwrap().push(child.id());
-        let stdin = child.stdin.take().unwrap();
+        let to = commands(child.stdin.take().unwrap());
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
@@ -244,7 +257,7 @@ impl Rtex {
             }
             let _ = tx.unbounded_send(Msg::Exited(tail.lock().unwrap().clone()));
         });
-        Ok((child, stdin))
+        Ok((child, to))
     }
 
     /// Whether it has yet to start, the older rtex in its build folder still ending.
@@ -256,7 +269,9 @@ impl Rtex {
     fn send(&mut self, v: Value) {
         match &mut *self.proc.lock().unwrap() {
             Proc::Waiting(queued) => queued.push(v),
-            Proc::Running(_, stdin) => write_command(stdin, &v),
+            Proc::Running(_, to) => {
+                let _ = to.send(v);
+            }
             Proc::Ended => {}
         }
     }
@@ -341,10 +356,10 @@ impl Drop for Rtex {
     /// used to leave its lualatex runs behind).
     fn drop(&mut self) {
         let proc = std::mem::replace(&mut *self.proc.lock().unwrap(), Proc::Ended);
-        let Proc::Running(mut child, mut stdin) = proc else {
+        let Proc::Running(mut child, to) = proc else {
             return;
         };
-        write_command(&mut stdin, &json!({"cmd": "quit"}));
+        let _ = to.send(json!({"cmd": "quit"}));
         let until = Instant::now() + Duration::from_millis(300);
         while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
             std::thread::sleep(Duration::from_millis(10));
@@ -847,6 +862,30 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(line).unwrap(),
             v
         );
+    }
+
+    #[test]
+    fn commands_do_not_wait_for_an_engine_that_is_not_reading() {
+        let (mut reads, stdin) = std::io::pipe().unwrap();
+        let to = super::commands(stdin);
+        // more than any pipe holds
+        let text = "x".repeat(1 << 20);
+        for n in 0..3 {
+            to.send(serde_json::json!({"n": n, "text": text})).unwrap();
+        }
+        // (they were taken with nothing read of them yet: a write here would not have come back)
+        drop(to);
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut reads, &mut got).unwrap();
+        let order: Vec<i64> = got
+            .lines()
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                assert_eq!(v["text"], *text);
+                v["n"].as_i64().unwrap()
+            })
+            .collect();
+        assert_eq!(order, [0, 1, 2]);
     }
 
     /// A TeX's bin folder under `root`: lualatex, and kpsewhich unless `half`.
