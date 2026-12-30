@@ -587,11 +587,19 @@ fn fill(
         let after = (to..at.len()).find(|g| known[*g].is_some() && !note(*g));
         let after = after.and_then(|g| at[g]);
         let (lo, hi) = (before.unwrap_or(0), after.unwrap_or(pieces.len() - 1));
-        // (a float between them is before the one or after the other)
-        let between: Vec<usize> = match lo <= hi {
-            true => (lo..=hi).filter(|&k| takes[k]).collect(),
-            false => vec![lo, hi],
+        // (beside a float from further on or before they are of what goes on after the one, or leads
+        // to the other)
+        let (next, prev) = match lo <= hi {
+            true => (hi, hi + 1),
+            false => {
+                let later = at[to..].iter().flatten().filter(|k| **k > lo).min();
+                let earlier = at[..from].iter().flatten().filter(|k| **k < hi).max();
+                let last = pieces.len() - 1;
+                (*later.unwrap_or(&last), *earlier.unwrap_or(&0))
+            }
         };
+        let between = (lo..=next).chain(prev..=hi).filter(|&k| takes[k]);
+        let between: Vec<usize> = between.collect();
         let like = |g: usize, k: usize| {
             let words = said[g].len();
             let same = said[g].iter().filter(|w| has[k].contains(*w)).count();

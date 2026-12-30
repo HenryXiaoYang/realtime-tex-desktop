@@ -1045,6 +1045,16 @@ mod tests {
         }
     }
 
+    /// The `n`th line of a page, a paragraph of its own.
+    fn line(n: usize, h: f64, gsign: i64, text: &str) -> serde_json::Value {
+        let y = n as f64 * 1e6;
+        let glyphs = text.chars().enumerate().filter(|g| g.1 != ' ');
+        let glyphs = glyphs
+            .map(|(i, c)| serde_json::json!(["g", 1, c as u32, 1, i as f64 * 4e5, y, 3e5, 0]));
+        serde_json::json!({"unit": 1, "par": n, "x": 0, "y": y, "w": 1e7, "h": h, "d": 0,
+            "gsign": gsign, "items": glyphs.collect::<Vec<_>>()})
+    }
+
     /// TeX sets an empty line over an equation that starts its paragraph: the text after the
     /// equation is a block of its own all the same, which takes the caret.
     #[test]
@@ -1057,15 +1067,6 @@ mod tests {
             ("\\begin{spacing}{1.2}\nOne.\n\n", "\n\\end{spacing}"),
         ] {
             let src = format!("{open}{body}{close}");
-            let line = |n: usize, h: f64, gsign: i64, text: &str| {
-                let y = n as f64 * 1e6;
-                let glyphs = text.chars().enumerate().filter(|g| g.1 != ' ');
-                let glyphs = glyphs.map(|(i, c)| {
-                    serde_json::json!(["g", 1, c as u32, 1, i as f64 * 4e5, y, 3e5, 0])
-                });
-                serde_json::json!({"unit": 1, "par": n, "x": 0, "y": y, "w": 1e7, "h": h, "d": 0,
-                    "gsign": gsign, "items": glyphs.collect::<Vec<_>>()})
-            };
             let mut lines = vec![
                 line(2, 0.0, 1, ""),
                 line(3, 5e5, 0, "a = b"),
@@ -1100,6 +1101,59 @@ mod tests {
                 .collect();
             let last: Vec<_> = told.iter().rev().take(2).rev().cloned().collect();
             assert_eq!(last, [(shown, "a = b".into()), (after, after.into())]);
+        }
+    }
+
+    /// A short heading keeps its line where a float of further on is over it on the page, or one of
+    /// before under it.
+    #[test]
+    fn a_heading_beside_a_float_has_its_line() {
+        use crate::engine::{ByteRange, PageUpdate};
+        let (heading, float) = (
+            "\\section{Soil}",
+            "\\begin{figure}[t]\n\\caption{Rates of heat in it}\n\\end{figure}",
+        );
+        let (one, two) = (
+            "We kept every sample cold.",
+            "Then they were all read twice.",
+        );
+        let caption = "Figure 1: Rates of heat in it";
+        for (parts, printed) in [
+            ([heading, one, float, two], [caption, "1 Soil", one, two]),
+            ([one, float, two, heading], [one, two, "1 Soil", caption]),
+        ] {
+            let src = format!(
+                "\\begin{{spacing}}{{1.2}}\n{}\n\\end{{spacing}}",
+                parts.join("\n\n")
+            );
+            let lines = printed
+                .iter()
+                .zip(1..)
+                .map(|(text, n)| line(n, 5e5, 1, text));
+            let page: PageUpdate = serde_json::from_value(serde_json::json!({"page": 1,
+                "dl": {"fonts": {"1": {"id": 1, "size": 655360.0}},
+                    "lines": lines.collect::<Vec<_>>()}}))
+            .unwrap();
+            let mut preview = Preview::default();
+            preview.apply_layout(vec![page], 1, vec![], None);
+            let span = Span {
+                id: 1,
+                range: ByteRange {
+                    start: 0,
+                    end: src.len(),
+                },
+                kind: "Env".into(),
+            };
+            for b in blocks(&[span], &src, &preview) {
+                let rows: Vec<_> = b.rows.iter().map(|r| &r.row).collect();
+                let is = crate::document::glyphmap::plain_text_of(&rows);
+                let want = match &src[b.range.clone()] {
+                    t if t == heading => "1 Soil",
+                    t if t == float => caption,
+                    t => t,
+                };
+                assert_eq!(is, want, "{src}");
+            }
         }
     }
 
