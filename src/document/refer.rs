@@ -472,23 +472,23 @@ fn captions(
 
 /// `tex` without its labels and citations.
 fn words(tex: &str) -> String {
-    let mut out = tex.to_string();
     let hidden = |(at, _): &(usize, &str)| {
         let name = &tex[at + 1..];
         name.starts_with("label{") || name.starts_with("cite")
     };
-    let hidden: Vec<usize> = tex
-        .match_indices('\\')
-        .filter(hidden)
-        .map(|m| m.0)
-        .collect();
-    for at in hidden.into_iter().rev() {
+    let (mut out, mut from) = (String::new(), 0);
+    for (at, _) in tex.match_indices('\\').filter(hidden) {
+        // (one in another, as in half-typed text, goes with it)
+        if at < from {
+            continue;
+        }
         let open = tex[at..].find('{').map(|n| at + n);
         if let Some(close) = open.and_then(|o| scan::group_close(tex, o)) {
-            out.replace_range(at..=close, "");
+            out.push_str(&tex[from..at]);
+            from = close + 1;
         }
     }
-    out
+    out + &tex[from..]
 }
 
 /// The numbered equations: each line of an `align`, and the whole of an `equation`.
@@ -767,6 +767,24 @@ mod tests {
         // each of the labels by its own environment
         let labels = labels(&src);
         assert!(labels.len() == n && labels.iter().all(|l| l.kind == "Equation"));
+    }
+
+    /// Half-typed, a label can have another in it.
+    #[test]
+    fn a_label_in_a_label_is_read() {
+        for title in [
+            "Heat \\label{\\caption{a\\label{b}} c} rate",
+            "Heat \\label{\\cite{a} b} rate",
+            "Heat \\label{a rate",
+        ] {
+            let src = format!("\\begin{{document}}\n\\section{{{title}}}\n\\end{{document}}\n");
+            let _ = targets(&src, "");
+            let float = format!(
+                "\\begin{{document}}\n\\begin{{figure}}\n\\caption{{{title}}}\n\\end{{figure}}\n\\end{{document}}\n"
+            );
+            let _ = targets(&float, "");
+        }
+        assert_eq!(words("Heat \\label{\\cite{a} b} rate"), "Heat  rate");
     }
 
     #[test]
