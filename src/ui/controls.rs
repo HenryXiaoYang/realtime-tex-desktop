@@ -7,7 +7,7 @@ use beui::context_menu::ContextMenu;
 use beui::dropdown_menu::{DropdownMenu, MenuEntry};
 use beui::field::Field;
 use beui::input::Input;
-use beui::loader::Loader;
+use beui::loader::{Loader, LoaderVariant};
 use beui::overlay::{Align, Side};
 use beui::popover::{MorphPopover, PopoverHandle};
 use beui::select::Select;
@@ -383,6 +383,12 @@ impl RenderOnce for Button {
             _ => place.into_any_element(),
         }
     }
+}
+
+/// The spinner for work that can take seconds (LaTeX). It steps on a timer: the default ring
+/// asks for every frame of the screen, and each one draws the whole window.
+pub fn waiting(id: impl Into<ElementId>) -> Loader {
+    Loader::new(id).variant(LoaderVariant::Ascii)
 }
 
 /// A press in `area` leaves the keys where they are: beui's controls take them, as a browser's do.

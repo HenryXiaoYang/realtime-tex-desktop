@@ -637,7 +637,7 @@ impl Doc {
                 .is_none_or(|k| r.start <= k.start && k.end <= r.end)
         {
             self.select_text(r, cx);
-            let guesses = super::spell::suggestions(&word);
+            let guesses = super::spell::suggestions(&word, self.spelling.language());
             return On::Word(word, guesses);
         }
         if kept.is_some() {

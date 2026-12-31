@@ -517,9 +517,14 @@ pub(super) mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    /// Where `project` puts the files of `name`.
+    pub(in crate::ui::workspace) fn project_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("rtd-search-{name}-{}", std::process::id()))
+    }
+
     /// A folder of its own with `files` in it.
     pub(in crate::ui::workspace) fn project(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rtd-search-{name}-{}", std::process::id()));
+        let dir = project_dir(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (path, text) in files {

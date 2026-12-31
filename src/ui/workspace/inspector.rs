@@ -85,15 +85,17 @@ impl Workspace {
         let Some(doc) = self.doc().cloned() else {
             return div().into_any_element();
         };
-        let (el, mut fields) = doc.read(cx).element_fields();
+        let el = doc.read(cx).element();
         let document = el.kind == Kind::Document;
-        if document {
+        // (the document's are worked out once, from the whole of it: a chapter's are its main file's)
+        let fields = if document {
             self.find_setup(cx);
-            // a chapter's are its main file's
-            fields = self.setup(cx).map_or(vec![], |(_, src)| {
+            self.setup(cx).map_or(vec![], |(_, src)| {
                 element::fields(src, &element::element_at(src, None, 0))
-            });
-        }
+            })
+        } else {
+            doc.read(cx).fields_of(&el)
+        };
         // other element: its values into the text fields (not while one is being typed in)
         let id = (el.kind, el.range.start);
         let refill = self.inspector.shown != Some(id);

@@ -54,7 +54,6 @@ use crate::ui::actions::*;
 use crate::ui::controls::{Button, context_menu, tooltip};
 use crate::ui::settings::{AppSettings, TexView, Zoom};
 use crate::ui::{MONO, palette};
-use beui::loader::Loader;
 use blank::{Blank, Hover, Room};
 use blocks::Blocks;
 pub(crate) use disk::read as read_text;
@@ -662,6 +661,36 @@ pub struct Doc {
     _subs: [Subscription; 7],
 }
 
+/// A first run this long is taken for one that loops: longer than a cold start needs.
+const FIRST_RUN_GRACE: Duration = Duration::from_secs(15);
+
+/// Whether Recompile meets a run to restart. Until the first pages, a run asked for by an earlier
+/// press says nothing: the first one is taken for stuck once it has gone on for a while, or once
+/// the text it is of has been edited.
+fn run_under_way(pages: bool, compiling: bool, edited: bool, since: Option<Duration>) -> bool {
+    if pages {
+        compiling
+    } else {
+        edited && compiling || since.is_some_and(|t| t >= FIRST_RUN_GRACE)
+    }
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn recompile_restarts_a_run_that_is_stuck_not_a_cold_start() {
+    let secs = |s| Some(Duration::from_secs(s));
+    // the first run: left alone while it may be a cold start, even when asked twice
+    assert!(!run_under_way(false, false, false, secs(3)));
+    assert!(!run_under_way(false, true, false, secs(3)));
+    // restarted by the first press once it has gone on too long, or once the text is another
+    assert!(run_under_way(false, false, false, secs(20)));
+    assert!(run_under_way(false, true, true, secs(3)));
+    // a first run that failed is over
+    assert!(!run_under_way(false, false, false, None));
+    assert!(run_under_way(true, true, false, secs(1)));
+    assert!(!run_under_way(true, false, true, None));
+}
+
 impl Doc {
     pub fn new(
         root: PathBuf,
@@ -991,8 +1020,13 @@ impl Doc {
         // the last rtex's messages end here: its exit must not stop this one
         self._tasks = vec![cx.spawn_in(window, async move |this, cx| {
             while let Some(msg) = rx.next().await {
+                // with all that came behind it: the pages' blocks are made once for them
+                let mut msgs = vec![msg];
+                while let Ok(msg) = rx.try_recv() {
+                    msgs.push(msg);
+                }
                 if this
-                    .update_in(cx, |this, window, cx| this.on_msg(msg, window, cx))
+                    .update_in(cx, |this, window, cx| this.on_msgs(msgs, window, cx))
                     .is_err()
                 {
                     break;
@@ -1062,6 +1096,36 @@ impl Doc {
             None => {}
         }
         cx.notify();
+    }
+
+    /// Recompile asked for by hand. With a run already under way it may be one that loops, which
+    /// rtex never ends (realtime-tex#89) and which holds up every run after it: the engine is
+    /// started again. Not while quitting, whose export the old engine would never answer.
+    pub fn recompile_by_hand(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let under_way = run_under_way(
+            !self.preview.pages.is_empty(),
+            self.compiling,
+            self.edits_sent > 0,
+            self.full_since.map(|t| t.elapsed()),
+        );
+        if self.rtex.is_none() || !under_way || self.quit_compiling() {
+            return self.recompile(window, cx);
+        }
+        if self.exporting.is_some() {
+            self.notices.push(Notice::Failed {
+                what: "Couldn’t export the PDF".into(),
+                why: "Recompile restarted the typesetting engine. Export again.".into(),
+            });
+        }
+        // the stuck run is not timed, and the new engine's first is not one to restart
+        (self.compiling, self.full_since) = (false, None);
+        self.restart_engine(window, cx);
+        cx.notify();
+    }
+
+    /// Whether the engine's first run is under way: no pages of it yet.
+    pub fn first_run(&self) -> bool {
+        self.rtex.is_some() && self.preview.pages.is_empty() && self.full_since.is_some()
     }
 
     /// A full LaTeX run started now rather than when typing pauses.
@@ -1429,7 +1493,11 @@ impl Doc {
                     .items_center()
                     .gap_2()
                     .when(self.rtex.is_some(), |d| {
-                        d.child(Loader::new("typesetting").size(px(24.0)).text_color(muted))
+                        d.child(
+                            crate::ui::controls::waiting("typesetting")
+                                .size(px(24.0))
+                                .text_color(muted),
+                        )
                     })
                     .child(div().text_sm().child(title))
                     .child(

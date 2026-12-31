@@ -23,8 +23,14 @@ impl Doc {
     /// The element and its fields now.
     pub fn element_fields(&self) -> (Element, Vec<Field>) {
         let el = self.element();
-        let mut fields = element::fields(&self.source, &el);
-        if let Some((cols, now)) = self.table_columns(&el) {
+        let fields = self.fields_of(&el);
+        (el, fields)
+    }
+
+    /// The fields of `el`, with their values now.
+    pub fn fields_of(&self, el: &Element) -> Vec<Field> {
+        let mut fields = element::fields(&self.source, el);
+        if let Some((cols, now)) = self.table_columns(el) {
             let label = match cols.len() {
                 1 => "Column alignment",
                 _ => "Alignment of all columns",
@@ -48,7 +54,7 @@ impl Doc {
                 },
             );
         }
-        (el, fields)
+        fields
     }
 
     /// Whether the element at hand is a float over both columns of the paper.

@@ -498,6 +498,9 @@ impl Workspace {
                     words
                 } else if !self.status.is_empty() {
                     self.status.clone()
+                } else if d.first_run() && matches!(d.status.as_str(), "" | "Ready") {
+                    // (rtex calls itself ready, and `compiling` is not set, until the first pages)
+                    "Typesetting…".to_string()
                 } else if d.status.is_empty() && d.compiling {
                     "Compiling… (this part is not live: the page updates after the full LaTeX run)"
                         .to_string()
@@ -600,7 +603,7 @@ impl Workspace {
                                 "PDF exported",
                             )),
                             None => d.child(
-                                beui::loader::Loader::new("export-progress")
+                                crate::ui::controls::waiting("export-progress")
                                     .size(px(14.0))
                                     .aria_label("Exporting the PDF"),
                             ),
