@@ -4,6 +4,7 @@ pub mod academic;
 mod blocks;
 pub mod caret;
 pub mod classes;
+mod columns;
 pub mod command;
 pub mod element;
 pub mod file_refs;
@@ -31,6 +32,7 @@ pub mod table;
 pub mod table_lines;
 pub mod tikz;
 pub mod whose;
+mod wrapped;
 
 pub use blocks::*;
 pub use main_file::*;

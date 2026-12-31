@@ -1,5 +1,6 @@
 // Selecting whole blocks on the pages and the commands on them: move, copy, cut, delete, duplicate.
 use super::*;
+use document::caret;
 
 impl Doc {
     /// The block starting at source offset `off` (or containing it).
@@ -112,29 +113,49 @@ impl Doc {
         ) else {
             return;
         };
-        let Some(sep) = self.source.get(ra.end..rb.start).map(str::to_string) else {
+        let around = ra.start..rb.end;
+        let (Some(was), Some(sep)) = (
+            self.source.get(around.clone()),
+            self.source.get(ra.end..rb.start),
+        ) else {
             return;
         };
-        // where the selection's first and last blocks start after the swap
-        let (sel_start, last) = if up {
-            (rb.start, self.blocks[hi].range.start)
-        } else {
-            (ra.start, self.blocks[hi].range.start)
-        };
-        let moved = if up {
-            ra.start
-        } else {
-            ra.start + tb.len() + sep.len()
-        };
+        let mut now = format!("{tb}{sep}{ta}");
+        let mut moved = if up { 0 } else { tb.len() + sep.len() };
+        // over the edge of an environment that would part its `\begin` from its `\end`: the block
+        // moved past goes to the other side, and what is between the two stays with the selection
+        if !caret::same_unpaired(was, &now) {
+            let edge = sep.trim();
+            if up {
+                now = format!("{edge}\n{tb}\n\n{ta}");
+                moved = edge.len() + 1;
+            } else {
+                let line = self.source[rb.end..].starts_with('\n');
+                let end = if line { "" } else { "\n" };
+                now = format!("{tb}\n\n{ta}\n{edge}{end}");
+                moved = tb.len() + 2;
+            }
+            // (a group that opens in one paragraph and closes in the other)
+            if !caret::same_unpaired(was, &now) {
+                self.status = "These paragraphs are in one group and stay in order".into();
+                cx.notify();
+                return;
+            }
+        }
+        // where the selection's last block starts in it
+        let first = if up { rb.start } else { ra.start };
+        let last = self.blocks[hi].range.start - first;
         self.checkpoint();
-        if self.replace(ra.start..rb.end, &format!("{tb}{sep}{ta}"), cx) {
-            self.selected = Some((moved, moved + last - sel_start));
+        if self.replace(around.clone(), &now, cx) {
+            let moved = around.start + moved;
+            self.selected = Some((moved, moved + last));
         }
     }
 
     /// The source of blocks `lo..=hi`, marked as such for a paste back here.
     pub(super) fn copy_blocks(&self, lo: usize, hi: usize, cx: &mut App) {
-        if let Some((_, t)) = self.blocks_source(lo, hi) {
+        if let Some((r, _)) = self.blocks_source(lo, hi) {
+            let t = caret::copied(&self.source, r);
             let tagged = format!("{}{t}", text_selection::BLOCKS_TAG);
             cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(t, tagged));
         }
@@ -156,18 +177,21 @@ impl Doc {
             .bytes()
             .take_while(|c| c.is_ascii_whitespace())
             .count();
+        let kept = caret::delete_range(&self.source, r.start, r.end).text;
+        let end = r.end + if kept.is_empty() { ws } else { 0 };
         self.leave(window, cx);
         self.checkpoint();
-        if self.replace(r.start..r.end + ws, "", cx) {
+        if self.replace(r.start..end, &kept, cx) {
             self.selected = Some((r.start, r.start));
         }
     }
 
     /// A copy of blocks `lo..=hi` right after them.
     pub(super) fn duplicate_blocks(&mut self, lo: usize, hi: usize, cx: &mut Context<Self>) {
-        let Some((r, t)) = self.blocks_source(lo, hi) else {
+        let Some((r, _)) = self.blocks_source(lo, hi) else {
             return;
         };
+        let t = caret::copied(&self.source, r.clone());
         self.checkpoint();
         self.replace(r.end..r.end, &format!("\n\n{t}"), cx);
     }

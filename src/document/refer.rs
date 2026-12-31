@@ -472,23 +472,23 @@ fn captions(
 
 /// `tex` without its labels and citations.
 fn words(tex: &str) -> String {
-    let mut out = tex.to_string();
     let hidden = |(at, _): &(usize, &str)| {
         let name = &tex[at + 1..];
         name.starts_with("label{") || name.starts_with("cite")
     };
-    let hidden: Vec<usize> = tex
-        .match_indices('\\')
-        .filter(hidden)
-        .map(|m| m.0)
-        .collect();
-    for at in hidden.into_iter().rev() {
+    let (mut out, mut from) = (String::new(), 0);
+    for (at, _) in tex.match_indices('\\').filter(hidden) {
+        // (one in another, as in half-typed text, goes with it)
+        if at < from {
+            continue;
+        }
         let open = tex[at..].find('{').map(|n| at + n);
         if let Some(close) = open.and_then(|o| scan::group_close(tex, o)) {
-            out.replace_range(at..=close, "");
+            out.push_str(&tex[from..at]);
+            from = close + 1;
         }
     }
-    out
+    out + &tex[from..]
 }
 
 /// The numbered equations: each line of an `align`, and the whole of an `equation`.
@@ -502,11 +502,23 @@ fn equations(
     let mut group_at = None;
     let mut part = 0;
     let mut out = vec![];
+    // where each `subequations` that is open began
+    let mut parted: Vec<usize> = vec![];
     let commands = commands(src);
     for (i, &(at, name, end)) in commands.iter().enumerate() {
-        let Some(env) = (name == "begin").then(|| group(src, end)).flatten() else {
+        let env = ["begin", "end"].contains(&name).then(|| group(src, end));
+        let Some(env) = env.flatten() else {
             continue;
         };
+        if &src[env.clone()] == "subequations" {
+            match name {
+                "begin" => parted.push(at),
+                _ => drop(parted.pop()),
+            }
+        }
+        if name == "end" {
+            continue;
+        }
         let (env, begin) = (&src[env.clone()], env.end + 1);
         // each of its lines has a number
         let lines = match env {
@@ -553,10 +565,7 @@ fn equations(
         if rows.is_empty() || !scan::uncommented(&src[from..stop]).trim().is_empty() {
             rows.push(from..stop);
         }
-        let subequations = scan::envs_at(src, at)
-            .contains(&"subequations".to_string())
-            .then(|| src[..at].rfind("\\begin{subequations}"))
-            .flatten();
+        let subequations = parted.last().copied();
         for row in rows {
             let tex = scan::uncommented(&src[row.clone()]);
             let arg = |cmd: &str| {
@@ -737,6 +746,45 @@ mod tests {
                 "(2.1.2)"
             ]
         );
+    }
+
+    #[test]
+    fn a_book_of_equations_is_read_in_one_go() {
+        let n = 20_000;
+        let mut src = String::from("\\begin{document}\n");
+        for i in 0..n / 2 {
+            src += &format!(
+                "\\begin{{equation}}a\\label{{a{i}}}\\end{{equation}}\n\\begin{{subequations}}\n\\begin{{equation}}b\\label{{b{i}}}\\end{{equation}}\n\\end{{subequations}}\n"
+            );
+        }
+        let start = std::time::Instant::now();
+        let got = targets(&src, "");
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+        assert_eq!(got.len(), n);
+        let last = [&got[n - 2], &got[n - 1]].map(|t| (t.name(), t.key.clone().unwrap()));
+        let want = [("(19999)", "a9999"), ("(20000a)", "b9999")];
+        assert_eq!(last, want.map(|(a, b)| (a.to_string(), b.to_string())));
+        // each of the labels by its own environment
+        let labels = labels(&src);
+        assert!(labels.len() == n && labels.iter().all(|l| l.kind == "Equation"));
+    }
+
+    /// Half-typed, a label can have another in it.
+    #[test]
+    fn a_label_in_a_label_is_read() {
+        for title in [
+            "Heat \\label{\\caption{a\\label{b}} c} rate",
+            "Heat \\label{\\cite{a} b} rate",
+            "Heat \\label{a rate",
+        ] {
+            let src = format!("\\begin{{document}}\n\\section{{{title}}}\n\\end{{document}}\n");
+            let _ = targets(&src, "");
+            let float = format!(
+                "\\begin{{document}}\n\\begin{{figure}}\n\\caption{{{title}}}\n\\end{{figure}}\n\\end{{document}}\n"
+            );
+            let _ = targets(&float, "");
+        }
+        assert_eq!(words("Heat \\label{\\cite{a} b} rate"), "Heat  rate");
     }
 
     #[test]

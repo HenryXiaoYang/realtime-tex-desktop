@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- A paper whose whole body is in one environment (`spacing`, `multicols`, `CJK*`), a long list or a
+  long paragraph no longer freezes the window as you type. A click there puts the caret on the word
+  clicked, also after a footnote.
+- Blocks moved, copied, duplicated or deleted from inside such an environment to outside it leave
+  its `\begin` and `\end` in place, and a deleted listing or `\verb` leaves no brace behind.
+- Click in the text right after an equation that starts its paragraph to type there.
+- Bold, a color or another format over a whole paper goes on its text alone, also in headings,
+  captions and tables, and the paper still typesets. Bold, italic and the like pressed again take it
+  off every paragraph.
+- Enter after a web address with a percent sign no longer closes the app, nor does a table or a
+  `\usepackage` that is not finished.
+- Insert a table or a cross-reference into a long paper, open a search result, type in a large table
+  or put the caret in a title or bold text without a wait.
+- A figure made anew by its script shows on the pages after Recompile. Photos and dense plots are
+  drawn smoother, a page with several keeps up as you type, and an opened photo takes less memory.
+- The terminal goes on after an accent key or an empty paste.
 - Replace All, its undo, paste and reload keep each paragraph of a long paper in place on the
   pages, and no longer freeze the window.
 - A picture's Width refuses a percentage typed with `\linewidth` after it, blue text such as

@@ -3,10 +3,12 @@
 // edit tried at every place, and what must hold afterwards checked: no panic, every range lands
 // on a character boundary and edits do not overlap, braces stay balanced, and the words on the
 // page are the words that were there. The generator is seeded, so a failure replays.
+use super::Preview;
 use super::format::{self, Align, Font, Size, Style as Para};
 use super::scan::balanced;
 use super::table::{self, Change};
 use super::tikz::{self, Shape, Style as Draw};
+use crate::engine::{ByteRange, Fragment, Placement, Span};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -40,15 +42,16 @@ impl Rng {
     }
 }
 
-/// What went wrong, by kind: the first input that did it.
+/// What went wrong, by kind: the shortest input that did it.
 #[derive(Default)]
 struct Failures(BTreeMap<String, String>);
 
 impl Failures {
     fn note(&mut self, kind: impl Into<String>, input: &str) {
-        self.0
-            .entry(kind.into())
-            .or_insert_with(|| input.to_string());
+        let kept = self.0.entry(kind.into()).or_insert_with(|| input.into());
+        if input.len() < kept.len() {
+            *kept = input.into();
+        }
     }
 
     /// `f` run with a panic caught and noted.
@@ -927,7 +930,16 @@ fn fuzz_formatting() {
                     src: out,
                     sel: fm.select,
                 };
-                if let Some(kind) = judge(&next, name, op) {
+                let again = judge(&next, name, op).or_else(|| {
+                    let cmd = name.strip_prefix("toggle ")?;
+                    let new = |s: &str| !s.contains(&format!("\\{cmd}")) && !s.contains("\\emph");
+                    let off = op(&next.src, 0..next.src.len(), next.sel.clone())?;
+                    let mut back = next.src.clone();
+                    back.replace_range(off.range, &off.text);
+                    let stays = !case.sel.is_empty() && new(&case.src) && back != case.src;
+                    stays.then(|| format!("{name}: is not taken off"))
+                });
+                if let Some(kind) = again {
                     let kind = format!("{kind} (the second time)");
                     if seen.insert(kind.clone()) {
                         f.note(kind, &next.marked());
@@ -1688,4 +1700,449 @@ fn fuzz_review_styles_layout() {
         }
     }
     f.report();
+}
+
+// ------------------------------------------------- papers in one environment, and their pages
+
+/// What a paper prints: a paragraph of the text, one that goes on after it on its line (a run-in
+/// heading), a formula, a footnote, a float at the top of a page.
+#[derive(Clone, Copy, PartialEq)]
+enum Prints {
+    Text,
+    RunIn,
+    Shown,
+    Note,
+    Float,
+}
+
+/// A paper as it is written: its source, the spans rtex tells, and what each prints.
+#[derive(Default)]
+struct Paper {
+    src: String,
+    spans: Vec<Span>,
+    printed: Vec<(u64, Prints, String)>,
+    words: usize,
+    /// With TeX that is broken off, and lines in no order.
+    odd: bool,
+}
+
+const BROKEN: &[&str] = &[
+    "\\begin{spacing}",
+    "\\begin{CJK*}{UTF8",
+    "\\begin{table}",
+    "\\begin{",
+    "\\end{spacing}",
+    "\\end{",
+    "\\footnote{",
+    "\\footnote{}",
+    "\\section",
+    "\\subsubsection{}",
+    "\\verb|x",
+    "\\begin{verbatim}",
+    "\\[",
+    "\\]",
+    "$$",
+    "[",
+    "]",
+    "{",
+    "\\",
+];
+
+impl Paper {
+    /// Words found nowhere else in the paper, or short ones that are everywhere.
+    fn words(&mut self, r: &mut Rng, most: usize) -> String {
+        let word = |r: &mut Rng, n: &mut usize| {
+            if r.chance(30) {
+                return r.pick(&["the", "of", "5", "日本"]).to_string();
+            }
+            *n += 1;
+            let letters =
+                (0..5).map(|k| (b'a' + (*n * 7_654_321 / 26usize.pow(k) % 26) as u8) as char);
+            letters.collect::<String>() + r.pick(&["zq", "éq", "z."])
+        };
+        let all: Vec<_> = (0..1 + r.below(most))
+            .map(|_| word(r, &mut self.words))
+            .collect();
+        all.join(" ")
+    }
+
+    fn text(&mut self, id: u64, r: &mut Rng, how: Prints) {
+        let (mut line, mut notes) = (String::new(), vec![]);
+        for _ in 0..1 + r.below(4) {
+            let w = self.words(r, 14);
+            let (open, close) = *r.pick(&[("", ""), ("\\textbf{", "}"), ("\\verb|", "{|")]);
+            self.src.push_str(&format!("{open}{w}{close}"));
+            line.push_str(&w);
+            line.push_str(if close == "{|" { "{ " } else { " " });
+            if r.chance(12) {
+                let note = self.words(r, 30);
+                self.src.push_str(&format!("\\footnote{{{note}}}"));
+                notes.push(note);
+            }
+            self.src.push_str(r.pick(&[" ", "\n", " % why {\n"]));
+        }
+        self.printed.push((id, how, line));
+        let notes = notes.into_iter().map(|n| (id, Prints::Note, n));
+        self.printed.extend(notes);
+    }
+
+    fn formula(&mut self, id: u64, r: &mut Rng) {
+        let env = r.pick(&[
+            "\\[ a = b \\]\n",
+            "\\begin{align*}\na &= b\n\\end{align*}\n",
+        ]);
+        self.src.push_str(env);
+        self.printed.push((id, Prints::Shown, "a = b".into()));
+    }
+
+    fn piece(&mut self, id: u64, r: &mut Rng, depth: usize) {
+        match r.below(if depth > 0 { 13 } else { 11 }) {
+            0 | 1 => {
+                let title = self.words(r, 5);
+                self.src
+                    .push_str(&format!("\\section{{{title}}}\\label{{s}}\n"));
+                self.printed.push((id, Prints::Text, format!("1 {title}")));
+            }
+            2 => {
+                let title = self.words(r, 5);
+                self.src.push_str(&format!("\\subsubsection{{{title}}}\n"));
+                self.printed
+                    .push((id, Prints::RunIn, format!("a) {title}: ")));
+            }
+            3 => {
+                self.formula(id, r);
+                self.text(id, r, Prints::Text);
+            }
+            4 => {
+                self.text(id, r, Prints::Text);
+                self.formula(id, r);
+                self.text(id, r, Prints::Text);
+            }
+            5 => {
+                self.src.push_str("\\begin{itemize}\n");
+                for _ in 0..1 + r.below(3) {
+                    self.src.push_str("\\item ");
+                    self.text(id, r, Prints::Text);
+                }
+                self.src.push_str("\n\\end{itemize}");
+            }
+            6 => {
+                self.words += 1;
+                let w = format!("{} {1}xq {1}yq {1}zq", self.words(r, 6), self.words);
+                let env = *r.pick(&["table", "verbatim", "center"]);
+                self.src
+                    .push_str(&format!("\\begin{{{env}}}\n{w}\n\\end{{{env}}}"));
+                let how = if env == "table" {
+                    Prints::Float
+                } else {
+                    Prints::Text
+                };
+                self.printed.push((id, how, w));
+            }
+            7 if self.odd => self.src.push_str(r.pick(BROKEN)),
+            7 => self.src.push_str(r.pick(&[
+                "\\newpage",
+                "% nothing {\n",
+                "{\\small",
+                "}",
+                "\\end{x}",
+            ])),
+            8..=10 => self.text(id, r, Prints::Text),
+            _ => self.wrapper(id, r, depth - 1),
+        }
+        self.src.push_str(r.pick(&["\n\n", "\n\n", "\n", ""]));
+    }
+
+    fn wrapper(&mut self, id: u64, r: &mut Rng, depth: usize) {
+        let (open, name) = *r.pick(&[
+            ("\\begin{spacing}{1.5}", "spacing"),
+            ("\\begin{multicols}{2}", "multicols"),
+            ("\\begin{multicols}{2}[\\section{Notes}]", "multicols"),
+            ("\\begin{CJK*}{UTF8}{gbsn}", "CJK*"),
+            ("\\begin{mine}[a]", "mine"),
+        ]);
+        self.src
+            .push_str(&format!("{open}{}", r.pick(&["\n", "\n\n", ""])));
+        for _ in 0..r.below(9) {
+            self.piece(id, r, depth);
+        }
+        // (a run-in heading at the end of the environment is alone on its line)
+        if let Some(last) = self.printed.last_mut().filter(|l| l.1 == Prints::RunIn) {
+            last.1 = Prints::Text;
+        }
+        self.src.push_str(&format!("\\end{{{name}}}\n"));
+    }
+
+    fn new(r: &mut Rng, odd: bool) -> Self {
+        let mut p = Paper {
+            odd,
+            ..Default::default()
+        };
+        for id in 1..2 + r.below(5) as u64 {
+            let start = p.src.len();
+            let kind = match r.chance(50) {
+                true => {
+                    p.wrapper(id, r, 2);
+                    "Env"
+                }
+                false => {
+                    p.piece(id, r, 0);
+                    "Body"
+                }
+            };
+            let end = p.src.len();
+            p.spans.push(Span {
+                id,
+                range: ByteRange { start, end },
+                kind: kind.into(),
+            });
+            p.src.push('\n');
+        }
+        p
+    }
+
+    /// It typeset; at times with a paragraph typeset again since.
+    fn typeset(&self, r: &mut Rng) -> Preview {
+        let odd = self.odd;
+        const PT: f64 = 65536.0;
+        // the lines, each with its unit and paragraph
+        let mut lines: Vec<(u64, usize, Prints, String)> = vec![];
+        let mut join = false;
+        for (par, (id, how, text)) in self.printed.iter().enumerate() {
+            // (a note is known, as a float, by three words: here it has them on one line)
+            let most = match how {
+                Prints::Note | Prints::Float => 99,
+                _ => 3 + r.below(7),
+            };
+            for words in text.split_whitespace().collect::<Vec<_>>().chunks(most) {
+                let on = std::mem::take(&mut join);
+                match lines
+                    .last_mut()
+                    .filter(|l| on && l.0 == *id && *how == Prints::Text)
+                {
+                    Some(l) => l.3 = format!("{} {}", l.3, words.join(" ")),
+                    None => lines.push((*id, par + 1, *how, words.join(" "))),
+                }
+            }
+            join = *how == Prints::RunIn;
+        }
+        if odd && !lines.is_empty() {
+            for _ in 0..r.below(6) {
+                let (a, b) = (r.below(lines.len()), r.below(lines.len()));
+                lines.swap(a, b);
+            }
+        }
+        let per_page = 3 + r.below(20);
+        // a wrapper's lines are told as its own, or as nobody's; a page of its columns as one line
+        let (placed, columns) = (r.chance(60), r.chance(30));
+        let mut fragments: BTreeMap<u64, Vec<Fragment>> = BTreeMap::new();
+        let mut pages = vec![];
+        for (n, on_page) in lines.chunks(per_page).enumerate() {
+            let page = n as u32 + 1;
+            let (notes, text): (Vec<_>, Vec<_>) = on_page.iter().partition(|l| l.2 == Prints::Note);
+            let (mut text, after): (Vec<_>, Vec<_>) =
+                text.into_iter().partition(|l| l.2 == Prints::Float);
+            text.extend(after);
+            let mut json: Vec<serde_json::Value> = vec![];
+            let rows = if columns {
+                on_page.len().div_ceil(2)
+            } else {
+                on_page.len()
+            };
+            // (`multicols` sets the notes under its columns)
+            let in_columns = text.len();
+            for (k, (id, par, how, words)) in text.into_iter().chain(notes).enumerate() {
+                let x = (72.0 + 250.0 * (k / rows) as f64) * PT;
+                let y = (90.0 + 14.0 * (k % rows) as f64) * PT;
+                let glyph = |(i, c): (usize, char)| {
+                    let at = x + 5.0 * i as f64 * PT;
+                    serde_json::json!(["g", 1, c as u32, 1, at, y, 5.0 * PT, 0])
+                };
+                let glyphs = words.chars().enumerate().filter(|(_, c)| *c != ' ');
+                let mut line = serde_json::json!({"unit": id, "par": par, "x": x, "y": y,
+                    "w": 400.0 * PT, "h": 7.0 * PT, "d": 2.0 * PT,
+                    "gsign": i64::from(*how != Prints::Shown),
+                    "items": glyphs.map(glyph).collect::<Vec<_>>()});
+                if r.chance(10) {
+                    let rule = serde_json::json!(["r", x, y, 9.0 * PT, PT]);
+                    line["items"].as_array_mut().unwrap().insert(0, rule);
+                }
+                if odd && r.chance(20) {
+                    let what = *r.pick(&["unit", "par", "items"]);
+                    line[what] =
+                        serde_json::json!(if what == "items" { Some([0; 0]) } else { None });
+                }
+                let wrapped = self.spans[*id as usize - 1].kind == "Env";
+                if !wrapped && *how == Prints::Note {
+                    // (rtex tells a note as nobody's, but for one in such an environment)
+                    line["unit"] = serde_json::Value::Null;
+                } else if placed || !wrapped {
+                    let all = fragments.entry(*id).or_default();
+                    if all.last().is_none_or(|f| f.page != page) {
+                        all.push(Fragment {
+                            page,
+                            first_line: 1,
+                            x,
+                            xs: vec![],
+                            baselines: vec![],
+                        });
+                    }
+                    let last = all.last_mut().unwrap();
+                    last.baselines.push(y);
+                    last.xs.push(x);
+                }
+                json.push(line);
+            }
+            let one = json.iter().all(|l| l["unit"] == json[0]["unit"]);
+            if columns && one && in_columns > 4 {
+                let of = |l: &serde_json::Value| l["items"].as_array().unwrap().clone();
+                let items: Vec<_> = json.drain(1..in_columns).flat_map(|l| of(&l)).collect();
+                json.insert(
+                    1,
+                    serde_json::json!({"unit": json[0]["unit"], "par": 0, "gsign": 1,
+                    "x": 72.0 * PT, "y": 600.0 * PT, "w": 400.0 * PT, "h": 550.0 * PT,
+                    "d": 2.0 * PT, "items": items}),
+                );
+            }
+            let dl = serde_json::json!({"fonts": {"1": {"id": 1, "size": 10.0 * PT}},
+                "lines": json});
+            pages
+                .push(serde_json::from_value(serde_json::json!({"page": page, "dl": dl})).unwrap());
+        }
+        let total = pages.len() as u32;
+        let placements = fragments.into_iter();
+        let placements = placements.map(|(par_id, fragments)| Placement { par_id, fragments });
+        let placements: Vec<Placement> = placements.collect();
+        let again = placements
+            .iter()
+            .find(|p| r.chance(20) && !p.fragments.is_empty());
+        let again = again.cloned().filter(|_| odd);
+        let mut preview = Preview::default();
+        preview.apply_layout(pages, total, placements, None);
+        if let Some(p) = again {
+            let dl = preview.pages[&p.fragments[0].page].as_ref().clone();
+            preview.apply_paragraph(p.par_id, dl, p.fragments, 1);
+        }
+        preview
+    }
+}
+
+/// Papers in one environment or several, laid out in all sorts of ways: finding their blocks never
+/// fails, no block or caret is off the text, each word printed is that word of the source, and
+/// after an edit the blocks are those found again.
+#[test]
+fn fuzz_wrapped_papers() {
+    use super::{Block, blocks, shift_blocks};
+    let mut f = Failures::default();
+    let (n, seed) = runs(60);
+    let mut r = Rng(0x0DDB_A11A_D0BE_5EED ^ seed.wrapping_mul(0x9E37_79B9));
+    let ranges = |bs: &[Block]| bs.iter().map(|b| b.range.clone()).collect::<Vec<_>>();
+    let (mut seen, mut known, mut wrong) = (0, 0, 0);
+    for case in 0..n {
+        let odd = case % 3 == 0;
+        let paper = Paper::new(&mut r, odd);
+        let src = &paper.src;
+        let preview = paper.typeset(&mut r);
+        let Some(all) = f.guard("blocks", src, || blocks(&paper.spans, src, &preview)) else {
+            continue;
+        };
+        if !all.iter().all(|b| on_edges(src, &b.range))
+            || all.windows(2).any(|w| w[0].range.end > w[1].range.start)
+        {
+            f.note("a block is off the text or in another", src);
+            continue;
+        }
+        for b in &all {
+            let pages: std::collections::BTreeSet<u32> = b.rows.iter().map(|r| r.page).collect();
+            for p in pages {
+                let rows: Vec<_> = b.rows.iter().filter(|r| r.page == p).collect();
+                let rows: Vec<_> = rows.iter().map(|r| &r.row).collect();
+                let map = f.guard("char_map", src, || {
+                    let printed = super::glyphmap::glyph_text_of(&rows);
+                    super::caret::char_map(&printed, &src[b.range.clone()], b.range.start)
+                });
+                let Some(map) = map else { continue };
+                let off = |o: &usize| !on_edges(src, &(b.range.start..*o)) || *o > b.range.end;
+                if map.stops.iter().any(|s| off(&s.off)) {
+                    f.note("a caret stop is off its block", src);
+                }
+                // (a word that is in the paper once)
+                for w in map.chars.split(|c| c.ch == ' ').filter(|w| w.len() >= 7) {
+                    let word: String = w.iter().map(|c| c.ch).collect();
+                    let at: Vec<_> = src.match_indices(&word).map(|m| m.0).collect();
+                    let (1, Some(is)) = (at.len(), w[3].src.as_ref()) else {
+                        seen += usize::from(at.len() == 1);
+                        continue;
+                    };
+                    (seen, known) = (seen + 1, known + 1);
+                    let third = word.char_indices().nth(3).unwrap().0;
+                    // (an unknown environment without a section is one block, floats and all)
+                    let whole = src[b.range.clone()].starts_with("\\begin{mine}");
+                    if !odd && !whole && is.start != at[0] + third {
+                        wrong += 1;
+                    }
+                }
+            }
+        }
+        let none = Preview::default();
+        let bare = blocks(&paper.spans, src, &none);
+        let places: Vec<usize> = (0..=src.len())
+            .filter(|&i| src.is_char_boundary(i))
+            .collect();
+        for _ in 0..12 {
+            let k = r.below(places.len());
+            let to = (k + r.below(3) * r.below(9)).min(places.len() - 1);
+            let edit = places[k]..places[to];
+            let text = *r.pick(&[
+                "",
+                "x",
+                " ",
+                "\n\n",
+                "}",
+                "\\",
+                "%",
+                "\\[",
+                "\\end{spacing}",
+                "é",
+            ]);
+            let mut now = src.clone();
+            now.replace_range(edit.clone(), text);
+            let near = &src[places[k.saturating_sub(40)]..places[(to + 40).min(places.len() - 1)]];
+            let what = format!("{edit:?} {text:?} near {near:?} in {src}");
+            // (the spans that rtex told before the edit are what there is until it answers)
+            f.guard("blocks of old spans", &what, || {
+                blocks(&paper.spans, &now, &preview)
+            });
+            // (with the lines of the pages, which are of the text before the edit, a paragraph can
+            // be told from its formula one time and not the other)
+            let laid_out = r.chance(50);
+            let mut shifted = if laid_out { all.clone() } else { bare.clone() };
+            let done = f.guard("shift_blocks", &what, || {
+                shift_blocks(&mut shifted, &paper.spans, src, edit.clone(), text)
+            });
+            let inside = |s: &Span| s.range.start < edit.start && edit.end < s.range.end;
+            if odd || done != Some(true) || !paper.spans.iter().any(inside) {
+                continue;
+            }
+            let mut spans = paper.spans.clone();
+            for s in &mut spans {
+                for at in [&mut s.range.start, &mut s.range.end] {
+                    if *at > edit.start {
+                        *at = *at - edit.len() + text.len();
+                    }
+                }
+            }
+            let preview = if laid_out { &preview } else { &none };
+            let again = f.guard("blocks", &what, || blocks(&spans, &now, preview));
+            let again = again.map(|b| ranges(&b)).unwrap_or_default();
+            if again != ranges(&shifted) && !(laid_out && again.len() != shifted.len()) {
+                let what = format!("{:?} for {again:?} after {what}", ranges(&shifted));
+                f.note("an edit leaves other blocks than are found again", &what);
+            }
+        }
+    }
+    f.report();
+    // (a line known only by its place among others can go to the piece beside its own)
+    assert!(wrong * 1000 < known, "{wrong} words of {known} are others");
+    assert!(known * 10 > seen * 6, "{known} words of {seen} are known");
 }

@@ -1,9 +1,8 @@
 // Where a typeset table's column and row lines are on its page, found from its glyphs: the text of
 // each cell is where the cell is, so a column's line sits in the gap after its widest text and a
 // row's under its lowest baseline. The editor draws a handle on each, to drag.
-use super::caret::CharMap;
+use super::caret::{Char, CharMap};
 use super::table::Table;
-use std::ops::Range;
 
 /// TeX points in sp.
 const PT: f64 = 65536.0;
@@ -42,34 +41,37 @@ pub struct Lines {
     pub rows: Vec<RowLine>,
 }
 
-/// The extent of what one cell shows: left, right, baseline, size.
-fn cell_extent(map: &CharMap, cell: &Range<usize>) -> Option<[f64; 4]> {
-    map.chars
-        .iter()
-        .filter(|c| c.glyph)
-        .filter(|c| {
-            c.src
-                .as_ref()
-                .is_some_and(|s| s.start >= cell.start && s.end <= cell.end)
-        })
-        .map(|c| [c.bbox[0], c.bbox[0] + c.bbox[2], c.bbox[1], c.bbox[3]])
-        .reduce(|a, b| {
-            [
-                a[0].min(b[0]),
-                a[1].max(b[1]),
-                a[2].max(b[2]),
-                a[3].max(b[3]),
-            ]
-        })
+/// The glyphs of `map` that are in a cell of `table`, each with its cell's row and place in it.
+fn cell_glyphs<'a>(
+    table: &'a Table,
+    map: &'a CharMap,
+) -> impl Iterator<Item = (usize, usize, &'a Char)> {
+    let mut cells = vec![];
+    for (ri, r) in table.rows.iter().enumerate() {
+        cells.extend(r.cells.iter().enumerate().map(|(ci, c)| (c, ri, ci)));
+    }
+    map.chars.iter().filter(|c| c.glyph).filter_map(move |c| {
+        let s = c.src.as_ref()?;
+        // (the cells are in the source's order)
+        let i = cells.partition_point(|(cell, ..)| cell.start <= s.start);
+        let &(cell, ri, ci) = cells[..i].last()?;
+        (s.end <= cell.end).then_some((ri, ci, c))
+    })
 }
 
-/// Each cell's extent: its row's baseline and the size of its text.
+/// Each cell's extent: left, right, its baseline and the size of its text.
 fn grid(table: &Table, map: &CharMap) -> Vec<Vec<Option<[f64; 4]>>> {
-    table
+    let mut out: Vec<Vec<Option<[f64; 4]>>> = table
         .rows
         .iter()
-        .map(|r| r.cells.iter().map(|c| cell_extent(map, c)).collect())
-        .collect()
+        .map(|r| vec![None; r.cells.len()])
+        .collect();
+    for (ri, ci, c) in cell_glyphs(table, map) {
+        let [x, y, w, size] = c.bbox;
+        let a = out[ri][ci].get_or_insert([x, x + w, y, size]);
+        *a = [a[0].min(x), a[1].max(x + w), a[2].max(y), a[3].max(size)];
+    }
+    out
 }
 
 /// Each column's text: where it starts and ends in any of its cells (rows with a `\multicolumn`
@@ -123,21 +125,13 @@ fn fill_cols(
 
 /// Each row's first and last baseline and the size of its text (sp), from its glyphs.
 fn baselines(table: &Table, map: &CharMap) -> Vec<Option<[f64; 3]>> {
-    let row = |cells: &[Range<usize>]| {
-        map.chars
-            .iter()
-            .filter(|c| c.glyph)
-            .filter(|c| {
-                c.src.as_ref().is_some_and(|s| {
-                    cells
-                        .iter()
-                        .any(|cell| s.start >= cell.start && s.end <= cell.end)
-                })
-            })
-            .map(|c| [c.bbox[1], c.bbox[1], c.bbox[3]])
-            .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1]), a[2].max(b[2])])
-    };
-    table.rows.iter().map(|r| row(&r.cells)).collect()
+    let mut out = vec![None; table.rows.len()];
+    for (ri, _, c) in cell_glyphs(table, map) {
+        let [_, y, _, size] = c.bbox;
+        let a = out[ri].get_or_insert([y, y, size]);
+        *a = [a[0].min(y), a[1].max(y), a[2].max(size)];
+    }
+    out
 }
 
 /// `rows` (from `baselines`) with each row that has no text placed by the rows around it, `rules`
@@ -342,7 +336,6 @@ pub fn empty_cells(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::caret::Char;
     use crate::document::table;
 
     /// A map with the glyphs of each cell's first source char, at the given x and baseline.
@@ -395,6 +388,60 @@ mod tests {
         assert!((l.rows[0].y / PT - 23.0).abs() < 1e-6);
         assert!((l.rows[1].y / PT - (43.0 + 4.0)).abs() < 1e-6);
         assert_eq!(l.rows[1].space, Some(4.0));
+    }
+
+    /// A caret in a table asks for its lines on every frame.
+    #[test]
+    fn a_large_tables_lines_take_as_much_longer_as_it_is_larger() {
+        use std::time::{Duration, Instant};
+        // `rows` × `cols` cells of eight letters, and how long the lines take
+        let time = |rows: usize, cols: usize| {
+            let row = vec!["abcdefgh"; cols].join(" & ") + " \\\\\n";
+            let src = format!(
+                "\\begin{{tabular}}{{{}}}\n{}\\end{{tabular}}",
+                "l".repeat(cols),
+                row.repeat(rows)
+            );
+            let t = table::find(&src, 0..src.len()).unwrap();
+            let mut chars = vec![];
+            for (ri, r) in t.rows.iter().enumerate() {
+                for (ci, cell) in r.cells.iter().enumerate() {
+                    chars.extend(cell.clone().enumerate().map(|(k, at)| Char {
+                        ch: 'x',
+                        src: Some(at..at + 1),
+                        bbox: [
+                            (100 * ci + 5 * k) as f64 * PT,
+                            (12 * ri) as f64 * PT,
+                            5.0 * PT,
+                            10.0 * PT,
+                        ],
+                        glyph: true,
+                        font: None,
+                    }));
+                }
+            }
+            let m = CharMap {
+                chars,
+                stops: vec![],
+                range: 0..src.len(),
+            };
+            let took = (0..5).map(|_| {
+                let from = Instant::now();
+                let l = lines(&t, &src, &m, &[]).unwrap();
+                let took = from.elapsed();
+                assert_eq!((l.rows.len(), l.cols.len()), (rows, cols));
+                // mid-way from the end of the eighth letter to the next column's first
+                assert_eq!(l.cols[1].x, 170.0 * PT);
+                assert_eq!(l.rows[rows - 1].y, (12 * (rows - 1) + 3) as f64 * PT);
+                took
+            });
+            took.min().unwrap_or(Duration::MAX)
+        };
+        let (small, large) = (time(20, 5), time(200, 50));
+        assert!(
+            large < small * 1000,
+            "{small:?}, {large:?} for 100 times it"
+        );
     }
 
     #[test]

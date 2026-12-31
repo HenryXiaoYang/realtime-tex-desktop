@@ -4,11 +4,13 @@
 use super::blocks::trim;
 use super::glyphmap::{self, GlyphText};
 use super::insert::Place;
+use super::preamble;
 use super::scan::{
-    Tok, atom_regions, balanced, comment_start, depth, envs_at, group_close, is_cmd, min_depth,
-    picture_regions, tokens,
+    Tok, atom_regions, balanced, comment_start, depth, envs_at, group_close, is_cmd, is_verbatim,
+    min_depth, picture_regions, tokens,
 };
 use crate::engine::FontDesc;
+use std::collections::HashSet;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -94,6 +96,7 @@ pub fn char_map(gt: &GlyphText, src: &str, base: usize) -> CharMap {
         });
     }
     let mut stops: Vec<Stop> = vec![];
+    let mut stood = HashSet::new();
     for k in 0..=chars.len() {
         let (l, r) = (k.checked_sub(1).map(|i| &chars[i]), chars.get(k));
         // inside a macro's text or a formula there is no spot; after one, only before a glyph
@@ -115,7 +118,7 @@ pub fn char_map(gt: &GlyphText, src: &str, base: usize) -> CharMap {
             (None, Some(c)) => (c.bbox[0], c.bbox[1], c.bbox[3]),
             (None, None) => continue,
         };
-        if stops.iter().all(|s| s.off != off) {
+        if stood.insert(off) {
             stops.push(Stop { k, off, x, y, size });
         }
     }
@@ -535,6 +538,10 @@ pub struct Item {
 
 /// The innermost list item holding `off`.
 pub fn item_at(src: &str, off: usize) -> Option<Item> {
+    // (asked for the document as a whole, there is nothing to read)
+    if off == 0 {
+        return None;
+    }
     let toks = tokens(src);
     // open lists: env, \begin start, current item start, items so far
     let mut stack: Vec<(String, usize, Option<usize>, usize)> = vec![];
@@ -813,11 +820,22 @@ pub fn open_groups(block: &str, base: usize, off: usize) -> Vec<(String, usize, 
     let s = block.as_bytes();
     let end = off.saturating_sub(base).min(s.len());
     let mut stack: Vec<usize> = vec![];
+    // (up to here a `%` is a character of an address, not a comment)
+    let mut literal = 0;
     let mut i = 0;
     while i < end {
         match s[i] {
-            b'\\' => i += 1,
-            b'%' => {
+            b'\\' => {
+                if let Some(Some(close)) = preamble::literal_end(block, i) {
+                    if close <= end {
+                        i = close;
+                        continue;
+                    }
+                    literal = close;
+                }
+                i += 1;
+            }
+            b'%' if i >= literal => {
                 while i < end && s[i] != b'\n' {
                     i += 1;
                 }
@@ -909,14 +927,53 @@ fn extra_arguments(name: &str) -> usize {
     }
 }
 
+/// Whether `name` is formatting that takes its text and nothing else (`\textbf{…}`).
+pub(super) fn takes_one(name: &str) -> bool {
+    FORMAT.contains(&name) && extra_arguments(name) == 0
+}
+
 /// Deleting the selection `lo..hi` of `src` (offsets of caret stops): everything in it goes
 /// except the markup it only partly holds, which stays whole — the `}` of a group opened
 /// before it, the `\\textbf{` of one closed after it, an environment's `\\begin` or `\\end` whose
 /// partner is outside. Paragraphs and items it spans join. The caret stays where it began.
 pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
     let (lo, hi) = (lo.min(hi), lo.max(hi).min(src.len()));
+    let (mut keep, items) = unpaired(src, lo, hi);
+    keep.extend(items);
+    keep.sort_by_key(|r| r.start);
+    // (a kept `\item` has a space after it, or the text that follows would join its name)
+    // (a kept `\begin` or `\end` stands on a line of its own: run into the text beside it, the
+    // paragraph would no longer end where its environment does)
+    let mut text = String::new();
+    let own_line = src[..lo].is_empty() || src[..lo].ends_with('\n');
+    let line_after = src[hi..].is_empty() || src[hi..].starts_with('\n');
+    for (n, r) in keep.iter().enumerate() {
+        let part = &src[r.clone()];
+        let env = part.starts_with("\\begin{") || part.starts_with("\\end{");
+        if env && !(text.is_empty() && own_line) && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(part);
+        if part == "\\item" {
+            text.push(' ');
+        }
+        if env && !(n + 1 == keep.len() && line_after) {
+            text.push('\n');
+        }
+    }
+    Edit {
+        range: lo..hi,
+        // where the selection began: typing goes on in the formatting there, as in Word
+        caret: lo,
+        text,
+    }
+}
+
+/// The markup in `lo..hi` of `src` whose other half is outside, in order: the `}` of a group opened
+/// before it, the `\textbf{` of one closed after it, an environment's `\begin` or `\end`. And the
+/// last `\item` of each list that ends after it, which a list left with no other needs.
+pub fn unpaired(src: &str, lo: usize, hi: usize) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let s = src.as_bytes();
-    // what stays: byte ranges in lo..hi
     let mut keep: Vec<Range<usize>> = vec![];
     // groups and environments opened inside, not closed yet: where their opening markup is
     let mut open: Vec<(usize, usize, Option<String>)> = vec![];
@@ -932,6 +989,13 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
             continue;
         }
         if is_cmd(s, i) {
+            // (a brace or a `%` in `\verb|a{b|` or an address is no markup)
+            if let Some(Some(end)) = preamble::literal_end(src, i)
+                && end <= hi
+            {
+                i = end;
+                continue;
+            }
             let rest = &src[i..hi];
             let env = |p: &str| {
                 rest.strip_prefix(p)
@@ -952,8 +1016,15 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
                         None => break,
                     }
                 }
+                // (nor is one in a listing)
+                let listing = is_verbatim(name.trim_end_matches('*'));
+                let end = src[j..hi].find(&format!("\\end{{{name}}}"));
                 open.push((i, j, Some(name)));
-                i = j;
+                i = if listing {
+                    end.map_or(hi, |e| j + e)
+                } else {
+                    j
+                };
                 continue;
             }
             if let Some(name) = env("\\end{") {
@@ -995,45 +1066,42 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
         }
         i += 1;
     }
-    for (begin, _, name) in &open {
-        if name.is_some()
-            && let Some(item) = last_item.get(begin)
-        {
-            keep.push(item.clone());
-        }
-    }
+    let cut = open.iter().filter(|(.., name)| name.is_some());
+    let mut items: Vec<_> = cut.filter_map(|o| last_item.remove(&o.0)).collect();
+    items.sort_by_key(|r| r.start);
     keep.extend(open.into_iter().map(|(a, b, _)| a..b));
     keep.sort_by_key(|r| r.start);
-    // (a kept `\item` has a space after it, or the text that follows would join its name)
-    // (a kept `\begin` or `\end` stands on a line of its own: run into the text beside it, the
-    // paragraph would no longer end where its environment does)
-    let mut text = String::new();
-    let own_line = src[..lo].is_empty() || src[..lo].ends_with('\n');
-    let line_after = src[hi..].is_empty() || src[hi..].starts_with('\n');
-    for (n, r) in keep.iter().enumerate() {
-        let part = &src[r.clone()];
-        let env = part.starts_with("\\begin{") || part.starts_with("\\end{");
-        if env && !(text.is_empty() && own_line) && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(part);
-        if part == "\\item" {
-            text.push(' ');
-        }
-        if env && !(n + 1 == keep.len() && line_after) {
-            text.push('\n');
-        }
+    // (`group_command` steps back over the groups before, so the `}` of `}{` can be in both)
+    keep.dedup_by(|next, r| {
+        let over = next.start < r.end;
+        r.end = if over { r.end.max(next.end) } else { r.end };
+        over
+    });
+    (keep, items)
+}
+
+/// Whether what each text has of groups and environments that are not whole in it is the same: one
+/// in the other's place closes what it closed.
+pub fn same_unpaired(a: &str, b: &str) -> bool {
+    let parts = |s: &'_ str| -> Vec<String> {
+        let all = unpaired(s, 0, s.len()).0.into_iter();
+        all.map(|r| s[r].to_string()).collect()
+    };
+    parts(a) == parts(b)
+}
+
+/// `r` of `src` as a copy of it elsewhere has it: without the markup whose other half is outside.
+pub fn copied(src: &str, r: Range<usize>) -> String {
+    let (mut out, mut from) = (String::new(), r.start);
+    for part in unpaired(src, r.start, r.end).0 {
+        out.push_str(&src[from..part.start]);
+        from = part.end;
     }
-    Edit {
-        range: lo..hi,
-        // where the selection began: typing goes on in the formatting there, as in Word
-        caret: lo,
-        text,
-    }
+    (out + &src[from..r.end]).trim().to_string()
 }
 
 /// Headings: Enter inside one splits it in two, as it splits formatting.
-const HEADINGS: &[&str] = &[
+pub(super) const HEADINGS: &[&str] = &[
     "part",
     "chapter",
     "section",
@@ -1086,10 +1154,11 @@ fn split_at(src: &str, text: Range<usize>, off: usize) -> Option<Split> {
     let mut off = off;
     let mut groups = open_groups(&src[text.clone()], text.start, off);
     while let Some(&(_, start, open)) = groups.last() {
-        let close = group_close(src, open).unwrap_or(text.end);
-        if !glyphmap::has_visible(&src[off..close]) {
-            off = close + 1;
-        } else if !glyphmap::has_visible(&src[open + 1..off]) {
+        // (a `}` in a comment before the caret is not the group's, nor one past the text)
+        let close = group_close(src, open).filter(|c| (off..text.end).contains(c));
+        if !glyphmap::has_visible(&src[off..close.unwrap_or(text.end)]) {
+            off = close.map_or(text.end, |c| c + 1);
+        } else if off <= open || !glyphmap::has_visible(&src[open + 1..off]) {
             off = start;
         } else {
             break;
@@ -1499,7 +1568,7 @@ fn pending_format(
 }
 
 /// Environments a block that is not a float may go inside: plain alignment, quotes, lists.
-const BLOCKS_INSIDE: &[&str] = &[
+pub(super) const BLOCKS_INSIDE: &[&str] = &[
     "document",
     "center",
     "flushleft",
@@ -1980,6 +2049,66 @@ mod tests {
     }
 
     #[test]
+    fn enter_after_an_address_with_a_percent_sign() {
+        let at = |s: &str| (s.replace('|', ""), s.find('|').unwrap());
+        for link in [
+            r"\url{https://a.org/my%20data}",
+            r"\href{https://a.org/a%20b}{the site}",
+            r"\href[page=1]{https://a.org/a%20b}{the site}",
+            r"\verb+50%{+",
+        ] {
+            let par = |to: &str| format!("See {link} and {to}more.");
+            let (s, off) = at(&par("|"));
+            let new = enter_in_paragraph(&s, 0..s.len(), off, false).unwrap();
+            assert_eq!(apply(&s, &new), par("\n\n|"));
+            let new = line_break(&s, 0..s.len(), off).unwrap();
+            assert_eq!(apply(&s, &new), par("\\\\\n|"));
+            // a footnote stays where it is typed
+            assert_eq!(box_spot(&s, 0..s.len(), off), off, "{link}");
+
+            let list =
+                |to: &str| format!("\\begin{{itemize}}\n\\item {}\n\\end{{itemize}}", par(to));
+            let (s, off) = at(&list("|"));
+            let it = item_at(&s, off).unwrap();
+            let new = enter_in_item(&s, &it, off).unwrap();
+            assert_eq!(apply(&s, &new), list("\n\\item |"));
+            let new = line_break(&s, it.text.clone(), off).unwrap();
+            assert_eq!(apply(&s, &new), list("\\\\\n|"));
+        }
+        // in the address itself there is no break, and no footnote
+        let (s, off) = at(r"See \url{https://a.org/my%20|data} and more.");
+        assert_eq!(enter_in_paragraph(&s, 0..s.len(), off, false), None);
+        assert_eq!(box_spot(&s, 0..s.len(), off), s.len());
+    }
+
+    #[test]
+    fn enter_where_braces_do_not_match() {
+        // a `}` in a comment closes nothing
+        assert_eq!(
+            enter("\\textbf{one % old}\ntwo |three} four").unwrap(),
+            "\\textbf{one % old}\ntwo }\n\n\\textbf{|three} four"
+        );
+        // one that is lost, or two, at every place in the text
+        for s in [
+            r"egin{\begin{\begin{\begin{\\begin{\be",
+            r"Some \textbf{bold \emph{text",
+            r"A \textbf{b} word\footnote{See \emph{this",
+            r"{{{x\item[{{\title{{]{{y{z",
+            r"\section{Heat \emph{flow \label{a}",
+        ] {
+            let doc = format!("{s}\n\nNext one.");
+            for src in [s, &doc] {
+                for off in 0..=s.len() {
+                    for soft in [false, true] {
+                        let _ = enter_in_paragraph(src, 0..s.len(), off, soft);
+                    }
+                    let _ = line_break(src, 0..s.len(), off);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_soft_enter_breaks_the_line_twice_not_the_paragraph() {
         let soft = |src: &str| {
             let off = src.find('|').unwrap();
@@ -2110,6 +2239,33 @@ mod tests {
         assert_eq!(del("a |b \\begin{center}x\\end{center} c| d"), "a | d");
         assert!(balanced("\\textbf{a} \\begin{center}b\\end{center}"));
         assert!(!balanced("bo} x \\textbf{y"));
+    }
+
+    #[test]
+    fn deleting_a_listing_or_an_address_leaves_no_brace_of_it() {
+        for block in [
+            "Words with \\verb|a{b| in them.",
+            "Words with \\Verb+}+ in them.",
+            "\\begin{verbatim}\n\\begin{figure} }\n\\end{verbatim}",
+            "\\begin{lstlisting}[language=C]\nif (a) {\n\\end{lstlisting}",
+            "See \\url{http://a.b/c%20d} for it.",
+        ] {
+            let src = format!("One.\n\n{block}\n\nTwo.");
+            assert_eq!(delete_range(&src, 6, 6 + block.len()).text, "", "{block}");
+            assert_eq!(copied(&src, 6..6 + block.len()), block);
+        }
+        // into a listing: it keeps both of its ends
+        let src = "One two.\n\\begin{verbatim}\na { b\nc } d\n\\end{verbatim}";
+        let (lo, hi) = (src.find("two").unwrap(), src.find(" } d").unwrap());
+        assert_eq!(delete_range(src, lo, hi).text, "\n\\begin{verbatim}\n");
+    }
+
+    #[test]
+    fn markup_that_stays_does_so_once_where_a_group_opens_after_one_that_closes() {
+        let src = "\\textcolor{red\n\n}{One.\n\nTwo.}";
+        let (lo, hi) = (src.find("}{").unwrap(), src.find("One.").unwrap() + 4);
+        assert_eq!(delete_range(src, lo, hi).text, "}{");
+        assert_eq!(copied(src, lo..hi), "One.");
     }
 
     #[test]

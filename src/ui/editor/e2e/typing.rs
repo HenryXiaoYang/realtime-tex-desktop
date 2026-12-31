@@ -1085,6 +1085,86 @@ fn a_nested_main_keeps_typing_out(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Papers in one environment where a line has the words of two paragraphs, with text after the
+/// environment: a heading that runs into its text, and a line just split by Enter.
+/// `cargo test --release a_line_of_two_paragraphs -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn a_line_of_two_paragraphs_in_an_environment(cx: &mut TestAppContext) {
+    let run_in = "\\documentclass[journal]{IEEEtran}\n\\usepackage{setspace}\n\\begin{document}\n\\begin{spacing}{1.2}\n\\section{Methods}\nWe measured the rate at two heats.\n\n\\subsubsection{How the rate of each enzyme was found}\nEvery sample was read three times and the mean of them was kept.\n\n\\subsubsection{Short}\nAnother paragraph of it.\n\\end{spacing}\n\nA last paragraph after it.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("run-in", run_in), "main.tex", 1);
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        for (heading, text) in [("How the", "the mean"), ("Short", "Another")] {
+            let at = |s: &str| d.source.find(s).unwrap();
+            assert_eq!(d.block_at(at(heading)), d.block_at(at(text)), "{heading}");
+        }
+    });
+    for (open_env, close) in [
+        ("\\begin{spacing}{1.5}", "\\end{spacing}"),
+        ("\\begin{multicols}{2}", "\\end{multicols}"),
+    ] {
+        let tex = format!(
+            "\\documentclass{{article}}\n\\usepackage{{setspace,multicol}}\n\\begin{{document}}\n{open_env}\nWe measured the rate of the enzyme at two heats. Then we compared the sums in one table.\n\nA second paragraph in it.\n{close}\n\nA last paragraph after it.\n\\end{{document}}\n"
+        );
+        let (doc, cx) = open(cx, scratch("split-line", &tex), "main.tex", 1);
+        doc.update_in(cx, |d, _, cx| {
+            let at = d.source.find("two heats.").unwrap() + "two heats.".len();
+            d.set_caret(at, cx);
+            d.enter(false, cx);
+            d.type_text("New ", false, cx);
+        });
+        calm(cx, &doc);
+        let want = tex.replace("heats. Then", "heats. \n\nNew Then");
+        assert_eq!(super::src(cx, &doc), want);
+    }
+}
+
+/// A format over all of a paper with a formula, a table and a picture typesets, and one undo takes
+/// it back. `cargo test --release a_format_over_everything_typesets -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore]
+fn a_format_over_everything_typesets(cx: &mut TestAppContext) {
+    use super::super::FormatOp;
+    use crate::document::format::Size;
+    let tex = "\\documentclass{article}\n\\usepackage{amsmath,graphicx}\n\\begin{document}\n\\section{Heat}\\label{s}\nText before \\ref{e}.\n\\begin{equation}\\label{e}\n  E = mc^2\n\\end{equation}\nText after.\n\n\\begin{align*}\n  a &= b \\\\\n  c &= d\n\\end{align*}\n\n\\begin{table}[ht]\n  \\centering\n  \\caption{Rates}\n  \\begin{tabular}{lr}\n    \\hline\n    Name & \\multicolumn{1}{c}{Rate} \\\\\n    \\hline\n    One & 2 \\\\\n  \\end{tabular}\n\\end{table}\n\n\\begin{figure}[ht]\n  \\centering\n  \\includegraphics[width=2cm]{pic.png}\n  \\caption{A picture}\n\\end{figure}\n\nThe end.\n\\end{document}\n";
+    // (its paragraphs are found by the app where they are all in an environment)
+    let wrapped = tex.replace("\\begin{document}", "\\begin{document}\n\\begin{sloppypar}");
+    let wrapped = wrapped.replace("\\end{document}", "\\end{sloppypar}\n\\end{document}");
+    for (name, tex) in [("format-all", tex), ("format-wrapped", &wrapped)] {
+        let (doc, cx) = open(cx, scratch(name, tex), "main.tex", 4);
+        for op in [
+            FormatOp::Inline("textbf"),
+            FormatOp::Inline("sout"),
+            FormatOp::Color("red".into()),
+            FormatOp::Size(Size::Named("large")),
+        ] {
+            let what = format!("{name} {op:?}");
+            let press = |cx: &mut gpui_kit::VisualTestContext| {
+                doc.update_in(cx, |d, window, cx| {
+                    d.select_all_text(cx);
+                    d.format(op.clone(), window, cx);
+                });
+                super::src(cx, &doc)
+            };
+            let new = press(cx);
+            assert!(new.contains("  E = mc^2\n") && new != tex, "{what}: {new}");
+            super::typesets_and_undoes(cx, &doc, tex, &what);
+            if let FormatOp::Inline(cmd) = op {
+                press(cx);
+                calm(cx, &doc);
+                let off = press(cx);
+                assert!(!off.contains(&format!("\\{cmd}{{")), "{what}, again: {off}");
+                for _ in 0..2 {
+                    doc.update_in(cx, |d, window, cx| d.undo(window, cx));
+                }
+                assert_eq!(super::src(cx, &doc), tex, "{what}, undone");
+                calm(cx, &doc);
+            }
+        }
+    }
+}
+
 /// Alignment and a font change what is typeset, not only the source: a centred line starts
 /// further across, a sans word is in another font; over text that has its own, the new one wins.
 /// `cargo test --release format_changes_the_pages -- --ignored --nocapture`.

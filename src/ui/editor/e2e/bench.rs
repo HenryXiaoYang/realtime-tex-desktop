@@ -157,9 +157,21 @@ impl Bench {
             self.place(false);
             self.time(feature, false, |b| open(b));
             if !typed.is_empty() {
+                // the next frames, which hand the keys to its field
+                for _ in 0..3 {
+                    self.cx.run_until_parked();
+                    self.cx.update(|window, cx| {
+                        window.simulate_next_frame(cx);
+                        window.draw(cx).clear(cx);
+                    });
+                }
+                let before = self.source().len();
                 self.time(&format!("{feature}, type a letter"), false, |b| {
                     b.cx.simulate_input(&typed[..1])
                 });
+                // (an equation goes in as it is typed)
+                let grown = self.source().len() == before + 1;
+                assert!(!grown, "{feature}: the letter went into the text");
             }
             self.time(&format!("{feature}, close"), false, |b| b.keys("escape"));
         }

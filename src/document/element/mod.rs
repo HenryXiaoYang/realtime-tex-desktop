@@ -15,7 +15,7 @@ mod table;
 mod value;
 mod wrap;
 
-use super::caret::item_at;
+use super::caret::{Item, item_at};
 use super::scan;
 use document::{document_fields, set_document};
 use equation::{equation_fields, set_equation};
@@ -100,16 +100,26 @@ pub(super) fn change(range: Range<usize>, text: impl Into<String>) -> Option<Cha
 
 /// The element for `block` (a block's source range), with the caret at `at`.
 pub fn element_at(src: &str, block: Option<Range<usize>>, at: usize) -> Element {
+    element_in(src, block, at, item_at(src, at))
+}
+
+/// `element_at`, with the list's `item` that `at` is in already known.
+pub fn element_in(
+    src: &str,
+    block: Option<Range<usize>>,
+    at: usize,
+    item: Option<Item>,
+) -> Element {
     let doc = Element {
         kind: Kind::Document,
         range: 0..src.len(),
     };
     // in a figure, a table or a formula inside a list's item: that
-    if let Some(el) = inner_element(src, at) {
+    if let Some(el) = item.as_ref().and_then(|it| inner_element(src, at, it)) {
         return el;
     }
     // in a list item: the list (the innermost one)
-    if let Some(it) = item_at(src, at)
+    if let Some(it) = item
         && block
             .as_ref()
             .is_none_or(|b| b.start <= it.list.start || it.list.contains(&b.start))
@@ -160,10 +170,9 @@ pub fn element_at(src: &str, block: Option<Range<usize>>, at: usize) -> Element 
     Element { kind, range: b }
 }
 
-/// The figure, table or display formula `at` is in when it sits inside a list.
-fn inner_element(src: &str, at: usize) -> Option<Element> {
-    let it = item_at(src, at)?;
-    let envs = scan::envs_at(src, at);
+/// The figure, table or display formula `at` is in when it sits inside a list, in its item `it`.
+fn inner_element(src: &str, at: usize, it: &Item) -> Option<Element> {
+    let envs = scan::envs_at(&src[it.list.start..at], at);
     let env = envs.last()?;
     // a table's cells: the float around them, which has the caption
     let float = envs

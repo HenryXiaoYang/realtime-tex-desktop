@@ -364,7 +364,7 @@ pub fn label_at_key(src: &str, key: &str) -> Option<(usize, Label)> {
         if src[at + 7..close].trim() != key {
             return None;
         }
-        let (kind, title) = what_is_labelled(src, at);
+        let (kind, title) = what_is_labelled(src, at, Envs::new(src).open_at(at));
         Some((
             at,
             Label {
@@ -379,6 +379,7 @@ pub fn label_at_key(src: &str, key: &str) -> Option<(usize, Label)> {
 /// The labels in `src`, in order.
 pub fn labels(src: &str) -> Vec<Label> {
     let mut out = vec![];
+    let mut envs = Envs::new(src);
     let mut from = 0;
     while let Some(i) = src[from..].find("\\label{").map(|i| i + from) {
         from = i + 7;
@@ -389,7 +390,7 @@ pub fn labels(src: &str) -> Vec<Label> {
         if key.is_empty() || in_comment(src, i) {
             continue;
         }
-        let (kind, title) = what_is_labelled(src, i);
+        let (kind, title) = what_is_labelled(src, i, envs.open_at(i));
         out.push(Label { key, kind, title });
     }
     out
@@ -488,39 +489,50 @@ pub fn tex_tree(
     out
 }
 
-/// The kind of thing the `\label` at `at` names, and its title.
-fn what_is_labelled(src: &str, at: usize) -> (&'static str, String) {
-    // the innermost environment open at `at`
-    let before = &src[..at];
-    let mut depth: Vec<&str> = vec![];
-    let mut pos = 0;
-    while pos < before.len() {
-        let b = before[pos..].find("\\begin{").map(|j| j + pos);
-        let e = before[pos..].find("\\end{").map(|j| j + pos);
-        let (k, open) = match (b, e) {
-            (Some(b), Some(e)) if b < e => (b, true),
-            (Some(b), None) => (b, true),
-            (_, Some(e)) => (e, false),
-            (None, None) => break,
-        };
-        let name_at = k + if open { 7 } else { 5 };
-        if in_comment(src, k) {
-            pos = name_at;
-            continue;
+/// The environments open at one place of a text after another, in one reading of it.
+struct Envs<'a> {
+    src: &'a str,
+    /// The backslashes not read yet.
+    ahead: std::iter::Peekable<std::str::MatchIndices<'a, char>>,
+    /// The names of the open environments, without a star, outermost first.
+    open: Vec<&'a str>,
+}
+
+impl<'a> Envs<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            ahead: src.match_indices('\\').peekable(),
+            open: vec![],
         }
-        let name = before[name_at..]
-            .split('}')
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('*');
-        if open {
-            depth.push(name);
-        } else if let Some(p) = depth.iter().rposition(|n| *n == name) {
-            depth.truncate(p);
-        }
-        pos = name_at;
     }
-    let env = depth.iter().rev().find(|n| {
+
+    /// Those open at `at`, which is not before the last place asked about.
+    fn open_at(&mut self, at: usize) -> &[&'a str] {
+        while let Some((i, _)) = self.ahead.next_if(|(i, _)| *i < at) {
+            let rest = &self.src[i + 1..];
+            let begin = rest.strip_prefix("begin{");
+            let Some(rest) = begin.or_else(|| rest.strip_prefix("end{")) else {
+                continue;
+            };
+            if in_comment(self.src, i) {
+                continue;
+            }
+            let name = rest.split('}').next().unwrap_or("").trim_end_matches('*');
+            if begin.is_some() {
+                self.open.push(name);
+            } else if let Some(p) = self.open.iter().rposition(|n| *n == name) {
+                self.open.truncate(p);
+            }
+        }
+        &self.open
+    }
+}
+
+/// The kind of thing the `\label` at `at` names, with the environments `open` there, and its title.
+fn what_is_labelled(src: &str, at: usize, open: &[&str]) -> (&'static str, String) {
+    let before = &src[..at];
+    let env = open.iter().rev().find(|n| {
         matches!(
             **n,
             "figure"
@@ -535,7 +547,7 @@ fn what_is_labelled(src: &str, at: usize) -> (&'static str, String) {
     });
     let caption = || {
         // a \caption in the same environment, before or after the label
-        let start = depth
+        let start = open
             .last()
             .and_then(|n| before.rfind(&format!("\\begin{{{n}")))
             .unwrap_or(at);

@@ -3,7 +3,9 @@
 use super::scan::{DISPLAYS, is_cmd};
 use super::{PlacedRow, Preview};
 use crate::engine::Span;
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::ops::Range;
 
 #[derive(Clone)]
@@ -146,35 +148,76 @@ pub fn moved_offsets<'a>(old: &'a str, new: &'a str) -> impl Fn(usize) -> usize 
 /// A piece of the old text: where it starts, where it starts now, what it read and what it reads.
 type Part<'a> = (usize, usize, &'a str, &'a str);
 
-/// The lines that are once in `a` and once in `b`, as many of them as are in the same order in
-/// both: they are the same line, whatever changed around them. A blank line, or one that only
-/// opens or closes an environment, says too little to be one.
-fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+/// Where each of what is once in `a` and once in `b` is in both.
+pub(super) fn once_in_both<T: Eq + Hash>(
+    a: impl Iterator<Item = T> + Clone,
+    b: impl Iterator<Item = T>,
+) -> Vec<(usize, usize)> {
     // (times in `a`, times in `b`, where in `b`)
-    let mut seen: HashMap<&str, (usize, usize, usize)> = HashMap::new();
-    for line in a {
-        seen.entry(line).or_default().0 += 1;
+    let mut seen: HashMap<T, (usize, usize, usize)> = HashMap::new();
+    for x in a.clone() {
+        seen.entry(x).or_default().0 += 1;
     }
-    for (j, line) in b.iter().enumerate() {
-        if let Some(e) = seen.get_mut(line) {
+    for (j, x) in b.enumerate() {
+        if let Some(e) = seen.get_mut(&x) {
             (e.1, e.2) = (e.1 + 1, j);
+        }
+    }
+    a.enumerate()
+        .filter_map(|(i, x)| match seen[&x] {
+            (1, 1, j) => Some((i, j)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The paragraphs that are whole once in `a` and once in `b`, line by line, and the other lines that
+/// are, as many of them as are in the same order in both: they are the same, whatever changed around
+/// them. A blank line, or one that only opens or closes an environment, says too little to be one.
+fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+    fn paragraphs<'a>(lines: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> + Clone {
+        let edge = |line: &str| line == "\\begin{document}" || line == "\\end{document}";
+        lines.split(move |line| line.trim().is_empty() || edge(line.trim()))
+    }
+    let starts = |lines: &[&str]| -> Vec<usize> {
+        let next = |at: &mut usize, p: &[&str]| Some(std::mem::replace(at, *at + p.len() + 1));
+        paragraphs(lines).scan(0, next).collect()
+    };
+    let (in_a, in_b) = (starts(a), starts(b));
+    let mut whole = vec![false; a.len()];
+    let mut pairs = vec![];
+    for (p, q) in once_in_both(paragraphs(a), paragraphs(b)) {
+        let blank = in_a.get(p + 1).map_or(a.len(), |next| next - 1);
+        for k in 0..blank - in_a[p] {
+            whole[in_a[p] + k] = true;
+            pairs.push((in_a[p] + k, in_b[q] + k));
         }
     }
     let tells = |line: &str| {
         let line = line.trim_start();
         !line.is_empty() && !line.starts_with("\\begin{") && !line.starts_with("\\end{")
     };
-    let pairs: Vec<(usize, usize)> = a
-        .iter()
-        .enumerate()
-        .filter_map(|(i, line)| match seen[line] {
-            (1, 1, j) if tells(line) => Some((i, j)),
-            _ => None,
-        })
-        .collect();
-    // the run that rises in `b` with the most text in it, so that one long line outweighs a short
-    // `\]` that happens to be alone. `most[n]` is a Fenwick tree over `b`: (bytes, pair + 1).
-    let mut most = vec![(0, 0); b.len() + 1];
+    let mut lines = once_in_both(a.iter(), b.iter());
+    lines.retain(|&(i, _)| !whole[i] && tells(a[i]));
+    pairs.extend(lines);
+    pairs.sort();
+    // a whole paragraph outweighs any line of one that changed, which may be another's now
+    // (`\[ a = 1 \]`), and one long line a short one that happens to be alone
+    let all: usize = a.iter().map(|line| line.len()).sum();
+    rising(&pairs, b.len(), |i| {
+        a[i].len() * if whole[i] { all } else { 1 }
+    })
+}
+
+/// Of `pairs`, in the order of their first, the heaviest run in which the second (under `width`)
+/// rises too.
+pub(super) fn rising(
+    pairs: &[(usize, usize)],
+    width: usize,
+    weight: impl Fn(usize) -> usize,
+) -> Vec<(usize, usize)> {
+    // `most[n]` is a Fenwick tree over the seconds: (weight, pair + 1)
+    let mut most = vec![(0, 0); width + 1];
     let mut before = vec![0; pairs.len()];
     let mut last = (0, 0);
     for (k, &(i, j)) in pairs.iter().enumerate() {
@@ -184,10 +227,10 @@ fn anchors(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
             n &= n - 1;
         }
         before[k] = under.1;
-        let here = (under.0 + a[i].len(), k + 1);
+        let here = (under.0 + weight(i), k + 1);
         last = last.max(here);
         let mut n = j + 1;
-        while n <= b.len() {
+        while n <= width {
             most[n] = most[n].max(here);
             n = (n | (n - 1)) + 1;
         }
@@ -285,7 +328,7 @@ fn moved_column(was: &str, is: &str, c: usize) -> usize {
 
 /// Until the next layout, editing one paragraph leaves the placed lines unchanged.
 /// Re-trim just that span and shift later offsets. Fall back to full placement for
-/// multi-span edits, stale spans, input-only spans and display-math splits.
+/// multi-span edits, stale spans, input-only spans and an edit that cuts a block or joins two.
 pub fn shift_blocks(
     blocks: &mut [Block],
     spans: &[Span],
@@ -309,24 +352,62 @@ pub fn shift_blocks(
     let Some(old) = src.get(start..sp.range.end) else {
         return false;
     };
-    let mut candidates = blocks.iter().enumerate().filter(|(_, b)| b.span == sp.id);
-    let Some((ix, block)) = candidates.next() else {
+    let mut own = blocks.iter().enumerate().filter(|(_, b)| b.span == sp.id);
+    let Some((mut ix, first)) = own.next() else {
         return false;
     };
-    if candidates.next().is_some()
-        || block.range != trim(src, start..sp.range.end)
-        || prints_nothing(old)
-    {
+    // (its formulas and what is in it are blocks of their own)
+    let several = own.next().is_some();
+    let mut start = start;
+    let mut old = old;
+    if several {
+        // the block with the edit in it, or in the spaces after it on its line
+        let holds = |b: &Block| {
+            let after = src.get(b.range.end..edit.end);
+            b.span == sp.id
+                && b.range.start <= edit.start
+                && (edit.end <= b.range.end
+                    || after.is_some_and(|s| s.trim_matches([' ', '\t']).is_empty()))
+        };
+        let Some(k) = blocks.iter().position(holds) else {
+            return false;
+        };
+        (ix, start) = (k, blocks[k].range.start);
+        old = &src[start..blocks[k].range.end.max(edit.end)];
+    } else if first.range != trim(src, start..sp.range.end) {
+        return false;
+    }
+    if prints_nothing(old) {
         return false;
     }
     let mut new = old.to_owned();
     new.replace_range(edit.start - start..edit.end - start, text);
     let range = trim(&new, 0..new.len());
-    if prints_nothing(&new) || can_split_display_math(&sp.kind, &new, range.clone()) {
+    let cut = match several {
+        true => {
+            let whole = |t: &str| {
+                let parts = split_display_math(t, 0..t.len()).into_iter();
+                let shown: Vec<bool> = parts.map(|p| p.1).collect();
+                // (an opened formula goes on to the end of the next one, and a comment or a `\` at
+                // the end over what is after the block on its line)
+                let marks = ["\\[", "\\]", "$$"].map(|m| t.matches(m).count());
+                let last = t.rsplit('\n').next().unwrap_or(t);
+                let goes_on = t.ends_with('\\') || super::scan::comment_start(last).is_some();
+                super::wrapped::one_piece(t).map(|is| (is, shown, marks, goes_on))
+            };
+            whole(old).is_none() || whole(old) != whole(&new)
+        }
+        false => {
+            can_split_display_math(&sp.kind, &new, range.clone())
+                || super::wrapped::is_cut(&sp.kind, &new)
+        }
+    };
+    if prints_nothing(&new) || cut {
         return false;
     }
     for b in &mut *blocks {
-        if b.range.start > edit.end {
+        // (one may begin right where the other ends)
+        if b.range.start >= edit.end {
             b.range.start = b.range.start - edit.len() + text.len();
             b.range.end = b.range.end - edit.len() + text.len();
         }
@@ -336,15 +417,17 @@ pub fn shift_blocks(
 }
 
 pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
-    let spans: Vec<&Span> = spans
+    let mut spans: Vec<Cow<Span>> = spans
         .iter()
         .filter(|sp| {
             !matches!(sp.kind.as_str(), "Preamble" | "Trailer")
                 && src.get(sp.range.start..sp.range.end).is_some()
         })
+        .map(Cow::Borrowed)
         .collect();
     let mut rows: Vec<Vec<PlacedRow>> = spans.iter().map(|sp| preview.unit_rows(sp.id)).collect();
     let mut free = preview.unplaced_rows();
+    super::wrapped::unwrap(&mut spans, src, &mut rows, &mut free, preview);
     give_front(&spans, src, &mut rows, &mut free, preview);
     give_unplaced_rows(&spans, src, &mut rows, free);
     give_unplaced_images(&spans, src, &mut rows, preview.unplaced_images());
@@ -356,9 +439,9 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         }
     }
     let mut out = vec![];
-    for (sp, rows) in spans.into_iter().zip(rows) {
+    for (sp, rows) in spans.iter().zip(rows) {
         let whole = trim(src, sp.range.start..sp.range.end);
-        if whole.is_empty() {
+        if whole.is_empty() || sp.kind == super::wrapped::EDGE {
             continue;
         }
         let segs = if can_split_display_math(&sp.kind, src, whole.clone()) {
@@ -366,10 +449,18 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         } else {
             vec![]
         };
-        // runs of rows with the same display flag, matched to the pieces in order
+        // runs of rows with the same display flag, matched to the pieces in order (TeX sets an
+        // empty line, of no height, over an equation that starts its paragraph)
         let mut runs: Vec<(bool, Vec<PlacedRow>)> = vec![];
+        // (a footnote's are at the foot, after all of them)
+        let mut notes = vec![None; rows.len()];
+        if segs.len() > 1 && src[whole.clone()].contains("\\footnote") {
+            let rows: Vec<_> = rows.iter().map(|r| &r.row).collect();
+            notes = super::glyphmap::note_rows(&rows, &src[whole.clone()]);
+        }
         if segs.len() > 1 {
-            for r in rows.iter().cloned() {
+            let text = rows.iter().zip(&notes).filter(|(_, note)| note.is_none());
+            for r in text.map(|r| r.0).filter(|r| r.bbox[1] < r.bbox[3]).cloned() {
                 match runs.last_mut() {
                     Some((d, v)) if *d == r.display => v.push(r),
                     _ => runs.push((r.display, vec![r])),
@@ -380,11 +471,16 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
             && runs.len() == segs.len()
             && runs.iter().zip(&segs).all(|((d, _), (_, m))| d == m)
         {
-            for ((_, rows), (range, _)) in runs.into_iter().zip(segs) {
+            for ((_, mut lines), (range, _)) in runs.into_iter().zip(segs) {
+                let here = |note: &Option<usize>| {
+                    note.is_some_and(|at| range.contains(&(whole.start + at)))
+                };
+                let own = rows.iter().zip(&notes).filter(|(_, note)| here(note));
+                lines.extend(own.map(|r| r.0.clone()));
                 out.push(Block {
                     span: sp.id,
                     range,
-                    rows,
+                    rows: lines,
                 });
             }
         } else {
@@ -423,7 +519,7 @@ fn only_inputs(text: &str) -> bool {
 
 /// Whether `text` typesets no lines of its own: `\input`s, comments, page breaks, matter switches
 /// and counter/page-style declarations.
-fn prints_nothing(text: &str) -> bool {
+pub(super) fn prints_nothing(text: &str) -> bool {
     if only_inputs(text) {
         return true;
     }
@@ -497,7 +593,7 @@ fn prints_nothing(text: &str) -> bool {
 /// The lines the abstract and the keywords print on, given to the span they are written in: a class
 /// prints them with its title, as `\maketitle`'s lines or nobody's.
 fn give_front(
-    spans: &[&Span],
+    spans: &[Cow<Span>],
     src: &str,
     rows: &mut [Vec<PlacedRow>],
     free: &mut Vec<PlacedRow>,
@@ -508,7 +604,7 @@ fn give_front(
         let Some(words) = super::front::inside(src, part) else {
             continue;
         };
-        let holds = |sp: &&Span| sp.range.start <= words.start && words.end <= sp.range.end;
+        let holds = |sp: &Cow<Span>| sp.range.start <= words.start && words.end <= sp.range.end;
         let Some(own) = spans.iter().position(holds) else {
             continue;
         };
@@ -600,7 +696,7 @@ fn word_set(text: &str) -> Vec<String> {
 /// abstract expanded by `\maketitle`) match the span whose words they print, and remaining units
 /// distribute across the unplaced macro/body spans in order.
 fn give_unplaced_rows(
-    spans: &[&Span],
+    spans: &[Cow<Span>],
     src: &str,
     rows: &mut [Vec<PlacedRow>],
     free: Vec<PlacedRow>,
@@ -740,7 +836,7 @@ fn give_unplaced_rows(
 /// ships in `dl.other` with no `dl.lines` entry) get the unowned image box between their placed
 /// neighbours.
 fn give_unplaced_images(
-    spans: &[&Span],
+    spans: &[Cow<Span>],
     src: &str,
     rows: &mut [Vec<PlacedRow>],
     images: Vec<(u32, [f64; 4])>,
@@ -780,6 +876,7 @@ fn give_unplaced_images(
         used[idx] = true;
         let line = crate::engine::Line {
             unit: None,
+            par: None,
             x: bbox[0],
             y: bbox[3],
             w: bbox[2] - bbox[0],
@@ -868,6 +965,196 @@ mod tests {
         let mut bs = blocks(&spans, src, &preview);
         assert!(!shift_blocks(&mut bs, &spans, src, 4..4, "$$x$$"));
         assert!(!shift_blocks(&mut bs, &spans, src, 3..offset + 1, ""));
+    }
+
+    /// A paper in one environment: its paragraphs, headings, lists and formulas are blocks, as they
+    /// are without it, and an edit in one leaves the blocks that finding them again gives.
+    #[test]
+    fn a_body_in_one_environment_is_cut_into_its_blocks() {
+        let parts = [
+            "\\maketitle",
+            "\\section{One \\emph{b}}\\label{a}",
+            "First words, \\verb|{| 5\\% of them.\n% why\nand more.",
+            "Text \\[ a = b \\] after it.",
+            "\\begin{itemize}\n\\item one\n\n\\item two\n\\end{itemize}",
+            "\\begin{verbatim}\n\\section{no}\n\n\\end{verbatim}",
+            "{\\small In a group.",
+            "And on.}",
+            "\\begin{table}\nx & y\n\\end{table}",
+            "Last é.",
+        ];
+        let body = parts.join("\n\n") + "\n";
+        for (open, close) in [
+            ("\\begin{spacing}{1.5}", "\\end{spacing}"),
+            ("\\begin{CJK*}{UTF8}{gbsn}", "\\end{CJK*}"),
+            ("\\begin{mine}[a]", "\\end{mine}"),
+        ] {
+            let src = format!("{open}\n{body}{close}\n");
+            let all = |src: &str| {
+                let range = crate::engine::ByteRange {
+                    start: 0,
+                    end: src.len(),
+                };
+                let kind = "Env".into();
+                let span = [Span { id: 1, range, kind }];
+                (blocks(&span, src, &Preview::default()), span)
+            };
+            let ranges = |bs: &[Block]| bs.iter().map(|b| b.range.clone()).collect::<Vec<_>>();
+            let (whole, span) = all(&src);
+            let texts: Vec<&str> = whole.iter().map(|b| &src[b.range.clone()]).collect();
+            assert_eq!(texts, parts);
+            let mut kept = 0;
+            for (at, c) in src.char_indices() {
+                for (len, text) in [
+                    (0, "x"),
+                    (0, " "),
+                    (0, "\n"),
+                    (0, "\n\n"),
+                    (0, "%"),
+                    (0, "\\"),
+                    (0, "}"),
+                    (0, "\\["),
+                    (0, "\\begin{quote}"),
+                    (0, "\\end{spacing}"),
+                    (c.len_utf8(), ""),
+                    (c.len_utf8(), "x y"),
+                ] {
+                    let edit = at..at + len;
+                    let mut now = src.clone();
+                    now.replace_range(edit.clone(), text);
+                    let mut shifted = whole.clone();
+                    if shift_blocks(&mut shifted, &span, &src, edit, text) {
+                        kept += 1;
+                        assert_eq!(
+                            ranges(&shifted),
+                            ranges(&all(&now).0),
+                            "{at} {text:?} {now}"
+                        );
+                    }
+                }
+            }
+            // typing in the text finds nothing again
+            for word in ["words", "more", "after", "one", "two", "Last"] {
+                let at = src.find(word).unwrap() + 1;
+                assert!(
+                    shift_blocks(&mut whole.clone(), &span, &src, at..at, "x"),
+                    "{word}"
+                );
+            }
+            assert!(kept > 500, "{kept}");
+        }
+    }
+
+    /// The `n`th line of a page, a paragraph of its own.
+    fn line(n: usize, h: f64, gsign: i64, text: &str) -> serde_json::Value {
+        let y = n as f64 * 1e6;
+        let glyphs = text.chars().enumerate().filter(|g| g.1 != ' ');
+        let glyphs = glyphs
+            .map(|(i, c)| serde_json::json!(["g", 1, c as u32, 1, i as f64 * 4e5, y, 3e5, 0]));
+        serde_json::json!({"unit": 1, "par": n, "x": 0, "y": y, "w": 1e7, "h": h, "d": 0,
+            "gsign": gsign, "items": glyphs.collect::<Vec<_>>()})
+    }
+
+    /// TeX sets an empty line over an equation that starts its paragraph: the text after the
+    /// equation is a block of its own all the same, which takes the caret.
+    #[test]
+    fn text_after_an_equation_that_starts_its_paragraph_is_a_block() {
+        use crate::engine::{ByteRange, PageUpdate};
+        let (shown, after) = ("\\[ a = b \\]", "Text after it.");
+        let body = format!("{shown}\n{after}");
+        for (open, close) in [
+            ("", ""),
+            ("\\begin{spacing}{1.2}\nOne.\n\n", "\n\\end{spacing}"),
+        ] {
+            let src = format!("{open}{body}{close}");
+            let mut lines = vec![
+                line(2, 0.0, 1, ""),
+                line(3, 5e5, 0, "a = b"),
+                line(4, 5e5, 1, after),
+            ];
+            if !open.is_empty() {
+                lines.insert(0, line(1, 5e5, 1, "One."));
+            }
+            let page: PageUpdate = serde_json::from_value(serde_json::json!({"page": 1,
+                "dl": {"fonts": {"1": {"id": 1, "size": 655360.0}}, "lines": lines}}))
+            .unwrap();
+            let placed = serde_json::from_value(serde_json::json!({"par_id": 1, "fragments":
+                [{"page": 1, "first_line": 1, "x": 0, "xs": [0], "baselines": [2e6]}]}));
+            let mut preview = Preview::default();
+            preview.apply_layout(vec![page], 1, vec![placed.unwrap()], None);
+            let span = Span {
+                id: 1,
+                range: ByteRange {
+                    start: 0,
+                    end: src.len(),
+                },
+                kind: if open.is_empty() { "Body" } else { "Env" }.into(),
+            };
+            let all = blocks(&[span], &src, &preview);
+            let told: Vec<_> = all
+                .iter()
+                .map(|b| {
+                    let rows: Vec<_> = b.rows.iter().map(|r| &r.row).collect();
+                    let printed = crate::document::glyphmap::plain_text_of(&rows);
+                    (&src[b.range.clone()], printed)
+                })
+                .collect();
+            let last: Vec<_> = told.iter().rev().take(2).rev().cloned().collect();
+            assert_eq!(last, [(shown, "a = b".into()), (after, after.into())]);
+        }
+    }
+
+    /// A short heading keeps its line where a float of further on is over it on the page, or one of
+    /// before under it.
+    #[test]
+    fn a_heading_beside_a_float_has_its_line() {
+        use crate::engine::{ByteRange, PageUpdate};
+        let (heading, float) = (
+            "\\section{Soil}",
+            "\\begin{figure}[t]\n\\caption{Rates of heat in it}\n\\end{figure}",
+        );
+        let (one, two) = (
+            "We kept every sample cold.",
+            "Then they were all read twice.",
+        );
+        let caption = "Figure 1: Rates of heat in it";
+        for (parts, printed) in [
+            ([heading, one, float, two], [caption, "1 Soil", one, two]),
+            ([one, float, two, heading], [one, two, "1 Soil", caption]),
+        ] {
+            let src = format!(
+                "\\begin{{spacing}}{{1.2}}\n{}\n\\end{{spacing}}",
+                parts.join("\n\n")
+            );
+            let lines = printed
+                .iter()
+                .zip(1..)
+                .map(|(text, n)| line(n, 5e5, 1, text));
+            let page: PageUpdate = serde_json::from_value(serde_json::json!({"page": 1,
+                "dl": {"fonts": {"1": {"id": 1, "size": 655360.0}},
+                    "lines": lines.collect::<Vec<_>>()}}))
+            .unwrap();
+            let mut preview = Preview::default();
+            preview.apply_layout(vec![page], 1, vec![], None);
+            let span = Span {
+                id: 1,
+                range: ByteRange {
+                    start: 0,
+                    end: src.len(),
+                },
+                kind: "Env".into(),
+            };
+            for b in blocks(&[span], &src, &preview) {
+                let rows: Vec<_> = b.rows.iter().map(|r| &r.row).collect();
+                let is = crate::document::glyphmap::plain_text_of(&rows);
+                let want = match &src[b.range.clone()] {
+                    t if t == heading => "1 Soil",
+                    t if t == float => caption,
+                    t => t,
+                };
+                assert_eq!(is, want, "{src}");
+            }
+        }
     }
 
     #[test]

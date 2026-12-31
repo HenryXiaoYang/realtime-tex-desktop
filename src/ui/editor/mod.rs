@@ -528,6 +528,8 @@ pub struct Doc {
     resources: Arc<Mutex<render::Resources>>,
     layout_version: u64,
     cached_layout_pdf: std::cell::RefCell<Option<(u64, Option<PathBuf>, PathBuf)>>,
+    /// The last answer of [`Doc::item_at`]: the source it is of, the place, the item.
+    last_item: RefCell<(String, usize, Option<document::caret::Item>)>,
     /// The last typeset pages, up until rtex's first layout (see `saved_pages`).
     saved: Option<saved_pages::Saved>,
     /// The source revision of the last layout kept for the next opening, since rtex started.
@@ -839,6 +841,7 @@ impl Doc {
             resources,
             layout_version: 0,
             cached_layout_pdf: Default::default(),
+            last_item: Default::default(),
             saved: None,
             kept_revision: None,
             refresh_task: None,

@@ -1,7 +1,7 @@
 // A `tabular` in its source: where each cell's TeX is, and the edits that add and remove rows and
 // columns and size them. Cells are kept as the TeX they are (a `\multicolumn`, a nested
 // environment), so nothing is lost by editing the one beside it.
-use super::scan::comment_start;
+use super::scan::{comment_start, is_cmd};
 use std::ops::Range;
 
 pub struct Table {
@@ -38,14 +38,18 @@ const RULES: &[&str] = &[
 
 /// The first `\begin{tabular}{…}` in `block` (a range of `src`), parsed.
 pub fn find(src: &str, block: Range<usize>) -> Option<Table> {
-    let text = src.get(block.clone())?;
-    let begin = block.start + text.find("\\begin{tabular}")? + "\\begin{tabular}".len();
+    // (in `\\end{tabular}` the backslash is a row's end, and `end{tabular}` a cell's text)
+    let live = |r: Range<usize>, command: &str| {
+        let mut places = src.get(r.clone())?.match_indices(command);
+        places.find_map(|(i, _)| is_cmd(src.as_bytes(), r.start + i).then_some(r.start + i))
+    };
+    let begin = live(block.clone(), "\\begin{tabular}")? + "\\begin{tabular}".len();
     let open = begin + src[begin..].find(|c: char| !c.is_whitespace())?;
     if !src[open..].starts_with('{') {
         return None;
     }
     let close = group_end(src, open)?;
-    let end = close + 1 + src.get(close + 1..block.end)?.find("\\end{tabular}")?;
+    let end = live(close + 1..block.end, "\\end{tabular}")?;
     parse(src, open + 1..close, close + 1..end)
 }
 
@@ -1053,6 +1057,19 @@ pub fn apply(src: &str, mut changes: Vec<Change>) -> String {
 mod tests {
     use super::*;
     use crate::document::classes::BOOKTABS;
+
+    #[test]
+    fn a_rows_end_is_not_the_backslash_of_a_command() {
+        let find = |src: &str| {
+            let cells = |t: Table| t.rows.iter().map(|r| r.cells.len()).collect::<Vec<_>>();
+            find(src, 0..src.len()).map(cells)
+        };
+        assert_eq!(find(r"\begin{tabular}{ll}a & b \\end{tabular}"), None);
+        assert_eq!(find(r"\\begin{tabular}{ll}a & b \end{tabular}"), None);
+        let both =
+            r"x \\begin{tabular}{l} \begin{tabular}{ll}a & b \\end{tabular} & c \\\end{tabular}";
+        assert_eq!(find(both), Some(vec![2, 2]));
+    }
 
     #[test]
     fn a_table_takes_the_lines_of_a_journal_of_a_grid_or_none() {
