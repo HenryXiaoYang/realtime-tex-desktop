@@ -59,17 +59,25 @@ impl Workspace {
             doc.update(cx, |d, _| (d.path.clone(), std::mem::take(&mut d.notices)));
         for n in notices {
             // the tour's last step waits for a PDF made
-            if let (Some(t), Notice::Exported { path: Some(_), .. }) = (&mut self.tour, &n) {
+            if let (Some(t), Notice::Exported { path: Some(_), .. } | Notice::PdfKept(_)) =
+                (&mut self.tour, &n)
+            {
                 t.since.exported = true;
             }
             self.show_notice(doc.downgrade(), &path, n, window, cx);
         }
     }
 
-    /// Edits that were kept aside when their file could not be saved, and where.
+    /// Edits that were kept aside when their file could not be saved, and where; or the PDF that
+    /// an export as the app quit did not replace.
     pub(super) fn show_kept(&self, kept: Kept, window: &mut Window, cx: &mut App) {
+        let pdf = |p: &PathBuf| p.extension().is_some_and(|e| e == "pdf");
+        let title = match kept.path.as_ref().is_some_and(pdf) {
+            true => "The old PDF was kept",
+            false => "Unsaved edits kept",
+        };
         let note = note(ToastStatus::Warning, kept.message.clone())
-            .title("Unsaved edits kept")
+            .title(title)
             .id(notice_id(&kept.message, window));
         let label = if kept.path.is_some() {
             "Show"
@@ -234,6 +242,16 @@ impl Workspace {
                     "LaTeX made none. Fix the errors in Problems, then export again.",
                 )
                 .title("Couldn’t export the PDF")
+                .id(key("export")),
+                "Show Problems",
+                problems,
+            ),
+            Notice::PdfKept(pdf) => with_action(
+                note(
+                    ToastStatus::Warning,
+                    "The new one has LaTeX errors. Fix them in Problems, then export again, or export under another name.",
+                )
+                .title(format!("Kept the old {}", file_name(&pdf)))
                 .id(key("export")),
                 "Show Problems",
                 problems,

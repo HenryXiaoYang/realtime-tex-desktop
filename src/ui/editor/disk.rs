@@ -48,7 +48,8 @@ pub(crate) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
     Ok((text.replace("\r\n", "\n"), crlf))
 }
 
-/// Edits put aside when their file could not be saved: what to say of them, and where they are.
+/// Edits put aside when their file could not be saved, or a PDF not replaced as the app quit:
+/// what to say of it, and where it is.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Kept {
     pub message: String,

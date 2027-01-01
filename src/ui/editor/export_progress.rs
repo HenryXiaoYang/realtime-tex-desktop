@@ -54,7 +54,85 @@ fn seconds(s: u64) -> String {
     }
 }
 
+/// The PDF rtex made at `made` put at `out`: how many pages it has. One at `out` already gives way
+/// only to a whole PDF without LaTeX's errors (`ok`): None when it stays because of those.
+pub(super) fn put_in_place(made: &Path, out: &Path, ok: bool) -> Result<Option<usize>, String> {
+    let plain = |e| crate::ui::plain_error(&e);
+    let bytes = std::fs::read(made).map_err(plain)?;
+    let pages = viewer::validate_export(bytes.clone())
+        .map_err(|why| format!("The new PDF is damaged ({why})"))?;
+    if made == out {
+        return Ok(Some(pages));
+    }
+    let _ = std::fs::remove_file(made);
+    if !ok && out.exists() {
+        return Ok(None);
+    }
+    engine::project::write_whole(out, &bytes).map_err(plain)?;
+    Ok(Some(pages))
+}
+
+/// The app quits without the PDF it was to export: if there is one from before at `out`, the next
+/// window tells that it is, and `why`.
+pub(super) fn tell_not_replaced(out: &Path, why: &str) {
+    if out.exists() {
+        let message = format!("{} is not of your latest text: {why}", out.display());
+        let path = Some(out.to_path_buf());
+        tell_later(vec![Kept { message, path }]);
+    }
+}
+
 impl Doc {
+    /// Where the PDF exported as the app quits goes: it is of the whole document, and named after
+    /// its main file (a chapter's too).
+    pub(super) fn main_pdf(&self) -> PathBuf {
+        let main = document::main_for(&self.root, &self.path);
+        self.root.join(main).with_extension("pdf")
+    }
+
+    /// rtex asked for the PDF that goes to `out`, in its own folder first: it writes over what is
+    /// there, with LaTeX's errors or only in part. False when there is no rtex.
+    pub(super) fn ask_export(&mut self, out: &Path, cx: &mut Context<Self>) -> bool {
+        let build = self.build();
+        let Some(r) = self.rtex.as_mut() else {
+            return false;
+        };
+        // when LaTeX makes none, rtex hands out the one its last export left there, as a good one
+        // shortcut: not while that may still be written; two exports asked for at once and the
+        // second making none gives the first one's text
+        if self.exports.is_empty()
+            && let Ok(made) = std::fs::read_dir(build.join("export"))
+        {
+            let made = made.flatten().map(|e| e.path());
+            for pdf in made.filter(|p| p.extension().is_some_and(|e| e == "pdf")) {
+                let _ = std::fs::remove_file(pdf);
+            }
+        }
+        let _ = std::fs::create_dir_all(&build);
+        let made = build.join(format!("export-{}.pdf", self.export_generation));
+        let _ = std::fs::remove_file(&made);
+        r.export_pdf(&made);
+        self.exports.push((made, out.to_path_buf()));
+        self.export_started(out, cx);
+        true
+    }
+
+    /// The PDF a quit wanted will not come: it waits for none any more.
+    pub(super) fn quit_without_pdf(&mut self, why: &str) {
+        if std::mem::replace(&mut self.quit_export, QuitExport::No) != QuitExport::No {
+            tell_not_replaced(&self.main_pdf(), why);
+        }
+    }
+
+    /// The export that rtex's answer `path` is to, and those before it, taken from the ones not
+    /// answered: where its PDF goes.
+    pub(super) fn answered_export(&mut self, path: Option<&Path>) -> Option<PathBuf> {
+        // (by its name alone, for rtex may write the folder another way)
+        let same = |made: &Path| path.is_none_or(|p| p.file_name() == made.file_name());
+        let at = self.exports.iter().position(|(made, _)| same(made))?;
+        self.exports.drain(..=at).next_back().map(|(_, out)| out)
+    }
+
     /// rtex was asked for a PDF at `out`: the bar starts.
     pub(super) fn export_started(&mut self, out: &Path, cx: &mut Context<Self>) {
         self.export_generation += 1;
