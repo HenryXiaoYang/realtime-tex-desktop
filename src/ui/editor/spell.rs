@@ -138,7 +138,8 @@ impl Spelling {
     /// Check the document without stopping.
     #[cfg(test)]
     fn check(&mut self, source: &str, blocks: &[Range<usize>]) {
-        while !self.step(source, blocks, usize::MAX) {}
+        self.start(source.into(), document::spell::words(source, blocks));
+        while !self.step(usize::MAX) {}
     }
 
     /// Check in the languages the document says it is in, the user's own when it says nothing.
@@ -172,18 +173,20 @@ impl Spelling {
         distinct.len() >= TELLING && wrong.len() * 3 > distinct.len()
     }
 
+    /// A check of `words`, which are those of the source `of`, to be done in steps.
+    fn start(&mut self, of: String, words: Vec<(String, Range<usize>)>) {
+        self.run = Some(Run {
+            of,
+            words,
+            next: 0,
+            found: vec![],
+            foreign: false,
+        });
+    }
+
     /// Ask the checker about up to `budget` words it has not been asked about yet; true when the
     /// whole document is done (and `found` is its result).
-    fn step(&mut self, source: &str, blocks: &[Range<usize>], budget: usize) -> bool {
-        if self.run.as_ref().is_none_or(|r| r.of != source) {
-            self.run = Some(Run {
-                of: source.to_string(),
-                words: document::spell::words(source, blocks),
-                next: 0,
-                found: vec![],
-                foreign: false,
-            });
-        }
+    fn step(&mut self, budget: usize) -> bool {
         let Some(run) = self.run.as_mut() else {
             return true;
         };
@@ -191,8 +194,13 @@ impl Spelling {
             true => (&[][..], &mut self.cache_any),
             false => (&self.languages[..], &mut self.cache),
         };
-        let mut asked = 0;
+        let (mut asked, mut looked) = (0, 0);
         while let Some((word, range)) = run.words.get(run.next) {
+            // (one already asked about costs little, but a book has a hundred thousand)
+            looked += 1;
+            if looked > budget.saturating_mul(KNOWN) {
+                return false;
+            }
             if !self.ignored.contains(&word.to_lowercase()) {
                 if !cache.contains_key(word) {
                     if asked >= budget {
@@ -235,6 +243,8 @@ fn near_view(page: Bounds<Pixels>, view: Bounds<Pixels>) -> bool {
 const SPELL_AFTER: std::time::Duration = std::time::Duration::from_millis(900);
 /// How many new words are asked about before the window gets a moment, and that moment.
 const SLICE: usize = 40;
+/// How many words already asked about take as long as asking about one.
+const KNOWN: usize = 50;
 const BREATH: std::time::Duration = std::time::Duration::from_millis(2);
 
 impl Doc {
@@ -251,17 +261,22 @@ impl Doc {
         }
         self.spell_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SPELL_AFTER).await;
-            let _ = this.update(cx, |d, _| {
+            let text = this.update(cx, |d, _| {
                 let declared = d.declared_languages();
                 d.spelling.speak(declared);
+                let ranges: Vec<Range<usize>> = d.blocks.iter().map(|b| b.range.clone()).collect();
+                (d.source.to_string(), ranges)
             });
+            let Ok((of, ranges)) = text else { return };
+            let words = cx.background_executor().spawn(async move {
+                let words = document::spell::words(&of, &ranges);
+                (of, words)
+            });
+            let (of, words) = words.await;
+            let _ = this.update(cx, |d, _| d.spelling.start(of, words));
             loop {
                 let done = this.update(cx, |d, cx| {
-                    let ranges: Vec<Range<usize>> =
-                        d.blocks.iter().map(|b| b.range.clone()).collect();
-                    let mut spelling = std::mem::take(&mut d.spelling);
-                    let done = spelling.step(&d.source, &ranges, SLICE);
-                    d.spelling = spelling;
+                    let done = d.spelling.step(SLICE);
                     if done {
                         cx.notify();
                     }
