@@ -4,6 +4,7 @@ use super::document::geometry_opt;
 use super::picture::{graphics, width_percent};
 use super::{Element, Kind};
 use crate::document::command::{find_cmd, opt_of};
+use crate::document::format::SIZES;
 use crate::document::{academic, caret, pagelayout, scan};
 
 /// What field `key` may be set to from what was typed (`v`, trimmed); None: it cannot.
@@ -200,22 +201,52 @@ pub fn tex_text(v: &str) -> Option<String> {
 /// Whether the group opening at `open` of `tex` prints as text: one of no command, or the argument
 /// of a command known to take text. (Any other may take a key, a formula or a file's name.)
 fn holds_text(tex: &str, open: usize) -> bool {
-    const TEXT: [&str; 8] = [
+    const TEXT: &[&str] = &[
         "text",
         "textnormal",
         "textsuperscript",
         "textsubscript",
         "mbox",
-        "footnote",
-        "thanks",
+        "fbox",
+        "makebox",
+        "framebox",
+        "parbox",
+        "raisebox",
+        "colorbox",
+        "fcolorbox",
+        "textcolor",
+        "href",
         "hyperref",
+        "hyperlink",
+        "hypertarget",
+        "footnote",
+        "footnotetext",
+        "thanks",
+        "enquote",
+        "textquote",
+        "uwave",
+        "ul",
+        "st",
+        "so",
+        "MakeUppercase",
+        "MakeLowercase",
+        "uppercase",
+        "lowercase",
+        "texorpdfstring",
+        "bf",
+        "it",
+        "em",
+        "tt",
+        "added",
+        "deleted",
+        "replaced",
+        "todo",
     ];
-    let (_, name) = caret::group_command(tex, open);
-    match name.as_str() {
-        "" => true,
-        "textcolor" | "colorbox" | "href" => tex[..open].trim_end().ends_with('}'),
-        n => caret::takes_one(n) || TEXT.contains(&n),
-    }
+    let (start, name) = caret::group_command(tex, open);
+    let name = name.as_str();
+    let text = caret::takes_one(name) || SIZES.contains(&name) || TEXT.contains(&name);
+    // (a colour, a width or an address comes before the text)
+    name.is_empty() || text && tex[start..open].matches('{').count() >= caret::extra_arguments(name)
 }
 
 #[cfg(test)]
@@ -310,8 +341,36 @@ mod tests {
                 "\\textcolor{my_red}{a_b}, \\hyperref[fig:a_b]{c_d}",
                 "\\textcolor{my_red}{a\\_b}, \\hyperref[fig:a_b]{c\\_d}",
             ),
+            (
+                "\\fcolorbox{my_red}{my_blue}{a_b} \\parbox[t]{5cm}{a_b} \\href{u_v}{a_b}",
+                "\\fcolorbox{my_red}{my_blue}{a\\_b} \\parbox[t]{5cm}{a\\_b} \\href{u_v}{a\\_b}",
+            ),
         ] {
             assert_eq!(tex_text(typed).as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn a_caption_s_text_is_text_in_its_boxes_quotes_and_sizes_too() {
+        for name in [
+            "enquote",
+            "enquote*",
+            "fbox",
+            "framebox[2cm]",
+            "makebox[2cm][l]",
+            "parbox{5cm}",
+            "raisebox{2pt}",
+            "mbox",
+            "footnotesize",
+            "em",
+            "uwave",
+            "MakeUppercase",
+            "added[id=me]",
+            "todo",
+        ] {
+            let typed = format!("a_b \\{name}{{c_d \\textbf{{e_f}} \\ref{{g_h}}}}");
+            let want = format!("a\\_b \\{name}{{c\\_d \\textbf{{e\\_f}} \\ref{{g_h}}}}");
+            assert_eq!(tex_text(&typed), Some(want));
         }
     }
 }

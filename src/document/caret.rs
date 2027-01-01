@@ -953,7 +953,7 @@ pub fn group_command(src: &str, open: usize) -> (usize, String) {
 }
 
 /// How many `{…}` arguments `name` takes before the one that holds text (`\textcolor{red}{…}`: one).
-fn extra_arguments(name: &str) -> usize {
+pub(super) fn extra_arguments(name: &str) -> usize {
     match name {
         "textcolor" | "colorbox" | "href" | "parbox" | "raisebox" | "setlength" | "addtolength"
         | "newcommand" | "renewcommand" | "hyperlink" | "hypertarget" | "color" => 1,
