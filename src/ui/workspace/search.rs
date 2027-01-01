@@ -627,17 +627,19 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[gpui_kit::test]
-    fn a_result_is_opened_without_reading_its_file_through_again(cx: &mut TestAppContext) {
-        // some 200 pages
-        let long: String = (0..4000)
-            .map(|i| {
-                let words = "of \\emph{these} words $x_1$ and \\textbf{those} ".repeat(8);
-                format!("Paragraph {i} {words}\n\n")
-            })
-            .collect();
-        let tex = format!("{long}The needle here.\n\n{long}And a needle there.\n");
-        let dir = project("result", &[("long.tex", tex.as_bytes())]);
+    /// A window with no file open and no rtex, on a project whose a.tex is `tex`, and the matches
+    /// of “needle” in it.
+    fn found<'a>(
+        name: &str,
+        tex: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        PathBuf,
+        gpui_kit::Entity<Workspace>,
+        Vec<super::Hit>,
+        &'a mut VisualTestContext,
+    ) {
+        let dir = project(name, &[("a.tex", tex.as_bytes())]);
         crate::engine::configure("/nonexistent/rtex", "");
         let (ws, cx) = untouched(&dir, None, cx);
         ws.update_in(cx, |ws, window, cx| {
@@ -653,41 +655,65 @@ pub(super) mod tests {
                 .1
                 .clone()
         });
+        (dir, ws, hits, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_result_is_opened_without_reading_its_file_through_again(cx: &mut TestAppContext) {
+        use crate::document::search::READ;
+        let tex = "Words.\n\nThe needle here.\n\nMore words.\n\nAnd a needle there.\n";
+        let (dir, ws, hits, cx) = found("result", tex, cx);
         assert_eq!(hits.len(), 2);
-        // how long a click on the result takes, and where it goes
-        let mut click = |i: usize| {
+        let mut click = |hit: &super::Hit| {
+            let before = READ.get();
             ws.update_in(cx, |ws, window, cx| {
-                let t = Instant::now();
-                ws.open_hit("long.tex".into(), hits[i].clone(), window, cx);
-                let took = t.elapsed();
+                ws.open_hit("a.tex".into(), hit.clone(), window, cx);
                 let doc = ws.doc().unwrap().read(cx);
-                assert_eq!(doc.path, "long.tex");
+                assert_eq!(doc.path, "a.tex");
                 assert_eq!(doc.picked_text().as_deref(), Some("needle"));
-                (took, doc.caret_offset().unwrap())
-            })
+                assert_eq!(doc.caret_offset(), Some(hit.range.end));
+            });
+            READ.get() - before
         };
-        assert_eq!(click(0).1, hits[0].range.end);
-        assert_eq!(click(1).1, hits[1].range.end);
-        let clicked = (0..5).map(|i| click(i % 2).0).min().unwrap();
-        let read = (0..3).map(|_| {
-            let t = Instant::now();
-            crate::document::search::search(&tex, "needle", false);
-            t.elapsed()
-        });
-        let read = read.min().unwrap();
-        assert!(
-            clicked < read * 3 / 4,
-            "{clicked:?}, and {read:?} to read it"
-        );
-        // one is opened all the same while a search has the index
+        assert_eq!([click(&hits[0]), click(&hits[1])], [0, 0]);
+        // one is opened all the same while a search has the index, and the file read for it
         let index = cx.read(|cx| ws.read(cx).project_index.clone());
         let _busy = index.lock().unwrap();
         let hit = hits[0].clone();
+        let before = READ.get();
         ws.update_in(cx, |ws, window, cx| {
-            ws.open_hit("long.tex".into(), hit, window, cx);
+            ws.open_hit("a.tex".into(), hit, window, cx);
             let doc = ws.doc().unwrap().read(cx);
             assert_eq!(doc.caret_offset(), Some(hits[0].range.end));
         });
+        assert!(READ.get() > before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The text changed since the search: what is selected, and typed over next, is the match the
+    /// result is of; with none left nothing is.
+    #[gpui_kit::test]
+    fn a_result_goes_to_the_match_nearest_to_where_it_was(cx: &mut TestAppContext) {
+        let (dir, ws, hits, cx) = found("stale", "needle and needle\n", cx);
+        ws.update_in(cx, |ws, window, cx| ws.open("a.tex".into(), window, cx));
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        let click = |hit: &super::Hit, cx: &mut VisualTestContext| {
+            ws.update_in(cx, |ws, window, cx| {
+                ws.open_hit("a.tex".into(), hit.clone(), window, cx)
+            });
+            cx.read(|cx| (doc.read(cx).caret_offset(), doc.read(cx).picked_text()))
+        };
+        doc.update(cx, |d, cx| d.type_at_start("The ", cx));
+        for (hit, before) in hits.iter().zip(["The needle", "The needle and needle"]) {
+            let picked = (Some(before.len()), Some("needle".to_string()));
+            assert_eq!(click(hit, cx), picked);
+        }
+        doc.update_in(cx, |d, window, cx| {
+            d.review_edit(&d.source.clone(), "The pin and pin\n", window, cx)
+        });
+        assert_eq!(click(&hits[1], cx).1, None);
+        let status = cx.read(|cx| ws.read(cx).status.clone());
+        assert_eq!(status, "“needle” is no longer in a.tex");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -758,14 +784,12 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// ⌘F on the typeset pages of a window nothing was clicked in, and after tabs change: `cargo
-    /// test --release find_works_on_pages -- --ignored --nocapture`.
+    /// ⌘F on the pages of a window nothing was clicked in, and after tabs change.
     #[gpui_kit::test]
-    #[ignore]
     fn find_works_on_pages_nothing_was_clicked_in(cx: &mut TestAppContext) {
         let tex = b"\\documentclass{article}\n\\begin{document}\nWords.\n\\end{document}\n";
         let dir = project("keys-pages", &[("main.tex", tex), ("other.tex", tex)]);
-        crate::engine::configure("", "/Library/TeX/texbin");
+        crate::engine::configure("/nonexistent/rtex", "");
         let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
         let finds = |cx: &mut VisualTestContext, when: &str| {
             cx.simulate_keystrokes(&platform_key("cmd-f"));
@@ -783,7 +807,6 @@ pub(super) mod tests {
         ws.update_in(cx, |ws, window, cx| ws.close(1, window, cx));
         cx.run_until_parked();
         finds(cx, "after a tab is closed");
-        crate::engine::stop_all();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
