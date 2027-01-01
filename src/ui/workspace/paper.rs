@@ -435,11 +435,8 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
         p.open(Workspace::open_reference_picker);
         p.keys("rod|enter");
         let covered = p.page_has("See it Figure 1here");
-        // (the page's text is a frame ahead of what is drawn)
-        assert!(
-            covered.len() > 2 && covered[1..].iter().all(|c| *c),
-            "{covered:?}"
-        );
+        // (the page's text is a frame ahead of what is drawn; rtex may bring the number at once)
+        assert!(covered.iter().skip(1).all(|c| *c), "{covered:?}");
         p.settle();
         assert!(p.cx.debug_bounds("awaited").is_none());
         let source = p.source();
