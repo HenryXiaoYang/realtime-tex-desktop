@@ -293,4 +293,26 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    #[ignore = "bug A27: an option or a package after a comment is not known"]
+    fn an_option_after_a_comment_is_known() {
+        let end = "\n\\begin{document}\nx\n\\end{document}";
+        for note in ["", " % paper"] {
+            let (head, tail) = ("\\documentclass[", format!("]{{article}}{end}"));
+            let src = format!("{head}a4paper,{note}\n  12pt{tail}");
+            let out = field(&src, "fontsize", "11pt");
+            assert_eq!(read(&out, head, &tail).unwrap(), ["11pt", "a4paper"]);
+            let (head, tail) = (
+                "\\documentclass{article}\n\\usepackage{",
+                format!("}}{end}"),
+            );
+            let src = format!("{head}amsmath,{note}\n  graphicx{tail}");
+            let removed = preamble::remove_package(&src, "graphicx").expect("it is loaded");
+            assert_eq!(
+                read(&apply(&src, removed), head, &tail).unwrap(),
+                ["amsmath"]
+            );
+        }
+    }
 }

@@ -2409,4 +2409,22 @@ c &=& d
             assert!(src.contains(setup), "{src}");
         }
     }
+
+    #[test]
+    #[ignore = "bug A26: bullets over a quote of two paragraphs cut the quote in two"]
+    fn bullets_keep_a_quote_whole() {
+        for quote in [
+            "\\begin{quote}\nOne.\n\\end{quote}",
+            "\\begin{quote}\nOne.\n\nTwo.\n\\end{quote}",
+        ] {
+            let src = format!("First.\n\n{quote}\n\nLast.");
+            let list = toggle_list(&src, 0..src.len(), 0, "itemize").unwrap();
+            assert_eq!(
+                list.text,
+                format!(
+                    "\\begin{{itemize}}\n  \\item First.\n  \\item {quote}\n  \\item Last.\n\\end{{itemize}}"
+                )
+            );
+        }
+    }
 }
