@@ -50,16 +50,6 @@ const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
     ("A17", "set numbered: an alignat loses its columns", any),
     ("A34", "set label: an alignat loses its columns", any),
     (
-        "A14",
-        "set_lines all: LaTeX reads other cells",
-        a_note_in_the_last_row,
-    ),
-    (
-        "A14",
-        "set_lines journal: LaTeX reads other cells",
-        a_note_in_the_last_row,
-    ),
-    (
         "A18",
         "html_to_tex: a paragraph ends in a command's argument",
         a_block_in_a_format,
@@ -77,10 +67,6 @@ fn any(_: &str) -> bool {
 
 fn a_note(src: &str) -> bool {
     src.lines().any(|l| comment_start(l).is_some())
-}
-
-fn a_note_in_the_last_row(src: &str) -> bool {
-    a_note(src.rsplit("\\\\").next().unwrap())
 }
 
 /// Something is opened that formats words, and a block or a break comes after it.
@@ -774,7 +760,6 @@ fn fuzz_tables() {
 }
 
 #[test]
-#[ignore = "bug A14: a row ending in a comment gets its `\\\\` in it"]
 fn fuzz_lines_under_a_last_row_with_a_comment() {
     tables(4000, "A14");
 }

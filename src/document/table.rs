@@ -1,7 +1,7 @@
 // A `tabular` in its source: where each cell's TeX is, and the edits that add and remove rows and
 // columns and size them. Cells are kept as the TeX they are (a `\multicolumn`, a nested
 // environment), so nothing is lost by editing the one beside it.
-use super::scan::{comment_start, is_cmd};
+use super::scan::{comment_start, is_cmd, uncommented};
 use std::ops::Range;
 
 pub struct Table {
@@ -147,8 +147,8 @@ fn parse(src: &str, spec: Range<usize>, body: Range<usize>) -> Option<Table> {
         let after_rules = from + rules_len(&src[from..to]);
         let rest = &src[after_rules..to];
         let start = after_rules + rest.len() - rest.trim_start().len();
-        // what follows the last `\\` is only the rules under the table
-        if k == breaks.len() && src[start..to].trim().is_empty() {
+        // what follows the last `\\` is only the rules under the table, and comments
+        if k == breaks.len() && uncommented(&src[start..to]).trim().is_empty() {
             break;
         }
         let mut cells = vec![];
@@ -646,7 +646,9 @@ impl Table {
         let rest = after.map_or("", |r| {
             src[r.start + rules_len(&src[r.clone()])..r.end].trim()
         });
-        if !rest.is_empty() || self.rows.iter().flat_map(|r| &r.cells).any(hidden) {
+        if !uncommented(rest).trim().is_empty()
+            || self.rows.iter().flat_map(|r| &r.cells).any(hidden)
+        {
             return None;
         }
         let mut out = vec![];
@@ -725,9 +727,11 @@ impl Table {
             let Some(slot) = slots.get(i).cloned() else {
                 let end = self.rows.last().and_then(|r| r.cells.last()).map(|c| c.end);
                 if let (Some(end), false) = (end, rule.is_empty()) {
+                    let at = past_comment(src, end);
+                    let line_end = if at > end { "\n" } else { "" };
                     out.push(Change {
-                        range: end..end,
-                        text: format!(" \\\\{gap}{rule}"),
+                        range: at..at,
+                        text: format!(" \\\\{gap}{rule}{line_end}"),
                     });
                 }
                 continue;
@@ -746,6 +750,8 @@ impl Table {
                 rules.retain(|r| r == "\\hline");
             }
             let tail = match last {
+                // (a comment there stays)
+                true if old.contains('%') => &old[rules_len(old)..],
                 // up to `\end{tabular}`, on the line it is on
                 true if own_lines => &old[old.rfind('\n').unwrap_or(old.len())..],
                 true => " ",
@@ -1178,7 +1184,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A14: the last row's end goes into the comment after it"]
     fn lines_go_on_a_table_that_ends_in_a_comment() {
         for (style, want) in [
             (
@@ -1198,6 +1203,24 @@ mod tests {
                 assert_eq!(out.contains("% last"), src.contains("% last"), "{out}");
             }
         }
+    }
+
+    #[test]
+    fn a_comment_under_a_table_is_no_row() {
+        let src = "\\begin{tabular}{l}\n  A \\\\\n  B \\\\ % last\n\\end{tabular}";
+        let t = table(src);
+        assert_eq!(t.rows.len(), 2);
+        let all = apply(src, t.set_lines(src, "all", &BOOKTABS).unwrap());
+        assert_eq!(
+            all,
+            "\\begin{tabular}{|l|}\n  \\hline\n  A \\\\\n  \\hline\n  B \\\\\n  \\hline % last\n\\end{tabular}"
+        );
+        assert_eq!(table(&all).lines(&all, &BOOKTABS), "all");
+        let none = apply(
+            &all,
+            table(&all).set_lines(&all, "none", &BOOKTABS).unwrap(),
+        );
+        assert_eq!(none, src);
     }
 
     #[test]
