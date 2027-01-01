@@ -3309,20 +3309,18 @@ pub(super) mod tests {
                 };
                 write(d, TEXT, cx);
                 let base = d.source.clone();
-                let (mut seen, mut key) = (vec![base.clone()], "");
+                let mut seen = vec![base.clone()];
                 for step in 0..80 {
-                    // (bug A29: Undo can leave the caret inside a command's name)
-                    let undone = key == "undo";
-                    if undone || rnd(3) == 0 {
+                    if rnd(3) == 0 {
                         catch_up(d);
-                        if undone || rnd(2) == 0 {
+                        if rnd(2) == 0 {
                             // a click somewhere
                             let maps = (0..d.blocks.len()).filter_map(|b| d.map_of(b, 1));
                             let stops = maps.flat_map(|m| m.stops.clone()).collect::<Vec<_>>();
                             d.set_caret(stops[rnd(stops.len())].off, cx);
                         }
                     }
-                    key = KEYS[rnd(KEYS.len())];
+                    let key = KEYS[rnd(KEYS.len())];
                     let (was, text) = (signs(d), with_caret(d));
                     let off = d.caret.as_ref().unwrap().off;
                     let word = d.source[..off].trim_end_matches(|c: char| c.is_ascii_alphabetic());
@@ -3472,7 +3470,6 @@ pub(super) mod tests {
 
     /// Undo leaves the caret where the text changed, not inside the command that follows.
     #[gpui_kit::test]
-    #[ignore = "bug A29: what is typed after Undo goes into a command's name"]
     fn typing_after_undo_stays_out_of_a_command(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-undo-command-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);

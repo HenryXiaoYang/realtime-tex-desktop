@@ -299,12 +299,17 @@ impl Doc {
         self.after_history();
     }
 
-    /// After undo or redo: the caret at the end of what changed, a new typing step.
+    /// After undo or redo: the caret at the end of what changed, or where it was when only the
+    /// preamble did; a new typing step.
     fn after_history(&mut self) {
         self.burst.end();
         let end = self.source.last_edit.end.min(self.source.len());
+        let body = document::preamble::begin_document(&self.source)
+            .map_or(0, |at| at + "\\begin{document}".len());
         if let Some(c) = self.caret.as_mut() {
-            c.off = end;
+            if body <= end {
+                c.off = document::caret::text_place(&self.source, end);
+            }
             c.anchor = None;
             c.goal_x = None;
         }

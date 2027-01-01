@@ -1624,6 +1624,92 @@ pub fn box_spot(src: &str, block: Range<usize>, off: usize) -> usize {
     if prose { off } else { block.end }
 }
 
+/// The nearest place to `off` where text can go: `off` itself, unless it is inside a formula, a
+/// comment or a command (its name, or an argument of it that is not text).
+pub fn text_place(src: &str, off: usize) -> usize {
+    let atoms = atom_regions(src);
+    if let Some(r) = atoms.iter().find(|r| r.start < off && off < r.end) {
+        return r.end;
+    }
+    let from = src[..off].rfind("\n\n").map_or(0, |i| i + 2);
+    let to = src[off..].find("\n\n").map_or(src.len(), |i| off + i);
+    let place = from + out_of_markup(&src[from..to], off - from);
+    // the last text of an environment, or an empty paragraph after it, is on the line before its end
+    let before = src[..place].strip_suffix('\n');
+    before
+        .filter(|_| src[place..].starts_with("\\end{"))
+        .filter(|b| b.ends_with("\n\n") || !b.ends_with('\n'))
+        .filter(|b| !preamble::commented(src, b.len()))
+        .map_or(place, str::len)
+}
+
+/// `text_place` in one paragraph.
+fn out_of_markup(src: &str, at: usize) -> usize {
+    // the markup around it, between the signs it prints
+    let signs = glyphmap::visible_chars(src);
+    let next = signs.partition_point(|(_, r)| r.start < at);
+    let end = signs.get(next).map_or(src.len(), |(_, r)| r.start);
+    let mut i = match next.checked_sub(1).map(|i| &signs[i].1) {
+        Some(sign) if sign.end > at => return sign.start,
+        sign => sign.map_or(0, |r| r.end),
+    };
+    while i < at {
+        let rest = &src[i..];
+        let (stop, place) = if rest.starts_with('%') {
+            (i + rest.find('\n').unwrap_or(rest.len()) + 1, i)
+        } else if rest.starts_with('\\') {
+            let (stop, empty) = command_end(src, i, end);
+            if empty.is_some_and(|e| e.contains(&at)) {
+                return at;
+            }
+            // (text before an item would be of none)
+            let item = rest.starts_with("\\item") && stop == i + "\\item".len();
+            (stop, if item { stop } else { i })
+        } else {
+            (i + rest.chars().next().map_or(1, char::len_utf8), i)
+        };
+        if at < stop {
+            return place;
+        }
+        i = stop;
+    }
+    at
+}
+
+/// Where the command at `at` and the arguments it has before `end`, where the next text starts, are
+/// over; and the spot in an argument of it with nothing in it.
+fn command_end(
+    src: &str,
+    at: usize,
+    end: usize,
+) -> (usize, Option<std::ops::RangeInclusive<usize>>) {
+    let name = src[at + 1..].trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '@');
+    let mut k = src.len() - name.len();
+    if k == at + 1 {
+        return (k + name.chars().next().map_or(0, char::len_utf8), None);
+    }
+    if SILENT.contains(&&src[at + 1..k]) {
+        return (k, None);
+    }
+    k += usize::from(name.starts_with('*'));
+    loop {
+        let open = k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
+        let close = match src.as_bytes().get(open).filter(|_| open < end) {
+            Some(b'[') => super::scan::opts_close(src, open),
+            Some(b'{') => group_close(src, open),
+            _ => return (k, None),
+        };
+        match close {
+            Some(close) if src[open + 1..close].trim().is_empty() => {
+                return (close + 1, Some(open + 1..=close));
+            }
+            Some(close) if close < end => k = close + 1,
+            // (the text comes in it)
+            _ => return (open + 1, None),
+        }
+    }
+}
+
 /// The end of the word `off` is inside of; `off` itself at a word's edge or outside one.
 pub fn word_end(src: &str, off: usize) -> usize {
     let line = src[..off].rfind('\n').map_or(0, |i| i + 1);
@@ -1743,6 +1829,65 @@ pub fn is_prose(block: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_goes_out_of_markup() {
+        // where an edit left the caret, and the text with `|` where it goes
+        for (at, want) in [
+            ("see \\|emph{it}", "see |\\emph{it}"),
+            ("see \\emph|{it}", "see |\\emph{it}"),
+            ("see \\emph{|it}", "see \\emph{|it}"),
+            ("see \\emph{i|t}", "see \\emph{i|t}"),
+            ("see \\textbf{|} it", "see \\textbf{|} it"),
+            ("50\\|% of", "50|\\% of"),
+            ("a \\textcolor{r|ed}{b}", "a |\\textcolor{red}{b}"),
+            (
+                "a \\includegraphics[width=2|cm]{b}",
+                "a |\\includegraphics[width=2cm]{b}",
+            ),
+            ("a \\label{b|} c", "a |\\label{b} c"),
+            ("a \\label{b}| c", "a \\label{b}| c"),
+            ("{\\sma|ll it}", "{|\\small it}"),
+            ("{\\small| it}", "{\\small| it}"),
+            ("In \\LaTeX|. It", "In \\LaTeX|. It"),
+            ("so $\\al|pha$ is", "so $\\alpha$| is"),
+            ("One. % no|te\nTwo.", "One. |% note\nTwo."),
+            ("\\ite|m two", "\\item| two"),
+            ("\\item two\n\\|end{itemize}", "\\item two|\n\\end{itemize}"),
+            (
+                "\\item % two\n\\|end{itemize}",
+                "\\item % two\n|\\end{itemize}",
+            ),
+        ] {
+            let (off, src) = (at.find('|').unwrap(), at.replacen('|', "", 1));
+            let mut got = src.clone();
+            got.insert(text_place(&src, off), '|');
+            assert_eq!(got, want, "{at}");
+        }
+        // wherever an edit was, a letter typed after it changes no command, comment or formula
+        const TEXT: &str = "\\section{Heat}\\label{s}\nOne \\textbf{bold é} $\\alpha$ 50\\% of % \\note\n\\textcolor[rgb]{1,0,0}{a}\\cite{b}.\n\n\\begin{table}[h]\n\\begin{tabular}{l|c}\na & \\LaTeX{} \\\\\n\\end{tabular}\n\\caption{Two}\n\\end{table}\n\n\\begin{itemize}\n\\item {\\small x}\\\\[2pt] y\n\\end{itemize}\n\\[\\frac{a}{b}\\]\n\\includegraphics[width=\\textwidth]{p}";
+        for off in (0..=TEXT.len()).filter(|i| TEXT.is_char_boundary(*i)) {
+            let at = text_place(TEXT, off);
+            let (before, after) = TEXT.split_at(at);
+            let now = [before, &super::fitted(before, "Z", after), after].concat();
+            let markup = |s: &str| {
+                let printed: Vec<_> = glyphmap::visible_chars(s).iter().map(|c| c.0).collect();
+                let atoms = atom_regions(s).into_iter().map(|r| s[r].to_string());
+                (
+                    printed.into_iter().collect::<String>(),
+                    atoms.collect::<Vec<_>>(),
+                )
+            };
+            let (was, is) = (markup(TEXT), markup(&now));
+            assert_eq!(
+                is.0.replacen('Z', "", 1).replace(' ', ""),
+                was.0.replace(' ', ""),
+                "{now}"
+            );
+            assert_eq!(is.0.matches('Z').count(), 1, "{now}");
+            assert_eq!(is.1, was.1, "{now}");
+        }
+    }
+
     #[test]
     fn a_stop_at_nan_does_not_stop_the_search() {
         let at = |k, x, y| Stop {
