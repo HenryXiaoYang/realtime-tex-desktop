@@ -3760,6 +3760,55 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The caret at the very end of the text, where a paper is mostly written, is kept in view.
+    #[gpui_kit::test]
+    fn the_view_follows_the_caret_at_the_end_of_the_text(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-view-end-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "One.\n\nLast.", cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        doc.update(cx, |d, cx| {
+            let far = 3000.0;
+            typeset(
+                d,
+                &[("One.", &[("One.", 100.0)]), ("Last.", &[("Last.", far)])],
+            );
+            d.set_caret(body_of(d).end, cx);
+            let top = -f32::from(d.scroll.offset().y);
+            let height = f32::from(d.scroll.bounds().size.height);
+            let line = d.page_y(1) + page_px(far * PT, d.zoom);
+            assert!(height > 0.0 && top > 0.0);
+            assert!(
+                top < line && line < top + height,
+                "{line} in {height} from {top}"
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Add Below with nothing selected and no caret adds where one is reading.
+    #[gpui_kit::test]
+    fn add_below_with_no_caret_adds_in_view(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-add-in-view-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "One.\n\nTwo.\n\nThree.", cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        doc.update_in(cx, |d, window, cx| {
+            let lines = [[("One.", 100.0)], [("Two.", 300.0)], [("Three.", 500.0)]];
+            typeset(d, &lines.each_ref().map(|l| (l[0].0, &l[..])));
+            // the page with the gap after the first paragraph in the middle of the view
+            let middle = d.scroll.bounds().center();
+            let at = |pt: f64| px(page_px(pt * PT, d.zoom));
+            let origin = point(middle.x - at(100.0), middle.y - at(200.0));
+            let size = gpui_kit::size(at(612.0), at(792.0));
+            d.page_bounds.set(vec![(1, Bounds { origin, size })]);
+            d.add_block(window, cx);
+            d.type_text("New.", false, cx);
+            assert_eq!(with_caret(d), "One.\n\nNew.|\n\nTwo.\n\nThree.");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// How often the caret turns on or off over ten blinks.
     fn flips(doc: &Entity<Doc>, cx: &mut VisualTestContext) -> usize {
         let mut on = cx.read(|cx| doc.read(cx).caret_on);
