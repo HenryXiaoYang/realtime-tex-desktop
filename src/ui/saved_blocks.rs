@@ -57,4 +57,20 @@ mod tests {
         assert_eq!(got[0].packages, b.packages);
         std::fs::remove_file(path).unwrap();
     }
+
+    /// A library cut short (by a file sync) keeps what it has: a new block is refused.
+    #[test]
+    fn a_damaged_library_is_not_written_over() {
+        let path = std::env::temp_dir().join(format!("rtd-damaged-{}.json", std::process::id()));
+        let damaged = r#"[{"name":"Old","tex":"x","packages":[]}"#;
+        std::fs::write(&path, damaged).unwrap();
+        let new = Block {
+            name: "New".into(),
+            tex: "y".into(),
+            packages: vec![],
+        };
+        assert!(save(&path, new).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+        std::fs::remove_file(path).unwrap();
+    }
 }
