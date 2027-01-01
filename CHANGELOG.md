@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Text half typed in a LaTeX box or in the preamble panel is no longer lost when its tab, its window
+  or the app closes, also with Auto-save on.
+- A save that fails midway, for example on a full disk, leaves the file as it was.
+- An export with LaTeX errors never replaces a PDF that is already there. The old one is kept, and
+  the app says so.
+- One bad value in the settings file no longer resets all your settings.
+- Another style on a heading keeps its label, its short title and the paragraph after it.
 - rtex 0.0.12, which the app downloads by itself: a paper opens on its last pages and can be typed
   in sooner, typing goes on while a new layout comes in, a loop in the TeX no longer blocks later
   edits, and the theorems and environments of a class in the project are typed in on the page.
