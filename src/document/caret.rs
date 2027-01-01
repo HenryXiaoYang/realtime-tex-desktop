@@ -790,8 +790,9 @@ pub fn indent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     }
     let caret = off.saturating_sub(it.text.start);
     let body = format!(
-        "{}\\item {}",
-        it.indent.clone() + "  ",
+        "{}  {} {}",
+        it.indent,
+        src[it.item..it.text.start].trim_end(),
         insert_mark(&src[it.text.clone()], caret)
     );
     let before = src[..it.line].trim_end();
@@ -821,8 +822,9 @@ pub fn outdent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     it.parent.as_ref()?;
     // the sub-list's indent is its parent item's
     let indent = &src[line_start(src, it.list.start)..it.list.start];
+    let item = src[it.item..it.text.start].trim_end();
     let text = insert_mark(&src[it.text.clone()], off.saturating_sub(it.text.start));
-    Some(split_list(src, it, &format!("{indent}\\item {text}"), "\n"))
+    Some(split_list(src, it, &format!("{indent}{item} {text}"), "\n"))
 }
 
 /// Backspace at the start of item `it`: join it to the item before; a sub-list's first item
@@ -2117,6 +2119,19 @@ mod tests {
             back,
             "\\begin{itemize}\n  \\item one\n  \\item |two\n\\end{itemize}"
         );
+        // (an item's own label goes with it)
+        let (out, in_) = (
+            src.replace("\\item two", "\\item[2.] two"),
+            LIST.replace("\\item two", "\\item[2.] two"),
+        );
+        for (src, act, want) in [
+            (&out, outdent_item as fn(&str, &Item, usize) -> _, &in_),
+            (&in_, indent_item, &out),
+        ] {
+            let off = src.find("two").unwrap();
+            let e = act(src, &item_at(src, off).unwrap(), off).unwrap();
+            assert_eq!(apply(src, &e).replace('|', ""), **want);
+        }
         // the first item cannot nest
         let it = item_at(LIST, LIST.find("one").unwrap()).unwrap();
         assert!(indent_item(LIST, &it, 0).is_none());
