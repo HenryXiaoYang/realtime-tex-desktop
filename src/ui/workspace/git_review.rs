@@ -782,26 +782,39 @@ mod tests {
     use super::{conflicts, diff, git, log, patch, stage};
     use std::fs;
 
-    #[cfg(debug_assertions)]
+    /// Keep Current, Keep Incoming and Keep Both, in this order after the list.
     #[gpui_kit::test]
-    fn choosing_incoming_preserves_the_next_conflict(cx: &mut gpui_kit::TestAppContext) {
+    fn a_conflict_becomes_the_side_chosen_and_the_next_one_stays(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
         use super::super::search::tests::untouched;
+        use gpui_kit::test::TestWindowExt as _;
         let marker = "<<<<<<< HEAD\ncurrent\n=======\nincoming\n>>>>>>> other\n";
         let source = format!("Intro\n{marker}Next\n{marker}");
         let root = project("conflict-ui", &[("notes.txt", source.as_bytes())]);
         let (ws, cx) = untouched(&root, Some("notes.txt"), cx);
-        ws.update_in(cx, |ws, w, cx| ws.git_conflicts(w, cx));
-        cx.run_until_parked();
-        cx.update(|w, cx| w.simulate_next_frame(cx));
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        let button = cx.debug_bounds("review-1").unwrap();
-        cx.simulate_click(button.center(), Default::default());
-        cx.run_until_parked();
-        assert_eq!(
-            cx.read(|cx| ws.read(cx).doc().unwrap().read(cx).source.clone()),
-            format!("Intro\nincoming\nNext\n{marker}")
-        );
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        for (keys, kept) in [
+            ("enter tab enter", "current\n"),
+            ("enter tab tab enter", "incoming\n"),
+            ("enter tab tab tab enter", "current\nincoming\n"),
+        ] {
+            ws.update_in(cx, |ws, w, cx| ws.git_conflicts(w, cx));
+            cx.run_until_parked();
+            for key in keys.split(' ') {
+                cx.update(|w, cx| {
+                    w.simulate_next_frame(cx);
+                    w.press(key, cx)
+                });
+                cx.run_until_parked();
+            }
+            assert_eq!(
+                cx.read(|cx| doc.read(cx).source.clone()),
+                format!("Intro\n{kept}Next\n{marker}")
+            );
+            doc.update_in(cx, |d, w, cx| d.undo(w, cx));
+            assert_eq!(cx.read(|cx| doc.read(cx).source.clone()), source);
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
