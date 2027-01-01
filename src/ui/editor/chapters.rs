@@ -788,4 +788,46 @@ mod tests {
         assert_eq!(texts(files("ch/two.tex")), ["typed here"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// The main file's words are the whole paper's, a chapter's its own; unsaved text counts.
+    #[test]
+    fn words_are_of_the_document_or_the_chapter() {
+        let dir = std::env::temp_dir().join(format!("rtd-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ch")).unwrap();
+        let root = dir.canonicalize().unwrap();
+        let doc = |body: &str| {
+            format!("\\documentclass{{book}}\\begin{{document}}{body}\\end{{document}}")
+        };
+        let main = doc("Three words here. \\input{ch/one} \\input{ch/two}");
+        for (file, text) in [
+            ("main.tex", main.as_str()),
+            ("ch/one.tex", "Two words."),
+            ("ch/two.tex", "One"),
+        ] {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let words = |path: &str, source: &str, open: &[(&str, &str)]| {
+            Files {
+                root: root.clone(),
+                path: path.into(),
+                source: source.into(),
+                file: root.join(path),
+                open: open
+                    .iter()
+                    .map(|(f, t)| (root.join(f), t.to_string()))
+                    .collect(),
+            }
+            .words()
+        };
+        assert_eq!(words("main.tex", &main, &[]), (6, " in all"));
+        assert_eq!(
+            words("ch/one.tex", "Two words.", &[]),
+            (2, " in this chapter")
+        );
+        let typed = [("ch/one.tex", "Two words and two more.")];
+        assert_eq!(words("main.tex", &main, &typed), (9, " in all"));
+        assert_eq!(words("main.tex", &doc("Alone."), &[]), (1, ""));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

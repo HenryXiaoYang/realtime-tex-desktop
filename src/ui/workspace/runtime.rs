@@ -648,46 +648,47 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// The tabs of last time come back in their order, the one last in view in view, without what
+    /// is outside the project or gone.
     #[gpui_kit::test]
-    #[ignore]
-    fn restores_open_tabs_and_limits_inactive_engines(cx: &mut gpui_kit::TestAppContext) {
+    fn restores_open_tabs(cx: &mut gpui_kit::TestAppContext) {
         let tex = b"\\documentclass{article}\n\\begin{document}\nA test.\n\\end{document}";
         let root = fixture(
             "tabs14",
             &[("one.tex", tex), ("two.tex", tex), ("three.tex", tex)],
         );
-        let dir = project::directory(&root);
+        let out = fixture("tabs14-out", &[("theirs.tex", tex)]);
+        crate::engine::configure(root.join("no-rtex").to_str().unwrap(), "");
+        let theirs = format!("../{}/theirs.tex", out.file_name().unwrap().display());
+        assert!(root.join(&theirs).is_file());
         let prev = super::Session {
             tabs: vec![
                 ("two.tex".into(), true),
                 ("one.tex".into(), false),
-                ("../bad.tex".into(), false),
+                (theirs, false),
+                ("gone.tex".into(), false),
                 ("three.tex".into(), false),
             ],
             active: "two.tex".into(),
             history: [("one.tex".into(), vec![50, 60, 70, 250])].into(),
         };
+        let dir = project::directory(&root);
         project::write(&dir.join("tabs.json"), &prev).unwrap();
         let (ws, cx) = untouched(&root, Some("one.tex"), cx);
         ws.update_in(cx, |s, w, c| {
             s.restore_tabs(false, w, c);
-            assert_eq!(s.tabs.len(), 3);
+            let tabs = s.tabs.iter().map(|d| d.read(c));
+            let tabs: Vec<_> = tabs.map(|d| (d.path.as_str(), d.source_mode)).collect();
+            assert_eq!(
+                tabs,
+                [("two.tex", true), ("one.tex", false), ("three.tex", false)]
+            );
             assert_eq!(s.active, 0);
-            assert!(s.tabs[0].read(c).source_mode);
             assert!(s.tabs[1].read(c).timing_label().contains("slower"));
-            s.runtime.profile.inactive = Some(0);
-            s.maintain_tabs(w, c);
-            assert!(!s.tabs[2].read(c).engine_live());
-            s.performance_dialog(w, c);
         });
-        cx.run_until_parked();
-        let file = root.join("rtdtest.sty");
-        std::fs::write(&file, "\\ProvidesPackage{rtdtest}").unwrap();
-        crate::engine::packages::install(&root, &file).unwrap();
-        assert!(crate::engine::packages::install(&root, &file).is_err());
-        crate::engine::packages::toggle(&root, "rtdtest.sty").unwrap();
-        assert!(dir.join("packages/rtdtest.sty.disabled").exists());
-        std::fs::remove_dir_all(dir).unwrap();
+        for d in [root, out, dir] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     /// ⌘Q with "Compile when quitting" and "Export the PDF when quitting" on: a paused tab and

@@ -245,4 +245,35 @@ mod tests {
             assert!(!super::valid(s))
         }
     }
+    /// A package installed for a project stays as it is when another of its name comes, and when it
+    /// is disabled and enabled again.
+    #[test]
+    fn an_installed_package_is_not_written_over() {
+        let root = std::env::temp_dir().join(format!("rtd-packages-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("own.sty");
+        std::fs::write(&file, "first").unwrap();
+        super::install(&root, &file).unwrap();
+        std::fs::write(&file, "second").unwrap();
+        let dir = super::directory(&root);
+        let names = || {
+            let found = std::fs::read_dir(dir.join("packages")).unwrap().flatten();
+            let text = |e: std::fs::DirEntry| {
+                let text = std::fs::read_to_string(e.path()).unwrap();
+                (e.file_name().into_string().unwrap(), text)
+            };
+            found.map(text).collect::<Vec<_>>()
+        };
+        for (toggle, name) in [
+            ("own.sty", "own.sty.disabled"),
+            ("own.sty.disabled", "own.sty"),
+        ] {
+            assert!(super::install(&root, &file).is_err());
+            super::toggle(&root, toggle).unwrap();
+            assert_eq!(names(), [(name.to_string(), "first".to_string())]);
+        }
+        for d in [root, dir] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
 }

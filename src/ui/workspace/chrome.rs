@@ -1131,11 +1131,11 @@ pub(super) enum Bottom {
 #[cfg(test)]
 mod e2e {
     #[gpui_kit::test]
-    #[ignore]
     fn terminal_panel_keeps_the_shell(cx: &mut gpui_kit::TestAppContext) {
         use super::super::search::tests::{project, untouched};
         let tex = "\\documentclass{article}\n\\begin{document}\nFirst.\n\\end{document}";
         let root = project("terminal-panel", &[("main.tex", tex.as_bytes())]);
+        engine::configure("/nonexistent/rtex", "");
         let (ws, cx) = untouched(&root, Some("main.tex"), cx);
         ws.update_in(cx, |s, w, c| {
             s.toggle_terminal(w, c);
