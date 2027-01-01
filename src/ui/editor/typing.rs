@@ -3325,12 +3325,6 @@ pub(super) mod tests {
                     let off = d.caret.as_ref().unwrap().off;
                     let word = d.source[..off].trim_end_matches(|c: char| c.is_ascii_alphabetic());
                     let (named, stands) = (word.ends_with('\\'), d.caret_stop().is_some());
-                    let line = d.source[..off].rsplit('\n').next().unwrap();
-                    let item = line.rfind("\\item").unwrap_or(0);
-                    if !line[..item].trim().is_empty() {
-                        // (bug A28: an item that does not begin its line)
-                        continue;
-                    }
                     let said = format!("seed {seed}, step {step}, {key:?} in\n{text}\ngives");
                     match key {
                         "back" | "delete" => d.delete(key == "back", cx),
@@ -3492,7 +3486,6 @@ pub(super) mod tests {
     /// Backspace at the start of an item, and Enter in an empty one, keep the items before it on
     /// its line.
     #[gpui_kit::test]
-    #[ignore = "bug A28: Backspace or Enter in an item deletes those before it on its line"]
     fn items_on_one_line_keep_their_text(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-one-line-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);

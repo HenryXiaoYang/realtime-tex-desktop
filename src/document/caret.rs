@@ -524,8 +524,9 @@ pub struct Item {
     pub env: String,
     /// The list: `\begin{env}` to the end of `\end{env}`.
     pub list: Range<usize>,
-    /// Start of the item's line (its indent), `\item`, and its text (after `\item` and any
-    /// `[label]`) up to the next item or the list's end, trailing space trimmed.
+    /// Start of the item's line (its indent; the `\item` itself when something is before it there),
+    /// `\item`, and its text (after `\item` and any `[label]`) up to the next item or the list's
+    /// end, trailing space trimmed.
     pub line: usize,
     pub item: usize,
     pub text: Range<usize>,
@@ -534,6 +535,15 @@ pub struct Item {
     pub indent: String,
     /// The list it is nested in, if any.
     pub parent: Option<Range<usize>>,
+}
+
+/// Where the line starts that what is at `at` begins; `at` itself when something is before it there.
+fn line_start(src: &str, at: usize) -> usize {
+    let indent = src[..at].trim_end_matches([' ', '\t']);
+    match indent.is_empty() || indent.ends_with('\n') {
+        true => indent.len(),
+        false => at,
+    }
 }
 
 /// The innermost list item holding `off`.
@@ -605,7 +615,7 @@ pub fn item_at(src: &str, off: usize) -> Option<Item> {
     Some(Item {
         env,
         list: begin..end,
-        line,
+        line: line_start(src, item),
         item,
         text: t..text_end,
         first: count == 1,
@@ -713,12 +723,7 @@ pub fn enter_in_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
 /// Item `it`'s list split around it: where its `\\begin` line starts, that line's indent, the
 /// list before the item and after its text.
 fn list_parts<'a>(src: &'a str, it: &Item) -> (usize, &'a str, &'a str, &'a str) {
-    let start = src[..it.list.start].rfind('\n').map_or(0, |i| i + 1);
-    let start = if src[start..it.list.start].trim().is_empty() {
-        start
-    } else {
-        it.list.start
-    };
+    let start = line_start(src, it.list.start);
     (
         start,
         &src[start..it.list.start],
@@ -752,9 +757,9 @@ pub fn indent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     let before = src[..it.line].trim_end();
     for env in LISTS {
         let end = format!("\\end{{{env}}}");
-        if before.ends_with(&end) && before.len() >= it.list.start {
-            let at = before.len() - end.len();
-            let line = src[..at].rfind('\n').map_or(0, |i| i + 1);
+        let at = before.len().saturating_sub(end.len());
+        if before.ends_with(&end) && at >= it.list.start && !preamble::commented(src, at) {
+            let line = line_start(src, at);
             return Some(Edit::marked(
                 line..it.text.end,
                 &format!("{body}\n{}\\end{{{env}}}", &src[line..at]),
@@ -2065,6 +2070,40 @@ mod tests {
             apply(NESTED, &indent_item(NESTED, &it, off).unwrap()),
             "\\begin{itemize}\n  \\item one\n  \\begin{enumerate}\n    \\item two\n    \\item |three\n  \\end{enumerate}\n\\end{itemize}"
         );
+    }
+
+    #[test]
+    fn items_on_one_line_are_each_their_own() {
+        type Act = fn(&str, &Item, usize) -> Option<Edit>;
+        let sub = "\\item two\\end{itemize}";
+        let (a, b) = ("\\begin{itemize}\\item one", "\\end{itemize}");
+        for (act, src, want) in [
+            (
+                enter_in_item as Act,
+                format!("{a} \\item |two{b}"),
+                format!("{a} \\item\n\\item |two{b}"),
+            ),
+            (
+                indent_item,
+                format!("{a} \\begin{{itemize}}{sub} \\item |three{b}"),
+                format!("{a} \\begin{{itemize}}\\item two  \\item |three\n{b}{b}"),
+            ),
+            (
+                indent_item,
+                format!("{a}\n% {b}\n\\item |two\n{b}"),
+                format!("{a}\n% {b}\n\\begin{{itemize}}\n  \\item |two\n{b}\n{b}"),
+            ),
+            (
+                backspace_item,
+                "\\begin{itemize}\\item |\\item two\\end{itemize}".into(),
+                "|\n\n\\begin{itemize}\\item two\\end{itemize}".into(),
+            ),
+        ] {
+            let off = src.find('|').unwrap();
+            let s = src.replace('|', "");
+            let it = item_at(&s, off).unwrap();
+            assert_eq!(apply(&s, &act(&s, &it, off).unwrap()), want, "{src}");
+        }
     }
 
     #[test]
