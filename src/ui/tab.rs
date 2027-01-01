@@ -540,8 +540,8 @@ pub mod walk {
                 hitbox.content_mask.bounds,
                 Bounds::new(Point::default(), window.viewport_size()),
             );
-            let cut = |view: Bounds<_>| {
-                let (b, view) = (hitbox.bounds, view.dilate(px(1.0)));
+            let cut = |b: Bounds<_>, view: Bounds<_>| {
+                let view = view.dilate(px(1.0));
                 let y = b.size.height <= view.size.height
                     && (b.top() < view.top() || b.bottom() > view.bottom());
                 let x = b.size.width <= view.size.width
@@ -550,9 +550,10 @@ pub mod walk {
             };
             let result = if !focus.tab_stop {
                 wrong("disabled")
-            } else if cut(shown) {
+            } else if cut(hitbox.bounds, shown) {
                 wrong(&format!("cut off, {:?} in {shown:?}", hitbox.bounds))
-            } else if cut(screen) {
+            // (a list longer than the area it scrolls in goes on past the window's edge)
+            } else if cut(hitbox.bounds.intersect(&shown), screen) {
                 wrong("outside the window")
             } else if !hitbox.is_hovered_at(hitbox.bounds.center(), window) {
                 wrong("covered")
