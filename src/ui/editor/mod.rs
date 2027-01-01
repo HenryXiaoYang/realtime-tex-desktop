@@ -546,6 +546,9 @@ pub struct Doc {
     /// images show meanwhile, and its end redraws once.
     settling: Option<Task<()>>,
     scroll: ScrollHandle,
+    /// The screen's pixels to a px, as last drawn: a page is a whole number of them high.
+    pixels: f32,
+    /// Where the pages drawn are (window coordinates).
     page_bounds: Rc<Cell<Vec<PageBounds>>>,
     /// The source box's bounds (window coordinates) and the page and height of the lines it
     /// replaces: the page below it is shifted down by the difference.
@@ -856,6 +859,7 @@ impl Doc {
             },
             settling: None,
             scroll: ScrollHandle::new(),
+            pixels: window.scale_factor(),
             page_bounds: Default::default(),
             box_bounds: Default::default(),
             box_cut: Cell::new(None),
@@ -1383,6 +1387,7 @@ impl Doc {
     fn render_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
+        self.pixels = window.scale_factor();
         self.fit_saved(window, cx);
         self.check_note();
         self.visit_pending(cx);
@@ -1424,6 +1429,7 @@ impl Doc {
             let mut y = PAGES_TOP;
             let mut spacer = 0.0f32;
             let mut out = Vec::new();
+            let mut drawn = BTreeSet::new();
             let push_spacer = |out: &mut Vec<AnyElement>, h: f32| {
                 if h > 0.0 {
                     out.push(
@@ -1435,13 +1441,14 @@ impl Doc {
                 }
             };
             for (&n, dl) in &self.preview.pages {
-                let h = page_px(dl.page_height.unwrap_or(52099153.0), self.zoom);
+                let h = self.page_h(dl.page_height.unwrap_or(52099153.0));
                 let visible =
                     (y + h > lo && y < hi) || box_page == Some(n) || caret_page == Some(n);
                 y += h + PAGE_GAP;
                 if visible {
                     push_spacer(&mut out, spacer);
                     spacer = 0.0;
+                    drawn.insert(n);
                     let here = at.as_ref().filter(|_| box_page == Some(n));
                     out.push(self.render_page(n, dl, here, spot.as_ref(), window, cx));
                 } else {
@@ -1449,6 +1456,10 @@ impl Doc {
                 }
             }
             push_spacer(&mut out, spacer);
+            // (where one scrolled away from was is another's place now)
+            let mut bounds = self.page_bounds.take();
+            bounds.retain(|(n, _)| drawn.contains(n));
+            self.page_bounds.set(bounds);
             out
         };
         let width = |dl: Option<&Arc<engine::DisplayList>>| {

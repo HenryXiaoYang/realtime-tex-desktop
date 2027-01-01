@@ -68,7 +68,7 @@ impl Doc {
         let scale_factor = window.scale_factor();
         let mut wanted = BTreeSet::new();
         for (n, height) in self.page_heights() {
-            let h = page_px(height, self.zoom);
+            let h = self.page_h(height);
             let page_width = self
                 .preview
                 .pages

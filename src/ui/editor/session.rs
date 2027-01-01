@@ -588,7 +588,7 @@ impl Doc {
         let mut y = PAGES_TOP;
         let mut last = 0;
         for (n, height) in pages {
-            y += page_px(height, self.zoom) + PAGE_GAP;
+            y += self.page_h(height) + PAGE_GAP;
             last = n;
             if y > mark {
                 break;

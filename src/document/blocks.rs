@@ -53,7 +53,10 @@ pub fn split_display_math(src: &str, r: Range<usize>) -> Vec<(Range<usize>, bool
                 None
             };
         let Some(close) = close else {
+            // (the source is read at every layout: on to what may open one)
             i += 1;
+            let plain = |b: &&u8| !matches!(b, b'$' | b'\\');
+            i += s[i..r.end].iter().take_while(plain).count();
             continue;
         };
         let open_len = if close == "$$" || close == "\\]" {
@@ -88,17 +91,17 @@ pub fn trim(src: &str, r: Range<usize>) -> Range<usize> {
     start..(start + t.trim().len()).max(start)
 }
 
-/// Whether `sp` can be split into balanced text and display-math pieces.
-fn can_split_display_math(kind: &str, src: &str, r: Range<usize>) -> bool {
+/// The balanced text and display-math pieces a span of `kind` splits into; none when it is one.
+fn display_pieces(kind: &str, src: &str, r: Range<usize>) -> Vec<(Range<usize>, bool)> {
     if !matches!(kind, "Body" | "Env") {
-        return false;
+        return vec![];
     }
     let segs = split_display_math(src, r);
-    segs.len() > 1
-        && (kind == "Body"
-            || segs
-                .iter()
-                .all(|(piece, _)| super::scan::balanced(&src[piece.clone()])))
+    let whole = |piece: &Range<usize>| super::scan::balanced(&src[piece.clone()]);
+    match segs.len() > 1 && (kind == "Body" || segs.iter().all(|(piece, _)| whole(piece))) {
+        true => segs,
+        false => vec![],
+    }
 }
 
 /// Where each offset of `old` is in `new`, which replaces it: the lines are matched, so that a
@@ -398,7 +401,7 @@ pub fn shift_blocks(
             whole(old).is_none() || whole(old) != whole(&new)
         }
         false => {
-            can_split_display_math(&sp.kind, &new, range.clone())
+            !display_pieces(&sp.kind, &new, range.clone()).is_empty()
                 || super::wrapped::is_cut(&sp.kind, &new)
         }
     };
@@ -444,11 +447,7 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         if whole.is_empty() || sp.kind == super::wrapped::EDGE {
             continue;
         }
-        let segs = if can_split_display_math(&sp.kind, src, whole.clone()) {
-            split_display_math(src, whole.clone())
-        } else {
-            vec![]
-        };
+        let segs = display_pieces(&sp.kind, src, whole.clone());
         // runs of rows with the same display flag, matched to the pieces in order (TeX sets an
         // empty line, of no height, over an equation that starts its paragraph)
         let mut runs: Vec<(bool, Vec<PlacedRow>)> = vec![];

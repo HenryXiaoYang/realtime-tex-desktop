@@ -437,3 +437,69 @@ impl Doc {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Doc, SP_PER_BP, Spot, engine};
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::{TestAppContext, px, size};
+
+    /// Deep in a long document the pages are drawn where the editor works them out to be, and the
+    /// ones scrolled away from are not taken for what is in view.
+    #[gpui_kit::test]
+    fn pages_far_down_are_where_they_are_worked_out_to_be(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-column-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tex = "\\begin{document}\nText.\n\\end{document}\n";
+        std::fs::write(dir.join("main.tex"), tex).unwrap();
+        engine::configure("/nonexistent/rtex", "");
+        // that it is not there is told from another thread
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let root = dir.clone();
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(root, "main.tex".into(), Default::default(), window, cx)
+        });
+        cx.simulate_resize(size(px(1000.0), px(800.0)));
+        doc.update_in(cx, |d, window, cx| {
+            // no whole number of pixels high: A4, and one that is half a pixel over
+            let page = |n: u32| {
+                let height = if n.is_multiple_of(2) { 841.89 } else { 800.25 };
+                serde_json::json!({"page": n, "dl": {
+                    "page_width": 595.276 * SP_PER_BP, "page_height": height * SP_PER_BP,
+                }})
+            };
+            let pages: Vec<_> = (1..=200).map(page).collect();
+            let msg = engine::Msg::Layout {
+                pages: serde_json::from_value(pages.into()).unwrap(),
+                pages_total: 200,
+                placements: vec![],
+                layout_version: 1,
+                stale_since: None,
+                source_revision: 1,
+            };
+            d.on_msg(msg, window, cx);
+        });
+        for n in [3, 90, 180, 91] {
+            doc.update_in(cx, |d, window, cx| d.visit_page(n, window, cx));
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let d = doc.read(cx);
+                let drawn = d.page_bounds.take();
+                d.page_bounds.set(drawn.clone());
+                let top = f32::from(d.scroll.bounds().origin.y + d.scroll.offset().y);
+                assert!(drawn.iter().any(|(p, _)| *p == n));
+                for (p, b) in &drawn {
+                    let off = f32::from(b.origin.y) - top - d.page_y(*p);
+                    assert!(off.abs() < 0.3, "at {n}: page {p} is off by {off} px");
+                }
+                let middle = d.middle_of_view();
+                assert!(matches!(middle, Some(Spot::Gap(p, _)) if p == n), "at {n}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
