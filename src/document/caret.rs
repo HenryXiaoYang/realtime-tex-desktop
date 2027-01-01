@@ -1259,7 +1259,7 @@ pub fn heading_title(block: &str, base: usize) -> Option<Range<usize>> {
         i += 1;
     }
     if block[i..].starts_with('[') {
-        i += block[i..].find(']')? + 1;
+        i = super::scan::opts_close(block, i)? + 1;
     }
     if !block[i..].starts_with('{') {
         return None;
