@@ -92,7 +92,7 @@ fn replaced(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String) {
             '\\' | '{' | '}' | '$' | '%' | '&' | '~' | '^' | '_' | '#'
         )
     });
-    if plain && printed.chars().count() == src[m.clone()].chars().count() {
+    if !with.is_empty() && plain && printed.chars().count() == src[m.clone()].chars().count() {
         return (m, esc);
     }
     let e = delete_range(src, m.start, m.end);
@@ -284,7 +284,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A8: words on a line of their own leave a blank line, a paragraph break, when deleted"]
     fn a_line_deleted_leaves_no_paragraph_break() {
         // the paragraphs TeX makes of `tex`
         let paragraphs = |tex: &str| -> Vec<String> {

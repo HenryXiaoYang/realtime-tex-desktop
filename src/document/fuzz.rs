@@ -48,26 +48,6 @@ impl Rng {
 /// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
 const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
     (
-        "A8",
-        "delete range: one paragraph became two",
-        whole_lines_selected,
-    ),
-    (
-        "A8",
-        "delete range: a paragraph ends in a command's argument",
-        whole_lines_selected,
-    ),
-    (
-        "A8",
-        "replace: one paragraph became two",
-        whole_lines_selected,
-    ),
-    (
-        "A8",
-        "replace: a paragraph ends in a command's argument",
-        whole_lines_selected,
-    ),
-    (
         "A35",
         "line break: a paragraph ends in a command's argument",
         at_a_line_end,
@@ -112,16 +92,6 @@ fn a_note(src: &str) -> bool {
 
 fn a_note_in_the_last_row(src: &str) -> bool {
     a_note(src.rsplit("\\\\").next().unwrap())
-}
-
-/// Nothing else is printed on the lines the selection begins and ends in.
-fn whole_lines_selected(src: &str) -> bool {
-    let (head, tail) = (src.split(OPEN).next(), src.split(CLOSE).next_back());
-    let line = [
-        head.unwrap().rsplit('\n').next(),
-        tail.unwrap().split('\n').next(),
-    ];
-    line.iter().all(|l| letters(l.unwrap()).is_empty())
 }
 
 fn at_a_line_end(src: &str) -> bool {
@@ -1361,7 +1331,6 @@ fn fuzz_items_joined_after_a_comment() {
 }
 
 #[test]
-#[ignore = "bug A8: a line deleted leaves a blank line"]
 fn fuzz_deleting_keeps_paragraphs_whole() {
     formatting(1000, "A8");
 }

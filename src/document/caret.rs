@@ -992,11 +992,45 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
             text.push('\n');
         }
     }
+    if text.is_empty() {
+        return cut(src, lo..hi);
+    }
     Edit {
         range: lo..hi,
         // where the selection began: typing goes on in the formatting there, as in Word
         caret: lo,
         text,
+    }
+}
+
+/// `r` taken out of `src`. A line of a paragraph that has nothing left goes too, a space in its
+/// place: blank, it would end the paragraph.
+pub fn cut(src: &str, r: Range<usize>) -> Edit {
+    let blank = [' ', '\t'];
+    let above = src[..r.start].trim_end_matches(blank).strip_suffix('\n');
+    let below = src[r.end..].trim_start_matches(blank).strip_prefix('\n');
+    // (beside a blank line, or at an environment's edge, another ends nothing)
+    let goes_on = |line: &str, edge: &str| {
+        let line = line.trim();
+        !line.is_empty() && (!line.starts_with(edge) || glyphmap::has_visible(line))
+    };
+    let (range, text, caret) = match (above, below) {
+        (Some(a), Some(b))
+            if goes_on(a.rsplit('\n').next().unwrap(), "\\begin{")
+                && goes_on(b.split('\n').next().unwrap(), "\\end{") =>
+        {
+            // (a comment keeps its line end)
+            match preamble::commented(src, a.len()) {
+                true => (r.start..src.len() - b.len(), " ", r.start),
+                false => (a.len()..r.end, " ", a.len() + 1),
+            }
+        }
+        _ => (r.clone(), "", r.start),
+    };
+    Edit {
+        range,
+        text: text.into(),
+        caret,
     }
 }
 
@@ -2556,6 +2590,27 @@ mod tests {
         assert_eq!(del("a |b \\begin{center}x\\end{center} c| d"), "a | d");
         assert!(balanced("\\textbf{a} \\begin{center}b\\end{center}"));
         assert!(!balanced("bo} x \\textbf{y"));
+    }
+
+    #[test]
+    fn a_line_left_with_nothing_goes() {
+        for (src, want) in [
+            ("One.\n|Gone.|\nTwo.", "One. |\nTwo."),
+            ("  One.\n  |Gone.| \n  Two.", "  One. | \n  Two."),
+            ("\\textbf{One.\n|Gone.|\n}", "\\textbf{One. |\n}"),
+            // (the comment would take in what is typed next)
+            ("One. % a\n|Gone.|\nTwo.", "One. % a\n| Two."),
+            ("One.\n|Gone.|\n% a\nTwo.", "One. |\n% a\nTwo."),
+            // at a blank line, and an environment's edge, it ends no paragraph
+            ("One.\n\n|Gone.|\nTwo.", "One.\n\n|\nTwo."),
+            ("One.\n|Gone.|\n\nTwo.", "One.\n|\n\nTwo."),
+            (
+                "\\begin{center}\n|Gone.|\n\\end{center}",
+                "\\begin{center}\n|\n\\end{center}",
+            ),
+        ] {
+            assert_eq!(del(src), want, "{src:?}");
+        }
     }
 
     #[test]

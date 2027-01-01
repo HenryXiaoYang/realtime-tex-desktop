@@ -207,28 +207,20 @@ impl Doc {
             return;
         }
         self.checkpoint();
-        let edits: Vec<_> = matches
-            .iter()
-            .map(|m| find::replace(&self.source, m.clone(), &with))
-            .collect();
-        let lo = edits.iter().map(|(r, _)| r.start).min().unwrap_or(0);
-        let hi = edits.iter().map(|(r, _)| r.end).max().unwrap_or(lo);
-        let Some(src_slice) = self.source.get(lo..hi) else {
-            return;
-        };
-        let mut out = src_slice.to_owned();
-        let mut prev_start = usize::MAX;
-        for (r, text) in edits.into_iter().rev() {
-            if r.end > prev_start || r.start < lo || r.end > hi {
+        // (from the last, each in the text as those after it leave it: two can empty a line together)
+        let mut out = self.source.to_string();
+        let (mut next, mut lo, mut rest) = (usize::MAX, out.len(), out.len());
+        for m in matches.iter().rev() {
+            if m.end > next {
                 continue;
             }
-            let local = r.start - lo..r.end - lo;
-            if out.get(local.clone()).is_some() {
-                out.replace_range(local, &text);
-                prev_start = r.start;
-            }
+            next = m.start;
+            let (r, text) = find::replace(&out, m.clone(), &with);
+            (lo, rest) = (lo.min(r.start), rest.min(out.len() - r.end));
+            out.replace_range(r, &text);
         }
-        self.replace(lo..hi, &out, cx);
+        let hi = self.source.len() - rest;
+        self.replace(lo..hi, &out[lo..out.len() - rest], cx);
         self.status = match matches.len() {
             1 => "Replaced 1 match. Undo (⌘Z) puts it back".to_string(),
             n => format!("Replaced {n} matches. Undo (⌘Z) puts them all back"),

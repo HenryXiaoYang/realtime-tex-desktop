@@ -180,8 +180,12 @@ impl Doc {
             .bytes()
             .take_while(|c| c.is_ascii_whitespace())
             .count();
-        let kept = caret::delete_range(&self.source, r.start, r.end).text;
-        let end = r.end + if kept.is_empty() { ws } else { 0 };
+        let mut kept = caret::delete_range(&self.source, r.start, r.end).text;
+        let mut end = r.end;
+        if kept.trim().is_empty() {
+            kept.clear();
+            end += ws;
+        }
         self.leave(window, cx);
         self.checkpoint();
         if self.replace(r.start..end, &kept, cx) {

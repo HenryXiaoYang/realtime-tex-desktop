@@ -66,17 +66,7 @@ impl Doc {
         }
         let e = caret::delete_range(&self.source, r.start, r.end);
         self.new_step();
-        let mut at = match e.text.is_empty() {
-            true => self.take_out(e.range, cx),
-            false => {
-                self.replace(e.range, &e.text, cx);
-                e.caret.min(self.source.len())
-            }
-        };
-        // a \textbf{} it emptied goes too
-        while let Some(g) = caret::empty_group(&self.source, at) {
-            at = self.take_out(g, cx);
-        }
+        let at = self.drop_text(e, cx);
         if let Some(c) = self.caret.as_mut() {
             c.off = at;
             c.anchor = None;
@@ -84,6 +74,24 @@ impl Doc {
         }
         cx.notify();
         Some(true)
+    }
+
+    /// `e`, which takes text out, and then what that leaves empty: a `\textbf{}` and its line.
+    /// Where the caret goes.
+    pub(super) fn drop_text(&mut self, mut e: caret::Edit, cx: &mut Context<Self>) -> usize {
+        loop {
+            let at = match e.text.is_empty() {
+                true => self.take_out(e.range, cx),
+                false => {
+                    self.replace(e.range, &e.text, cx);
+                    e.caret.min(self.source.len())
+                }
+            };
+            match caret::empty_group(&self.source, at) {
+                Some(g) => e = caret::cut(&self.source, g),
+                None => return at,
+            }
+        }
     }
 
     /// Delete the selection, keeping the markup it only partly holds; an undo step. False with

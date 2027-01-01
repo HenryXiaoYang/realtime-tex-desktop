@@ -1037,12 +1037,13 @@ impl Doc {
         if let Some(r) = comma.flatten().or_else(undrawn) {
             self.burst.overlay = None;
             self.step("", true, false);
-            self.replace(r.clone(), "", cx);
+            let e = caret::cut(&self.source, r);
+            self.replace(e.range, &e.text, cx);
             if let Some(c) = self.caret.as_mut() {
-                (c.off, c.goal_x) = (r.start, None);
+                (c.off, c.goal_x) = (e.caret, None);
             }
             if let Some(t) = self.burst.step.as_mut() {
-                t.end = r.start;
+                t.end = e.caret;
             }
             return;
         }
@@ -1120,11 +1121,7 @@ impl Doc {
                 });
                 self.burst.overlay = None;
                 self.step("", true, false);
-                let mut at = self.take_out(r, cx);
-                // a \textbf{} with nothing left in it goes too
-                if let Some(g) = caret::empty_group(&self.source, at) {
-                    at = self.take_out(g, cx);
-                }
+                let at = self.drop_text(caret::cut(&self.source, r), cx);
                 let need = self.expected_revision();
                 self.burst.overlay = held.filter(|o| o.end == at).map(|o| Overlay { need, ..o });
                 if let Some(c) = self.caret.as_mut() {
@@ -3565,6 +3562,47 @@ pub(super) mod tests {
             d.delete(true, cx);
             assert_eq!(d.source, was);
             assert_eq!(d.selected, Some((equation, equation)));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What empties a line of a paragraph leaves no blank one, which would end the paragraph; what is
+    /// typed there next stands apart from the words around.
+    #[gpui_kit::test]
+    fn a_line_emptied_leaves_its_paragraph_whole(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-emptied-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (gone, line) in [
+                ("G", "G|"),
+                ("G", "\\textbf{G|}"),
+                ("Gone.", "\\textbf{Gone.|}"),
+            ] {
+                write(d, &format!("One.\n{line}\nTwo."), cx);
+                let was = d.source.clone();
+                if gone.len() > 1 {
+                    let c = d.caret.as_mut().unwrap();
+                    c.anchor = Some(c.off - gone.len());
+                }
+                d.delete(true, cx);
+                assert_eq!(with_caret(d), "One. |\nTwo.", "{line}");
+                d.type_text("x", false, cx);
+                assert_eq!(with_caret(d), "One. x|\nTwo.", "{line}");
+                d.undo(window, cx);
+                d.undo(window, cx);
+                assert_eq!(d.source, was);
+            }
+            write(d, "One.\nGone. Gone.\nGone.\nTwo.|", cx);
+            d.open_find(true, window, cx);
+            let matches = crate::document::find::find(&d.source, &[body_of(d)], "Gone.", true);
+            d.find.as_mut().unwrap().matches = matches;
+            d.replace_all(cx);
+            let left = &d.source[body_of(d)];
+            assert!(!left.contains("\n\n"), "{left:?}");
+            assert_eq!(
+                printed(left).split_whitespace().collect::<Vec<_>>(),
+                ["One.", "Two."]
+            );
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
