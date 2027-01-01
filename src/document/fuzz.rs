@@ -875,6 +875,10 @@ fn gen_block(r: &mut Rng, g: &mut Gen) {
             if r.chance(50) {
                 g.s.push_str("\\label{s}");
             }
+            if g.bug == "A3" && r.chance(50) {
+                g.s.push(' ');
+                gen_inline(r, g, 1);
+            }
         }
         3 => {
             g.s.push_str("\\centering ");
@@ -1275,6 +1279,12 @@ fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str) -> Case {
 #[test]
 fn fuzz_formatting() {
     formatting(4000, "");
+}
+
+#[test]
+#[ignore = "bug A3: a style drops the heading's label and run-in text"]
+fn fuzz_headings_keep_their_label_and_text() {
+    formatting(1000, "A3");
 }
 
 #[test]
