@@ -2082,14 +2082,15 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Doc, Overlay};
+    use super::{Doc, FormatOp, Overlay};
     use crate::engine::{ByteRange, Fragment, Placement, Span};
     use crate::ui::editor::{page_px, text_selection::BLOCKS_TAG};
     use crate::ui::settings::AppSettings;
     use gpui_kit::{
-        Bounds, ClipboardItem, Context, Entity, EntityInputHandler as _, Focusable, TestAppContext,
+        Bounds, ClipboardItem, Context, Entity, EntityInputHandler, Focusable, TestAppContext,
         VisualTestContext, Window, point, px,
     };
+    use std::ops::Range;
     use std::path::Path;
     use std::time::Duration;
 
@@ -2347,6 +2348,7 @@ pub(super) mod tests {
         blocks: impl Iterator<Item = (&'a str, Vec<([f64; 3], Vec<serde_json::Value>)>)>,
     ) {
         let (mut json, mut placements, mut spans) = (vec![], vec![], vec![]);
+        let mut at = body_of(d).start;
         for (id, (block, lines)) in (1..).zip(blocks) {
             let columns = lines.chunk_by(|a, b| a.0[0] == b.0[0]);
             placements.push(Placement {
@@ -2365,8 +2367,10 @@ pub(super) mod tests {
                 serde_json::json!({"unit": id, "x": x * PT, "y": y * PT, "w": w * PT,
                     "h": 7.0 * PT, "d": 2.0 * PT, "items": items})
             }));
-            let start = d.source.find(block).unwrap();
+            // (after the one before it: a short one may read like a part of another)
+            let start = at + d.source[at..].find(block).unwrap();
             let end = start + block.len();
+            at = end;
             spans.push(Span {
                 id,
                 range: ByteRange { start, end },
@@ -2447,6 +2451,13 @@ pub(super) mod tests {
             // (what is typed next is printed too)
             assert!(!out.contains("note|"), "{out:?}");
         }
+    }
+
+    /// A click on page 1, at `x` and `y` in pt.
+    fn click(x: f64, y: f64, d: &mut Doc, window: &mut Window, cx: &mut Context<Doc>) {
+        d.page_bounds.set(vec![(1, Bounds::default())]);
+        let at = |pt: f64| px(page_px(pt * PT, d.zoom));
+        d.on_page_click(1, point(at(x), at(y)), 1, false, window, cx);
     }
 
     /// Words that are all different, `n` of them from the `from`th on.
@@ -2827,21 +2838,16 @@ pub(super) mod tests {
     #[gpui_kit::test]
     fn each_way_out_of_typing_leaves_this(cx: &mut TestAppContext) {
         type Way = fn(&mut Doc, &mut Window, &mut Context<Doc>);
-        fn click(x: f64, d: &mut Doc, window: &mut Window, cx: &mut Context<Doc>) {
-            d.page_bounds.set(vec![(1, Bounds::default())]);
-            let at = |pt: f64| px(page_px(pt * PT, d.zoom));
-            d.on_page_click(1, point(at(x), at(98.0)), 1, false, window, cx);
-        }
         let ways: [(&str, Way, &str); 14] = [
             ("nowhere", |_, _, _| {}, "caret step typed"),
             (
                 "a click in the text",
-                |d, w, cx| click(80.0, d, w, cx),
+                |d, w, cx| click(80.0, 98.0, d, w, cx),
                 "caret typed",
             ),
             (
                 "a click after its line",
-                |d, w, cx| click(400.0, d, w, cx),
+                |d, w, cx| click(400.0, 98.0, d, w, cx),
                 "caret typed",
             ),
             ("an arrow", |d, _, cx| d.move_h(-1, cx), "caret typed"),
@@ -3082,6 +3088,608 @@ pub(super) mod tests {
         cx.run_until_parked();
         cx.read(|cx| assert!(doc.read(cx).active.is_some(), "its LaTeX is open"));
         assert!(button(cx).is_none(), "not while it is");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What `tex` prints, of the little TeX these tests are written in; `$W$` is one sign.
+    fn printed(tex: &str) -> String {
+        const PRINTS: [(&str, &str); 17] = [
+            ("\\begin{itemize}", ""),
+            ("\\end{itemize}", ""),
+            ("\\section{", ""),
+            ("\\textbf{", ""),
+            ("\\emph{", ""),
+            ("{\\small ", ""),
+            ("{\\small}", ""),
+            ("{\\small\\", "\\"),
+            ("\\item ", ""),
+            ("\\item\n", ""),
+            ("\\[\\frac{a}{b}\\]", " ab "),
+            ("$W$", "W"),
+            ("\\%", "%"),
+            ("{", ""),
+            ("}", ""),
+            ("~", " "),
+            ("\n", " "),
+        ];
+        let print = |t: String, (tex, print): &(&str, &str)| t.replace(tex, print);
+        PRINTS.iter().fold(tex.to_string(), print)
+    }
+
+    fn body_of(d: &Doc) -> Range<usize> {
+        let begin = "\\begin{document}\n";
+        d.source.find(begin).unwrap() + begin.len()..d.source.rfind("\n\\end{document}").unwrap()
+    }
+
+    /// The body, with a `|` where the caret is.
+    fn with_caret(d: &Doc) -> String {
+        let (body, off) = (body_of(d), d.caret.as_ref().unwrap().off);
+        let end = body.end.max(off);
+        format!("{}|{}", &d.source[body.start..off], &d.source[off..end])
+    }
+
+    /// The pages and the blocks as rtex tells them for the source as it is now: a line for each
+    /// paragraph, and for each item of a list.
+    fn catch_up(d: &mut Doc) {
+        let body = d.source[body_of(d)].to_string();
+        let mut y = 100.0;
+        let parts = body.split("\n\n").filter(|p| !p.trim().is_empty());
+        let parts = parts.map(|part| {
+            let lines = part.split("\\item").enumerate().map(|(n, text)| {
+                y += 12.0;
+                let item = if n > 0 { "\\item" } else { "" };
+                let text = printed(&format!("{item}{text}"));
+                (
+                    format!("{}{}", if n > 0 { "• " } else { "" }, text.trim()),
+                    y,
+                )
+            });
+            (part, lines.filter(|l| !l.0.is_empty()).collect())
+        });
+        let parts: Vec<(&str, Vec<(String, f64)>)> = parts.collect();
+        let lines = parts.iter().map(|(_, lines)| {
+            let lines = lines.iter().map(|(text, y)| (text.as_str(), *y));
+            lines.collect::<Vec<_>>()
+        });
+        let lines: Vec<_> = lines.collect();
+        let parts = parts.iter().zip(&lines);
+        typeset(d, &parts.map(|(p, l)| (p.0, &l[..])).collect::<Vec<_>>());
+        (d.spans_pending, d.burst.overlay) = (0, None);
+    }
+
+    /// The body made `text`, with the caret at its `|`, and nothing to undo.
+    fn write(d: &mut Doc, text: &str, cx: &mut Context<Doc>) {
+        let at = body_of(d).start + text.find('|').unwrap();
+        d.replace(body_of(d), &text.replacen('|', "", 1), cx);
+        d.source.set_steps(vec![], vec![]);
+        catch_up(d);
+        d.set_caret(at, cx);
+    }
+
+    /// Backspace and Delete in running text take the character beside the caret, or the whole of
+    /// what is one sign on the page, and one undo brings it back.
+    #[gpui_kit::test]
+    fn backspace_takes_what_is_beside_the_caret(cx: &mut TestAppContext) {
+        // the text, Backspace or Delete, what is left, and whether it goes while the page is behind
+        // too (then only what the source alone shows to be one character or formula does)
+        let cases = [
+            ("first| end", true, "firs| end", true),
+            ("first| end", false, "first|end", true),
+            ("first |end", true, "first|end", true),
+            ("a😀é|", true, "a😀|", true),
+            ("a😀| b", true, "a| b", true),
+            ("a|中b", false, "a|b", true),
+            ("Let $W$| be", true, "Let | be", true),
+            ("Let |$W$ be", false, "Let | be", true),
+            ("50\\%| off", true, "50| off", false),
+            ("50|\\% off", false, "50| off", false),
+            ("a \\textbf{bo|} c", true, "a \\textbf{b|} c", true),
+            ("a \\textbf{b|} c", true, "a | c", false),
+            ("a \\textbf{|b} c", false, "a | c", false),
+            ("word  |", true, "word|", false),
+            ("word ~|", true, "word |", false),
+            ("\\section{|}\n\nText.", true, "|Text.", false),
+            (
+                "\\begin{itemize}\n\\item one\n\\item |two\n\\end{itemize}",
+                true,
+                "\\begin{itemize}\n\\item one| two\n\\end{itemize}",
+                false,
+            ),
+            ("|first", true, "|first", true),
+            ("first|", false, "first|", true),
+        ];
+        let dir = std::env::temp_dir().join(format!("rtd-beside-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (text, back, want, behind) in cases {
+                for pending in [0, 1] {
+                    write(d, text, cx);
+                    let was = d.source.clone();
+                    d.spans_pending = pending;
+                    d.delete(back, cx);
+                    let left = with_caret(d);
+                    if pending == 0 || behind || left != text {
+                        assert_eq!(left, want, "{text}, {pending} pending");
+                    }
+                    d.undo(window, cx);
+                    assert_eq!(d.source, was, "{text}: one undo");
+                }
+            }
+            // what was just typed, and is not on the page yet
+            for (typed, tex) in [
+                ("x", "x"),
+                ("%", "\\%"),
+                ("&", "\\&"),
+                ("é", "é"),
+                ("中", "中"),
+            ] {
+                write(d, "first| end", cx);
+                d.type_text(typed, false, cx);
+                assert_eq!(with_caret(d), format!("first{tex}| end"));
+                d.delete(true, cx);
+                assert_eq!(with_caret(d), "first| end");
+            }
+            // an equation goes whole or stays whole
+            const EQUATION: &str = "\\[\\frac{a}{b}\\]";
+            let text = format!("So\n{EQUATION}\n|holds.");
+            write(d, &text, cx);
+            for _ in 0..4 {
+                d.delete(true, cx);
+                let left = with_caret(d).replace('|', "");
+                let rest = left.replace(EQUATION, "");
+                assert!(!rest.contains(['\\', '{', '}']), "{left}");
+                assert!(left.ends_with("holds."), "{left}");
+                catch_up(d);
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Any typing, deleting, Enter and undo, with the page caught up or behind: each key changes the
+    /// text by what it says and nothing else, and undoing them all gives the paper back.
+    #[gpui_kit::test]
+    fn random_typing_keeps_the_rest_of_the_text(cx: &mut TestAppContext) {
+        const TEXT: &str = "|One \\textbf{bold} two $W$ here.\n\nAbout 50\\% of {\\small it} is \\emph{new}.\n\n\\begin{itemize}\n\\item ab\n\\item cd\n\\end{itemize}\n\nLast words.";
+        const KEYS: [&str; 12] = [
+            "a", "é", "中", "%", " ", "back", "back", "back", "delete", "delete", "enter", "undo",
+        ];
+        // the signs on the page before and after the caret
+        let signs = |d: &Doc| {
+            let text = with_caret(d);
+            let (before, after) = text.split_once('|').unwrap();
+            [before, after].map(|tex| {
+                let signs = printed(&format!("{tex} "));
+                signs.chars().filter(|c| *c != ' ').collect::<String>()
+            })
+        };
+        let dir = std::env::temp_dir().join(format!("rtd-random-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for seed in 1..=100u64 {
+                let mut state = seed;
+                let mut rnd = |n: usize| {
+                    state = state * 48271 % 0x7fff_ffff;
+                    state as usize % n
+                };
+                write(d, TEXT, cx);
+                let base = d.source.clone();
+                let (mut seen, mut key) = (vec![base.clone()], "");
+                for step in 0..80 {
+                    // (bug Ntyping-1: Undo can leave the caret inside a command's name)
+                    let undone = key == "undo";
+                    if undone || rnd(3) == 0 {
+                        catch_up(d);
+                        if undone || rnd(2) == 0 {
+                            // a click somewhere
+                            let maps = (0..d.blocks.len()).filter_map(|b| d.map_of(b, 1));
+                            let stops = maps.flat_map(|m| m.stops.clone()).collect::<Vec<_>>();
+                            d.set_caret(stops[rnd(stops.len())].off, cx);
+                        }
+                    }
+                    key = KEYS[rnd(KEYS.len())];
+                    let (was, text) = (signs(d), with_caret(d));
+                    let off = d.caret.as_ref().unwrap().off;
+                    let word = d.source[..off].trim_end_matches(|c: char| c.is_ascii_alphabetic());
+                    let (named, stands) = (word.ends_with('\\'), d.caret_stop().is_some());
+                    let line = d.source[..off].rsplit('\n').next().unwrap();
+                    let item = line.rfind("\\item").unwrap_or(0);
+                    if !line[..item].trim().is_empty() {
+                        // (bug Ntyping-2: an item that does not begin its line)
+                        continue;
+                    }
+                    let said = format!("seed {seed}, step {step}, {key:?} in\n{text}\ngives");
+                    match key {
+                        "back" | "delete" => d.delete(key == "back", cx),
+                        "enter" => d.enter(false, cx),
+                        "undo" => d.undo(window, cx),
+                        // (bug A9: a letter right after a command joins its name)
+                        _ if named => continue,
+                        _ => d.type_text(key, false, cx),
+                    }
+                    if d.source != *seen.last().unwrap() {
+                        d.spans_pending = 1;
+                    } else if d.caret.is_none() {
+                        // (a block with no text to stand in is selected)
+                        d.set_caret(off, cx);
+                    }
+                    let now = signs(d);
+                    let said = format!("{said}\n{}", with_caret(d));
+                    assert!(crate::document::scan::balanced(&d.source), "{said}");
+                    let [before, after] = &was;
+                    let whole = [before.as_str(), after].concat();
+                    match key {
+                        "undo" => assert!(seen.contains(&d.source), "{said}"),
+                        "enter" | " " => assert_eq!(now.concat(), whole, "{said}"),
+                        "back" | "delete" => {
+                            let mut less = was.clone();
+                            match key {
+                                "back" => drop(less[0].pop()),
+                                _ => less[1] = after.chars().skip(1).collect(),
+                            }
+                            // (no sign goes at a paragraph's edge, or where it is not sure which)
+                            let (before, after) = text.split_once('|').unwrap();
+                            let sure = match key {
+                                "back" => !named && before.ends_with(char::is_alphanumeric),
+                                _ => after.starts_with(char::is_alphanumeric),
+                            };
+                            let kept = !(sure && stands) && now.concat() == whole;
+                            assert!(now == less || kept, "{said}");
+                        }
+                        typed => {
+                            assert_eq!(now, [format!("{before}{typed}"), after.clone()], "{said}")
+                        }
+                    }
+                    seen.push(d.source.to_string());
+                }
+                while !d.source.steps().is_empty() {
+                    d.undo(window, cx);
+                }
+                assert_eq!(d.source, base, "seed {seed}");
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A letter typed right after a command does not join its name, nor is a `[` typed first in an
+    /// item or after a line break taken for its option.
+    #[gpui_kit::test]
+    #[ignore = "bug A9: a letter joins the command before it, and a [ is its option"]
+    fn a_letter_after_a_command_stays_apart(cx: &mut TestAppContext) {
+        let item = "\\begin{itemize}\n\\item|\n\\item two\n\\end{itemize}";
+        let first = "\\begin{itemize}\n\\item |\n\\item two\n\\end{itemize}";
+        let broken = "One\\\\\n|two.";
+        let cases = [
+            // (what goes well today)
+            (first, "\\item", "heat"),
+            (first, "\\item", "(1) first"),
+            (broken, "\\\\", "(1) first"),
+            ("In \\LaTeX{}|. It", "\\LaTeX", "s"),
+            (item, "\\item", "heat"),
+            ("In \\LaTeX|. It", "\\LaTeX", "s"),
+            ("{\\small| tiny}", "\\small", "a"),
+            (first, "\\item", "[1] first"),
+            (broken, "\\\\", "[1] first"),
+        ];
+        let dir = std::env::temp_dir().join(format!("rtd-apart-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let mut wrong = vec![];
+            for (text, command, typed) in cases {
+                write(d, text, cx);
+                for c in typed.chars() {
+                    d.replace_text_in_range(None, &c.to_string(), window, cx);
+                }
+                let left = with_caret(d).replace('|', "");
+                let after = left.split_once(command).unwrap().1;
+                let option = after.trim_start().starts_with('[');
+                // (braces may set it apart)
+                let signs = |s: &str| s.replace(['{', '}', ' ', '\n'], "");
+                let kept = signs(after).starts_with(&signs(typed));
+                if after.starts_with(char::is_alphabetic) || option || !kept {
+                    wrong.push(left);
+                }
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Undo leaves the caret where the text changed, not inside the command that follows.
+    #[gpui_kit::test]
+    #[ignore = "bug Ntyping-1: what is typed after Undo goes into a command's name"]
+    fn typing_after_undo_stays_out_of_a_command(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-undo-command-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            // (the caret goes back well where no command follows)
+            for (text, want) in [
+                ("see | it", "see x| it"),
+                ("see |\\emph{it}", "see x|\\emph{it}"),
+            ] {
+                write(d, text, cx);
+                d.type_text("%", false, cx);
+                d.undo(window, cx);
+                d.type_text("x", false, cx);
+                assert_eq!(with_caret(d), want);
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Backspace at the start of an item, and Enter in an empty one, keep the items before it on
+    /// its line.
+    #[gpui_kit::test]
+    #[ignore = "bug Ntyping-2: Backspace or Enter in an item deletes those before it on its line"]
+    fn items_on_one_line_keep_their_text(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-one-line-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, _, cx| {
+            let mut wrong = vec![];
+            // (items on lines of their own do well today)
+            for sep in ["\n", " "] {
+                for (last, back) in [("|two", true), ("|", true), ("|", false)] {
+                    let items = format!("\\item one{sep}\\item mid{sep}\\item {last}");
+                    write(
+                        d,
+                        &format!("\\begin{{itemize}}\n{items}\n\\end{{itemize}}"),
+                        cx,
+                    );
+                    let was = printed(&d.source);
+                    match back {
+                        true => d.delete(true, cx),
+                        false => d.enter(false, cx),
+                    }
+                    let left = printed(&d.source);
+                    let words = |s: &str| s.split_whitespace().collect::<String>();
+                    if words(&left) != words(&was) || !crate::document::scan::balanced(&d.source) {
+                        wrong.push((items, with_caret(d)));
+                    }
+                }
+            }
+            assert!(wrong.is_empty(), "{wrong:#?}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Backspace at a paragraph's start and Delete at its end make one of the two, a space between
+    /// their words; a heading or an equation is not run into the text.
+    #[gpui_kit::test]
+    fn paragraphs_join_with_a_space(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-join-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (text, back, drawn) in [
+                ("One ends.\n\n|Two starts.", true, true),
+                ("One ends.\n\n|Two starts.", true, false),
+                ("One ends.|\n\nTwo starts.", false, true),
+            ] {
+                write(d, text, cx);
+                let was = d.source.clone();
+                if !drawn {
+                    d.blocks.undrawn();
+                }
+                d.delete(back, cx);
+                let left = with_caret(d);
+                assert_eq!(left.replace('|', ""), "One ends. Two starts.", "{text}");
+                let (before, after) = left.split_once('|').unwrap();
+                let sides = (before.trim_end(), after.trim_start());
+                assert_eq!(sides, ("One ends.", "Two starts."), "the caret stays");
+                d.undo(window, cx);
+                assert_eq!(d.source, was);
+            }
+            // right after Enter, the new paragraph not drawn yet
+            write(d, "One |two.", cx);
+            d.enter(false, cx);
+            catch_up(d);
+            d.blocks.undrawn();
+            d.delete(true, cx);
+            assert_eq!(with_caret(d).replace('|', ""), "One two.");
+
+            for (text, back, there) in [
+                ("\\section{Heat}\n\n|Two.", true, "\\section{Heat|}\n\nTwo."),
+                (
+                    "One.|\n\n\\section{Heat}",
+                    false,
+                    "One.\n\n\\section{|Heat}",
+                ),
+            ] {
+                write(d, text, cx);
+                d.delete(back, cx);
+                assert_eq!(with_caret(d), there);
+            }
+            write(d, "One.\n\n\\[\\frac{a}{b}\\]\n\n|Two.", cx);
+            let (was, equation) = (d.source.clone(), d.blocks[1].range.start);
+            d.delete(true, cx);
+            assert_eq!(d.source, was);
+            assert_eq!(d.selected, Some((equation, equation)));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The menu of accents (a key held down) gives the letter it replaces in UTF-16 units of the
+    /// whole text: no other letter changes, whatever is written before it.
+    #[gpui_kit::test]
+    fn an_accent_replaces_the_letter_before_it(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-accent-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            write(d, "Über 中文 😀 cafe| ends.", cx);
+            let was = d.source.clone();
+            let caret = d.selected_text_range(false, window, cx).unwrap().range;
+            let letter = caret.start - 1..caret.start;
+            let asked = d.text_for_range(letter.clone(), &mut None, window, cx);
+            assert_eq!(asked.as_deref(), Some("e"));
+            d.replace_text_in_range(Some(letter), "é", window, cx);
+            assert_eq!(with_caret(d), "Über 中文 😀 café| ends.");
+            d.undo(window, cx);
+            assert_eq!(d.source, was);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A formula begun with `$` right beside another never makes `$$`, which opens an equation.
+    #[gpui_kit::test]
+    fn a_formula_beside_a_formula_stays_apart(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-dollars-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (text, want) in [
+                ("Let | be.", "Let $x$| be."),
+                ("Let $W$| be.", "Let $W$ $x$| be."),
+                ("Let |$W$ be.", "Let $x$| $W$ be."),
+            ] {
+                for typed in ["x", ""] {
+                    write(d, text, cx);
+                    d.replace_text_in_range(None, "$", window, cx);
+                    // (then in the box of the formula, closed by the next `$`)
+                    let keys = format!("{typed}$");
+                    d.input
+                        .update(cx, |s, cx| s.replace_text_in_range(None, &keys, window, cx));
+                    d.on_input(window, cx);
+                    let want = if typed.is_empty() { text } else { want };
+                    assert_eq!(with_caret(d), want, "{typed:?} typed");
+                }
+            }
+            write(d, "Let $|W$ be.", cx);
+            d.replace_text_in_range(None, "$", window, cx);
+            assert_eq!(with_caret(d), "Let $|W$ be.");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A number typed after a click in an empty cell goes into that cell; Backspace and Delete there
+    /// take nothing of its neighbours.
+    #[gpui_kit::test]
+    fn a_click_in_an_empty_cell_types_there(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-empty-cell-{}", std::process::id()));
+        let table = "\\begin{tabular}{ccc}\n1 & & 3 \\\\\n4 & 5 &\n\\end{tabular}";
+        let (doc, cx) = doc_of(&dir, table, cx);
+        doc.update_in(cx, |d, window, cx| {
+            // the columns at 72, 97 and 122pt
+            let lines = [("1         3", 100.0), ("4    5", 112.0)];
+            for (x, y, want) in [
+                (99.5, 98.0, [["1", "7", "3"], ["4", "5", ""]]),
+                (124.5, 110.0, [["1", "", "3"], ["4", "5", "7"]]),
+            ] {
+                typeset(d, &[(table, &lines)]);
+                let was = d.source.clone();
+                click(x, y, d, window, cx);
+                d.delete(true, cx);
+                d.delete(false, cx);
+                assert_eq!(d.source, was);
+                d.type_text("7", false, cx);
+                let t = crate::document::table::find(&d.source, body_of(d)).unwrap();
+                let text = |c: &Range<usize>| d.source[c.clone()].to_string();
+                let cells = t.rows.iter().map(|r| r.cells.iter().map(text).collect());
+                let cells: Vec<Vec<String>> = cells.collect();
+                assert_eq!(cells, want);
+                d.undo(window, cx);
+                assert_eq!(d.source, was);
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Typing after a click on the text of a file read in by `\input`, or between its lines, writes
+    /// nothing into this one; under all the text it is a new paragraph.
+    #[gpui_kit::test]
+    fn text_of_another_file_takes_no_typing(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-not-here-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Mine.\n\n\\input{chapter}", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let chapter = [("Chapter words", 112.0), ("go on here", 126.0)];
+            let blocks: [(&str, &[(&str, f64)]); 2] = [
+                ("Mine.", &[("Mine.", 100.0)]),
+                ("\\input{chapter}", &chapter),
+            ];
+            typeset(d, &blocks);
+            let was = d.source.clone();
+            // at the top of its first line (nearest to the text here), and between the two
+            for y in [105.5, 116.5] {
+                click(80.0, y, d, window, cx);
+                d.replace_text_in_range(None, "x", window, cx);
+                assert_eq!(d.source, was, "at {y}pt");
+                d.delete(true, cx);
+                assert_eq!(d.source, was, "at {y}pt");
+            }
+            click(80.0, 300.0, d, window, cx);
+            d.replace_text_in_range(None, "x", window, cx);
+            assert_eq!(with_caret(d), "Mine.\n\n\\input{chapter}\n\nx|");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TeX prints one space for several, and none before any text: each of them typed is a tie.
+    #[gpui_kit::test]
+    fn spaces_in_a_row_are_ties(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-ties-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, _, cx| {
+            for (text, want, drawn) in [
+                ("a|", "a ~~|", false),
+                ("a|", "a ~~|", true),
+                ("|a", "~~~|a", false),
+            ] {
+                write(d, text, cx);
+                for _ in 0..3 {
+                    d.type_text(" ", false, cx);
+                }
+                assert_eq!(with_caret(d), want);
+                if drawn {
+                    catch_up(d);
+                }
+                for _ in 0..3 {
+                    d.delete(true, cx);
+                }
+                assert_eq!(with_caret(d), text, "three Backspaces");
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A colour picked at the caret is that of the words typed next, and of no others.
+    #[gpui_kit::test]
+    fn a_colour_at_the_caret_takes_the_next_words(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-next-words-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            write(d, "some | words", cx);
+            d.format(FormatOp::Color("red".into()), window, cx);
+            d.type_text("a", false, cx);
+            d.type_text("b", false, cx);
+            let want = "some \\textcolor{red}{ab|} words";
+            assert_eq!(with_caret(d), want);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Typing goes on right after a new reference, also when its label went into the text before.
+    #[gpui_kit::test]
+    fn typing_goes_on_after_a_reference(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-go-on-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, _, cx| {
+            let figure = "\\begin{figure}\n\\caption{Rod}\n\\end{figure}";
+            let sentence = "See it| here.";
+            for parts in [[figure, sentence], [sentence, figure]] {
+                let text = parts.join("\n\n");
+                write(d, &text, cx);
+                d.type_text(" ", false, cx);
+                let found_in = d.source.clone();
+                let caption = found_in.find("\n\\end{figure}").unwrap();
+                let label = (found_in.as_str(), caption, "\\label{fig:rod}");
+                d.insert_labelled(label, "Figure~\\ref{fig:rod}", cx);
+                for c in " and".chars() {
+                    d.type_text(&c.to_string(), false, cx);
+                }
+                d.insert_reference("\\cite{crank}", cx);
+                d.type_text("!", false, cx);
+                let want = text
+                    .replace("{Rod}", "{Rod}\\label{fig:rod}")
+                    .replace("it|", "it Figure~\\ref{fig:rod} and\\cite{crank}!|");
+                assert_eq!(with_caret(d), want);
+            }
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 
