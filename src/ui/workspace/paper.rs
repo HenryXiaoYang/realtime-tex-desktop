@@ -427,9 +427,10 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
     };
     let here = text("", figure);
     let there = text("", "\\input{ch/one}\n");
-    for (main, chapter) in [(&here, ""), (&there, figure)] {
+    // (a folder each: the windows before still have their rtex)
+    for (name, main, chapter) in [("numbers", &here, ""), ("numbers-in", &there, figure)] {
         let files = [("main.tex", main.as_str()), ("ch/one.tex", chapter)];
-        let mut p = Paper::new("numbers", &files, "See", cx);
+        let mut p = Paper::new(name, &files, "See", cx);
         p.page_has("See it here");
         p.caret("here");
         p.open(Workspace::open_reference_picker);
@@ -446,7 +447,7 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
     let bib = "\\bibliographystyle{plainnat}\n\\bibliography{refs}\n";
     let cited = text("\\usepackage{natbib}\n", bib);
     let mut p = Paper::new(
-        "numbers",
+        "numbers-cited",
         &[("main.tex", &cited), ("refs.bib", BIB)],
         "See",
         cx,

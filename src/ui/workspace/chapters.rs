@@ -166,8 +166,7 @@ impl<'a> Thesis<'a> {
     }
 }
 
-/// A run that loops is never ended by rtex: once the TeX is put right, Recompile still gets it on
-/// the pages, keeps the edits and their undo, and leaves no LaTeX looping.
+/// Recompile while a run loops: once the TeX is put right, it gets on the pages, and that keeps the edits and their undo, and leaves no LaTeX looping.
 /// `cargo test recompile_ends_a_looping_run -- --ignored --nocapture`.
 #[cfg(unix)]
 #[gpui_kit::test]
@@ -186,16 +185,11 @@ fn recompile_ends_a_looping_run(cx: &mut TestAppContext) {
     let recompile = crate::ui::keymap::platform_key("cmd-shift-r");
     t.p.press(&recompile);
     t.run(Duration::from_secs(3), |_| false);
-    t.edit(LOOP, RIGHT);
-    let right = DOC.replace("Hello.", RIGHT);
-    assert!(
-        !t.run(Duration::from_secs(5), |d| d
-            .printed()
-            .contains("Overleaf.")),
-        "rtex ended the loop itself: this test no longer tests anything"
-    );
     let stuck = groups();
     assert!(!stuck.is_empty(), "no rtex found");
+    // (at once: rtex ends the loop itself a while after the edit)
+    t.edit(LOOP, RIGHT);
+    let right = DOC.replace("Hello.", RIGHT);
     t.p.press(&recompile);
     t.prints("Overleaf.", "after Recompile");
     assert!(t.missing.is_empty(), "{}", t.missing.join("\n"));

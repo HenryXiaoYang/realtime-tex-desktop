@@ -432,21 +432,26 @@ fn a_new_paragraph_wraps_and_covers_nothing(cx: &mut TestAppContext) {
     const WORDS: &str =
         "New words typed at once until the line is full and wraps to a second line of the page";
     let par = "Plain words that run on for a few lines of the page. ".repeat(4);
-    for (columns, written) in [
+    for (i, (columns, written)) in [
         ("", Written::Typed),
         ("[twocolumn]", Written::Typed),
         ("", Written::Composed),
         ("[twocolumn]", Written::Composed),
         ("", Written::Tracked),
         ("[twocolumn]", Written::Tracked),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let what = format!("{columns} {written:?}");
+        // (the windows before still have their rtex)
+        let dir = format!("new-wraps-{i}");
         let rest = format!("{par}\n\n").repeat(if columns.is_empty() { 3 } else { 14 });
         let tex = format!(
             "\\documentclass{columns}{{article}}\n\\usepackage{{changes}}\n\\begin{{document}}\n{par}\n\n\
              Short one.\\footnote{{A note at the foot.}}\n\n{rest}\\newpage\n\nThe next page.\n\\end{{document}}\n"
         );
-        let (doc, cx) = open(cx, scratch("new-wraps", &tex), "main.tex", 4);
+        let (doc, cx) = open(cx, scratch(&dir, &tex), "main.tex", 4);
         cx.update(|window, _| window.activate_window());
         doc.update_in(cx, |d, window, cx| {
             if written == Written::Tracked {
