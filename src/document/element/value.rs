@@ -4,7 +4,7 @@ use super::document::geometry_opt;
 use super::picture::{graphics, width_percent};
 use super::{Element, Kind};
 use crate::document::command::{find_cmd, opt_of};
-use crate::document::{academic, pagelayout, scan};
+use crate::document::{academic, caret, pagelayout, scan};
 
 /// What field `key` may be set to from what was typed (`v`, trimmed); None: it cannot.
 pub(super) fn checked(key: &str, v: &str) -> Option<String> {
@@ -159,38 +159,63 @@ fn is_length(s: &str) -> bool {
 
 /// Text typed for TeX (a caption, a short title): its braces must balance; `%`, `#` and `&`
 /// (which would end or break the argument) are escaped, and so are `$` when they do not pair
-/// up and `_`/`^` outside a formula.
+/// up and `_`/`^` outside a formula and what a command reads for itself (`\ref{fig:my_plot}`).
 pub fn tex_text(v: &str) -> Option<String> {
-    let chars: Vec<char> = v.chars().collect();
-    let escaped = |i: usize| chars[..i].iter().rev().take_while(|c| **c == '\\').count() % 2 == 1;
+    let escaped = |at: usize| (at - v[..at].trim_end_matches('\\').len()) % 2 == 1;
     // a backslash at the end would escape the brace that closes the argument
-    if escaped(chars.len()) {
+    if escaped(v.len()) {
         return None;
     }
-    let dollars = (0..chars.len())
-        .filter(|&i| chars[i] == '$' && !escaped(i))
-        .count();
+    let dollars = v.match_indices('$').filter(|(at, _)| !escaped(*at));
+    let paired = dollars.count() % 2 == 0;
     let mut out = String::new();
     let mut math = false;
-    for (i, &c) in chars.iter().enumerate() {
-        let plain = !escaped(i);
+    // where a formula or what a command reads for itself ends
+    let mut own = 0;
+    for (at, c) in v.char_indices() {
+        let plain = !escaped(at);
+        let text = plain && !math && at >= own;
         match c {
+            '(' if !plain => own = v[at..].find("\\)").map_or(own, |n| at + n),
+            '{' if text && !holds_text(v, at) => own = scan::group_close(v, at).unwrap_or(own),
+            '[' if text && v[..at].ends_with("\\hyperref") => {
+                own = scan::opts_close(v, at).unwrap_or(own)
+            }
             '%' | '#' | '&' if plain => out.push('\\'),
-            '$' if plain && dollars % 2 == 1 => out.push('\\'),
-            '$' if plain => math = !math,
-            '_' | '^' if plain && !math => out.push('\\'),
+            '$' if plain && paired => math = !math,
+            '$' if plain => out.push('\\'),
+            '_' | '^' if text => out.push('\\'),
             _ => {}
         }
         out.push(c);
-        if (c == '_' || c == '^') && plain && !math {
-            // \^ takes an argument: give it an empty one
-            if c == '^' {
-                out.push_str("{}");
-            }
+        // \^ takes an argument: give it an empty one
+        if c == '^' && text {
+            out.push_str("{}");
         }
     }
     // (only now is a `%` typed no comment, which would hide a brace after it)
     scan::balanced(&out).then_some(out)
+}
+
+/// Whether the group opening at `open` of `tex` prints as text: one of no command, or the argument
+/// of a command known to take text. (Any other may take a key, a formula or a file's name.)
+fn holds_text(tex: &str, open: usize) -> bool {
+    const TEXT: [&str; 8] = [
+        "text",
+        "textnormal",
+        "textsuperscript",
+        "textsubscript",
+        "mbox",
+        "footnote",
+        "thanks",
+        "hyperref",
+    ];
+    let (_, name) = caret::group_command(tex, open);
+    match name.as_str() {
+        "" => true,
+        "textcolor" | "colorbox" | "href" => tex[..open].trim_end().ends_with('}'),
+        n => caret::takes_one(n) || TEXT.contains(&n),
+    }
 }
 
 #[cfg(test)]
@@ -265,7 +290,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A7: a `_` or `^` in a key or in \\(..\\) is escaped, and LaTeX stops"]
     fn a_caption_keeps_the_keys_in_it() {
         for (typed, want) in [
             ("a_b at $x_1^2$", "a\\_b at $x_1^2$"),
@@ -278,6 +302,14 @@ mod tests {
                 "a\\_b \\citep[see][p.~5]{smith_2020,lee_21}",
             ),
             ("a_b at \\(x_1^2\\)", "a\\_b at \\(x_1^2\\)"),
+            (
+                "\\ce{SO4^2-} and \\textbf{a_b}",
+                "\\ce{SO4^2-} and \\textbf{a\\_b}",
+            ),
+            (
+                "\\textcolor{my_red}{a_b}, \\hyperref[fig:a_b]{c_d}",
+                "\\textcolor{my_red}{a\\_b}, \\hyperref[fig:a_b]{c\\_d}",
+            ),
         ] {
             assert_eq!(tex_text(typed).as_deref(), Some(want));
         }

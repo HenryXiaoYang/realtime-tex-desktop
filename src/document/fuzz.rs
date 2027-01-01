@@ -1758,7 +1758,6 @@ fn fuzz_element_fields() {
 }
 
 #[test]
-#[ignore = "bug A7: keys and formulas in a caption are escaped"]
 fn fuzz_captions_with_keys_and_formulas() {
     fields(500, "A7");
 }
