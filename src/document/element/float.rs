@@ -3,7 +3,7 @@
 use super::wrap::wrapped;
 use super::{Change, Element, change};
 use crate::document::command::{find_cmd, parse_opts};
-use crate::document::scan::group_close;
+use crate::document::scan::{group_close, opts_close};
 use crate::document::{classes, preamble};
 use std::ops::Range;
 
@@ -43,7 +43,7 @@ pub(super) fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<
         return Some((name, None, end));
     }
     let (opts, end) = if src[after..].starts_with('[') {
-        let close = src[after..].find(']').map(|e| after + e)?;
+        let close = opts_close(src, after)?;
         let float = name.starts_with("figure") || name.starts_with("table");
         if float && !of_head(&src[after + 1..close]) {
             return None;

@@ -1781,13 +1781,11 @@ fn fuzz_a_label_on_an_alignat() {
 }
 
 #[test]
-#[ignore = "bug A21: the options are taken to end at the label's `]`"]
 fn fuzz_a_list_label_with_a_bracket() {
     fields(500, "A21");
 }
 
 #[test]
-#[ignore = "bug A32: the options are taken to end at the comment's `]`"]
 fn fuzz_options_with_a_bracket_in_a_comment() {
     fields(500, "A32");
 }

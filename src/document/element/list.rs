@@ -138,7 +138,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A21: a list's options end at the first bracket of its label"]
     fn a_label_with_a_bracket_is_read_whole() {
         for label in ["(\\alph*)", "{[\\arabic*]}"] {
             let s = format!("\\begin{{enumerate}}[label={label}]\n\\item one\n\\end{{enumerate}}");
