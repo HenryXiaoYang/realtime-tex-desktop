@@ -1134,12 +1134,13 @@ pub fn toggle_list(src: &str, blocks: Range<usize>, at: usize, env: &str) -> Opt
         } else {
             body
         };
-        let items: Vec<String> = split_items(body)
-            .into_iter()
-            .map(|t| t.trim().to_string())
+        // (of what stands before the first, the comments stay)
+        let mut items = split_items(body).into_iter();
+        let text = std::iter::once(caret::notes(items.next().unwrap()))
+            .chain(items.map(|t| t.trim().to_string()))
             .filter(|t| !t.is_empty())
-            .collect();
-        let text = items.join("\n\n");
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let select = list.start..list.start + text.len();
         return Some(Fmt {
             range: list,
@@ -1163,11 +1164,12 @@ pub fn toggle_list(src: &str, blocks: Range<usize>, at: usize, env: &str) -> Opt
     })
 }
 
-/// A list's body split at its own `\item`s (not those of lists nested in it).
+/// A list's body split at its own `\item`s (not those of lists nested in it): what stands before
+/// the first, then each item.
 fn split_items(body: &str) -> Vec<&str> {
     let mut out = vec![];
     let mut depth = 0;
-    let mut start = None;
+    let mut start = 0;
     let mut i = 0;
     let b = body.as_bytes();
     while i < body.len() {
@@ -1180,22 +1182,18 @@ fn split_items(body: &str) -> Vec<&str> {
             && rest.starts_with("\\item")
             && !rest[5..].starts_with(|c: char| c.is_ascii_alphabetic())
         {
-            if let Some(s) = start {
-                out.push(&body[s..i]);
-            }
+            out.push(&body[start..i]);
             let mut j = i + 5;
             if b.get(j) == Some(&b'[') {
                 j = body[j..].find(']').map_or(j, |k| j + k + 1);
             }
-            start = Some(j);
+            start = j;
             i = j;
             continue;
         }
         i += rest.chars().next().map_or(1, char::len_utf8);
     }
-    if let Some(s) = start {
-        out.push(&body[s..]);
-    }
+    out.push(&body[start..]);
     out
 }
 

@@ -78,16 +78,6 @@ const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
         "soft enter: a paragraph ends in a command's argument",
         at_a_line_end,
     ),
-    (
-        "A36",
-        "item backspace: a list does not start with an item",
-        with_options,
-    ),
-    (
-        "A36",
-        "item outdent: a list does not start with an item",
-        with_options,
-    ),
     ("A17", "set numbered: an alignat loses its columns", any),
     ("A34", "set label: an alignat loses its columns", any),
     (
@@ -110,17 +100,10 @@ const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
         "html_to_tex: a paragraph starts with a line break",
         |h| h.contains("<br"),
     ),
-    ("A20", "item backspace: a list loses its options", any),
-    ("A20", "item enter: a list loses its options", any),
-    ("A20", "item outdent: a list loses its options", any),
 ];
 
 fn any(_: &str) -> bool {
     true
-}
-
-fn with_options(src: &str) -> bool {
-    src.contains("\\begin{enumerate}[")
 }
 
 fn a_note(src: &str) -> bool {
@@ -1395,7 +1378,6 @@ fn fuzz_lists_with_a_commented_item() {
 }
 
 #[test]
-#[ignore = "bug A20: the second half loses the options"]
 fn fuzz_a_list_split_in_two_keeps_its_options() {
     formatting(1000, "A20");
 }
@@ -1407,7 +1389,6 @@ fn fuzz_a_lone_brace_in_a_comment() {
 }
 
 #[test]
-#[ignore = "bug A33: what stands between `\\begin` and the first item is deleted"]
 fn fuzz_leaving_a_list_keeps_what_stands_before_its_items() {
     formatting(1000, "A33");
 }
@@ -1419,7 +1400,6 @@ fn fuzz_a_line_break_at_the_end_of_a_line() {
 }
 
 #[test]
-#[ignore = "bug A36: a list with options left with no item stays"]
 fn fuzz_an_item_that_leaves_its_list_alone() {
     formatting(1000, "A36");
 }

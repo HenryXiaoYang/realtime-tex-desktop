@@ -7,7 +7,7 @@ use super::insert::Place;
 use super::preamble;
 use super::scan::{
     Tok, atom_regions, balanced, comment_start, depth, envs_at, group_close, is_cmd, is_verbatim,
-    min_depth, picture_regions, tokens,
+    min_depth, opts_close, picture_regions, tokens, uncommented,
 };
 use crate::engine::FontDesc;
 use std::collections::HashSet;
@@ -703,32 +703,6 @@ impl Edit {
     }
 }
 
-/// Lists left with no items dropped, along with their line.
-fn drop_empty_lists(text: &str) -> String {
-    let mut t = text.to_string();
-    'again: loop {
-        for env in LISTS {
-            let (b, e) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
-            let mut from = 0;
-            while let Some(i) = t[from..].find(&b).map(|i| i + from) {
-                let after = i + b.len();
-                let ws = t[after..].len() - t[after..].trim_start().len();
-                if t[after + ws..].starts_with(&e) {
-                    let line_start = t[..i].trim_end_matches([' ', '\t']).len();
-                    let mut end = after + ws + e.len();
-                    if t[end..].starts_with('\n') {
-                        end += 1;
-                    }
-                    t.replace_range(line_start..end, "");
-                    continue 'again;
-                }
-                from = after;
-            }
-        }
-        return t;
-    }
-}
-
 /// Enter at `off` in list item `it`: a new item; on an empty item, leave the list there.
 pub fn enter_in_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     let indent = &it.indent;
@@ -753,33 +727,59 @@ pub fn enter_in_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
             }
         });
     }
-    // split the list around the empty item: what is left of either half stays a list
-    let (start, li, head, tail) = list_parts(src, it);
-    let env = &it.env;
-    let text = format!("{head}\n{li}\\end{{{env}}}\n\n{MARK}\n\n{li}\\begin{{{env}}}{tail}");
-    Some(Edit::marked(start..it.list.end, &tidy(&text)))
+    Some(split_list(src, it, &MARK.to_string(), "\n\n"))
 }
 
-/// Item `it`'s list split around it: where its `\\begin` line starts, that line's indent, the
-/// list before the item and after its text.
-fn list_parts<'a>(src: &'a str, it: &Item) -> (usize, &'a str, &'a str, &'a str) {
+/// `out` in the place of item `it`, out of its list, with `sep` around it: what stands before the
+/// item stays a list, and what comes after it is one with the same options. A half without an item is
+/// no list: LaTeX stops at one. What sets the list before its first item stays with the items left;
+/// comments there stay where they are.
+fn split_list(src: &str, it: &Item, out: &str, sep: &str) -> Edit {
     let start = line_start(src, it.list.start);
-    (
-        start,
-        &src[start..it.list.start],
-        src[start..it.line].trim_end(),
-        &src[it.text.end..it.list.end],
-    )
+    let indent = &src[start..it.list.start];
+    let begin = it.list.start + "\\begin{}".len() + it.env.len();
+    let ws = src[begin..].len() - src[begin..].trim_start().len();
+    let opts = Some(begin + ws).filter(|o| src[*o..].starts_with('['));
+    let opts = opts.and_then(|o| opts_close(src, o));
+    let items = opts.map_or(begin, |close| close + 1);
+    let lead = match it.first {
+        true => src[items..it.line].trim_end(),
+        false => "",
+    };
+    let sets = !it.last && !uncommented(lead).trim().is_empty();
+    let before = match it.first {
+        true if sets => String::new(),
+        true => notes(lead),
+        false => format!(
+            "{}\n{indent}\\end{{{}}}",
+            src[start..it.line].trim_end(),
+            it.env
+        ),
+    };
+    let after = match it.last {
+        true => String::new(),
+        false => format!(
+            "{}{}{}",
+            &src[start..items],
+            if sets { lead } else { "" },
+            &src[it.text.end..it.list.end]
+        ),
+    };
+    let mut parts = vec![before.as_str(), out, &after];
+    parts.retain(|p| !p.is_empty());
+    let mut text = parts.join(sep);
+    // (the text after the list on its last line: not in a comment of the item's, nor one word with it)
+    let rest = src[it.list.end..].split('\n').next().unwrap();
+    if it.last && !rest.trim().is_empty() {
+        text.push('\n');
+    }
+    Edit::marked(start..it.list.end, &text)
 }
 
-/// Paragraph breaks and empty lists cleaned up after an edit that split or joined lists.
-fn tidy(text: &str) -> String {
-    let mut t = drop_empty_lists(text);
-    while t.contains("\n\n\n") {
-        t = t.replace("\n\n\n", "\n\n");
-    }
-    // a list that became empty at an end leaves its paragraph break dangling
-    t.trim_start_matches('\n').trim_end().to_string()
+/// The comments of `tex`, each on a line.
+pub(super) fn notes(tex: &str) -> String {
+    let notes = tex.lines().filter_map(|l| Some(&l[comment_start(l)?..]));
+    notes.collect::<Vec<_>>().join("\n")
 }
 
 /// Tab: item `it` becomes a sub-item of the one before it (joining that one's sub-list if it
@@ -819,15 +819,10 @@ pub fn indent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
 /// Shift-Tab: sub-item `it` moves out to the list its list is nested in. None at the top level.
 pub fn outdent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     it.parent.as_ref()?;
-    let env = &it.env;
-    let caret = off.saturating_sub(it.text.start);
     // the sub-list's indent is its parent item's
-    let (start, li, head, tail) = list_parts(src, it);
-    let text = format!(
-        "{head}\n{li}\\end{{{env}}}\n{li}\\item {}\n{li}\\begin{{{env}}}{tail}",
-        insert_mark(&src[it.text.clone()], caret),
-    );
-    Some(Edit::marked(start..it.list.end, &tidy(&text)))
+    let indent = &src[line_start(src, it.list.start)..it.list.start];
+    let text = insert_mark(&src[it.text.clone()], off.saturating_sub(it.text.start));
+    Some(split_list(src, it, &format!("{indent}\\item {text}"), "\n"))
 }
 
 /// Backspace at the start of item `it`: join it to the item before; a sub-list's first item
@@ -840,13 +835,8 @@ pub fn backspace_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     if it.parent.is_some() {
         return outdent_item(src, it, off);
     }
-    let env = &it.env;
-    let (start, li, _, tail) = list_parts(src, it);
-    let text = format!(
-        "{MARK}{}\n\n{li}\\begin{{{env}}}{tail}",
-        &src[it.text.clone()]
-    );
-    Some(Edit::marked(start..it.list.end, &tidy(&text)))
+    let text = format!("{MARK}{}", &src[it.text.clone()]);
+    Some(split_list(src, it, &text, "\n\n"))
 }
 
 fn insert_mark(s: &str, at: usize) -> String {
@@ -1945,7 +1935,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::document::scan::{balanced, uncommented};
+    use crate::document::scan::balanced;
 
     #[test]
     fn a_kept_item_is_not_joined_to_the_text_after_it() {
@@ -2133,6 +2123,57 @@ mod tests {
                 backspace_item,
                 "\\begin{itemize}\\item |\\item two\\end{itemize}".into(),
                 "|\n\n\\begin{itemize}\\item two\\end{itemize}".into(),
+            ),
+        ] {
+            let off = src.find('|').unwrap();
+            let s = src.replace('|', "");
+            let it = item_at(&s, off).unwrap();
+            assert_eq!(apply(&s, &act(&s, &it, off).unwrap()), want, "{src}");
+        }
+    }
+
+    #[test]
+    fn what_stands_before_the_items_stays_as_the_first_one_leaves() {
+        type Act = fn(&str, &Item, usize) -> Option<Edit>;
+        let list = |lead: &str, items: &str| {
+            format!("\\begin{{itemize}}[a]{lead}\n{items}\n\\end{{itemize}}")
+        };
+        let (one, both) = ("\\item |one", "\\item |one\n\\item two");
+        let (note, set) = ("\n% my list", " % note\n\\setlength{\\itemsep}{0pt}");
+        let sub =
+            |inner: &str| format!("\\begin{{itemize}}\n\\item top\n{inner}\n\\end{{itemize}}");
+        for (act, src, want) in [
+            (
+                backspace_item as Act,
+                list(note, both),
+                format!("% my list\n\n|one\n\n{}", list("", "\\item two")),
+            ),
+            (backspace_item, list(note, one), "% my list\n\n|one".into()),
+            // (a setting is the list's, and goes with the last of it)
+            (
+                backspace_item,
+                list(set, both),
+                format!("|one\n\n{}", list(set, "\\item two")),
+            ),
+            (backspace_item, list(set, one), "% note\n\n|one".into()),
+            (
+                enter_in_item,
+                list(note, "\\item |\n\\item two"),
+                format!("% my list\n\n|\n\n{}", list("", "\\item two")),
+            ),
+            (
+                outdent_item,
+                sub(&list(note, both)),
+                sub(&format!(
+                    "% my list\n\\item |one\n{}",
+                    list("", "\\item two")
+                )),
+            ),
+            // the text after the list stays out of a comment of the item's
+            (
+                backspace_item,
+                format!("{} After.", list("", "\\item |one % b")),
+                "|one % b\n After.".into(),
             ),
         ] {
             let off = src.find('|').unwrap();
@@ -2683,7 +2724,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A20: the second half of a split list loses the list's options"]
     fn a_split_list_keeps_its_options() {
         type Act = fn(&str, &Item, usize) -> Option<Edit>;
         for options in ["", "[label=(\\alph*)]", "[label={[\\arabic*]}]"] {
