@@ -119,6 +119,7 @@ impl Doc {
             return;
         };
         let tex = &front::commas(&self.source, off, tex).unwrap_or(tex.into());
+        let tex = &caret::fitted(&self.source[..off], tex, &self.source[off..]);
         if self.replace(off..off, tex, cx)
             && let Some(c) = self.caret.as_mut()
         {

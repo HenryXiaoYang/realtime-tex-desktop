@@ -60,13 +60,7 @@ pub fn find(src: &str, blocks: &[Range<usize>], query: &str, case: bool) -> Vec<
 /// before it does not take for its own.
 pub fn replace(src: &str, m: Range<usize>, with: &str) -> (Range<usize>, String) {
     let (range, mut text) = replaced(src, m, with);
-    let rest = &src[range.end..];
-    let next = if text.is_empty() { rest } else { &text };
-    let glue = caret::apart(&src[..range.start], next);
-    // (what was there already is the document's own business)
-    if caret::apart(&src[..range.start], &src[range.start..]) != glue {
-        text.insert_str(0, glue);
-    }
+    text.insert_str(0, caret::apart_instead(src, &range, &text));
     (range, text)
 }
 

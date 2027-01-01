@@ -897,7 +897,8 @@ impl Doc {
             _ if blank => return,
             _ => {
                 let tex = scan::escape(text);
-                document::front::commas(src, off, &tex).unwrap_or(tex)
+                let tex = document::front::commas(src, off, &tex).unwrap_or(tex);
+                caret::fitted(&src[..off], &tex, &src[off..])
             }
         };
         let (at, font) = match &room {
@@ -1119,12 +1120,10 @@ impl Doc {
                 });
                 self.burst.overlay = None;
                 self.step("", true, false);
-                self.replace(r.clone(), "", cx);
-                let mut at = r.start;
+                let mut at = self.take_out(r, cx);
                 // a \textbf{} with nothing left in it goes too
                 if let Some(g) = caret::empty_group(&self.source, at) {
-                    self.replace(g.clone(), "", cx);
-                    at = g.start;
+                    at = self.take_out(g, cx);
                 }
                 let need = self.expected_revision();
                 self.burst.overlay = held.filter(|o| o.end == at).map(|o| Overlay { need, ..o });
@@ -1938,7 +1937,8 @@ impl EntityInputHandler for Doc {
             let (a, b) = (byte_of(&self.source, r.start), byte_of(&self.source, r.end));
             if a < b && b <= self.source.len() {
                 self.step(text, false, true);
-                let esc = scan::escape(text);
+                let (before, after) = (&self.source[..a], &self.source[b..]);
+                let esc = caret::fitted(before, &scan::escape(text), after);
                 self.replace(a..b, &esc, cx);
                 if let Some(c) = self.caret.as_mut() {
                     c.off = a + esc.len();
@@ -3128,7 +3128,7 @@ pub(super) mod tests {
 
     /// What `tex` prints, of the little TeX these tests are written in; `$W$` is one sign.
     fn printed(tex: &str) -> String {
-        const PRINTS: [(&str, &str); 17] = [
+        const PRINTS: [(&str, &str); 18] = [
             ("\\begin{itemize}", ""),
             ("\\end{itemize}", ""),
             ("\\section{", ""),
@@ -3139,6 +3139,7 @@ pub(super) mod tests {
             ("{\\small\\", "\\"),
             ("\\item ", ""),
             ("\\item\n", ""),
+            ("\\item\\", "\\"),
             ("\\[\\frac{a}{b}\\]", " ab "),
             ("$W$", "W"),
             ("\\%", "%"),
@@ -3337,8 +3338,6 @@ pub(super) mod tests {
                         "back" | "delete" => d.delete(key == "back", cx),
                         "enter" => d.enter(false, cx),
                         "undo" => d.undo(window, cx),
-                        // (bug A9: a letter right after a command joins its name)
-                        _ if named => continue,
                         _ => d.type_text(key, false, cx),
                     }
                     if d.source != *seen.last().unwrap() {
@@ -3388,7 +3387,6 @@ pub(super) mod tests {
     /// A letter typed right after a command does not join its name, nor is a `[` typed first in an
     /// item or after a line break taken for its option.
     #[gpui_kit::test]
-    #[ignore = "bug A9: a letter joins the command before it, and a [ is its option"]
     fn a_letter_after_a_command_stays_apart(cx: &mut TestAppContext) {
         let item = "\\begin{itemize}\n\\item|\n\\item two\n\\end{itemize}";
         let first = "\\begin{itemize}\n\\item |\n\\item two\n\\end{itemize}";
@@ -3425,6 +3423,49 @@ pub(super) mod tests {
                 }
             }
             assert!(wrong.is_empty(), "{wrong:#?}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nor does what is pasted or added there, nor what is left when the text between goes.
+    #[gpui_kit::test]
+    fn a_command_stays_apart_from_what_comes_beside_it(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-beside-cmd-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (text, put, want) in [
+                ("In \\LaTeX|. It", "s", "In \\LaTeX s|. It"),
+                ("In \\LaTeX|. It", " too", "In \\LaTeX{} too|. It"),
+                ("In \\LaTeX|. It", "\\cite{a}", "In \\LaTeX\\cite{a}|. It"),
+                ("One\\\\\n|two", "[1] ", "One\\\\\n{}[1] |two"),
+                ("See |it", "\\TeX", "See \\TeX |it"),
+                ("See| it", "\\TeX", "See\\TeX{}| it"),
+            ] {
+                write(d, text, cx);
+                d.insert_inline(put, &[], cx);
+                assert_eq!(with_caret(d), want, "{put} in {text}");
+                d.undo(window, cx);
+                assert_eq!(with_caret(d).replace('|', ""), text.replace('|', ""));
+            }
+            for (text, want) in [
+                ("In \\LaTeX-|based", "In \\LaTeX |based"),
+                ("In \\LaTeX,| too", "In \\LaTeX{}| too"),
+                ("In a,| too", "In a| too"),
+            ] {
+                write(d, text, cx);
+                d.delete(true, cx);
+                assert_eq!(with_caret(d), want, "Backspace in {text}");
+                write(d, text, cx);
+                let off = d.caret.as_ref().unwrap().off;
+                d.caret.as_mut().unwrap().anchor = Some(off - 1);
+                d.delete_selection(cx);
+                assert_eq!(with_caret(d), want, "a selection deleted in {text}");
+            }
+            // the accent menu, over the sign before the caret
+            write(d, "In \\LaTeX-|. It", cx);
+            let at = super::utf16_len(&d.source[..d.caret.as_ref().unwrap().off]);
+            d.replace_text_in_range(Some(at - 1..at), "é", window, cx);
+            assert_eq!(with_caret(d), "In \\LaTeX é|. It");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

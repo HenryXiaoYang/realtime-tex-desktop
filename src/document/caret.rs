@@ -1241,7 +1241,8 @@ fn shows_text(src: &str, r: Range<usize>) -> bool {
     glyphmap::has_visible(&t)
 }
 
-/// Commands that print nothing where they stand: the space after one was never to be seen.
+/// Commands that print nothing where they stand, or (between keywords) a space of their own: the
+/// space after one was never to be seen.
 const SILENT: &[&str] = &[
     "noindent",
     "indent",
@@ -1283,6 +1284,8 @@ const SILENT: &[&str] = &[
     "LARGE",
     "huge",
     "Huge",
+    "sep",
+    "and",
 ];
 
 /// Where the letters `s` ends in start.
@@ -1334,6 +1337,27 @@ pub fn apart_from(before: &str, start: usize, next: &str) -> &'static str {
         return "{}";
     }
     ""
+}
+
+/// `tex` as it goes in between `before` and `after`: no command before it takes its start for its
+/// own, nor does one it ends in take what comes after.
+pub fn fitted(before: &str, tex: &str, after: &str) -> String {
+    [apart(before, tex), tex, apart(tex, after)].concat()
+}
+
+/// The `apart` that `with` needs in place of `range`, or what comes after it when `with` is empty.
+pub fn apart_instead(src: &str, range: &Range<usize>, with: &str) -> &'static str {
+    let (before, was) = src.split_at(range.start);
+    let next = if with.is_empty() {
+        &src[range.end..]
+    } else {
+        with
+    };
+    // (what was there already is the document's own business)
+    match apart(before, next) {
+        same if same == apart(before, was) => "",
+        glue => glue,
+    }
 }
 
 /// `before` without the spaces, line ends and comments LaTeX looks past for an argument; None when

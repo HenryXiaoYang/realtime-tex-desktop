@@ -43,6 +43,15 @@ impl Doc {
         true
     }
 
+    /// `range` of the source gone, a command before it kept apart from what comes after: where the
+    /// caret goes.
+    pub(super) fn take_out(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> usize {
+        let glue = caret::apart_instead(&self.source, &range, "");
+        let at = range.start + glue.len();
+        self.replace(range, glue, cx);
+        at
+    }
+
     /// Delete the selection, keeping the markup it only partly holds; an undo step.
     /// Returns `None` if Track Changes refused the deletion, `Some(false)` with no selection,
     /// and `Some(true)` if the selection was deleted.
@@ -57,12 +66,16 @@ impl Doc {
         }
         let e = caret::delete_range(&self.source, r.start, r.end);
         self.new_step();
-        self.replace(e.range.clone(), &e.text, cx);
-        let mut at = e.caret.min(self.source.len());
+        let mut at = match e.text.is_empty() {
+            true => self.take_out(e.range, cx),
+            false => {
+                self.replace(e.range, &e.text, cx);
+                e.caret.min(self.source.len())
+            }
+        };
         // a \textbf{} it emptied goes too
         while let Some(g) = caret::empty_group(&self.source, at) {
-            self.replace(g.clone(), "", cx);
-            at = g.start;
+            at = self.take_out(g, cx);
         }
         if let Some(c) = self.caret.as_mut() {
             c.off = at;
