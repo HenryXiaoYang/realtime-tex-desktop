@@ -789,4 +789,81 @@ mod tests {
         let (_, text, ..) = items.iter().find(|i| i.0 == "itemize").unwrap();
         assert_eq!(text, &format!("itemize}}\n  {MARK}\n\\end{{itemize}}"));
     }
+
+    /// A completion taken at `|`, as the editor applies it: the brace it put in by itself after
+    /// the caret is there once, and the text around is as it was.
+    #[gpui_kit::test]
+    async fn a_completion_leaves_the_braces_even(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(crate::ui::init);
+        let cx = cx.add_empty_window();
+        for (text, label, want) in [
+            (
+                r"\label{fig:rod} 中 \ref{fig:r|}.",
+                "fig:rod",
+                r"\label{fig:rod} 中 \ref{fig:rod}.",
+            ),
+            (
+                r"\bibitem{crank} \cite{a, cr|} holds",
+                "crank",
+                r"\bibitem{crank} \cite{a, crank} holds",
+            ),
+            (
+                "\\usepackage{book|}\n",
+                "booktabs",
+                "\\usepackage{booktabs}\n",
+            ),
+            (
+                "  \\begin{ite|}\nend",
+                "itemize",
+                "  \\begin{itemize}\n    \u{E000}\n  \\end{itemize}\nend",
+            ),
+            (
+                "\\begin{itemize}\n\\end{ite|}\nend",
+                "itemize",
+                "\\begin{itemize}\n\\end{itemize}\nend",
+            ),
+        ] {
+            let at = text.find('|').unwrap();
+            let typed = Rope::from(text.replace('|', "").as_str());
+            let latex = Latex {
+                root: "/nonexistent".into(),
+                doc: WeakEntity::new_invalid(),
+            };
+            let asked = CompletionContext {
+                trigger_kind: lsp_types::CompletionTriggerKind::INVOKED,
+                trigger_character: None,
+            };
+            let found = cx.update(|window, cx| latex.completions(&typed, at, asked, window, cx));
+            let CompletionResponse::Array(items) = found.await.unwrap() else {
+                panic!("a list");
+            };
+            let item = items.into_iter().find(|i| i.label == label);
+            let item = item.unwrap_or_else(|| panic!("{text}"));
+            let Some(CompletionTextEdit::Edit(edit)) = item.text_edit else {
+                panic!("an edit");
+            };
+            let mut after = typed.to_string();
+            let byte = |p| typed.position_to_offset(&p);
+            after.replace_range(byte(edit.range.start)..byte(edit.range.end), &edit.new_text);
+            assert_eq!(after, want);
+        }
+    }
+
+    /// Files are offered as LaTeX takes them on every system: `/` between folders (a backslash
+    /// would start a command).
+    #[test]
+    fn file_completions_are_written_as_tex_reads_them() {
+        let dir = std::env::temp_dir().join(format!("rtd-file-items-{}", std::process::id()));
+        for (folder, file) in [("chapters", "intro.tex"), ("figures", "rod.png")] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join(file), "").unwrap();
+        }
+        let texts = |images| -> Vec<String> {
+            let found = candidates(&Ctx::File { images }, &dir, &dir, "", "", "");
+            found.into_iter().map(|c| c.1).collect()
+        };
+        assert_eq!(texts(false), ["chapters/intro"]);
+        assert_eq!(texts(true), ["figures/rod.png"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -845,8 +845,16 @@ fn entries(
 
 #[cfg(test)]
 mod tests {
-    use super::insert_menu::ITEMS;
-    use super::{Clicked, Context, Doc, HashSet, On, PathBuf, REVEAL, Row, Window, px};
+    use super::insert_menu::{
+        ITEMS,
+        tests::{HEAD, TAIL, doc},
+    };
+    use super::typing::tests::typeset;
+    use super::{
+        Clicked, Context, Doc, HashSet, MouseButton, MouseDownEvent, On, PathBuf, REVEAL, Row,
+        Window, page_px, px,
+    };
+    use gpui_kit::{Bounds, TestAppContext, point};
 
     /// A level's names: `-` is a line and `Add >` a submenu.
     fn level(rows: &[Row]) -> Vec<String> {
@@ -1034,5 +1042,38 @@ mod tests {
             };
             assert_eq!(under, *more, "{first}");
         }
+    }
+
+    /// The menu is about the block that was clicked, also when the text before it changes while
+    /// the menu is open; a click in the empty space is about none.
+    #[gpui_kit::test]
+    fn the_menus_block_moves_with_the_text(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("menu", "One.\n\nTwo.\n\nThree.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let lines = [[("One.", 100.0)], [("Two.", 120.0)], [("Three.", 140.0)]];
+            typeset(d, &lines.each_ref().map(|l| (l[0].0, &l[..])));
+            d.page_bounds.set(vec![(1, Bounds::default())]);
+            let base = d.source.clone();
+            let click = |d: &mut Doc, y: f64, window: &mut Window, cx: &mut Context<Doc>| {
+                let at = |v: f64| px(page_px(v * 65536.0, d.zoom));
+                let ev = MouseDownEvent {
+                    button: MouseButton::Right,
+                    position: point(at(80.0), at(y)),
+                    ..Default::default()
+                };
+                d.right_click(1, &ev, window, cx);
+            };
+            click(d, 119.0, window, cx);
+            d.replace(HEAD.len()..HEAD.len(), "Zero.\n\n", cx);
+            d.choose(&["Delete Paragraph"], window, cx);
+            let want = format!("{HEAD}Zero.\n\nOne.\n\nThree.{TAIL}");
+            assert_eq!(d.source, want);
+            d.undo(window, cx);
+            assert_eq!(d.source, base.replace("One.", "Zero.\n\nOne."));
+
+            click(d, 300.0, window, cx);
+            assert_eq!(d.menu_names(), "Add > | - | Paste");
+            assert_eq!(d.clicked_block(), None);
+        });
     }
 }

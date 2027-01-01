@@ -844,14 +844,16 @@ impl Doc {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::text::Source;
+    use super::super::typing::tests::typeset;
     use super::super::{AppSettings, Doc, FormatOp, Spot, e2e};
     use super::{ITEMS, Item, Style, TEXT, What};
     use crate::document::element::Kind;
     use crate::engine::{ByteRange, Span};
     use crate::ui::dialog::window_root;
     use gpui_kit::{
-        AppContext as _, Context, Entity, EntityInputHandler, Focusable, IntoElement,
-        ParentElement as _, Render, TestAppContext, VisualTestContext, Window,
+        AppContext as _, ClipboardItem, Context, Entity, EntityInputHandler, Focusable, Image,
+        ImageFormat, IntoElement, ParentElement as _, Render, TestAppContext, VisualTestContext,
+        Window,
     };
     use gpui_kit::{component::Root, test::TestWindowExt as _};
 
@@ -1716,6 +1718,201 @@ pub(super) mod tests {
                 assert_eq!(d.source, base);
             }
             assert!(d.source.steps().is_empty(), "nothing to undo");
+        });
+    }
+
+    /// Pasting under a selected block: text goes in as text, a picture as a figure and a block
+    /// copied here as its LaTeX, by the key too; at the caret text goes in as text.
+    #[gpui_kit::test]
+    fn a_paste_beside_a_block_is_text_a_picture_or_our_latex(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("paste", "One.\n\n\\[ E = mc^2 \\]\n\nTwo.", cx);
+        cx.update(|window, cx| {
+            crate::ui::bind_keys(cx);
+            window.activate_window();
+        });
+        let base = cx.read(|cx| doc.read(cx).source.clone());
+        let under = |tex: &str| base.replace("One.", &format!("One.\n\n{tex}"));
+        doc.update_in(cx, |d, window, cx| {
+            d.select_blocks(HEAD.len(), HEAD.len());
+            d.focus.focus(window, cx);
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("50% & more".into()));
+        cx.run_until_parked();
+        cx.simulate_keystrokes(&crate::ui::keymap::platform_key("cmd-v"));
+        doc.update_in(cx, |d, window, cx| {
+            assert_eq!(d.source, under(r"50\% \& more"));
+            d.undo(window, cx);
+            assert_eq!(d.source, base, "one step");
+            d.set_caret(HEAD.len() + "One.".len(), cx);
+            d.paste_at_caret(false, cx);
+            assert_eq!(d.source, base.replace("One.", r"One.50\% \& more"));
+            d.undo(window, cx);
+
+            d.copy_blocks(1, 1, cx);
+            d.select_blocks(HEAD.len(), HEAD.len());
+            d.paste(false, true, cx);
+            let lines = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(lines(&d.source), lines(&under(r"\[ E = mc^2 \]")));
+            d.undo(window, cx);
+            spans(d);
+
+            let png = Image::from_bytes(ImageFormat::Png, e2e::PNG.to_vec());
+            cx.write_to_clipboard(ClipboardItem::new_image(&png));
+            d.select_blocks(HEAD.len(), HEAD.len());
+            d.paste(false, true, cx);
+            let (_, figure) = d.source.split_once("One.\n\n").unwrap();
+            assert!(figure.starts_with("\\begin{figure}"), "{}", d.source);
+            assert!(figure.contains("{figures/pasted.png}"), "{}", d.source);
+            let file = d.root.join("figures").join("pasted.png");
+            assert_eq!(std::fs::read(file).unwrap(), e2e::PNG);
+        });
+    }
+
+    /// Track Changes writes what it needs into the preamble, once: without `changes` each
+    /// `\added` is an undefined command, and an author twice is an error.
+    #[gpui_kit::test]
+    fn tracking_loads_its_package_once(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("tracking", "One.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            // the preamble's lines with `name` in braces
+            let naming = |d: &Doc, name: &str| -> Vec<String> {
+                let (preamble, _) = d.source.split_once("\\begin{document}").unwrap();
+                let lines = preamble
+                    .lines()
+                    .filter(|l| l.contains(&format!("{{{name}}}")));
+                lines.map(str::to_string).collect()
+            };
+            let loaded = |d: &Doc| {
+                let lines = naming(d, "changes");
+                assert!(
+                    lines.len() == 1 && lines[0].starts_with("\\usepackage"),
+                    "{lines:?}"
+                );
+            };
+            let base = d.source.clone();
+            d.toggle_tracking("", window, cx);
+            loaded(d);
+            assert!(!d.source.contains("\\definechangesauthor"), "no name");
+            d.toggle_tracking("", window, cx);
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+
+            // a name in a comment is no author yet
+            let note = r"% \definechangesauthor{Al}";
+            let noted = base.replace("\\begin", &format!("{note}\n\\begin"));
+            d.replace(0..base.len(), &noted, cx);
+            d.toggle_tracking("Al", window, cx);
+            let ready = d.source.clone();
+            loaded(d);
+            assert_eq!(naming(d, "Al"), [note, r"\definechangesauthor{Al}"]);
+            d.toggle_tracking("Al", window, cx);
+            assert!(d.tracking.is_none());
+            d.toggle_tracking("Al", window, cx);
+            assert_eq!(d.tracking.as_deref(), Some("Al"));
+            assert_eq!(d.source, ready, "once");
+            d.undo(window, cx);
+            assert_eq!(d.source, noted, "one step");
+        });
+    }
+
+    /// All marked changes accepted or rejected: one undo brings every mark back.
+    #[gpui_kit::test]
+    fn changes_are_accepted_and_rejected_in_one_step(cx: &mut TestAppContext) {
+        let text = r"One\added{ new} word, \replaced{2}{two}\deleted{ old} more.";
+        let (doc, cx) = doc("resolve", text, cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            for (accept, want) in [
+                (true, "One new word, 2 more."),
+                (false, "One word, two old more."),
+            ] {
+                assert!(d.resolve_changes(accept, cx));
+                assert_eq!(d.source, format!("{HEAD}{want}{TAIL}"));
+                assert_eq!(d.source.steps().len(), 1);
+                d.undo(window, cx);
+                assert_eq!(d.source, base);
+            }
+        });
+    }
+
+    /// A picture put in a chapter is named from the main file's folder, where LaTeX runs, and has
+    /// a label no other file has.
+    #[gpui_kit::test]
+    fn a_picture_in_a_chapter_goes_by_the_main_file(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("chapter", r"\label{fig:x} \input{chapters/one}", cx);
+        let root = cx.read(|cx| doc.read(cx).root.clone());
+        std::fs::create_dir_all(root.join("chapters")).unwrap();
+        std::fs::write(root.join("chapters").join("one.tex"), "One.\n").unwrap();
+        let outside = std::env::temp_dir().join(format!("rtd-add-outside-{}", std::process::id()));
+        std::fs::create_dir_all(&outside).unwrap();
+        let picture = outside.join("x.png");
+        std::fs::write(&picture, e2e::PNG).unwrap();
+        cx.update(|window, cx| {
+            let path = "chapters/one.tex".into();
+            let of = root.clone();
+            let chapter = cx.new(|cx| Doc::load(of, path, Default::default(), true, window, cx));
+            chapter.update(cx, |d, cx| d.insert_pictures(&[picture], cx));
+            let source = &chapter.read(cx).source;
+            assert!(source.contains("{figures/x.png}"), "{source}");
+            assert!(source.contains("\\label{fig:x-2}"), "{source}");
+        });
+        let copy = std::fs::read(root.join("figures").join("x.png")).unwrap();
+        assert_eq!(copy, e2e::PNG);
+        let _ = std::fs::remove_dir_all(outside);
+    }
+
+    /// A backslash starts a command in TeX: a picture with one in its name goes by a copy's.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_picture_with_a_backslash_in_its_name_is_copied(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("backslash", "One.", cx);
+        doc.update(cx, |d, cx| {
+            let odd = d.root.join("up\\down.png");
+            std::fs::copy(d.root.join("my pic.png"), &odd).unwrap();
+            d.insert_pictures(&[odd], cx);
+            let (_, rest) = d.source.split_once("\\linewidth]{").unwrap();
+            let (name, _) = rest.split_once('}').unwrap();
+            assert!(!name.contains('\\'), "{name}");
+            assert_eq!(std::fs::read(d.root.join(name)).unwrap(), e2e::PNG);
+        });
+    }
+
+    /// A link goes around the selected words, which are there once; over two paragraphs, which
+    /// `\href` cannot hold, there is none.
+    #[gpui_kit::test]
+    fn a_link_goes_around_the_selected_words(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("link", "work together now\n\nTwo.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            select(d, "together", cx);
+            d.insert_link("https://example.com/#x", "together", cx);
+            let want = base
+                .replace("\\begin", "\\usepackage{hyperref}\n\\begin")
+                .replace("together", r"\href{https://example.com/\#x}{together}");
+            assert_eq!(d.source, want);
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+            select(d, "now\n\nTwo", cx);
+            d.insert_link("https://example.com", "", cx);
+            assert_eq!(d.source, base);
+            assert!(d.source.steps().is_empty());
+        });
+    }
+
+    /// With a formula selected and no caret, a citation goes after the text before it: inside the
+    /// formula LaTeX would print it there, or stop.
+    #[gpui_kit::test]
+    fn a_citation_without_a_caret_goes_after_the_text_before(cx: &mut TestAppContext) {
+        let formula = r"\[ x = 1 \]";
+        let (doc, cx) = doc("cite", &format!("One.\n\n{formula}\n\nTwo."), cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            let lines = [[("One.", 100.0)], [(formula, 120.0)], [("Two.", 140.0)]];
+            typeset(d, &lines.each_ref().map(|l| (l[0].0, &l[..])));
+            d.select_block(1, cx);
+            assert!(d.ready_caret(window, cx));
+            d.insert_citation("crank", "cite", cx);
+            assert_eq!(d.source, base.replace("One.", r"One.\cite{crank}"));
         });
     }
 }

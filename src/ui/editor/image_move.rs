@@ -712,4 +712,25 @@ mod tests {
             assert_eq!(d.source, base.replace("One.", "Now: One."));
         });
     }
+
+    /// A paragraph that opens or closes a group with another is not dragged out of it, as Move
+    /// Down does not take it out: the braces would cross, and LaTeX stops.
+    #[gpui_kit::test]
+    #[ignore = "bug A16: a drag parts the braces of a group over two paragraphs"]
+    fn a_drag_keeps_a_group_whole(cx: &mut TestAppContext) {
+        let parts = [r"{\large One.", "Two.}", "Three."];
+        let (doc, cx) = doc("group", &parts.join("\n\n"), cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            drag(d, &parts, "Three.", 50.0, cx);
+            d.move_end(cx);
+            let want = "Three.\n\n{\\large One.\n\nTwo.}";
+            assert_eq!(d.source, format!("{HEAD}{want}{TAIL}"), "past the group");
+            d.undo(window, cx);
+            drag(d, &parts, parts[0], 300.0, cx);
+            d.move_end(cx);
+            assert_eq!(d.source, base, "out of the group");
+            assert!(d.source.steps().is_empty());
+        });
+    }
 }
