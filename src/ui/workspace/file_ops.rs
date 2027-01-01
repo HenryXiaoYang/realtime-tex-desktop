@@ -1622,11 +1622,14 @@ mod tests {
 
     #[test]
     fn a_move_that_fails_leaves_every_file_where_it_was() {
-        let dir = project("ops-part", &[("a.txt", b"a"), ("d/b.txt", b"b")]);
+        let files: [(&str, &[u8]); 3] = [("a.txt", b"a"), ("c.txt", b"c"), ("d/b.txt", b"b")];
+        let dir = project("ops-part", &files);
         let to_d = |name: &str| (name.to_string(), format!("d/{name}"));
-        assert!(move_all(&dir, &[to_d("a.txt"), to_d("gone.txt")]).is_err());
-        assert_eq!(read(&dir, "a.txt"), "a");
-        assert!(!dir.join("d/a.txt").exists());
+        assert!(move_all(&dir, &["a.txt", "c.txt", "gone.txt"].map(to_d)).is_err());
+        for (file, text) in [("a.txt", "a"), ("c.txt", "c")] {
+            assert_eq!(read(&dir, file), text);
+            assert!(!dir.join("d").join(file).exists());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

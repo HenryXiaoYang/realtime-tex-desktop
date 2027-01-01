@@ -3497,6 +3497,13 @@ pub(super) mod tests {
                 d.delete(back, cx);
                 assert_eq!(with_caret(d), there);
             }
+            // what prints nothing between the two stays
+            for between in ["\\newpage", "% To check."] {
+                write(d, &format!("One.\n\n{between}\n\n|Two."), cx);
+                let was = d.source.clone();
+                d.delete(true, cx);
+                assert_eq!(d.source, was);
+            }
             write(d, "One.\n\n\\[\\frac{a}{b}\\]\n\n|Two.", cx);
             let (was, equation) = (d.source.clone(), d.blocks[1].range.start);
             d.delete(true, cx);
@@ -3659,6 +3666,7 @@ pub(super) mod tests {
             d.type_text("b", false, cx);
             let want = "some \\textcolor{red}{ab|} words";
             assert_eq!(with_caret(d), want);
+            assert!(d.source.contains("\\usepackage{xcolor}"));
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

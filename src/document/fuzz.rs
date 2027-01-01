@@ -43,53 +43,163 @@ impl Rng {
     }
 }
 
-/// The live bugs found here, by how the failures they make start. A usual run (of no bug) leaves
-/// these out; the run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
-const KNOWN: &[(&str, &str)] = &[
-    ("A3", "style normal: a label is gone"),
-    ("A3", "style quote: a label is gone"),
-    ("A3", "style section: a label is gone"),
-    ("A5", "deletion: a line goes into a comment"),
-    ("A6", "item backspace: a brace goes into a comment"),
-    ("A6", "item backspace: text goes into or out of a comment"),
-    ("A8", "delete range: one paragraph became two"),
+/// The live bugs found here: how the failures they make start, and what must be in the input for it
+/// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
+/// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
+const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
+    ("A3", "style normal: a label is gone", a_heading),
+    ("A3", "style quote: a label is gone", a_heading),
+    ("A3", "style section: a label is gone", a_heading),
+    ("A5", "deletion: a line goes into a comment", a_note),
+    (
+        "A6",
+        "item backspace: a brace goes into a comment",
+        a_note_above,
+    ),
+    (
+        "A6",
+        "item backspace: text goes into or out of a comment",
+        a_note_above,
+    ),
+    (
+        "A8",
+        "delete range: one paragraph became two",
+        whole_lines_selected,
+    ),
     (
         "A8",
         "delete range: a paragraph ends in a command's argument",
+        whole_lines_selected,
     ),
-    ("A8", "replace: one paragraph became two"),
-    ("A8", "replace: a paragraph ends in a command's argument"),
-    ("A13", "style section: a brace goes into a comment"),
+    (
+        "A8",
+        "replace: one paragraph became two",
+        whole_lines_selected,
+    ),
+    (
+        "A8",
+        "replace: a paragraph ends in a command's argument",
+        whole_lines_selected,
+    ),
+    (
+        "A13",
+        "style section: a brace goes into a comment",
+        a_note_last,
+    ),
     (
         "A35",
         "line break: a paragraph ends in a command's argument",
+        at_a_line_end,
     ),
-    ("A35", "line break: one paragraph became two"),
+    ("A35", "line break: one paragraph became two", at_a_line_end),
     (
         "A35",
         "soft enter: a paragraph ends in a command's argument",
+        at_a_line_end,
     ),
     (
         "A36",
         "item backspace: a list does not start with an item",
+        with_options,
     ),
     (
         "A36",
         "item outdent: a list does not start with an item",
+        with_options,
     ),
-    ("A17", "set numbered: an alignat loses its columns"),
-    ("A34", "set label: an alignat loses its columns"),
-    ("A14", "set_lines all: LaTeX reads other cells"),
-    ("A14", "set_lines journal: LaTeX reads other cells"),
+    ("A17", "set numbered: an alignat loses its columns", any),
+    ("A34", "set label: an alignat loses its columns", any),
+    (
+        "A14",
+        "set_lines all: LaTeX reads other cells",
+        a_note_in_the_last_row,
+    ),
+    (
+        "A14",
+        "set_lines journal: LaTeX reads other cells",
+        a_note_in_the_last_row,
+    ),
     (
         "A18",
         "html_to_tex: a paragraph ends in a command's argument",
+        a_block_in_a_format,
     ),
-    ("A18", "html_to_tex: a paragraph starts with a line break"),
-    ("A20", "item backspace: a list loses its options"),
-    ("A20", "item enter: a list loses its options"),
-    ("A20", "item outdent: a list loses its options"),
+    (
+        "A18",
+        "html_to_tex: a paragraph starts with a line break",
+        |h| h.contains("<br"),
+    ),
+    ("A20", "item backspace: a list loses its options", any),
+    ("A20", "item enter: a list loses its options", any),
+    ("A20", "item outdent: a list loses its options", any),
 ];
+
+fn any(_: &str) -> bool {
+    true
+}
+
+fn a_heading(src: &str) -> bool {
+    src.trim_start_matches(OPEN).starts_with("\\section")
+}
+
+fn with_options(src: &str) -> bool {
+    src.contains("\\begin{enumerate}[")
+}
+
+fn a_note(src: &str) -> bool {
+    src.lines().any(|l| comment_start(l).is_some())
+}
+
+/// A comment ends what stands above an item that begins before the caret.
+fn a_note_above(src: &str) -> bool {
+    let head = src.split(OPEN).next().unwrap();
+    let mut items = head.match_indices("\\item");
+    items.any(|(i, _)| head[..i].trim_end().lines().last().is_some_and(a_note))
+}
+
+/// No words after the last comment; in a heading one anywhere, as its title may have it.
+fn a_note_last(src: &str) -> bool {
+    if a_heading(src) {
+        return a_note(src);
+    }
+    let src = src.replace(CLOSE, "");
+    let lines: Vec<&str> = src.lines().collect();
+    let last = lines.iter().rposition(|l| comment_start(l).is_some());
+    last.is_some_and(|i| words(&lines[i + 1..].concat()).is_empty())
+}
+
+fn a_note_in_the_last_row(src: &str) -> bool {
+    a_note(src.rsplit("\\\\").next().unwrap())
+}
+
+/// Nothing else is printed on the lines the selection begins and ends in.
+fn whole_lines_selected(src: &str) -> bool {
+    let (head, tail) = (src.split(OPEN).next(), src.split(CLOSE).next_back());
+    let line = [
+        head.unwrap().rsplit('\n').next(),
+        tail.unwrap().split('\n').next(),
+    ];
+    line.iter().all(|l| letters(l.unwrap()).is_empty())
+}
+
+fn at_a_line_end(src: &str) -> bool {
+    let after = src.split(OPEN).next_back().unwrap();
+    let line = after.split_once('\n');
+    line.is_some_and(|(rest, _)| letters(&read(rest)).is_empty())
+}
+
+/// Something is opened that formats words, and a block or a break comes after it.
+fn a_block_in_a_format(html: &str) -> bool {
+    let formats = [
+        "<h", "<pre", "<b>", "<strong", "<i>", "<em", "<u>", "<code", "<span", "<font",
+    ];
+    let blocks = [
+        "<p", "</p", "<br", "<h", "</h", "<ul", "</ul", "<ol", "</ol", "<li", "</li", "<pre",
+        "</pre", "<table", "<td", "</t", "<div", "</div", "<block", "</block",
+    ];
+    let first = formats.iter().filter_map(|t| html.find(t)).min();
+    first.is_some_and(|i| blocks.iter().any(|t| html[i + 2..].contains(t)))
+}
 
 /// What went wrong, by kind: the shortest input that did it.
 struct Failures {
@@ -105,14 +215,15 @@ impl Failures {
         }
     }
 
-    fn known(&self, kind: &str) -> bool {
-        let mut others = KNOWN.iter().filter(|(bug, _)| *bug != self.bug);
-        others.any(|(_, start)| kind.starts_with(start))
+    fn known(&self, kind: &str, input: &str) -> bool {
+        let src = input.split("\n=> ").next().unwrap();
+        let mut others = KNOWN.iter().filter(|k| k.0 != self.bug);
+        others.any(|(_, start, has)| kind.starts_with(start) && has(src))
     }
 
     fn note(&mut self, kind: impl Into<String>, input: &str) {
         let kind = kind.into();
-        if self.known(&kind) {
+        if self.known(&kind, input) {
             return;
         }
         let kept = self.found.entry(kind).or_insert_with(|| input.into());
@@ -800,6 +911,8 @@ struct Gen {
     s: String,
     spots: Vec<usize>,
     bug: &'static str,
+    /// With lone braces in its comments: few, as half of the edits are not tried on them (A31).
+    lone: bool,
 }
 
 impl Gen {
@@ -834,7 +947,7 @@ fn gen_inline(r: &mut Rng, g: &mut Gen, depth: usize) {
             9 => g.text("$x_{1}$ "),
             10 => g.text("100\\% "),
             11 => g.s.push_str("% note ZZ\n"),
-            12 => g.s.push_str(r.pick(&["% note } ZZ\n", "% {note ZZ\n"])),
+            12 if g.lone => g.s.push_str(r.pick(&["% note } ZZ\n", "% {note ZZ\n"])),
             _ => wrap(g, r, "\\uline{"),
         }
     }
@@ -843,7 +956,7 @@ fn gen_inline(r: &mut Rng, g: &mut Gen, depth: usize) {
 fn gen_list(r: &mut Rng, g: &mut Gen, depth: usize) {
     let (env, options) = *r.pick(&[("itemize", ""), ("enumerate", "[label=(\\alph*)]")]);
     g.s.push_str(&format!("\\begin{{{env}}}{options}"));
-    for k in 0..2 {
+    for k in 0..2 + r.below(2) {
         if g.bug == "A33" && k == 0 && r.chance(30) {
             g.s.push_str("\n% ZZ");
         }
@@ -851,7 +964,9 @@ fn gen_list(r: &mut Rng, g: &mut Gen, depth: usize) {
             g.s.push_str("\n% \\item ZZ");
         }
         g.s.push_str("\n\\item ");
-        gen_inline(r, g, 1);
+        if !r.chance(5) {
+            gen_inline(r, g, 1);
+        }
         if depth == 0 && r.chance(30) {
             g.s.push('\n');
             gen_list(r, g, 1);
@@ -889,7 +1004,12 @@ fn gen_block(r: &mut Rng, g: &mut Gen) {
             gen_inline(r, g, 1);
             g.s.push_str("\n\\end{flushright}");
         }
-        _ => gen_inline(r, g, 0),
+        _ => {
+            gen_inline(r, g, 0);
+            if r.chance(10) {
+                g.s.push_str("\\label{s}");
+            }
+        }
     }
 }
 
@@ -898,6 +1018,7 @@ fn gen_doc(r: &mut Rng, bug: &'static str) -> (String, Vec<Range<usize>>, Vec<us
         s: String::new(),
         spots: vec![],
         bug,
+        lone: bug == "A31" || r.chance(10),
     };
     let mut blocks = vec![];
     for k in 0..1 + r.below(4) {
@@ -1178,7 +1299,13 @@ fn judge(c: &Case, name: &str, op: &FmtFn) -> Vec<String> {
             let begins = t.matches("\\begin{enumerate}").count();
             begins - t.matches("\\begin{enumerate}[").count()
         };
-        wrong_if(bare(&out) > bare(&c.src), "a list loses its options");
+        wrong_if(
+            bare(&out) > bare(&c.src),
+            match bare(&out) > bare(&c.src) + 1 {
+                true => "more than one list loses its options",
+                false => "a list loses its options",
+            },
+        );
     }
     wrong
 }
@@ -1256,15 +1383,15 @@ fn smaller(m: &str) -> Vec<String> {
     out
 }
 
-/// The smallest paragraph that still goes wrong the same way.
-fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str) -> Case {
+/// The smallest paragraph that still goes wrong the same way, and not by a bug known.
+fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str, f: &Failures) -> Case {
     let mut best = c;
     'again: loop {
         for t in smaller(&best.marked()) {
             let Some(cand) = Case::parse(&t) else {
                 continue;
             };
-            if broken(&read(&cand.src)) {
+            if broken(&read(&cand.src)) || f.known(kind, &cand.marked()) {
                 continue;
             }
             if judge(&cand, name, op).iter().any(|k| k == kind) {
@@ -1278,7 +1405,7 @@ fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str) -> Case {
 
 #[test]
 fn fuzz_formatting() {
-    formatting(4000, "");
+    formatting(4300, "");
 }
 
 #[test]
@@ -1385,8 +1512,8 @@ fn formatting(n: usize, bug: &'static str) {
             }
             let wrong = judge(&case, name, op);
             for kind in &wrong {
-                if !f.known(kind) && seen.insert(kind.clone()) {
-                    let small = shrink(case.clone(), name, op, kind);
+                if !f.known(kind, &case.marked()) && seen.insert(kind.clone()) {
+                    let small = shrink(case.clone(), name, op, kind, &f);
                     let fm = op(&small.src, 0..small.src.len(), small.sel.clone());
                     let mut out = small.src.clone();
                     if let Some(fm) = fm {
@@ -1426,7 +1553,7 @@ fn formatting(n: usize, bug: &'static str) {
             }
             for kind in again {
                 let kind = format!("{kind} (the second time)");
-                if seen.insert(kind.clone()) {
+                if !f.known(&kind, &next.marked()) && seen.insert(kind.clone()) {
                     f.note(kind, &next.marked());
                 }
             }

@@ -1044,8 +1044,8 @@ mod tests {
         }
     }
 
-    /// The menu is about the block that was clicked, also when the text before it changes while
-    /// the menu is open; a click in the empty space is about none.
+    /// The menu is about the block that was clicked, also when the text around it changes
+    /// while the menu is open; a click in the empty space is about none.
     #[gpui_kit::test]
     fn the_menus_block_moves_with_the_text(cx: &mut TestAppContext) {
         let (doc, cx) = doc("menu", "One.\n\nTwo.\n\nThree.", cx);
@@ -1065,11 +1065,14 @@ mod tests {
             };
             click(d, 119.0, window, cx);
             d.replace(HEAD.len()..HEAD.len(), "Zero.\n\n", cx);
+            let end = d.source.len() - TAIL.len();
+            d.replace(end..end, " More.", cx);
             d.choose(&["Delete Paragraph"], window, cx);
-            let want = format!("{HEAD}Zero.\n\nOne.\n\nThree.{TAIL}");
+            let want = format!("{HEAD}Zero.\n\nOne.\n\nThree. More.{TAIL}");
             assert_eq!(d.source, want);
             d.undo(window, cx);
-            assert_eq!(d.source, base.replace("One.", "Zero.\n\nOne."));
+            let edited = base.replace("One.", "Zero.\n\nOne.");
+            assert_eq!(d.source, edited.replace("Three.", "Three. More."));
 
             click(d, 300.0, window, cx);
             assert_eq!(d.menu_names(), "Add > | - | Paste");
