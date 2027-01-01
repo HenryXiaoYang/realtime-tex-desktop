@@ -67,6 +67,9 @@ pub fn slashed(rel: &std::path::Path) -> String {
 /// The font of code, and of source where the settings name no other.
 pub const MONO: &str = "Menlo";
 
+/// The font of the terminal where the settings name no other: `init` registers it.
+pub const TERMINAL_FONT: &str = "Maple Mono Normal NL";
+
 /// The icons of the terminal's font, in a font apart: they are the same in each style, and each
 /// style's file would be 2 MB larger with them.
 pub const TERMINAL_ICONS: &str = "Maple Mono Normal NL NF";
@@ -215,9 +218,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_terminals_font_comes_with_the_app() {
-        use super::TERMINAL_ICONS;
+        use super::{TERMINAL_FONT, TERMINAL_ICONS};
         use gpui_kit::{font, px};
-        const TERMINAL_FONT: &str = "Maple Mono Normal NL";
         super::with_mac_fonts(|cx| {
             let ts = cx.text_system();
             let listed = super::list_fonts(ts);

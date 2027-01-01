@@ -28,6 +28,9 @@ pub struct AppSettings {
     pub source_font: String,
     /// The source box on the page: a font family, or empty for the document's own font.
     pub source_box_font: String,
+    pub terminal_font_size: f64,
+    /// The terminal's font family; empty: the one in the app, `ui::TERMINAL_FONT`.
+    pub terminal_font: String,
     /// The zoom a file opens at.
     pub default_zoom: Zoom,
     /// A .tex file opens in Visual mode (its pages) or Source mode.
@@ -146,6 +149,8 @@ impl Default for AppSettings {
             source_font_size: 13.0,
             source_font: String::new(),
             source_box_font: String::new(),
+            terminal_font_size: 13.0,
+            terminal_font: String::new(),
             default_zoom: Zoom::Percent(100.0),
             open_tex_in: TexView::Visual,
             pinch_zoom: true,
@@ -383,7 +388,7 @@ pub(super) mod tests {
     fn an_old_settings_file_still_reads() {
         let old = r#"{
             "theme": "dark", "ui_font_size": 15.0, "dark_pages": true,
-            "source_font_size": 13.0, "source_box_font": "", "default_zoom": 90.0,
+            "source_font_size": 15.0, "source_box_font": "", "default_zoom": 90.0,
             "live_preview": true, "line_numbers": true, "soft_wrap": true, "autosave": true,
             "autosave_delay": 2.0, "open_after_export": false, "fast_budget_ms": 50.0,
             "picture_cache": true, "debug_dir": "", "rtex_path": "",
@@ -393,6 +398,7 @@ pub(super) mod tests {
         let s: AppSettings = serde_json::from_str(old).unwrap();
         assert_eq!(s.default_zoom, Zoom::Percent(90.0));
         assert_eq!((s.theme.as_str(), s.autosave_delay), ("dark", 2.0));
+        assert_eq!((s.terminal_font.as_str(), s.terminal_font_size), ("", 13.0));
         assert_eq!(
             (s.on_launch, s.recent_kept, s.outline_depth, s.open_tex_in),
             (
