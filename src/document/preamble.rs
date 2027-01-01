@@ -42,6 +42,9 @@ pub(super) fn commented(src: &str, at: usize) -> bool {
 pub(super) fn comment_at(src: &str, at: usize) -> Option<usize> {
     let s = src.as_bytes();
     let (mut i, mut literal) = (src[..at].rfind('\n').map_or(0, |n| n + 1), true);
+    if !src[i..at].contains('%') {
+        return None;
+    }
     while i < at {
         match s[i] {
             b'%' => return Some(i),

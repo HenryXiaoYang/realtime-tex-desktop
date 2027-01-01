@@ -954,26 +954,10 @@ fn unwrap_commands(text: &str, names: &[&str]) -> String {
         for n in names {
             let head = format!("\\{n}{{");
             if rest.starts_with(&head) {
-                // the matching brace
-                let (mut depth, mut j) = (1, i + head.len());
-                let bytes = text.as_bytes();
-                while j < text.len() {
-                    match bytes[j] {
-                        b'\\' => j += 1,
-                        b'{' => depth += 1,
-                        b'}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    j += 1;
-                }
-                if depth == 0 {
-                    out.push_str(&unwrap_commands(&text[i + head.len()..j], names));
-                    i = j + 1;
+                let open = i + head.len() - 1;
+                if let Some(close) = group_close(text, open) {
+                    out.push_str(&unwrap_commands(&text[open + 1..close], names));
+                    i = close + 1;
                     continue 'scan;
                 }
             }

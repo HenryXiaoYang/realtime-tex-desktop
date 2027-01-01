@@ -806,7 +806,7 @@ struct Gen {
     s: String,
     spots: Vec<usize>,
     bug: &'static str,
-    /// With lone braces in its comments: few, as half of the edits are not tried on them (A31).
+    /// With lone braces in its comments.
     lone: bool,
 }
 
@@ -1335,7 +1335,6 @@ fn fuzz_a_list_split_in_two_keeps_its_options() {
 }
 
 #[test]
-#[ignore = "bug A31: a brace in a comment is taken for a group's"]
 fn fuzz_a_lone_brace_in_a_comment() {
     formatting(1000, "A31");
 }
@@ -1354,17 +1353,6 @@ fn fuzz_a_line_break_at_the_end_of_a_line() {
 fn fuzz_an_item_that_leaves_its_list_alone() {
     formatting(1000, "A36");
 }
-
-/// The edits that take a lone brace in a comment for the end or the start of a group (A31).
-const COUNTS_LONE: &[&str] = &[
-    "toggle",
-    "font",
-    "enter",
-    "soft enter",
-    "line break",
-    "style",
-    "item enter",
-];
 
 fn formatting(n: usize, bug: &'static str) {
     let mut f = Failures::of(bug);
@@ -1392,11 +1380,7 @@ fn formatting(n: usize, bug: &'static str) {
             _ => a.min(b)..a.max(b),
         };
         let case = Case { src: text, sel };
-        let lone = case.src.contains("% note }") || case.src.contains("% {note");
         for (name, op) in &ops {
-            if lone && bug != "A31" && COUNTS_LONE.iter().any(|n| name.starts_with(n)) {
-                continue;
-            }
             let wrong = judge(&case, name, op);
             for kind in &wrong {
                 if !f.known(kind, &case.marked()) && seen.insert(kind.clone()) {
@@ -2230,7 +2214,6 @@ fn fuzz_review_styles_layout() {
 }
 
 #[test]
-#[ignore = "bug A31: a brace in a comment is taken for the end of a change mark"]
 fn fuzz_marks_with_a_lone_brace_in_a_comment() {
     review_styles_layout(6000, "A31");
 }

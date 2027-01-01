@@ -161,13 +161,12 @@ fn is_length(s: &str) -> bool {
 /// (which would end or break the argument) are escaped, and so are `$` when they do not pair
 /// up and `_`/`^` outside a formula.
 pub fn tex_text(v: &str) -> Option<String> {
+    let chars: Vec<char> = v.chars().collect();
+    let escaped = |i: usize| chars[..i].iter().rev().take_while(|c| **c == '\\').count() % 2 == 1;
     // a backslash at the end would escape the brace that closes the argument
-    let trailing = v.chars().rev().take_while(|&c| c == '\\').count();
-    if !scan::balanced(v) || trailing % 2 == 1 {
+    if escaped(chars.len()) {
         return None;
     }
-    let chars: Vec<char> = v.chars().collect();
-    let escaped = |i: usize| i > 0 && chars[i - 1] == '\\';
     let dollars = (0..chars.len())
         .filter(|&i| chars[i] == '$' && !escaped(i))
         .count();
@@ -190,7 +189,8 @@ pub fn tex_text(v: &str) -> Option<String> {
             }
         }
     }
-    Some(out)
+    // (only now is a `%` typed no comment, which would hide a brace after it)
+    scan::balanced(&out).then_some(out)
 }
 
 #[cfg(test)]
@@ -250,6 +250,8 @@ mod tests {
         assert_eq!(set(fig, &el, "label", "a#b"), None);
         // TeX text: braces must balance; specials are escaped
         assert_eq!(set(fig, &el, "caption", "\\textbf{x"), None);
+        assert_eq!(set(fig, &el, "caption", "50% \\textbf{x"), None);
+        assert_eq!(tex_text("a\\\\% b").unwrap(), "a\\\\\\% b");
         // a backslash ending it would escape the brace that closes the caption
         assert_eq!(set(fig, &el, "caption", "ends with \\"), None);
         assert!(set(fig, &el, "caption", "a line\\\\ break").is_some());
