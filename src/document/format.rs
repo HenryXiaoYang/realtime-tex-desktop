@@ -1539,7 +1539,8 @@ fn set_title(src: &str, block: Range<usize>, text: &str, after: &str) -> Option<
 }
 
 /// Where `\usepackage{name}` goes when the preamble does not load `name` yet: after its last
-/// `\usepackage`, else before `\begin{document}`. None when it is loaded already.
+/// `\usepackage` and what else is on its line, else before `\begin{document}`. None when it is
+/// loaded already.
 pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
     let begin = super::preamble::begin_document(src)?;
     let uses = super::preamble::uses(src);
@@ -1550,9 +1551,11 @@ pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
         return None;
     }
     let last = uses.last().map(|(c, _)| {
-        src[c.end..begin]
-            .find('\n')
-            .map_or(begin, |j| c.end + j + 1)
+        // (a group that opens there may go on over more lines)
+        let rest = &src[c.end..begin];
+        let mut lines = rest.match_indices('\n').map(|(j, _)| j);
+        let whole = lines.find(|j| super::scan::depth(&rest[..*j]) <= 0);
+        whole.map_or(begin, |j| c.end + j + 1)
     });
     let at = last.unwrap_or(begin);
     // (`changes` has a \comment of its own, which the comment and verbatim packages have too)
@@ -2474,7 +2477,6 @@ c &=& d
     }
 
     #[test]
-    #[ignore = "bug A24: a package is added inside the \\hypersetup{ that opens on the last one's line"]
     fn a_package_is_not_added_inside_another_commands_group() {
         let setup = "\\hypersetup{\n  colorlinks=true,\n}\n";
         for between in ["\n", ""] {
