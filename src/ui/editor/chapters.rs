@@ -498,6 +498,117 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// rtex cuts its copy at the bytes it is given: once that is not the source, each later edit
+    /// lands in the wrong place on the pages and in the PDF.
+    #[gpui_kit::test]
+    fn what_rtex_is_told_is_the_source(cx: &mut TestAppContext) {
+        let text = MAIN.replace("One.", "Un été gris.\n\n© 温度 et été.");
+        let (root, cx) = project("edits", &[("main.tex", &text)], cx);
+        let main = open(&root, "main.tex", cx);
+        let mut copy = String::new();
+        let mut told = |d: &mut Doc, when: &str| {
+            let sent = d.sent();
+            assert!(!sent.is_empty(), "{when}");
+            for v in sent {
+                let text = v["text"].as_str().unwrap();
+                if v["cmd"] == "set_document" {
+                    copy = text.into();
+                } else {
+                    let [start, end] = ["start", "end"].map(|k| v[k].as_u64().unwrap() as usize);
+                    copy.replace_range(start..end, text);
+                }
+            }
+            assert_eq!(copy, *d.source, "{when}");
+        };
+        main.update_in(cx, |d, window, cx| {
+            told(d, "opened");
+            // (é and è begin with the same byte, 温 and 湿 too; © and é end with the same one)
+            for (from, to) in [
+                ("été", "étés"),
+                ("é", "è"),
+                ("©", "é"),
+                ("温度", "湿度"),
+                ("Un ètés gris.\n\n", ""),
+                ("", "% é\n"),
+            ] {
+                d.swap(from, to, cx);
+                told(d, to);
+            }
+            let typed = d.source.clone();
+            for step in 0..6 {
+                d.undo(window, cx);
+                told(d, &format!("undo {step}"));
+            }
+            assert_eq!(*d.source, text);
+            for step in 0..6 {
+                d.redo(window, cx);
+                told(d, &format!("redo {step}"));
+            }
+            assert_eq!(*d.source, typed);
+            d.save(cx);
+            let theirs = d.source.replace("été", "l’hiver");
+            std::fs::write(d.root.join("main.tex"), theirs).unwrap();
+            d.check_disk(window, cx);
+            told(d, "another program's write");
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// rtex reads the file itself, where a line can end in two bytes: its places would be others.
+    #[gpui_kit::test]
+    fn a_started_engine_is_told_the_text_as_it_is_here(cx: &mut TestAppContext) {
+        let disk = MAIN.replace('\n', "\r\n");
+        let (root, cx) = project("crlf", &[("main.tex", &disk)], cx);
+        let main = open(&root, "main.tex", cx);
+        main.update_in(cx, |d, window, cx| {
+            assert_eq!(d.sent(), [set("main.tex", MAIN)]);
+            // started anew with an edit not saved
+            d.swap("One", "Only", cx);
+            d.apply_profile(0, true, window, cx);
+            assert_eq!(d.sent(), [set("main.tex", &MAIN.replace("One", "Only"))]);
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The blocks' places in rtex's answer are those of the text it had: with an edit made since,
+    /// Bold or Delete would cut inside another word.
+    #[gpui_kit::test]
+    fn spans_from_before_the_last_edit_are_left(cx: &mut TestAppContext) {
+        let (root, cx) = project("spans", &[("main.tex", MAIN)], cx);
+        let main = open(&root, "main.tex", cx);
+        // rtex's answer, of `src`
+        let places = |src: &str| {
+            let place = |(id, text): (u64, &str)| {
+                let start = src.find(text).unwrap();
+                let end = start + text.len();
+                let (range, kind) = (engine::ByteRange { start, end }, "Body".into());
+                engine::Span { id, range, kind }
+            };
+            let one = &src[src.find('O').unwrap()..src.find("\n\\input").unwrap()];
+            Msg::Spans([(1, one), (2, "\\input{ch}")].map(place).into())
+        };
+        let blocks = |d: &Doc| {
+            let text = |b: &crate::document::Block| d.source[b.range.clone()].to_string();
+            d.blocks.iter().map(text).collect::<Vec<_>>()
+        };
+        main.update_in(cx, |d, window, cx| {
+            d.on_msg(places(MAIN), window, cx);
+            assert_eq!(blocks(d), ["One.", "\\input{ch}"]);
+            d.swap("One", "Once", cx);
+            let after_one = places(&d.source);
+            d.swap("Once", "Once more", cx);
+            d.rtex.as_mut().unwrap().sent();
+            d.on_msg(after_one, window, cx);
+            assert_eq!(blocks(d), ["Once more.", "\\input{ch}"]);
+            let asked = d.rtex.as_mut().unwrap().sent();
+            assert_eq!(asked, [json!({"cmd": "spans", "path": "main.tex"})]);
+            d.on_msg(places(&d.source), window, cx);
+            assert_eq!(blocks(d), ["Once more.", "\\input{ch}"]);
+            assert_eq!(d.spans_pending, 0);
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn the_files_have_their_text_in_a_tab_and_one_not_read_is_left_alone() {
         let dir = std::env::temp_dir().join(format!("rtd-files-now-{}", std::process::id()));
