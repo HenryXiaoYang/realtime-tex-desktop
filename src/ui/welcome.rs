@@ -407,6 +407,7 @@ impl Welcome {
         // the whole row, as lit on hover, opens the project; the × beside stops the click
         div()
             .id(("project-row", ix))
+            .debug_selector(move || format!("project-row-{ix}"))
             .group("project-row")
             .flex()
             .items_center()
@@ -818,16 +819,15 @@ mod walk {
     use crate::ui::settings::AppSettings;
     use crate::ui::tab::walk::{settle, walk};
     use gpui_kit::component::Root;
-    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, point, px, size};
 
-    /// The search opens with the keys; then what sets LaTeX up, the projects and the ways in.
-    #[gpui_kit::test]
-    fn tab_walks_through_the_welcome_window(cx: &mut TestAppContext) {
+    /// The welcome window with two projects in its list, which are gone.
+    fn welcome(cx: &mut TestAppContext) -> (Entity<Welcome>, &mut VisualTestContext) {
         cx.update(|cx| {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
             let mut projects = Projects::default();
-            projects.list = ["/tmp/a", "/tmp/b"]
+            projects.list = ["/nonexistent/a", "/nonexistent/b"]
                 .map(|root| Recent {
                     root: root.into(),
                     file: None,
@@ -842,7 +842,25 @@ mod walk {
             view = Some(welcome.clone());
             Root::new(welcome, window, cx)
         });
-        let view = view.unwrap();
+        (view.unwrap(), cx)
+    }
+
+    /// The whole row is the project's, its lit edge too.
+    #[gpui_kit::test]
+    fn a_click_at_the_edge_of_a_row_takes_it(cx: &mut TestAppContext) {
+        let (view, cx) = welcome(cx);
+        cx.simulate_resize(size(px(780.0), px(520.0)));
+        settle(cx);
+        let row = cx.debug_bounds("project-row-1").unwrap();
+        let edge = point(row.left() + px(4.0), row.center().y);
+        cx.simulate_click(edge, Default::default());
+        assert_eq!(cx.read(|cx| view.read(cx).selected), 1);
+    }
+
+    /// The search opens with the keys; then what sets LaTeX up, the projects and the ways in.
+    #[gpui_kit::test]
+    fn tab_walks_through_the_welcome_window(cx: &mut TestAppContext) {
+        let (view, cx) = welcome(cx);
         for (missing, h) in [(false, 520.0), (true, 470.0)] {
             view.update(cx, |view, cx| {
                 (view.no_rtex, view.no_tex) = (missing, missing);
