@@ -2,7 +2,7 @@
 // margins to scale. Custom macros (`\newcommand` and the like) are not part of it: they stay in
 // the preamble's source.
 use super::classes;
-use super::command::find_cmd;
+use super::command::{find_cmd, parse_opts, rewritten};
 use super::element::{Change, Field, change};
 
 /// What a margin is drawn as when the preamble sets none (or one that is not a plain length):
@@ -22,11 +22,7 @@ pub(super) fn uses(src: &str) -> Vec<(super::command::Cmd, Vec<String>)> {
         let Some(arg) = c.arg.clone().filter(|_| whole) else {
             continue;
         };
-        let names = src[arg]
-            .split(',')
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty())
-            .collect();
+        let names = parse_opts(&src[arg]).into_iter().map(|(n, _)| n).collect();
         out.push((c, names));
     }
     out
@@ -161,12 +157,9 @@ pub fn remove_package(src: &str, name: &str) -> Option<Change> {
         .into_iter()
         .find(|(_, names)| names.iter().any(|n| n == name))?;
     if names.len() > 1 {
-        let rest: Vec<&str> = names
-            .iter()
-            .map(String::as_str)
-            .filter(|n| *n != name)
-            .collect();
-        return change(c.arg?, rest.join(","));
+        let arg = c.arg?;
+        let rest = rewritten(&src[arg.clone()], |names| names.retain(|(n, _)| n != name));
+        return change(arg, rest);
     }
     let line_start = src[..c.start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = src[c.end..].find('\n').map_or(src.len(), |i| c.end + i + 1);

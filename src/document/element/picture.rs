@@ -6,7 +6,7 @@ use super::caption::{set_cmd_arg, text_of};
 use super::float::{SPANS, env_head, set_placement, set_span, spans, two_columns};
 use super::wrap::{set_wrap, wrap_side, wrappable};
 use super::{Change, Element, Field, Input, Kind, change, field, fields};
-use crate::document::command::{Cmd, edit_opts, find_cmd, opt_of, parse_opts, render_opts};
+use crate::document::command::{Cmd, edit_opts, find_cmd, opt_of, rewritten};
 use std::ops::Range;
 
 pub(super) fn picture_fields(src: &str, el: &Element) -> Vec<Field> {
@@ -411,39 +411,37 @@ fn set_crop(src: &str, el: &Element, key: &str, v: &str) -> Option<Change> {
     } else {
         &src[g.start + 1 + old.len()..g.after_name]
     };
-    let mut opts = g
-        .opts
-        .clone()
-        .map(|o| parse_opts(&src[o]))
-        .unwrap_or_default();
-    opts.retain(|(k, _)| k != "trim" && k != "clip");
-    if cropped {
-        let f = |p: f64| crop_fraction(p);
-        // each in its own braces: TeX takes the space after `\width` as the end of the name,
-        // and the four would run together
-        opts.push((
-            "trim".into(),
-            Some(format!(
-                "{{{{{}\\width}} {{{}\\height}} {{{}\\width}} {{{}\\height}}}}",
-                f(crop[0]),
-                f(crop[1]),
-                f(crop[2]),
-                f(crop[3])
-            )),
-        ));
-        opts.push(("clip".into(), None));
-    }
-    // (an option graphicx does not have is adjustbox's, and so is the command)
-    let own = opts.iter().any(|(k, _)| !GRAPHICX.contains(&k.as_str()));
+    let mut own = false;
+    let list = rewritten(g.opts.clone().map_or("", |o| &src[o]), |opts| {
+        opts.retain(|(k, _)| k != "trim" && k != "clip");
+        if cropped {
+            let f = |p: f64| crop_fraction(p);
+            // each in its own braces: TeX takes the space after `\width` as the end of the name,
+            // and the four would run together
+            opts.push((
+                "trim".into(),
+                Some(format!(
+                    "{{{{{}\\width}} {{{}\\height}} {{{}\\width}} {{{}\\height}}}}",
+                    f(crop[0]),
+                    f(crop[1]),
+                    f(crop[2]),
+                    f(crop[3])
+                )),
+            ));
+            opts.push(("clip".into(), None));
+        }
+        // (an option graphicx does not have is adjustbox's, and so is the command)
+        own = opts.iter().any(|(k, _)| !GRAPHICX.contains(&k.as_str()));
+    });
     let name = if cropped || own {
         "adjincludegraphics"
     } else {
         "includegraphics"
     };
-    let list = if opts.is_empty() {
-        String::new()
+    let list = if list.is_empty() {
+        list
     } else {
-        format!("[{}]", render_opts(&opts))
+        format!("[{list}]")
     };
     let text = format!("\\{name}{star}{list}");
     let range = g.start..g.opts.map_or(g.after_name, |o| o.end + 1);

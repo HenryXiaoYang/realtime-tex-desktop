@@ -356,9 +356,7 @@ pub fn with_option(src: &str, option: &str) -> Option<(Range<usize>, String)> {
         return Some((c.after_name..c.after_name, format!("[{option}]")));
     };
     let opts = &src[o.clone()];
-    let has = parse_opts(&uncommented(opts))
-        .iter()
-        .any(|(k, _)| k == option);
+    let has = parse_opts(opts).iter().any(|(k, _)| k == option);
     // (a comment after the last one stays after it)
     let end = last(opts);
     let text = match opts[..end].trim_start() {

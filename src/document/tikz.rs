@@ -1,7 +1,8 @@
 // The points of a TikZ picture: the plain `(x,y)` coordinates in its source, for dragging in the
 // TikZ panel. Only coordinates written out as two numbers count: a named node `(a)`, a polar
 // `(30:2)`, a relative `+(1,0)` or a computed `(\x,{..})` is not something a dot stands for.
-use super::scan::comment_start;
+use super::command::{parse_opts, rewritten};
+use super::scan::{comment_start, opts_close};
 use std::ops::Range;
 
 /// One `(x,y)` in the source: where its two numbers are, and what they say.
@@ -626,65 +627,27 @@ const WIDTHS: &[&str] = &[
     "ultra thick",
 ];
 
-/// The options of a statement: their text range (inside the `[ ]`) and the items.
-fn options(src: &str, st: &Stmt) -> (Option<Range<usize>>, Vec<String>) {
+/// Where the `[options]` of a statement are.
+fn options(src: &str, st: &Stmt) -> Option<Range<usize>> {
     let rest = &src[st.head..st.range.end];
-    let t = rest.trim_start();
-    if !t.starts_with('[') {
-        return (None, vec![]);
-    }
-    let open = st.head + (rest.len() - t.len());
-    // the matching bracket (braces inside keep their commas)
-    let (mut depth, mut close) = (0i32, None);
-    for (k, c) in src[open..st.range.end].char_indices() {
-        match c {
-            '[' | '{' => depth += 1,
-            ']' | '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    close = Some(open + k);
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let Some(close) = close else {
-        return (None, vec![]);
-    };
-    let inner = &src[open + 1..close];
-    let (mut items, mut depth, mut from) = (vec![], 0i32, 0);
-    for (k, c) in inner.char_indices() {
-        match c {
-            '{' | '[' => depth += 1,
-            '}' | ']' => depth -= 1,
-            ',' if depth == 0 => {
-                items.push(inner[from..k].trim().to_string());
-                from = k + 1;
-            }
-            _ => {}
-        }
-    }
-    items.push(inner[from..].trim().to_string());
-    items.retain(|i| !i.is_empty());
-    (Some(open..close + 1), items)
+    let open = st.head + rest.len() - rest.trim_start().len();
+    src[open..].starts_with('[').then_some(())?;
+    let close = opts_close(src, open).filter(|c| *c < st.range.end)?;
+    Some(open..close + 1)
 }
 
 /// How statement `st` is drawn now.
 pub fn look(src: &str, st: &Stmt) -> Look {
-    let (_, items) = options(src, st);
+    let opts = options(src, st).map(|r| parse_opts(&src[r.start + 1..r.end - 1]));
     let mut l = Look::default();
-    for i in &items {
-        if let Some(c) = i.strip_prefix("draw=") {
-            l.stroke = Some(c.to_string());
-        } else if let Some(c) = i.strip_prefix("fill=") {
-            l.fill = Some(c.to_string());
-        } else if WIDTHS.contains(&i.as_str()) {
-            l.width = Some(i.clone());
-        } else if i == "dashed" {
-            l.dashed = true;
-        } else if i.starts_with("->") || i.starts_with("<-") || i.starts_with("<->") {
-            l.arrow = true;
+    for (k, v) in opts.unwrap_or_default() {
+        match (k.as_str(), v) {
+            ("draw", Some(c)) => l.stroke = Some(c),
+            ("fill", Some(c)) => l.fill = Some(c),
+            (w, None) if WIDTHS.contains(&w) => l.width = Some(k),
+            ("dashed", None) => l.dashed = true,
+            (a, _) if ["->", "<-", "<->"].iter().any(|h| a.starts_with(h)) => l.arrow = true,
+            _ => {}
         }
     }
     l
@@ -702,46 +665,40 @@ pub enum Style<'a> {
 
 /// `src` with statement `st` drawn as `edit` says: its options rewritten, the rest as it was.
 pub fn styled(src: &str, st: &Stmt, edit: &Style) -> Option<String> {
-    let (at, mut items) = options(src, st);
-    let had = |items: &[String], f: &dyn Fn(&str) -> bool| items.iter().any(|i| f(i));
-    match edit {
-        Style::Stroke(c) => {
-            items.retain(|i| !i.starts_with("draw="));
+    let at = options(src, st);
+    let old = at.clone().map_or("", |r| &src[r.start + 1..r.end - 1]);
+    let text = rewritten(old, |opts| {
+        // a colour is an option with a value; a width, a dash and an arrow have none
+        let mut set = |key: &str, c: &Option<&str>| {
+            opts.retain(|(k, v)| k != key || v.is_none());
             if let Some(c) = c {
-                items.insert(0, format!("draw={c}"));
+                opts.insert(0, (key.into(), Some(c.to_string())));
+            }
+        };
+        match edit {
+            Style::Stroke(c) => set("draw", c),
+            Style::Fill(c) => set("fill", c),
+            Style::Width(w) => {
+                opts.retain(|(k, _)| !WIDTHS.contains(&k.as_str()));
+                opts.extend(w.map(|w| (w.to_string(), None)));
+            }
+            Style::Dashed | Style::Arrow => {
+                let key = match edit {
+                    Style::Dashed => "dashed",
+                    _ => "->",
+                };
+                let had = opts.len();
+                opts.retain(|(k, _)| k != key);
+                if opts.len() == had {
+                    opts.push((key.into(), None));
+                }
             }
         }
-        Style::Fill(c) => {
-            items.retain(|i| !i.starts_with("fill="));
-            if let Some(c) = c {
-                items.insert(0, format!("fill={c}"));
-            }
-        }
-        Style::Width(w) => {
-            items.retain(|i| !WIDTHS.contains(&i.as_str()));
-            if let Some(w) = w {
-                items.push((*w).to_string());
-            }
-        }
-        Style::Dashed => {
-            if had(&items, &|i| i == "dashed") {
-                items.retain(|i| i != "dashed");
-            } else {
-                items.push("dashed".into());
-            }
-        }
-        Style::Arrow => {
-            if had(&items, &|i| i == "->") {
-                items.retain(|i| i != "->");
-            } else {
-                items.push("->".into());
-            }
-        }
-    }
-    let text = if items.is_empty() {
-        String::new()
+    });
+    let text = if text.is_empty() {
+        text
     } else {
-        format!("[{}]", items.join(", "))
+        format!("[{text}]")
     };
     // `\fill` paints no outline: one asked for makes it `\filldraw`
     let wants_outline = matches!(edit, Style::Stroke(Some(_)));

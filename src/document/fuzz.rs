@@ -1489,7 +1489,6 @@ fn fuzz_tikz() {
 }
 
 #[test]
-#[ignore = "bug A12: a style's `]` goes into the comment before it"]
 fn fuzz_pictures_with_a_last_comment() {
     pictures(1000, "A12");
 }
@@ -1763,7 +1762,6 @@ fn fuzz_captions_with_keys_and_formulas() {
 }
 
 #[test]
-#[ignore = "bug A12: the options' `]` goes into the comment before it"]
 fn fuzz_options_with_a_last_comment() {
     fields(500, "A12");
 }
