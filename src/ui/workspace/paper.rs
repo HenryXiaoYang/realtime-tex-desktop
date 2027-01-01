@@ -1328,3 +1328,69 @@ fn a_tables_caption_changes_sides(cx: &mut TestAppContext) {
     p.undoes_to(&moved);
     p.undoes_to(&src);
 }
+
+/// What is half typed in the LaTeX box, or in the preamble's panel, is kept as its tab, its window
+/// or the app closes: saved with Auto-save on, asked about with it off.
+#[gpui_kit::test]
+#[ignore = "bug A1: what is half typed in the LaTeX box is lost when its tab, window or the app closes"]
+fn what_is_half_typed_in_a_box_is_kept_however_its_tab_goes(cx: &mut TestAppContext) {
+    use crate::ui::{dialog, projects, settings::AppSettings};
+    without_rtex();
+    let mut lost = vec![];
+    for (typed, before) in [
+        // (whole, which is not held back)
+        ("\\footnote{Measured twice}", " spreads"),
+        ("\\footnote{Measured twice", " spreads"),
+        ("\n\\newcommand{\\N}{\\mathbb{N}", "\n\\begin{document}"),
+    ] {
+        for way in ["tab", "window", "quit"] {
+            for autosave in [true, false] {
+                let cx = &mut cx.clone();
+                let mut p = Paper::new("half-typed", &[("main.tex", REPORT)], "Heat spreads", cx);
+                p.cx.update(|w, cx| {
+                    w.activate_window();
+                    AppSettings::set(cx, |s| s.autosave = autosave);
+                    cx.set_global(projects::Projects::default());
+                    projects::track(p.dir.clone(), w.window_handle(), p.ws.downgrade(), cx);
+                });
+                let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+                doc.update_in(p.cx, |d, w, c| {
+                    d.lay_paragraphs();
+                    if before == " spreads" {
+                        d.type_in(d.source.find(before).unwrap(), false, w, c);
+                        d.type_in_box(typed, w, c);
+                    } else {
+                        d.type_in_preamble(typed, w, c);
+                    }
+                });
+                p.settle();
+                match way {
+                    "tab" => p.open(|s, w, c| s.close(0, w, c)),
+                    "window" => p.cx.update(|w, cx| {
+                        projects::should_close(&p.dir, &p.ws.downgrade(), w, cx);
+                    }),
+                    _ => p.cx.update(|_, cx| projects::quit(cx)),
+                }
+                p.settle();
+                let how = format!("{typed:?}, {way}, Auto-save {autosave}");
+                if !autosave {
+                    if !p.cx.update(|w, cx| dialog::asking(w, cx)) {
+                        lost.push(format!("{how}: nothing asked"));
+                        continue;
+                    }
+                    // Save, which the window may not outlive
+                    p.cx.update(|w, cx| w.press("enter", cx));
+                    p.cx.run_until_parked();
+                }
+                if way == "quit" {
+                    p.cx.update(|_, cx| projects::at_quit(cx));
+                }
+                let saved = std::fs::read_to_string(p.dir.join("main.tex")).unwrap();
+                if saved != REPORT.replace(before, &format!("{typed}{before}")) {
+                    lost.push(format!("{how}: not in the file"));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "lost: {lost:#?}");
+}

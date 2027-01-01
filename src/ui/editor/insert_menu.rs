@@ -842,7 +842,7 @@ impl Doc {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::text::Source;
     use super::super::{AppSettings, Doc, FormatOp, Spot, e2e};
     use super::{ITEMS, Item, Style, TEXT, What};
@@ -864,11 +864,11 @@ mod tests {
         }
     }
 
-    const HEAD: &str = "\\documentclass{article}\n\\begin{document}\n";
-    const TAIL: &str = "\n\\end{document}\n";
+    pub(in crate::ui::editor) const HEAD: &str = "\\documentclass{article}\n\\begin{document}\n";
+    pub(in crate::ui::editor) const TAIL: &str = "\n\\end{document}\n";
 
     /// A document of `paragraphs` without rtex, its blocks known.
-    fn doc<'a>(
+    pub(in crate::ui::editor) fn doc<'a>(
         name: &str,
         text: &str,
         cx: &'a mut TestAppContext,
@@ -1623,6 +1623,99 @@ mod tests {
             let quoted = names(Spot::Below(1));
             assert!(quoted.contains(&"Paragraph") && quoted.contains(&"Table"));
             assert!(!quoted.contains(&"Section") && !quoted.contains(&"Page Break"));
+        });
+    }
+
+    /// The first `words` of the source selected.
+    fn select(d: &mut Doc, words: &str, cx: &mut Context<Doc>) {
+        let at = d.source.find(words).unwrap();
+        d.set_caret(at, cx);
+        d.extending(cx, |d, cx| d.set_caret(at + words.len(), cx));
+    }
+
+    /// Text cut and pasted back here keeps its citations, formulas and bold; what holds half a
+    /// group goes as plain words.
+    #[gpui_kit::test]
+    fn a_cut_sentence_comes_back_with_its_latex(cx: &mut TestAppContext) {
+        let sentence = r"As \cite{crank} shows, $E=mc^2$ \textbf{holds}.";
+        let text = format!(r"{sentence} \textbf{{Up 5\%}} to now. End.");
+        let (doc, cx) = doc("cut", &text, cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            select(d, sentence, cx);
+            assert!(d.copy_selection(cx) && d.delete_selection(cx));
+            assert_eq!(d.source, base.replacen(sentence, "", 1));
+            let plain = cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
+            assert!(plain.contains("shows") && !plain.contains('\\'), "{plain}");
+            // elsewhere: after the last word
+            d.set_caret(d.source.find(TAIL).unwrap(), cx);
+            d.paste_at_caret(false, cx);
+            let moved = base.replacen(sentence, "", 1);
+            assert_eq!(d.source, moved.replace(TAIL, &format!("{sentence}{TAIL}")));
+            d.undo(window, cx);
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+
+            select(d, r"5\%} to", cx);
+            d.copy_selection(cx);
+            d.set_caret(d.source.find(TAIL).unwrap(), cx);
+            d.paste_at_caret(false, cx);
+            assert_eq!(d.source, base.replace(TAIL, &format!(r"5\% to{TAIL}")));
+        });
+    }
+
+    /// Track Changes: what is typed over words keeps both, the new ones first as `changes` has
+    /// them; what it cannot mark without breaking the TeX changes nothing.
+    #[gpui_kit::test]
+    fn tracked_edits_over_text_keep_both_words(cx: &mut TestAppContext) {
+        let text = r"One two three. It is 10\,km and 5\% of $x$ or \textbf{bold} words.";
+        let (doc, cx) = doc("tracked", text, cx);
+        doc.update_in(cx, |d, window, cx| {
+            d.tracking = Some("Al".into());
+            let base = d.source.clone();
+            select(d, "two", cx);
+            d.type_text("2", false, cx);
+            let both = base.replace("two", r"\replaced[id=Al]{2}{two}");
+            assert_eq!(d.source, both);
+            let settled = |accept| crate::document::review::resolve(&both, accept).unwrap();
+            assert_eq!(settled(true), base.replace("two", "2"));
+            assert_eq!(settled(false), base);
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+
+            d.set_caret(d.source.find(" three").unwrap(), cx);
+            d.delete(true, cx);
+            assert_eq!(d.source, base.replace("two", r"tw\deleted[id=Al]{o}"));
+            let before = d.source.find(r"\deleted").unwrap();
+            assert_eq!(d.caret.as_ref().unwrap().off, before);
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+
+            d.set_caret(d.source.find("two").unwrap(), cx);
+            d.delete(false, cx);
+            assert_eq!(d.source, base.replace("two", r"\deleted[id=Al]{t}wo"));
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+
+            for before in ["km", " of", " or"] {
+                d.set_caret(d.source.find(before).unwrap(), cx);
+                d.delete(true, cx);
+                assert_eq!(d.source, base, "Backspace before {before:?}");
+            }
+            type Over = fn(&mut Doc, &mut Window, &mut Context<Doc>);
+            let ways: [Over; 4] = [
+                |d, _, cx| d.type_text("x", false, cx),
+                |d, _, cx| d.enter(false, cx),
+                |d, _, cx| d.enter(true, cx),
+                |d, window, cx| d.type_dollar(window, cx),
+            ];
+            for over in ways {
+                select(d, r"or \textbf{bold} words", cx);
+                over(d, window, cx);
+                assert!(d.active.is_none());
+                assert_eq!(d.source, base);
+            }
+            assert!(d.source.steps().is_empty(), "nothing to undo");
         });
     }
 }

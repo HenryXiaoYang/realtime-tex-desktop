@@ -273,10 +273,18 @@ impl Workspace {
     }
 
     fn push(&self, note: Note, window: &mut Window, cx: &mut App) {
+        #[cfg(test)]
+        TOLD.with_borrow_mut(|told| *told += &format!("{}: {}\n", note.title, note.message));
         note.toast(self.fit.notices.clone())
             .toaster(dialog::toaster_of(window))
             .show(cx);
     }
+}
+
+// What the notices said in this test, a line each: a toast does not give its words back.
+#[cfg(test)]
+thread_local! {
+    pub(super) static TOLD: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 /// A failure with nothing to do about it: it stays until dismissed, with a button for that.

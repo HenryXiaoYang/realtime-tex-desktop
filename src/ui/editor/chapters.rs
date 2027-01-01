@@ -310,6 +310,35 @@ impl Doc {
         self.activate(block, at - from, window, cx);
     }
 
+    /// `text` typed in the open LaTeX box, as its own keys do.
+    pub(crate) fn type_in_box(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |s, cx| s.replace_text_in_range(None, text, window, cx));
+    }
+
+    /// `text` typed at the end of the preamble in the Document panel, as its own keys do.
+    pub(crate) fn type_in_preamble(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const BEGIN: &str = "\\begin{document}";
+        let end = self.source.find(BEGIN).unwrap() + BEGIN.len();
+        self.blocks.take_spans(vec![engine::Span {
+            id: 1,
+            range: engine::ByteRange { start: 0, end },
+            kind: "Preamble".into(),
+        }]);
+        // (as the panel does each time it is drawn)
+        self.refresh_preamble_editor(window, cx);
+        self.preamble.update(cx, |s, cx| {
+            let end = s.value().len();
+            s.set_selected_range(end..end, cx);
+            s.replace_text_in_range(None, text, window, cx);
+        });
+    }
+
     /// The LaTeX box open at the end of the file, with text that is not in the source yet.
     pub(crate) fn box_past_the_end(
         &mut self,
@@ -325,7 +354,149 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::Files;
+    use super::{Doc, Files};
+    use crate::engine::{self, Msg};
+    use crate::ui::settings::AppSettings;
+    use gpui_kit::{AppContext, Entity, TestAppContext, VisualTestContext};
+    use serde_json::{Value, json};
+    use std::path::{Path, PathBuf};
+
+    const MAIN: &str =
+        "\\documentclass{article}\n\\begin{document}\nOne.\n\\input{ch}\n\\end{document}\n";
+
+    /// `files` in a folder of their own, and a window for their tabs.
+    fn project<'a>(
+        name: &str,
+        files: &[(&str, &str)],
+        cx: &'a mut TestAppContext,
+    ) -> (PathBuf, &'a mut VisualTestContext) {
+        let root = std::env::temp_dir().join(format!("rtd-told-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (file, text) in files {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        engine::configure("/nonexistent/rtex", "");
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings {
+                autosave: false,
+                ..AppSettings::default()
+            });
+        });
+        (root, cx.add_empty_window())
+    }
+
+    /// `file` in a tab, with an rtex that only takes what it is sent.
+    fn open(root: &Path, file: &str, cx: &mut VisualTestContext) -> Entity<Doc> {
+        cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut d = Doc::new(root.into(), file.into(), Default::default(), window, cx);
+                d.start_held(window, cx);
+                d
+            })
+        })
+    }
+
+    fn set(path: &str, text: &str) -> Value {
+        json!({"cmd": "set_document", "path": path, "text": text})
+    }
+
+    /// The PDF sent to the journal has every correction, those typed in another tab and not saved
+    /// too, and is never one chapter in the place of the whole.
+    #[gpui_kit::test]
+    fn an_export_is_of_the_whole_paper_as_it_is_now(cx: &mut TestAppContext) {
+        let (root, cx) = project("export", &[("main.tex", MAIN), ("ch.tex", "Old.\n")], cx);
+        let (main, ch) = (open(&root, "main.tex", cx), open(&root, "ch.tex", cx));
+        let out = root.join("out.pdf");
+        let sent = |cx: &mut VisualTestContext| main.update(cx, |d, _| d.sent());
+        let export = |cx: &mut VisualTestContext| main.update(cx, |d, cx| d.export(None, cx));
+        let choose = |cx: &mut VisualTestContext| {
+            cx.simulate_new_path_selection(|_| Some(out.clone()));
+            cx.run_until_parked();
+        };
+        // (rtex may be told another place than the one the PDF ends up in)
+        let exported = |ch: &str, to: &Path, cx: &mut VisualTestContext| {
+            let sent = sent(cx);
+            assert_eq!(sent[0], set("ch.tex", ch));
+            assert_eq!((sent.len(), &sent[1]["cmd"]), (2, &json!("export_pdf")));
+            let path = sent[1]["out"].as_str().map(str::to_string);
+            std::fs::write(path.as_ref().unwrap(), crate::ui::editor::blank_pdf(1)).unwrap();
+            let done = Msg::Exported { path, ok: true };
+            main.update_in(cx, |d, window, cx| d.on_msg(done, window, cx));
+            cx.run_until_parked();
+            assert!(to.exists());
+        };
+        sent(cx);
+
+        ch.update(cx, |d, cx| d.swap("Old", "New", cx));
+        export(cx);
+        choose(cx);
+        exported("New.\n", &out, cx);
+
+        ch.update(cx, |d, cx| d.swap("New", "Last", cx));
+        assert!(main.update_in(cx, |d, window, cx| d.export_for_quit(window, cx)));
+        exported("Last.\n", &root.join("main.pdf"), cx);
+
+        // Chapter Only switched on while the dialog is up, and before
+        export(cx);
+        main.update(cx, |d, _| {
+            d.performance.chapter = Some(d.root.join("alone"))
+        });
+        choose(cx);
+        export(cx);
+        assert!(!cx.did_prompt_for_new_path());
+        assert!(!main.update_in(cx, |d, window, cx| d.export_for_quit(window, cx)));
+        assert!(sent(cx).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// rtex writes the PDF where it is told to, one with LaTeX's errors in it too.
+    #[gpui_kit::test]
+    #[ignore = "bug A4: an export with LaTeX errors replaces the last good PDF"]
+    fn an_export_with_errors_leaves_the_good_pdf(cx: &mut TestAppContext) {
+        let (root, cx) = project("export-bad", &[("main.tex", MAIN)], cx);
+        let main = open(&root, "main.tex", cx);
+        let pdf = root.join("main.pdf");
+        let mut good = crate::ui::editor::blank_pdf(1);
+        std::fs::write(&pdf, &good).unwrap();
+        for (pages, ok, quit) in [
+            (2, true, false),
+            (3, true, true),
+            (4, false, false),
+            (5, false, true),
+        ] {
+            main.update_in(cx, |d, window, cx| {
+                d.sent();
+                match quit {
+                    true => assert!(d.export_for_quit(window, cx)),
+                    false => d.export(None, cx),
+                }
+            });
+            if !quit {
+                cx.simulate_new_path_selection(|_| Some(pdf.clone()));
+                cx.run_until_parked();
+            }
+            let made = crate::ui::editor::blank_pdf(pages);
+            if ok {
+                good.clone_from(&made);
+            }
+            let kept = || std::fs::read(&pdf).unwrap() == good;
+            main.update_in(cx, |d, window, cx| {
+                let sent = d.sent();
+                let out = sent.iter().find_map(|v| v["out"].as_str()).unwrap();
+                std::fs::write(out, &made).unwrap();
+                let path = Some(out.to_string());
+                d.on_msg(Msg::Exported { path, ok }, window, cx);
+                // (the app is gone as soon as nothing holds up the quit)
+                let gone = quit && !d.quit_compiling();
+                assert!(!gone || kept(), "ok {ok}, as the app quits");
+            });
+            cx.run_until_parked();
+            assert!(kept(), "ok {ok}, quit {quit}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_files_have_their_text_in_a_tab_and_one_not_read_is_left_alone() {

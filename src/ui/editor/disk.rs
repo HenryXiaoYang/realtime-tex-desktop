@@ -503,6 +503,84 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Another program writes the file while there are edits here: both are kept until the author
+    /// says which stays, and the edits given up can be had back.
+    #[gpui_kit::test]
+    fn unsaved_edits_and_a_change_on_disk_are_both_kept(cx: &mut TestAppContext) {
+        let root = dir("both");
+        let path = root.join("notes.txt");
+        std::fs::write(&path, "one\n").unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|w, cx| {
+            Doc::new(root.clone(), "notes.txt".into(), Default::default(), w, cx)
+        });
+        doc.update_in(cx, |d, w, cx| {
+            let text = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+            let theirs = "theirs, longer\n";
+            d.type_at_start("mine ", cx);
+            std::fs::write(&path, theirs).unwrap();
+            d.check_disk(w, cx);
+            assert_eq!(d.source, "mine one\n");
+            assert_eq!(d.conflict.as_deref(), Some(theirs));
+            // not decided: a save writes over neither, and closing puts the edits beside the file
+            d.save(cx);
+            assert!(d.dirty);
+            assert_eq!(text(&path), theirs);
+            let kept = d.save_closing(cx).unwrap().path.unwrap();
+            assert_eq!(text(&kept), "mine one\n");
+            assert_eq!(text(&path), theirs);
+            d.resolve_conflict(false, w, cx);
+            assert_eq!(d.source, theirs);
+            assert_eq!(d.code.read(cx).value().as_ref(), theirs);
+            assert!(!d.dirty && d.conflict.is_none());
+            assert_eq!(text(&path), theirs);
+            d.undo(w, cx);
+            assert_eq!(d.source, "mine one\n");
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A command half typed in the LaTeX box, which the source has not got yet, is an edit not
+    /// saved all the same when another program writes the file.
+    #[gpui_kit::test]
+    fn what_is_half_typed_in_a_box_survives_a_change_on_disk(cx: &mut TestAppContext) {
+        let root = dir("box");
+        let path = root.join("main.tex");
+        let mine = "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}\n";
+        std::fs::write(&path, mine).unwrap();
+        engine::configure("/nonexistent/rtex", "");
+        // that it is not there is told from another thread
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|w, cx| {
+            Doc::new(root.clone(), "main.tex".into(), Default::default(), w, cx)
+        });
+        doc.update_in(cx, |d, w, cx| {
+            d.lay_paragraphs();
+            d.type_in(mine.find("\n\\end").unwrap(), false, w, cx);
+            d.type_in_box("\\footnote{Measured twice", w, cx);
+        });
+        let theirs = mine.replace("One.", "One of theirs.");
+        std::fs::write(&path, &theirs).unwrap();
+        doc.update_in(cx, |d, w, cx| {
+            assert_eq!(d.source, mine);
+            d.check_disk(w, cx);
+            assert_eq!(
+                d.source,
+                mine.replace("One.", "One.\\footnote{Measured twice")
+            );
+            assert!(d.dirty);
+            assert_eq!(d.conflict.as_ref(), Some(&theirs));
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[gpui_kit::test]
     fn a_deleted_file_is_written_again_only_when_asked(cx: &mut TestAppContext) {
         let root = dir("again");
@@ -555,6 +633,35 @@ mod tests {
             assert_eq!(text(), "theirs");
         });
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A paper kept elsewhere, linked to here: what the link leads to is saved, and stays as
+    /// private as it was.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn saving_keeps_a_link_and_who_may_read_the_file(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("link");
+        let (link, file) = (d.join("notes.txt"), d.join("theirs.txt"));
+        std::fs::write(&file, "notes\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let root = d.clone();
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(root, "notes.txt".into(), Default::default(), window, cx)
+        });
+        doc.update(cx, |d, cx| {
+            d.type_at_start("more ", cx);
+            d.save(cx);
+        });
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "more notes\n");
+        assert!(link.is_symlink());
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     // unix: the test takes write permission away with a Unix mode

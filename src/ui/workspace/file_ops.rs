@@ -1046,6 +1046,7 @@ mod tests {
     use super::super::search::tests::{project, untouched};
     use super::{Workspace, is_in, outermost};
     use crate::ui::keymap::platform_key;
+    use crate::ui::workspace::notices::TOLD;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use std::path::{Path, PathBuf};
@@ -1160,6 +1161,133 @@ mod tests {
             (MAIN.into(), notes)
         );
         assert_eq!(source(cx), MAIN);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What was written in the files since a rename stays when the rename is undone.
+    #[gpui_kit::test]
+    fn undoing_a_rename_keeps_what_was_written_since(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = thesis("ops-undo-later", cx);
+        run(&ws, cx, |ws, window, cx| {
+            ws.rename_to("intro.tex".into(), "start.tex", window, cx)
+        });
+        answer("enter", cx);
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        doc.update(cx, |d, cx| d.type_at_start("% more\n", cx));
+        let notes = dir.join("notes.tex");
+        std::fs::write(&notes, "See\r\n\\input{start}\r\nAdded.\r\n").unwrap();
+        undo(&ws, cx);
+        assert!(dir.join("intro.tex").exists());
+        assert_eq!(
+            cx.read(|cx| doc.read(cx).source.clone()),
+            format!("% more\n{MAIN}")
+        );
+        assert_eq!(
+            read(&dir, "notes.tex"),
+            "See\r\n\\input{intro}\r\nAdded.\r\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The name alone changes in a closed file, and nothing in one that another program wrote
+    /// while the question was up.
+    #[gpui_kit::test]
+    fn a_closed_file_is_changed_only_as_it_was_read(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = thesis("ops-closed", cx);
+        let other = dir.join("other.tex");
+        std::fs::write(&other, "One\n\\input{intro}\n").unwrap();
+        let rename = |cx: &mut VisualTestContext| {
+            run(&ws, cx, |ws, window, cx| {
+                ws.rename_to("intro.tex".into(), "start.tex", window, cx)
+            })
+        };
+        rename(cx);
+        answer("enter", cx);
+        assert_eq!(read(&dir, "other.tex"), "One\n\\input{start}\n");
+        undo(&ws, cx);
+        rename(cx);
+        let newer = "One\nNew words.\n\\input{intro}\n";
+        std::fs::write(&other, newer).unwrap();
+        TOLD.take();
+        answer("enter", cx);
+        assert_eq!(read(&dir, "other.tex"), newer);
+        assert!(
+            TOLD.take()
+                .contains("Couldn’t update the names in other.tex"),
+            "and it is said"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A write that stops midway leaves the file as it was, in a tab or closed, and the next save
+    /// with room is whole. (A limit on the size of files stands for a full disk. It holds for the
+    /// whole process, so the test runs in one of its own.)
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    #[ignore = "bug A2: a write that fails midway cuts the file short"]
+    fn a_save_that_fails_leaves_the_file_whole(cx: &mut TestAppContext) {
+        const ALONE: &str = "RTD_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let test = "ui::workspace::file_ops::tests::a_save_that_fails_leaves_the_file_whole";
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test, "--include-ignored", "--nocapture"])
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let said = [run.stdout, run.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            assert!(said.contains("1 passed"), "{said}");
+            return;
+        }
+        fn limit(bytes: Option<libc::rlim_t>) {
+            unsafe {
+                // (else the signal ends the process, where a full disk only gives an error)
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                let mut l = std::mem::zeroed::<libc::rlimit>();
+                assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut l), 0);
+                l.rlim_cur = bytes.unwrap_or(l.rlim_max);
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &l), 0);
+            }
+        }
+        let long = "% A line of the paper that is long enough.\n".repeat(500);
+        let (main, notes) = (format!("{MAIN}{long}"), format!("\\input{{intro}}\n{long}"));
+        let files = [
+            ("main.tex", main.as_bytes()),
+            ("intro.tex", b"\\chapter{Intro}\n"),
+            ("notes.tex", notes.as_bytes()),
+        ];
+        let dir = project("ops-full", &files);
+        crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        let rename = |cx: &mut VisualTestContext| {
+            run(&ws, cx, |ws, window, cx| {
+                ws.rename_to("intro.tex".into(), "start.tex", window, cx)
+            });
+            answer("enter", cx);
+        };
+        // with room both are written
+        rename(cx);
+        for file in ["main.tex", "notes.tex"] {
+            assert!(read(&dir, file).contains("{start}"), "{file}");
+        }
+        undo(&ws, cx);
+        limit(Some(8192));
+        rename(cx);
+        limit(None);
+        for (file, was) in [("main.tex", &main), ("notes.tex", &notes)] {
+            let now = read(&dir, file);
+            let (is, of) = (now.len(), was.len());
+            assert!(now == *was, "{file}: {is} of {of} bytes are left");
+        }
+        let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        doc.update(cx, |d, cx| d.save(cx));
+        // (the rename may have been put back, or the names in the tab wait for its next save)
+        let now = read(&dir, "main.tex");
+        let names = |name: &str| {
+            now == main.replace("e{intro", &format!("e{{{name}"))
+                && dir.join(name).with_extension("tex").exists()
+        };
+        assert!(names("intro") || names("start"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

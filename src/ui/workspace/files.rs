@@ -416,6 +416,15 @@ mod tests {
         assert!(cx.read(|cx| doc.read(cx).dirty));
     }
 
+    /// Something typed in `b.txt` too, and the first tab in view again.
+    fn type_in_another(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+        let root = cx.read(|cx| ws.read(cx).root.clone());
+        std::fs::write(root.join("b.txt"), "other\n").unwrap();
+        ws.update_in(cx, |ws, window, cx| ws.open("b.txt".into(), window, cx));
+        type_in(ws, "an", cx);
+        ws.update_in(cx, |ws, _, cx| ws.activate(0, cx));
+    }
+
     /// Whether the question about edits not saved waits.
     fn asked(cx: &mut VisualTestContext) -> bool {
         cx.update(|window, cx| crate::ui::dialog::asking(window, cx))
@@ -601,6 +610,7 @@ mod tests {
         cx.update(|_, cx| cx.set_global(crate::ui::projects::Projects::default()));
         let this = cx.update(|window, _| window.window_handle());
         type_in(&ws, "more ", cx);
+        type_in_another(&ws, cx);
         let weak = ws.downgrade();
         assert!(
             !cx.update(|window, cx| crate::ui::projects::should_close(&dir, &weak, window, cx))
@@ -609,10 +619,9 @@ mod tests {
         answer(&["enter"], cx);
         cx.run_until_parked();
         assert!(!cx.read(|cx| cx.windows().contains(&this)), "closed");
-        assert_eq!(
-            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
-            "more words\n"
-        );
+        for (file, text) in [("a.txt", "more words\n"), ("b.txt", "another\n")] {
+            assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), text);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -651,6 +660,56 @@ mod tests {
             std::fs::read_to_string(dir.join("a.txt")).unwrap(),
             "more words\n"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nothing is asked with Auto-save on: what was typed since its last save, in every tab of
+    /// every window, goes to the file, or beside it, as the app quits.
+    #[gpui_kit::test]
+    fn quitting_with_auto_save_on_saves_what_was_just_typed(cx: &mut TestAppContext) {
+        use crate::ui::projects;
+        let mut window = |name: &str| {
+            let (dir, ws, cx) = window_on(name, "a.txt", "words\n", AppSettings::default(), cx);
+            (dir, ws, cx.update(|window, _| window.window_handle()))
+        };
+        let first = window("quit-auto-first");
+        let last = window("quit-auto");
+        let cx = &mut VisualTestContext::from_window(last.2, cx);
+        cx.set_global(projects::Projects::default());
+        for (dir, ws, handle) in [&first, &last] {
+            cx.update(|_, cx| projects::track(dir.clone(), *handle, ws.downgrade(), cx));
+            type_in(ws, "more ", cx);
+            type_in_another(ws, cx);
+        }
+        cx.update(|_, cx| projects::quit(cx));
+        assert!(!asked(cx));
+        cx.update(|_, cx| projects::at_quit(cx));
+        for (dir, ..) in [&first, &last] {
+            for (file, text) in [("a.txt", "more words\n"), ("b.txt", "another\n")] {
+                assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), text);
+            }
+        }
+        let (dir, ws, _) = last;
+        let text = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let read_only = std::fs::Permissions::from_mode(0o444);
+            std::fs::set_permissions(dir.join("a.txt"), read_only).unwrap();
+            type_in(&ws, "last ", cx);
+            crate::ui::editor::take_told();
+            cx.update(|_, cx| projects::at_quit(cx));
+            assert_eq!(text("a.txt"), "more words\n");
+            assert_eq!(text("a.txt.mine"), "last more words\n");
+            let told = crate::ui::editor::take_told();
+            let paths: Vec<_> = told.into_iter().map(|k| k.path.unwrap()).collect();
+            assert_eq!(
+                paths,
+                [dir.join("a.txt.mine")],
+                "the next window says where"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&first.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
     use crate::ui::settings::AppSettings;

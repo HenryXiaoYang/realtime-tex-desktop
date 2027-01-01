@@ -2081,14 +2081,14 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Doc, Overlay};
     use crate::engine::{ByteRange, Fragment, Placement, Span};
     use crate::ui::editor::{page_px, text_selection::BLOCKS_TAG};
     use crate::ui::settings::AppSettings;
     use gpui_kit::{
-        Bounds, ClipboardItem, Context, Entity, Focusable, TestAppContext, VisualTestContext,
-        Window, point, px,
+        Bounds, ClipboardItem, Context, Entity, EntityInputHandler as _, Focusable, TestAppContext,
+        VisualTestContext, Window, point, px,
     };
     use std::path::Path;
     use std::time::Duration;
@@ -2166,6 +2166,114 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A command half typed in the LaTeX box waits outside the source, for LaTeX would stop at it,
+    /// and goes in as the box closes. A comment nothing was typed in leaves nothing behind.
+    #[gpui_kit::test]
+    fn a_box_keeps_what_was_typed(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-box-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "first.", cx);
+        let before = cx.read(|cx| doc.read(cx).source.clone());
+        doc.update_in(cx, |d, w, cx| {
+            d.lay_paragraphs();
+            d.type_in(before.find("\n\\end").unwrap(), false, w, cx);
+            d.type_in_box("\\titl", w, cx);
+        });
+        doc.update_in(cx, |d, w, cx| {
+            assert_eq!(d.source, *before);
+            d.leave(w, cx);
+            assert_eq!(d.source, before.replace("first.", "first.\\titl"));
+            d.undo(w, cx);
+            assert_eq!(d.source, *before);
+        });
+        let commented = before
+            .replace("\n\\begin", "\n\\usepackage{todonotes}\n\\begin")
+            .replace("first.", "first.\\todo[inline]{check}");
+        for (typed, after) in [("", &*before), ("check", &commented)] {
+            doc.update_in(cx, |d, w, cx| {
+                d.lay_paragraphs();
+                d.visit_offset(d.source.find("\n\\end").unwrap(), w, cx);
+                d.insert_comment(w, cx);
+            });
+            doc.update_in(cx, |d, w, cx| d.type_in_box(typed, w, cx));
+            cx.simulate_keystrokes("escape");
+            assert_eq!(cx.read(|cx| doc.read(cx).source.to_string()), after);
+        }
+        doc.update_in(cx, |d, w, cx| d.undo(w, cx));
+        assert_eq!(cx.read(|cx| doc.read(cx).source.to_string()), *before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Source mode shows what the pages made of the file, so that its first key keeps it.
+    #[gpui_kit::test]
+    fn source_mode_begins_with_what_the_pages_have(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-source-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "One.\n\nTwo.", cx);
+        doc.update_in(cx, |d, w, cx| {
+            d.lay_paragraphs();
+            let at = d.source.find("One").unwrap();
+            d.replace(at..at + 3, "First", cx);
+            d.visit_offset(d.source.find("Two").unwrap() + 3, w, cx);
+            d.set_source_mode(true, w, cx);
+            // typed where the caret was on the pages
+            d.code
+                .update(cx, |s, cx| s.replace_text_in_range(None, "!", w, cx));
+        });
+        cx.read(|cx| {
+            let source = &doc.read(cx).source;
+            assert!(source.contains("\nFirst.\n\nTwo!.\n"), "{source}");
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The preamble's panel has what was added elsewhere, so that its next key keeps it.
+    #[gpui_kit::test]
+    fn the_preamble_panel_keeps_what_was_changed_elsewhere(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-preamble-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "One.", cx);
+        doc.update_in(cx, |d, w, cx| d.type_in_preamble("\n% mine", w, cx));
+        let added = doc.update(cx, |d, cx| {
+            d.preamble_left(cx);
+            d.add_package("booktabs", cx);
+            d.source.to_string()
+        });
+        for package in ["\\usepackage{booktabs}", "% mine"] {
+            assert_eq!(added.matches(package).count(), 1, "{added}");
+        }
+        doc.update_in(cx, |d, w, cx| {
+            d.type_in_preamble("\n\\newcommand{\\N}{n}", w, cx)
+        });
+        doc.update_in(cx, |d, w, cx| {
+            let typed = "\n\\newcommand{\\N}{n}\n\\begin{document}";
+            assert_eq!(d.source, added.replace("\n\\begin{document}", typed));
+            d.undo(w, cx);
+            assert_eq!(d.source, added);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What a dialog was opened on has changed since: its copy of the file is not put over it.
+    #[gpui_kit::test]
+    fn a_review_of_older_text_changes_nothing(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-review-older-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "One café.", cx);
+        doc.update_in(cx, |d, w, cx| {
+            let old = d.source.to_string();
+            let at = old.find("One").unwrap();
+            d.replace(at..at, "new words ", cx);
+            let now = d.source.to_string();
+            d.review_edit(&old, &old.replace("One", "Uno"), w, cx);
+            assert_eq!(d.source, now);
+            assert!(d.status.contains("changed"), "{}", d.status);
+            // (the two letters begin with the same byte)
+            let new = now.replace('é', "è");
+            d.review_edit(&now, &new, w, cx);
+            assert_eq!(d.source, new);
+            d.undo(w, cx);
+            assert_eq!(d.source, now);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// rtex answers a large edit paragraph by paragraph, and they are taken together: the
     /// blocks show all of them after, not only the last.
     #[gpui_kit::test]
@@ -2217,7 +2325,7 @@ mod tests {
 
     /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
     /// each glyph 5pt wide.
-    fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
+    pub(in crate::ui::editor) fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
         let line = |(text, y): &(&str, f64)| {
             let glyphs = text.char_indices().filter(|(_, c)| *c != ' ');
             let items = glyphs.map(|(i, c)| {

@@ -603,6 +603,24 @@ impl Doc {
     }
 }
 
+/// What a test sees of what rtex is told, with no rtex.
+#[cfg(test)]
+impl Doc {
+    /// An rtex that never runs: it only takes what it is sent.
+    pub(crate) fn start_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        engine::hold(self.build());
+        self.rtex = None;
+        self.start_engine(window, cx);
+    }
+
+    /// What it was sent since this was last asked, but for the blocks' places asked for.
+    pub(crate) fn sent(&mut self) -> Vec<serde_json::Value> {
+        let mut sent = self.rtex.as_mut().expect("an rtex").sent();
+        sent.retain(|v| v["cmd"] != "spans");
+        sent
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Doc, push_log};

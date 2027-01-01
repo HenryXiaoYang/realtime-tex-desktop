@@ -32,6 +32,12 @@ impl Drop for Closing {
     }
 }
 
+/// No rtex starts in `build` from now on: one launched there waits, and `sent` has what it is told.
+#[cfg(test)]
+pub fn hold(build: PathBuf) {
+    CLOSING.lock().unwrap().push(build);
+}
+
 /// Every rtex stopped, with its LaTeX runs (the app is quitting, and its documents may not be
 /// dropped before it exits).
 pub fn stop_all() {
@@ -264,6 +270,15 @@ impl Rtex {
     #[cfg(test)]
     pub fn waiting(&self) -> bool {
         matches!(*self.proc.lock().unwrap(), Proc::Waiting(_))
+    }
+
+    /// What it was sent since this was last asked, its build folder being on `hold`.
+    #[cfg(test)]
+    pub fn sent(&mut self) -> Vec<Value> {
+        match &mut *self.proc.lock().unwrap() {
+            Proc::Waiting(queued) => std::mem::take(queued),
+            _ => panic!("no rtex on hold"),
+        }
     }
 
     fn send(&mut self, v: Value) {
