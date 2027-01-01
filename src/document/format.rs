@@ -2275,4 +2275,43 @@ c &=& d
         assert_eq!(t, "a word b");
         assert_eq!(set_color("plain", 0..5, 0..5, ""), None);
     }
+
+    /// A heading's block as rtex gives it: its whole line, and the paragraph after a run-in one.
+    #[test]
+    #[ignore = "bug A3: a new style deletes a heading's label, short title and run-in text"]
+    fn a_heading_keeps_its_label_and_its_run_in_text() {
+        let sub = Style::Heading("subsection");
+        let text = "We ran it twice on each machine\nand kept the faster time.";
+        let run_in = &format!("\\paragraph{{Setup.}} {text}");
+        for (src, style, want) in [
+            ("\\section{Intro}", sub, "\\subsection{Intro}"),
+            ("\\section[In]{Intro}", Style::Normal, "Intro"),
+            (
+                "\\section{Intro}\\label{sec:intro}",
+                sub,
+                "\\subsection{Intro}\\label{sec:intro}",
+            ),
+            (
+                "\\section{Intro}\\label{sec:intro}",
+                Style::Normal,
+                "Intro\\label{sec:intro}",
+            ),
+            ("\\section[In]{Intro}", sub, "\\subsection[In]{Intro}"),
+            (run_in, sub, &format!("\\subsection{{Setup.}} {text}")),
+            (run_in, Style::Normal, &format!("Setup. {text}")),
+            (
+                run_in,
+                Style::Quote,
+                &format!("\\begin{{quote}}\nSetup. {text}\n\\end{{quote}}"),
+            ),
+        ] {
+            let new = set_style(src, 0..src.len(), style).unwrap();
+            assert_eq!(new.text, want, "{src} as {style:?}");
+        }
+        // (the paper's title, or no change)
+        let src = format!("\\begin{{document}}\n{run_in}\n\\end{{document}}");
+        let at = src.find(run_in).unwrap();
+        let title = set_style(&src, at..at + run_in.len(), Style::Title);
+        assert!(title.is_none_or(|t| t.text.contains(text)));
+    }
 }
