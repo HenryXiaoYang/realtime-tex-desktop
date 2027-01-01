@@ -24,7 +24,7 @@ impl<'a> Paper<'a> {
         cx: &'a mut TestAppContext,
     ) -> Self {
         let bytes: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
-        let dir = project(name, &bytes);
+        let dir = project(&format!("paper-{name}"), &bytes);
         let (ws, cx) = untouched(&dir, Some(files[0].0), cx);
         let mut paper = Self { ws, cx, dir };
         paper.caret(caret);
