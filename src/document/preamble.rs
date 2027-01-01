@@ -32,14 +32,19 @@ pub(super) fn uses(src: &str) -> Vec<(super::command::Cmd, Vec<String>)> {
     out
 }
 
-/// Whether `at` is after a `%` on its line (one not escaped by an odd run of backslashes, nor in
-/// an address or `\verb`).
+/// Whether `at` is in a comment.
 pub(super) fn commented(src: &str, at: usize) -> bool {
+    comment_at(src, at).is_some()
+}
+
+/// Where the comment starts that `at` is in: at a `%` before it on its line (one not escaped by an
+/// odd run of backslashes, nor in an address or `\verb`).
+pub(super) fn comment_at(src: &str, at: usize) -> Option<usize> {
     let s = src.as_bytes();
     let (mut i, mut literal) = (src[..at].rfind('\n').map_or(0, |n| n + 1), true);
     while i < at {
         match s[i] {
-            b'%' => return true,
+            b'%' => return Some(i),
             b'\\' => match literal.then(|| literal_end(src, i)).flatten() {
                 Some(Some(end)) => i = end,
                 // (the rest of the line has been read for its end)
@@ -49,7 +54,7 @@ pub(super) fn commented(src: &str, at: usize) -> bool {
             _ => i += 1,
         }
     }
-    false
+    None
 }
 
 /// Where what the command at `at` takes as it stands ends, `%` and all: `\url{a%20b}`,

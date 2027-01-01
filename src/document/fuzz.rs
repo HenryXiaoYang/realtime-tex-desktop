@@ -47,17 +47,6 @@ impl Rng {
 /// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
 /// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
 const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
-    ("A5", "deletion: a line goes into a comment", a_note),
-    (
-        "A6",
-        "item backspace: a brace goes into a comment",
-        a_note_above,
-    ),
-    (
-        "A6",
-        "item backspace: text goes into or out of a comment",
-        a_note_above,
-    ),
     (
         "A8",
         "delete range: one paragraph became two",
@@ -136,13 +125,6 @@ fn with_options(src: &str) -> bool {
 
 fn a_note(src: &str) -> bool {
     src.lines().any(|l| comment_start(l).is_some())
-}
-
-/// A comment ends what stands above an item that begins before the caret.
-fn a_note_above(src: &str) -> bool {
-    let head = src.split(OPEN).next().unwrap();
-    let mut items = head.match_indices("\\item");
-    items.any(|(i, _)| head[..i].trim_end().lines().last().is_some_and(a_note))
 }
 
 fn a_note_in_the_last_row(src: &str) -> bool {
@@ -1391,7 +1373,6 @@ fn fuzz_headings_keep_their_label_and_text() {
 }
 
 #[test]
-#[ignore = "bug A6: an item joined to one that ends in a comment goes into it"]
 fn fuzz_items_joined_after_a_comment() {
     formatting(1000, "A6");
 }
@@ -2810,7 +2791,6 @@ fn fuzz_wrapped_papers() {
 }
 
 #[test]
-#[ignore = "bug A5: the line goes into the comment above it"]
 fn fuzz_deleting_at_the_start_of_a_line_after_a_comment() {
     wrapped_papers(60, "A5");
 }

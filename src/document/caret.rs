@@ -197,6 +197,16 @@ impl CharMap {
                 } else {
                     (off, off + ws)
                 };
+                // a comment keeps its line end, or the line after it would be part of it: the space
+                // before it goes instead, or the blank line after it
+                if back && preamble::commented(src, a) {
+                    if src[a..b].matches('\n').count() > 1 {
+                        return Some(a + 1..b);
+                    }
+                    let end = printed_end(src, a);
+                    let space = src[end..].len() - src[end..].trim_start().len();
+                    return (space > 0).then_some(end..end + space);
+                }
                 // the space that ends a control word (`{\small x`): with it gone the word would
                 // read `\smallx`, so one space stays, or the whole declaration goes
                 if let Some(word) = control_word_before(src, a)
@@ -316,6 +326,36 @@ pub fn sane_deletion(src: &str, r: &Range<usize>, off: usize, back: bool) -> boo
         }
     }
     rest <= 1
+}
+
+/// Where what is printed before `at` ends: `at`, or before the comments that it comes after.
+pub fn printed_end(src: &str, at: usize) -> usize {
+    let mut end = at;
+    while let Some(note) = preamble::comment_at(src, end) {
+        end = src[..note].trim_end().len();
+    }
+    end
+}
+
+/// The text that ends where `gap` of `src` starts and, when there is `more` after it, that text made
+/// one, a space between them and the caret before it. The comments the first ends in keep their
+/// line ends, or what follows would be part of them.
+pub fn joined(src: &str, gap: Range<usize>, more: bool) -> Edit {
+    let end = printed_end(src, gap.start);
+    let notes = &src[end..gap.start];
+    let space = match more && !notes.starts_with(char::is_whitespace) {
+        true => " ",
+        false => "",
+    };
+    let line_end = match more && !notes.is_empty() {
+        true => "\n",
+        false => "",
+    };
+    Edit {
+        range: end..gap.end,
+        text: format!("{space}{notes}{line_end}"),
+        caret: end,
+    }
 }
 
 /// What a Backspace (`back`) or Delete at `off` removes judged by the source alone: the plain
@@ -795,11 +835,7 @@ pub fn outdent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
 pub fn backspace_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     if !it.first {
         let prev_end = src[..it.line].trim_end().len();
-        let sep = if it.text.is_empty() { "" } else { " " };
-        return Some(Edit::marked(
-            prev_end..it.text.start,
-            &format!("{MARK}{sep}"),
-        ));
+        return Some(joined(src, prev_end..it.text.start, !it.text.is_empty()));
     }
     if it.parent.is_some() {
         return outdent_item(src, it, off);
@@ -2616,7 +2652,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A6: an item joined to one that ends in a comment becomes part of the comment"]
     fn an_item_joined_after_a_comment_keeps_its_words() {
         let src = "\\begin{itemize}\n\\item one % note\n\\item two words\n\\end{itemize}";
         let off = src.find("two").unwrap();
@@ -2628,6 +2663,23 @@ mod tests {
         );
         // (what is typed next is printed too)
         assert!(uncommented(&out).contains('|'), "{out}");
+    }
+
+    #[test]
+    fn a_text_is_joined_after_the_comments_of_the_one_before() {
+        for (src, more, want) in [
+            ("One.\n\nTwo", true, "One.| Two"),
+            ("One. % a\n% b\n\nTwo", true, "One.| % a\n% b\nTwo"),
+            // (the comment takes its line end: the words need a space)
+            ("One.% a\n\nTwo", true, "One.| % a\nTwo"),
+            ("\\url{a.b/%20c}\n\nTwo", true, "\\url{a.b/%20c}| Two"),
+            // nothing to join: what is typed next goes before the comment
+            ("One. % a\n\n", false, "One.| % a"),
+        ] {
+            let end = src.find("\n\n").unwrap();
+            let out = apply(src, &joined(src, end..end + 2, more));
+            assert_eq!(out, want, "{src:?}");
+        }
     }
 
     #[test]

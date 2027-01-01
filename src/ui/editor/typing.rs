@@ -1178,12 +1178,7 @@ impl Doc {
             {
                 // (text right after the caret keeps a space from the text before it)
                 let glued = self.source[off..].starts_with(|c: char| !c.is_whitespace());
-                let e = Edit {
-                    range: end..off,
-                    text: if glued { " ".into() } else { String::new() },
-                    caret: end,
-                };
-                self.apply(e, cx);
+                self.apply(caret::joined(&self.source, end..off, glued), cx);
             }
         }
     }
@@ -1214,11 +1209,8 @@ impl Doc {
         let prose = |r: &Range<usize>| self.source.get(r.clone()).is_some_and(caret::is_prose);
         let between = self.source.get(ra.end..rb.start).unwrap_or("x");
         if prose(&ra) && prose(&rb) && between.trim().is_empty() {
-            let e = Edit {
-                range: ra.end..rb.start,
-                text: " ".into(),
-                caret: ra.end + usize::from(!back),
-            };
+            let mut e = caret::joined(&self.source, ra.end..rb.start, true);
+            e.caret += usize::from(!back);
             return self.apply(e, cx);
         }
         if self.is_text_block(other) {
@@ -2410,7 +2402,6 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    #[ignore = "bug A5: Backspace at a line's start makes the line part of the comment above it"]
     fn backspace_never_joins_a_line_to_a_comment(cx: &mut TestAppContext) {
         let mut out = |src| {
             let line = ("One two three.", 100.0);
@@ -2426,7 +2417,6 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    #[ignore = "bug A6: a paragraph joined to one that ends in a comment becomes part of the comment"]
     fn joining_after_a_comment_keeps_the_words(cx: &mut TestAppContext) {
         for (first, printed, want) in [
             ("One here.", "One here.", "One here. Two words."),
