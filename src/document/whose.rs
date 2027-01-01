@@ -66,19 +66,20 @@ impl Click {
         let dl = preview.pages.get(&page)?;
         let ordered = dl.lines.get(line)?.unit.is_some();
         // a line of the text has the number of its paragraph, in the order LaTeX read them; a
-        // footnote or a table has none
-        let mut round: Vec<(Option<i64>, u32, usize)> = vec![];
+        // footnote or a table has none. rtex does not send a page again when only these numbers
+        // moved, so they are in order on one page alone
+        let mut round: Vec<(u32, Option<i64>, usize)> = vec![];
         for (&p, dl) in &preview.pages {
             if ordered || p == page {
                 let lines = dl.lines.iter().enumerate();
                 let lines = lines.filter(|(_, l)| !ordered || l.unit.is_some());
-                round.extend(lines.map(|(i, l)| (l.unit.filter(|_| ordered), p, i)));
+                round.extend(lines.map(|(i, l)| (p, l.unit.filter(|_| ordered), i)));
             }
         }
         round.sort_unstable();
-        let at = round.iter().position(|r| (r.1, r.2) == (page, line))?;
+        let at = round.iter().position(|r| (r.0, r.2) == (page, line))?;
         let from = at.saturating_sub(ROUND);
-        let text = |&(_, page, line): &(Option<i64>, u32, usize)| -> GlyphText {
+        let text = |&(page, _, line): &(u32, Option<i64>, usize)| -> GlyphText {
             let dl = preview.pages[&page].clone();
             let row = Row {
                 dl,
@@ -99,7 +100,7 @@ impl Click {
         };
         let round = &round[from..(at + ROUND + 1).min(round.len())];
         let at = at - from;
-        let mate = |k: &usize| ordered && round[*k].0 == round[at].0;
+        let mate = |k: &usize| ordered && round[*k].1 == round[at].1;
         let first = (0..at).rev().take_while(mate).last().unwrap_or(at);
         let last = (at..round.len()).take_while(mate).last().unwrap_or(at);
         let count = |to: usize| printed[..to].iter().filter(|c| letter(c)).count();
@@ -686,6 +687,17 @@ mod tests {
 
     /// A page with a line for each text, `(paragraph, text)`, every letter 5 pt wide.
     fn page(lines: &[(Option<i64>, &str)]) -> Preview {
+        pages(&[lines])
+    }
+
+    fn pages(pages: &[&[(Option<i64>, &str)]]) -> Preview {
+        let updates = (1..).zip(pages).map(|(n, lines)| update(n, lines));
+        let mut preview = Preview::default();
+        preview.apply_layout(updates.collect(), pages.len() as u32, vec![], None);
+        preview
+    }
+
+    fn update(n: u32, lines: &[(Option<i64>, &str)]) -> crate::engine::PageUpdate {
         let line = |(n, (unit, text)): (usize, &(Option<i64>, &str))| {
             let y = (n + 1) as f64 * 12.0 * PT;
             let letters = text.chars().enumerate().filter(|(_, c)| *c != ' ');
@@ -706,10 +718,21 @@ mod tests {
         };
         let lines: Vec<_> = lines.iter().enumerate().map(line).collect();
         let fonts = json!({"1": {"id": 1, "size": 10.0 * PT}});
-        let page = json!({"page": 1, "dl": {"fonts": fonts, "lines": lines}});
-        let mut preview = Preview::default();
-        preview.apply_layout(vec![serde_json::from_value(page).unwrap()], 1, vec![], None);
-        preview
+        let page = json!({"page": n, "dl": {"fonts": fonts, "lines": lines}});
+        serde_json::from_value(page).unwrap()
+    }
+
+    /// Paragraphs added on the first page moved the numbers of the second, which rtex did not send
+    /// again.
+    #[test]
+    fn the_lines_round_a_click_come_as_the_pages_do() {
+        let first = [(Some(7), "one"), (Some(8), "two"), (Some(9), "three")];
+        let second = [(Some(6), "four"), (Some(7), "five"), (Some(8), "six")];
+        let at = (6.0 * PT, 9.0 * PT);
+        let click = Click::new(&pages(&[&first, &second]), 2, 0, at).unwrap();
+        let lines: Vec<String> = click.lines.iter().map(|l| l.iter().collect()).collect();
+        assert_eq!(lines, ["one", "two", "three", "four", "five", "six"]);
+        assert_eq!((click.line, click.mates), (3, 3..4));
     }
 
     /// Where a click on the start of `word` in the `n`th line leads: the file, and what follows.
