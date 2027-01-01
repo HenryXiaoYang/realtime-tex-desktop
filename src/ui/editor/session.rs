@@ -684,7 +684,8 @@ mod tests {
         assert!(log.starts_with("line "), "cut at a line start: {log:?}");
     }
 
-    /// A half-typed `\label` writes an `.aux` that fails every run that reads it.
+    /// A half-typed `\label` writes an `.aux` that fails every run that reads it: it goes, and the
+    /// pages are made again.
     #[gpui_kit::test]
     fn a_run_an_aux_broke_starts_without_it(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-aux-{}", std::process::id()));
@@ -714,6 +715,8 @@ mod tests {
             }
             doc.update_in(cx, |d, window, cx| {
                 d.performance.chapter = Some(dir.clone());
+                d.start_held(window, cx);
+                d.sent();
                 let error = Diagnostic {
                     severity: "error".into(),
                     file: None,
@@ -723,6 +726,9 @@ mod tests {
                 };
                 d.on_msg(Msg::Diagnostics(vec![error]), window, cx);
                 d.on_msg(Msg::Failed, window, cx);
+                let sent = d.sent();
+                let runs = sent.iter().filter(|v| v["cmd"] == "request_layout");
+                assert_eq!(runs.count(), usize::from(broken.is_some()), "{message}");
             });
             for pass in ["pass-0", "pass-1"] {
                 let gone = files.iter().filter(|f| !bg.join(pass).join(f).exists());
