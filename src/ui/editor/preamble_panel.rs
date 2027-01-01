@@ -60,7 +60,13 @@ impl Doc {
             return;
         };
         // what the source has already (the editor was just given it): nothing to do
-        if self.source[range.clone()] == new {
+        let now = &self.source[range.clone()];
+        if *now == new {
+            return;
+        }
+        // nothing held back (the blank lines at its end are in already), or it was typed in a
+        // preamble that is another now
+        if force && (now == new.trim() || self.preamble_seen.as_deref() != Some(now)) {
             return;
         }
         if !self.preamble_step {

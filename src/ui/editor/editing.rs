@@ -186,6 +186,13 @@ impl Doc {
         self.close_box(window, cx);
     }
 
+    /// What the box or the preamble's panel holds back goes in, half typed as it is: the text is
+    /// about to be saved, or its tab to close.
+    pub fn take_typed(&mut self, cx: &mut Context<Self>) {
+        self.sync_box(true, cx);
+        self.preamble_left(cx);
+    }
+
     /// Close the source box or the formula editor; for a formula, where the caret belongs after it.
     pub(super) fn close_box(
         &mut self,

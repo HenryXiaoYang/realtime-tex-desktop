@@ -181,6 +181,7 @@ impl Doc {
         }
         self.disk.text = text.clone();
         // what is typed in an open box is part of what is here
+        self.take_typed(cx);
         self.leave(window, cx);
         if self.source == text {
             self.dirty = false;
@@ -339,6 +340,7 @@ impl Doc {
     /// the edits put in `<file>.mine` beside it (the file keeps what was written there) or, where
     /// nothing can be written, in the app's own folder: nothing is lost unasked. Where they went.
     pub fn save_closing(&mut self, cx: &mut Context<Self>) -> Option<Kept> {
+        self.take_typed(cx);
         if !self.dirty {
             return None;
         }

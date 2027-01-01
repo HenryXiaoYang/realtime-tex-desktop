@@ -1361,7 +1361,6 @@ fn a_tables_caption_changes_sides(cx: &mut TestAppContext) {
 /// What is half typed in the LaTeX box, or in the preamble's panel, is kept as its tab, its window
 /// or the app closes: saved with Auto-save on, asked about with it off.
 #[gpui_kit::test]
-#[ignore = "bug A1: what is half typed in the LaTeX box is lost when its tab, window or the app closes"]
 fn what_is_half_typed_in_a_box_is_kept_however_its_tab_goes(cx: &mut TestAppContext) {
     use crate::ui::{dialog, projects, settings::AppSettings};
     without_rtex();
@@ -1422,4 +1421,61 @@ fn what_is_half_typed_in_a_box_is_kept_however_its_tab_goes(cx: &mut TestAppCont
         }
     }
     assert!(lost.is_empty(), "lost: {lost:#?}");
+}
+
+/// Save writes what is half typed too, once, and the box stays open to finish it in; Don’t Save
+/// drops it, and another program's write is asked about rather than taken in its place.
+#[gpui_kit::test]
+fn what_is_half_typed_is_saved_once_or_dropped_as_asked(cx: &mut TestAppContext) {
+    use crate::ui::settings::AppSettings;
+    without_rtex();
+    for (typed, before) in [
+        ("\\footnote{Measured twice", " spreads"),
+        ("\n\\newcommand{\\N}{n}\n\n", "\n\\begin{document}"),
+        ("\n\\newcommand{\\N}{\\mathbb{N}", "\n\\begin{document}"),
+    ] {
+        let cx = &mut cx.clone();
+        let mut p = Paper::new("half-saved", &[("main.tex", REPORT)], "Heat spreads", cx);
+        p.cx.update(|w, cx| {
+            w.activate_window();
+            AppSettings::set(cx, |s| s.autosave = false);
+        });
+        let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+        let file = p.dir.join("main.tex");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let type_in = |text: &str, p: &mut Paper| {
+            doc.update_in(p.cx, |d, w, c| {
+                if before == " spreads" {
+                    d.lay_paragraphs();
+                    d.type_in(d.source.find(before).unwrap(), false, w, c);
+                    d.type_in_box(text, w, c);
+                } else {
+                    d.type_in_preamble(text, w, c);
+                }
+            });
+            p.settle();
+        };
+        type_in(typed, &mut p);
+        let saved = REPORT.replace(before, &format!("{typed}{before}"));
+        for _ in 0..3 {
+            p.keys("secondary-s");
+            assert_eq!(read(), saved);
+            assert!(!p.cx.read(|cx| doc.read(cx).dirty));
+        }
+
+        type_in("\\emph{half", &mut p);
+        p.open(|s, w, c| s.close(0, w, c));
+        p.press("tab enter");
+        assert_eq!(read(), saved, "not saved, as asked");
+        assert!(p.cx.read(|cx| p.ws.read(cx).tabs.is_empty()));
+
+        p.open(|s, w, c| s.open("main.tex".into(), w, c));
+        let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+        doc.update_in(p.cx, |d, w, c| d.type_in_preamble("\n\\def\\x{", w, c));
+        std::fs::write(&file, format!("{saved}% theirs\n")).unwrap();
+        doc.update_in(p.cx, |d, w, c| {
+            d.check_disk(w, c);
+            assert!(d.conflict.is_some() && d.source.contains("\\def\\x{"));
+        });
+    }
 }

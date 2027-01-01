@@ -1277,6 +1277,7 @@ impl Doc {
         if self.rtex.is_none() {
             return;
         }
+        self.take_typed(cx);
         // the PDF is of the whole document, so named after its main file (from a chapter too)
         let main = self.root.join(document::main_for(&self.root, &self.path));
         let stem = main

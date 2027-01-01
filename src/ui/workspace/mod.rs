@@ -529,7 +529,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SaveCheckpoint, w, cx| this.save_checkpoint(w, cx)))
             .on_action(cx.listener(|this, _: &Save, window, cx| {
                 this.apply_label(window, cx);
-                this.with_doc(cx, |d, cx| d.save(cx))
+                this.with_doc(cx, |d, cx| {
+                    d.take_typed(cx);
+                    d.save(cx)
+                })
             }))
             // (a text field has its own)
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
