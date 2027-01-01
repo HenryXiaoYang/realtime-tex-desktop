@@ -368,6 +368,8 @@ pub struct Plan {
     pub revisions: Vec<Revision>,
     /// Names that may mean what moved, but not for certain: they stay as they are.
     pub unsure: usize,
+    /// Files that may name what moved but cannot be written here.
+    pub unread: Vec<String>,
 }
 
 /// The changes that keep `files` (their paths and text) naming the same files after `moves`.
