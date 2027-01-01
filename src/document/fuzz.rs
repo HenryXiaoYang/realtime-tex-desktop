@@ -43,36 +43,15 @@ impl Rng {
     }
 }
 
-/// The live bugs found here: how the failures they make start, and what must be in the input for it
-/// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
-/// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
-const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[];
-
 /// What went wrong, by kind: the shortest input that did it.
+#[derive(Default)]
 struct Failures {
     found: BTreeMap<String, String>,
-    bug: &'static str,
 }
 
 impl Failures {
-    fn of(bug: &'static str) -> Self {
-        Failures {
-            found: BTreeMap::new(),
-            bug,
-        }
-    }
-
-    fn known(&self, kind: &str, input: &str) -> bool {
-        let src = input.split("\n=> ").next().unwrap();
-        let mut others = KNOWN.iter().filter(|k| k.0 != self.bug);
-        others.any(|(_, start, has)| kind.starts_with(start) && has(src))
-    }
-
     fn note(&mut self, kind: impl Into<String>, input: &str) {
         let kind = kind.into();
-        if self.known(&kind, input) {
-            return;
-        }
         let kept = self.found.entry(kind).or_insert_with(|| input.into());
         if input.len() < kept.len() {
             *kept = input.into();
@@ -736,7 +715,7 @@ fn fuzz_columns_of_numbers_and_repeated_columns() {
 }
 
 fn tables(n: usize, bug: &'static str) {
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0x9E37_79B9_7F4A_7C15 ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
@@ -1228,15 +1207,15 @@ fn smaller(m: &str) -> Vec<String> {
     out
 }
 
-/// The smallest paragraph that still goes wrong the same way, and not by a bug known.
-fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str, f: &Failures) -> Case {
+/// The smallest paragraph that still goes wrong the same way.
+fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str) -> Case {
     let mut best = c;
     'again: loop {
         for t in smaller(&best.marked()) {
             let Some(cand) = Case::parse(&t) else {
                 continue;
             };
-            if broken(&read(&cand.src)) || f.known(kind, &cand.marked()) {
+            if broken(&read(&cand.src)) {
                 continue;
             }
             if judge(&cand, name, op).iter().any(|k| k == kind) {
@@ -1304,7 +1283,7 @@ fn fuzz_an_item_that_leaves_its_list_alone() {
 }
 
 fn formatting(n: usize, bug: &'static str) {
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0xD1B5_4A32_D192_ED03 ^ seed.wrapping_mul(0x9E37_79B9));
     let ops = fmt_ops();
@@ -1332,8 +1311,8 @@ fn formatting(n: usize, bug: &'static str) {
         for (name, op) in &ops {
             let wrong = judge(&case, name, op);
             for kind in &wrong {
-                if !f.known(kind, &case.marked()) && seen.insert(kind.clone()) {
-                    let small = shrink(case.clone(), name, op, kind, &f);
+                if seen.insert(kind.clone()) {
+                    let small = shrink(case.clone(), name, op, kind);
                     let fm = op(&small.src, 0..small.src.len(), small.sel.clone());
                     let mut out = small.src.clone();
                     if let Some(fm) = fm {
@@ -1373,7 +1352,7 @@ fn formatting(n: usize, bug: &'static str) {
             }
             for kind in again {
                 let kind = format!("{kind} (the second time)");
-                if !f.known(&kind, &next.marked()) && seen.insert(kind.clone()) {
+                if seen.insert(kind.clone()) {
                     f.note(kind, &next.marked());
                 }
             }
@@ -1443,7 +1422,7 @@ fn fuzz_pictures_with_a_last_comment() {
 }
 
 fn pictures(n: usize, bug: &'static str) {
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0xA5A5_1234_DEAD_BEEF ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
@@ -1737,7 +1716,7 @@ fn fuzz_options_with_a_bracket_in_a_comment() {
 
 fn fields(n: usize, bug: &'static str) {
     use super::element;
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let own = MORE
         .iter()
         .find(|(b, _)| *b == bug)
@@ -1983,18 +1962,9 @@ fn soup(r: &mut Rng, pool: &[&str], max: usize) -> String {
 
 #[test]
 fn fuzz_parsers() {
-    parsers(6000, "");
-}
-
-#[test]
-fn fuzz_pasted_blocks_in_bold() {
-    parsers(6000, "A18");
-}
-
-fn parsers(n: usize, bug: &'static str) {
     use super::{find as finder, html, insert, math, outline};
-    let mut f = Failures::of(bug);
-    let (n, seed) = runs(n);
+    let mut f = Failures::default();
+    let (n, seed) = runs(6000);
     let mut r = Rng(0xBADC_0FFE_E0DD_F00D ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
         // pasted HTML: no panic, TeX that holds together, and the words that were there
@@ -2167,7 +2137,7 @@ fn fuzz_marks_with_a_lone_brace_in_a_comment() {
 
 fn review_styles_layout(n: usize, bug: &'static str) {
     use super::{pagelayout, review, spell, styles};
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0x5EED_CAFE_0001 ^ seed.wrapping_mul(0x9E37_79B9));
     let pool = [
@@ -2459,7 +2429,7 @@ impl Paper {
             7 => self.src.push_str(r.pick(&[
                 "\\newpage",
                 "% nothing {\n",
-                "{\\small",
+                "{\\small ",
                 "}",
                 "\\end{x}",
             ])),
@@ -2648,19 +2618,10 @@ impl Paper {
 /// after an edit the blocks are those found again.
 #[test]
 fn fuzz_wrapped_papers() {
-    wrapped_papers(60, "");
-}
-
-#[test]
-fn fuzz_deleting_at_the_start_of_a_line_after_a_comment() {
-    wrapped_papers(60, "A5");
-}
-
-fn wrapped_papers(n: usize, bug: &'static str) {
     use super::caret::sane_deletion;
     use super::{Block, blocks, shift_blocks};
-    let mut f = Failures::of(bug);
-    let (n, seed) = runs(n);
+    let mut f = Failures::default();
+    let (n, seed) = runs(60);
     let mut r = Rng(0x0DDB_A11A_D0BE_5EED ^ seed.wrapping_mul(0x9E37_79B9));
     let ranges = |bs: &[Block]| bs.iter().map(|b| b.range.clone()).collect::<Vec<_>>();
     let (mut seen, mut known, mut wrong) = (0, 0, 0);
