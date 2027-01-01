@@ -55,7 +55,7 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
                 .truncate(true)
                 .open(&tmp)?;
             f.write_all(bytes)?;
-            f.sync_all()?;
+            flush(&f)?;
             drop(f);
             // (Windows replaces no file that another program has open; there is room for it now)
             fs::rename(&tmp, path).or_else(|e| {
@@ -69,6 +69,30 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     };
     let _ = fs::remove_file(&tmp);
     res
+}
+/// All of `f` sent to the disk: a full one on the network may tell of it only then. A network share
+/// may not know a Mac's full flush, and takes the plain one; one that knows neither loses nothing.
+fn flush(f: &fs::File) -> io::Result<()> {
+    #[cfg(unix)]
+    const UNKNOWN: &[i32] = &[libc::EINVAL, libc::ENOTTY, libc::ENODEV];
+    // ("incorrect function", "the request is not supported")
+    #[cfg(not(unix))]
+    const UNKNOWN: &[i32] = &[1, 50];
+    let unless_unknown = |e: io::Error| {
+        let code = e.raw_os_error().is_some_and(|c| UNKNOWN.contains(&c));
+        match code || e.kind() == io::ErrorKind::Unsupported {
+            true => Ok(()),
+            false => Err(e),
+        }
+    };
+    f.sync_all().or_else(|e| {
+        unless_unknown(e)?;
+        #[cfg(unix)]
+        if unsafe { libc::fsync(std::os::fd::AsRawFd::as_raw_fd(f)) } != 0 {
+            return unless_unknown(io::Error::last_os_error());
+        }
+        Ok(())
+    })
 }
 /// The group of the file `old` given to `file`: co-authors may have their access by it.
 #[cfg(unix)]
@@ -202,5 +226,14 @@ mod tests {
         written.unwrap();
         assert_eq!(state(), ("new".into(), 0o640));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A network share may not know the flush a save asks for: `/dev/null` does not know a Mac's.
+    #[cfg(unix)]
+    #[test]
+    fn a_flush_the_disk_does_not_know_fails_no_save() {
+        let null = fs::File::open("/dev/null").unwrap();
+        null.sync_all().unwrap_err();
+        flush(&null).unwrap();
     }
 }
