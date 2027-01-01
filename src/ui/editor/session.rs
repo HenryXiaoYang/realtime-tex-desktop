@@ -624,6 +624,8 @@ impl Doc {
 #[cfg(test)]
 mod tests {
     use super::{Doc, push_log};
+    use crate::engine::{Diagnostic, Msg};
+    use crate::ui::editor::typing::tests::doc_of;
     use crate::{engine, ui::settings::AppSettings};
     use gpui_kit::TestAppContext;
 
@@ -680,5 +682,92 @@ mod tests {
         assert!(log.len() <= 40, "{log:?}");
         assert!(log.ends_with("line 9 é\n"));
         assert!(log.starts_with("line "), "cut at a line start: {log:?}");
+    }
+
+    /// A half-typed `\label` writes an `.aux` that fails every run that reads it.
+    #[gpui_kit::test]
+    fn a_run_an_aux_broke_starts_without_it(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-aux-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Words.", cx);
+        let bg = dir.join("build").join("bg");
+        let files = ["ch/two.aux", "main.aux", "other.aux"];
+        for (message, broken) in [
+            ("Undefined control sequence.", None),
+            (
+                "/cache/0f/bg/pass-0/main.aux:3: Missing \\endcsname inserted.",
+                Some("main.aux"),
+            ),
+            (
+                r"C:\Users\me\AppData\Local\0f\bg\pass-1\main.aux:3: Missing \endcsname inserted.",
+                Some("main.aux"),
+            ),
+            (
+                "/cache/0f/bg/pass-1/ch/two.aux:1: Missing \\endcsname inserted.",
+                Some("ch/two.aux"),
+            ),
+        ] {
+            for pass in ["pass-0", "pass-1"] {
+                std::fs::create_dir_all(bg.join(pass).join("ch")).unwrap();
+                for f in files {
+                    std::fs::write(bg.join(pass).join(f), "\\relax").unwrap();
+                }
+            }
+            doc.update_in(cx, |d, window, cx| {
+                d.performance.chapter = Some(dir.clone());
+                let error = Diagnostic {
+                    severity: "error".into(),
+                    file: None,
+                    line: None,
+                    message: message.into(),
+                    context: None,
+                };
+                d.on_msg(Msg::Diagnostics(vec![error]), window, cx);
+                d.on_msg(Msg::Failed, window, cx);
+            });
+            for pass in ["pass-0", "pass-1"] {
+                let gone = files.iter().filter(|f| !bg.join(pass).join(f).exists());
+                let gone: Vec<&str> = gone.copied().collect();
+                assert_eq!(gone, Vec::from_iter(broken), "{pass} after {message}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn the_layouts_pdf_is_the_newest_whole_one(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-layout-pdf-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Words.", cx);
+        let bg = dir.join("build").join("bg");
+        std::fs::create_dir_all(&bg).unwrap();
+        let (one, two) = (bg.join("layout-1.pdf"), bg.join("layout-2.pdf"));
+        doc.update(cx, |d, _| {
+            d.performance.chapter = Some(dir.clone());
+            d.layout_version = 1;
+            std::fs::write(&one, "%PDF-1.7\n%%EOF\n").unwrap();
+            assert_eq!(d.layout_pdf(), Some(one));
+            d.layout_version = 2;
+            assert_eq!(d.layout_pdf(), None, "not there yet");
+            std::fs::write(&two, "%PDF-1.7\n").unwrap();
+            assert_eq!(d.layout_pdf(), None, "still being written");
+            std::fs::write(&two, "%PDF-1.7\n%%EOF\n").unwrap();
+            assert_eq!(d.layout_pdf(), Some(two));
+            d.performance.chapter = Some(dir.join("another"));
+            assert_eq!(d.layout_pdf(), None, "another chapter's pages");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// LaTeX makes no page of it, which rtex tells as a failed run.
+    #[gpui_kit::test]
+    #[ignore = "bug A23: a failed run of an empty document leaves the quit waiting"]
+    fn an_empty_document_does_not_hold_up_the_quit(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-quit-empty-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            d.quit_runs = 2;
+            d.on_msg(Msg::Failed, window, cx);
+            assert!(!d.quit_compiling(), "the quit still waits for a run");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
