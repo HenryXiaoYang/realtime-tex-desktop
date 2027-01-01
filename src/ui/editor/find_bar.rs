@@ -238,7 +238,6 @@ impl Doc {
             1 => "Replaced 1 match. Undo (⌘Z) puts it back".to_string(),
             n => format!("Replaced {n} matches. Undo (⌘Z) puts them all back"),
         };
-        self.refind(cx);
     }
 
     /// The matches on page `n`, `h` px tall, when it is near the view, the current one stronger

@@ -603,6 +603,7 @@ mod tests {
         map.add(
             &engine::Line {
                 unit: Some(1),
+                par: None,
                 x: 0.,
                 y: 12. * SP_PER_BP,
                 w: 110. * SP_PER_BP,

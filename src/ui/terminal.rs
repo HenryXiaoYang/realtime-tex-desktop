@@ -4,7 +4,7 @@
 // knows about it.
 use crate::ui::controls::Button;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
+use alacritty_terminal::event_loop::{EventLoop, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -22,6 +22,7 @@ use gpui_kit::*;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -57,14 +58,14 @@ impl Dimensions for Size {
 /// A shell running and what it is connected to.
 struct Session {
     term: Arc<FairMutex<Term<Proxy>>>,
-    sender: EventLoopSender,
+    send: Box<dyn Fn(Msg)>,
     _events: Task<()>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         // the shell and what it started end with the panel
-        let _ = self.sender.send(Msg::Shutdown);
+        (self.send)(Msg::Shutdown);
     }
 }
 
@@ -75,6 +76,8 @@ pub struct Terminal {
     error: Option<String>,
     exited: bool,
     title: SharedString,
+    /// The text an input method is composing at the cursor: not the shell's until it is committed.
+    marked: String,
     pub focus: FocusHandle,
     /// The area the text is drawn in, last frame, and what a cell measures.
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -119,6 +122,7 @@ impl Terminal {
             error: None,
             exited: false,
             title: "Terminal".into(),
+            marked: String::new(),
             focus: cx.focus_handle().tab_stop(true),
             bounds: Default::default(),
             cell: (8.0, 17.0),
@@ -134,6 +138,7 @@ impl Terminal {
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.exited = false;
         self.error = None;
+        self.marked.clear();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
         let proxy = Proxy(tx);
         let (cols, lines) = self.size;
@@ -180,15 +185,20 @@ impl Terminal {
         });
         self.session = Some(Session {
             term,
-            sender,
+            send: Box::new(move |msg| {
+                let _ = sender.send(msg);
+            }),
             _events: task,
         });
         cx.notify();
     }
 
+    /// (never no bytes: the terminal's thread takes those for a write the shell had no room for,
+    /// and tries them again without rest, everything typed later waiting behind them)
     fn write(&self, bytes: impl Into<Vec<u8>>) {
-        if let Some(s) = &self.session {
-            let _ = s.sender.send(Msg::Input(Cow::Owned(bytes.into())));
+        let bytes = bytes.into();
+        if let Some(s) = self.session.as_ref().filter(|_| !bytes.is_empty()) {
+            (s.send)(Msg::Input(Cow::Owned(bytes)));
         }
     }
 
@@ -232,6 +242,7 @@ impl Terminal {
                 self.exited = true;
                 // the old session is let go: the next Enter starts another
                 self.session = None;
+                self.marked.clear();
                 cx.notify();
             }
             _ => {}
@@ -252,7 +263,7 @@ impl Terminal {
         self.size = (cols, lines);
         if let Some(s) = &self.session {
             s.term.lock().resize(Size { cols, lines });
-            let _ = s.sender.send(Msg::Resize(WindowSize {
+            (s.send)(Msg::Resize(WindowSize {
                 num_lines: lines as u16,
                 num_cols: cols as u16,
                 cell_width: cell.0 as u16,
@@ -288,15 +299,32 @@ impl Terminal {
         let Some(bytes) = encode(ks, mode) else {
             return;
         };
-        // typing scrolls back to the bottom, and ends a selection
-        {
+        self.type_in(bytes, cx);
+        cx.stop_propagation();
+    }
+
+    /// `bytes` typed: that scrolls back to the bottom, and ends a selection.
+    fn type_in(&self, bytes: impl Into<Vec<u8>>, cx: &mut Context<Self>) {
+        if let Some(s) = &self.session {
             let mut t = s.term.lock();
             t.scroll_display(Scroll::Bottom);
             t.selection = None;
         }
         self.write(bytes);
-        cx.stop_propagation();
         cx.notify();
+    }
+
+    /// The cursor's cell, in the window.
+    fn cursor_cell(&self) -> Option<Bounds<Pixels>> {
+        let term = self.session.as_ref()?.term.lock();
+        let content = term.renderable_content();
+        let at = content.cursor.point;
+        let row = at.line.0 + content.display_offset as i32;
+        let (w, h) = self.cell;
+        Some(Bounds::new(
+            self.bounds.get().origin + point(px(at.column.0 as f32 * w), px(row as f32 * h)),
+            size(px(w), px(h)),
+        ))
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
@@ -408,7 +436,7 @@ impl Terminal {
     }
 }
 
-/// What a key sends to the program: `None` for the app's own shortcuts.
+/// What a key sends to the program: `None` for the app's own shortcuts, and one that types nothing.
 fn encode(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
     let m = &ks.modifiers;
     if m.platform {
@@ -495,7 +523,7 @@ fn encode(ks: &Keystroke, mode: TermMode) -> Option<Vec<u8>> {
             text.into_bytes()
         }
     };
-    Some(out)
+    (!out.is_empty()).then_some(out)
 }
 
 /// The colour `c` is drawn in, on the theme's text and background (`ix` names one by number).
@@ -559,12 +587,112 @@ fn hsla(c: Rgb) -> Hsla {
     rgba(((c.r as u32) << 24) | ((c.g as u32) << 16) | ((c.b as u32) << 8) | 0xff).into()
 }
 
+/// The font of a cell. The app's own has its icons in a font apart, of one weight and style: the
+/// Nerd Font ones in private use, and three power signs.
+fn cell_face(base: &Font, ch: char, flags: Flags) -> Font {
+    let mut face = base.clone();
+    let icon = matches!(ch, '\u{23fc}'..='\u{23fe}' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..);
+    if icon && face.family == crate::ui::TERMINAL_FONT {
+        face.family = crate::ui::TERMINAL_ICONS.into();
+        return face;
+    }
+    if flags.intersects(Flags::BOLD) {
+        face.weight = FontWeight::BOLD;
+    }
+    if flags.contains(Flags::ITALIC) {
+        face.style = FontStyle::Italic;
+    }
+    face
+}
+
+impl EntityInputHandler for Terminal {
+    fn text_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let at = self.marked.encode_utf16().count();
+        Some(UTF16Selection {
+            range: at..at,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        (!self.marked.is_empty()).then(|| 0..self.marked.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let text = std::mem::take(&mut self.marked);
+        self.type_in(text, cx);
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked.clear();
+        self.type_in(text, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        new_text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marked = new_text.into();
+        // nothing for the shell yet, but the cursor comes into view as when typing
+        self.type_in("", cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        self.cursor_cell()
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: gpui_kit::Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+
+    /// Option is Meta for the shell. The Mac asks the input method for a character first, so it is
+    /// told not to, unless it is composing.
+    fn accepts_text_input(&self, window: &mut Window, _: &mut Context<Self>) -> bool {
+        !cfg!(target_os = "macos") || !window.modifiers().alt || !self.marked.is_empty()
+    }
+}
+
 impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let st = crate::ui::settings::AppSettings::get(cx).clone();
-        let (family, size) = (st.source_family(), st.source_font_size as f32);
-        let base = font(family.clone());
+        let (base, size) = (st.terminal_face(cx), st.terminal_font_size as f32);
         let ts = cx.text_system().clone();
         let id = ts.resolve_font(&base);
         let adv = ts
@@ -574,6 +702,10 @@ impl Render for Terminal {
         self.fit(cell);
         let (fg, bg) = (theme.foreground, theme.background);
         let focused = self.focus.is_focused(window);
+        if !focused {
+            // the input method goes on in the part of the window that has the keys now
+            self.marked.clear();
+        }
         let mut rows: Vec<AnyElement> = vec![];
         let mut display_offset = 0usize;
         if let Some(s) = &self.session {
@@ -582,7 +714,7 @@ impl Render for Terminal {
             display_offset = content.display_offset;
             let offset = display_offset as i32;
             let cursor = (content.cursor.point, content.cursor.shape);
-            let shown = content.mode.contains(TermMode::SHOW_CURSOR);
+            let shown = content.mode.contains(TermMode::SHOW_CURSOR) && self.marked.is_empty();
             let selection = content.selection;
             let lines = self.size.1;
             let mut text: Vec<String> = vec![String::new(); lines];
@@ -621,13 +753,6 @@ impl Render for Terminal {
                 }
                 let b = (invert || !default_bg).then_some(cb);
                 let mut f = cf;
-                let mut face = base.clone();
-                if c.flags.intersects(Flags::BOLD) {
-                    face.weight = FontWeight::BOLD;
-                }
-                if c.flags.contains(Flags::ITALIC) {
-                    face.style = FontStyle::Italic;
-                }
                 if c.flags.contains(Flags::DIM) {
                     f.a *= 0.65;
                 }
@@ -656,7 +781,7 @@ impl Render for Terminal {
                 text[row].push_str(&piece);
                 let run = TextRun {
                     len,
-                    font: face,
+                    font: cell_face(&base, ch, c.flags),
                     color: f,
                     background_color: b,
                     underline,
@@ -690,7 +815,45 @@ impl Render for Terminal {
                 );
             }
         }
+        let composing = self.cursor_cell().filter(|_| !self.marked.is_empty());
+        let composing = composing.map(|cursor| {
+            let run = TextRun {
+                len: self.marked.len(),
+                font: base.clone(),
+                color: fg,
+                background_color: None,
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    color: Some(fg),
+                    wavy: false,
+                }),
+                strikethrough: None,
+            };
+            let width = window
+                .text_system()
+                .layout_line(
+                    self.marked.clone(),
+                    px(size),
+                    std::slice::from_ref(&run),
+                    None,
+                )
+                .width;
+            let area = self.bounds.get();
+            let at = cursor.origin - area.origin;
+            div()
+                .debug_selector(|| "terminal-composing".into())
+                .absolute()
+                // its end, where it is typed, stays in view at the right edge
+                .left(at.x.min(area.size.width - width))
+                .top(at.y)
+                .h(px(cell.1))
+                .whitespace_nowrap()
+                .bg(bg)
+                .child(StyledText::new(self.marked.clone()).with_runs(vec![run]))
+        });
         let bounds = self.bounds.clone();
+        let (focus, this) = (self.focus.clone(), cx.entity());
+        let alive = self.session.is_some();
         let note = self.error.clone().or_else(|| {
             self.exited
                 .then(|| "The shell ended. Press Enter or click Restart to start another.".into())
@@ -704,7 +867,7 @@ impl Render for Terminal {
             .cursor_text()
             .bg(bg)
             .text_color(fg)
-            .font_family(family)
+            .font_family(base.family)
             .text_size(px(size))
             .line_height(px(cell.1))
             .px_2()
@@ -738,12 +901,18 @@ impl Render for Terminal {
                                     window.refresh();
                                 }
                             },
-                            |_, _, _, _| {},
+                            move |b, _, window, cx| {
+                                if alive {
+                                    let input = ElementInputHandler::new(b, this);
+                                    window.handle_input(&focus, input, cx);
+                                }
+                            },
                         )
                         .absolute()
                         .size_full(),
                     )
-                    .children(rows),
+                    .children(rows)
+                    .children(composing),
             )
             .when(display_offset > 0 && self.session.is_some(), |d| {
                 d.child(
@@ -796,12 +965,22 @@ impl Focusable for Terminal {
 
 #[cfg(test)]
 mod tests {
-    use super::{SHELL_KEYS, Terminal, encode, hsla, palette};
+    use super::{
+        DEFAULT, Event, Flags, Msg, Proxy, SHELL_KEYS, Scroll, Session, Size, Terminal, encode,
+        hsla, palette,
+    };
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
-    use alacritty_terminal::term::TermMode;
-    use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
-    use gpui_kit::Keystroke;
+    use alacritty_terminal::sync::FairMutex;
+    use alacritty_terminal::term::{Config, Term, TermMode};
+    use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb, StdSyncHandler};
+    use gpui_kit::{
+        Bounds, Entity, EntityInputHandler, Keystroke, Modifiers, Pixels, Task, TestAppContext,
+        VisualTestContext, point, px, size,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn key(s: &'static str) -> Vec<u8> {
         encode(&Keystroke::parse(s).unwrap(), TermMode::NONE).unwrap_or_default()
@@ -825,6 +1004,13 @@ mod tests {
         assert_eq!(key("f5"), b"\x1b[15~");
         // the app's own shortcuts are not the terminal's
         assert!(encode(&Keystroke::parse("cmd-s").unwrap(), TermMode::NONE).is_none());
+        // a key that types nothing (a dead one, waiting for the letter its accent goes on)
+        let dead = Keystroke {
+            key: "´".into(),
+            key_char: Some(String::new()),
+            ..Default::default()
+        };
+        assert!(encode(&dead, TermMode::NONE).is_none());
         // application cursor keys
         let k = Keystroke::parse("up").unwrap();
         assert_eq!(encode(&k, TermMode::APP_CURSOR).unwrap(), b"\x1bOA");
@@ -865,6 +1051,206 @@ mod tests {
         );
     }
 
+    /// The text on the screen.
+    fn screen(t: &Terminal) -> String {
+        let Some(s) = &t.session else {
+            return String::new();
+        };
+        let term = s.term.lock();
+        let g = term.grid();
+        let line = |l| {
+            (0..g.columns())
+                .map(|c| &g[Line(l as i32)][Column(c)])
+                .filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER))
+                .map(|c| c.c)
+                .collect::<String>()
+        };
+        (0..g.screen_lines())
+            .map(line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// A terminal that has the keys, and what it has sent, with no shell to take it.
+    fn no_shell(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Terminal>,
+        Rc<RefCell<Vec<u8>>>,
+        &mut VisualTestContext,
+    ) {
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(crate::ui::settings::AppSettings::default());
+        });
+        let sent = Rc::new(RefCell::new(vec![]));
+        let to = sent.clone();
+        let (term, cx) = cx.add_window_view(|window, cx| {
+            let (cols, lines) = DEFAULT;
+            let proxy = Proxy(futures::channel::mpsc::unbounded().0);
+            let term = Term::new(Config::default(), &Size { cols, lines }, proxy);
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            Terminal {
+                cwd: Default::default(),
+                session: Some(Session {
+                    term: Arc::new(FairMutex::new(term)),
+                    send: Box::new(move |msg| {
+                        if let Msg::Input(bytes) = msg {
+                            to.borrow_mut().extend_from_slice(&bytes);
+                        }
+                    }),
+                    _events: Task::ready(()),
+                }),
+                error: None,
+                exited: false,
+                title: Default::default(),
+                marked: String::new(),
+                focus,
+                bounds: Default::default(),
+                cell: (8.0, 17.0),
+                size: DEFAULT,
+                selecting: false,
+                scrolled: 0.0,
+            }
+        });
+        (term, sent, cx)
+    }
+
+    /// `text` from the system's input method, through the window: on a key the terminal does not
+    /// take, as the window gives its input handler only what nothing else took.
+    fn from_input_method(text: &str, cx: &mut VisualTestContext) {
+        let key = Keystroke {
+            modifiers: Modifiers::command(),
+            key: text.into(),
+            key_char: Some(text.into()),
+        };
+        cx.update(|window, cx| window.dispatch_keystroke(key, cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn keys_and_the_input_method_reach_the_shell_once(cx: &mut TestAppContext) {
+        let (_, sent, cx) = no_shell(cx);
+        cx.simulate_keystrokes("a b enter ctrl-c");
+        assert_eq!(sent.take(), b"ab\r\x03");
+        from_input_method("你好", cx);
+        assert_eq!(sent.take(), "你好".as_bytes());
+    }
+
+    /// `text` being composed by the system's input method, as it is after each key.
+    fn compose(term: &Entity<Terminal>, text: &str, cx: &mut VisualTestContext) {
+        term.update_in(cx, |t, window, cx| {
+            t.replace_and_mark_text_in_range(None, text, None, window, cx)
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn composing_text_is_the_shells_once_committed(cx: &mut TestAppContext) {
+        let (term, sent, cx) = no_shell(cx);
+        let marked = |cx: &mut VisualTestContext| {
+            term.update_in(cx, |t, window, cx| t.marked_text_range(window, cx))
+        };
+        compose(&term, "ni", cx);
+        compose(&term, "ni hao", cx);
+        assert_eq!(marked(cx), Some(0..6));
+        assert!(cx.debug_bounds("terminal-composing").is_some());
+        assert_eq!(sent.take(), b"");
+        from_input_method("你好", cx);
+        assert_eq!(sent.take(), "你好".as_bytes());
+        assert_eq!(marked(cx), None);
+        assert!(cx.debug_bounds("terminal-composing").is_none());
+        // cancelled
+        compose(&term, "ni", cx);
+        compose(&term, "", cx);
+        assert_eq!(marked(cx), None);
+        assert_eq!(sent.take(), b"");
+        // ended by a click: kept as it is, and once
+        compose(&term, "ni", cx);
+        for _ in 0..2 {
+            term.update_in(cx, |t, window, cx| t.unmark_text(window, cx));
+        }
+        assert_eq!(sent.take(), b"ni");
+        assert_eq!(marked(cx), None);
+        // the keys gone elsewhere
+        compose(&term, "ni", cx);
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        assert_eq!(marked(cx), None);
+        cx.update(|window, cx| window.focus(&term.read(cx).focus.clone(), cx));
+        // the shell ended
+        compose(&term, "ni", cx);
+        term.update_in(cx, |t, window, cx| t.on_event(Event::Exit, window, cx));
+        cx.run_until_parked();
+        assert_eq!(marked(cx), None);
+        from_input_method("你", cx);
+        assert_eq!(sent.take(), b"");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui_kit::test]
+    fn option_is_meta_unless_composing(cx: &mut TestAppContext) {
+        let (term, sent, cx) = no_shell(cx);
+        let input_method = |cx: &mut VisualTestContext| {
+            term.update_in(cx, |t, window, cx| t.accepts_text_input(window, cx))
+        };
+        assert!(input_method(cx));
+        cx.simulate_modifiers_change(Modifiers::alt());
+        assert!(!input_method(cx));
+        cx.simulate_keystrokes("alt-b");
+        assert_eq!(sent.take(), b"\x1bb");
+        compose(&term, "ni", cx);
+        assert!(input_method(cx));
+    }
+
+    #[gpui_kit::test]
+    fn composing_text_is_at_the_cursor(cx: &mut TestAppContext) {
+        let (term, _, cx) = no_shell(cx);
+        // a program's output, after which `text` is composed: the cursor's cell, the composing
+        // text and the area for text, from the area's corner
+        let after = |output: &str, text: &str, cx: &mut VisualTestContext| {
+            term.update(cx, |t, _| {
+                let mut term = t.session.as_ref().unwrap().term.lock();
+                Processor::<StdSyncHandler>::new().advance(&mut *term, output.as_bytes());
+                term.scroll_display(Scroll::Top);
+            });
+            compose(&term, text, cx);
+            let (area, cursor) = term.update_in(cx, |t, window, cx| {
+                let area = t.bounds.get();
+                (area, t.bounds_for_range(0..0, area, window, cx).unwrap())
+            });
+            let text = cx.debug_bounds("terminal-composing").unwrap();
+            (cursor - area.origin, text - area.origin, area.size)
+        };
+        let (w, h) = term.read_with(cx, |t, _| t.cell);
+        let cell = |col: usize, row: usize| {
+            let at = point(px(col as f32 * w), px(row as f32 * h));
+            Bounds::new(at, size(px(w), px(h)))
+        };
+        // (elements are put on whole pixels)
+        let at_cell = |text: &Bounds<Pixels>, cursor: &Bounds<Pixels>| {
+            let d = text.origin - cursor.origin;
+            d.x.abs() < px(1.0) && d.y.abs() < px(1.0)
+        };
+        let (cursor, text, _) = after("one\r\n$ ls", "ni hao", cx);
+        assert_eq!(cursor, cell(4, 1));
+        assert!(at_cell(&text, &cursor), "{text:?}");
+        // at the bottom of more lines than are shown, scrolled back from
+        let (cols, lines) = term.read_with(cx, |t, _| t.size);
+        let (cursor, text, _) = after(&"\r\n".repeat(lines * 2), "ni hao", cx);
+        assert_eq!(cursor, cell(0, lines - 1));
+        assert!(at_cell(&text, &cursor), "{text:?}");
+        // in the last column, whole; and its end, when the line is too short for it
+        let (cursor, text, area) = after(&" ".repeat(cols - 1), "ni hao", cx);
+        assert_eq!(cursor, cell(cols - 1, lines - 1));
+        assert!(text.left() > px(0.0), "{text:?}");
+        assert!((text.right() - area.width).abs() <= px(1.0), "{text:?}");
+        let (_, text, area) = after("", &"ni hao ".repeat(cols), cx);
+        assert!(text.left() < px(0.0), "{text:?}");
+        assert!((text.right() - area.width).abs() <= px(1.0), "{text:?}");
+    }
+
     /// A shell is started, typed to, and answers: `cargo test --release a_shell_runs -- --ignored
     /// --nocapture`.
     #[gpui_kit::test]
@@ -873,33 +1259,75 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(|cx| {
             crate::ui::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings::default());
+            cx.set_global(crate::ui::settings::AppSettings {
+                terminal_font_size: 20.0,
+                ..Default::default()
+            });
         });
         let dir = std::env::temp_dir();
         let (term, cx) = cx.add_window_view(|window, cx| Terminal::new(dir.clone(), window, cx));
-        term.update(cx, |t, _| t.write(b"echo shell-says-$((6*7))\r".to_vec()));
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        loop {
-            cx.run_until_parked();
-            let seen = term.read_with(cx, |t, _| {
-                let s = t.session.as_ref().unwrap();
-                let term = s.term.lock();
-                let g = term.grid();
-                (0..g.screen_lines())
-                    .map(|l| {
-                        (0..g.columns())
-                            .map(|c| g[Line(l as i32)][Column(c)].c)
-                            .collect::<String>()
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            });
-            if seen.contains("shell-says-42") {
-                break;
+        cx.update(|window, cx| window.focus(&term.read(cx).focus.clone(), cx));
+        // it goes on after an empty paste
+        term.update_in(cx, |t, _, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+            t.write("");
+            t.paste(cx);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let wait = |cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&Terminal) -> bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !term.read_with(cx, |t, _| done(t)) {
+                let seen = term.read_with(cx, |t, _| screen(t));
+                assert!(std::time::Instant::now() < until, "no {what}:\n{seen}");
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                cx.run_until_parked();
             }
-            assert!(std::time::Instant::now() < until, "no answer:\n{seen}");
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
+        };
+        term.update(cx, |t, _| t.write(b"echo shell-says-$((6*7))\r".to_vec()));
+        wait(cx, "answer", &|t| screen(t).contains("shell-says-42"));
+        term.update(cx, |t, _| t.write("printf '<%s>\\n' "));
+        from_input_method("你好", cx);
+        term.update(cx, |t, _| t.write("\r"));
+        wait(cx, "text from the input method", &|t| {
+            screen(t).contains("<你好>")
+        });
+        // the shell ended, and Enter starts another
+        term.update(cx, |t, _| t.write("exit\r"));
+        wait(cx, "end", &|t| t.exited && t.session.is_none());
+        cx.simulate_keystrokes("enter");
+        assert!(term.read_with(cx, |t, _| !t.exited && t.session.is_some()));
+        // one restarted has nothing of what was composed for the last
+        compose(&term, "ni", cx);
+        term.update_in(cx, |t, window, cx| t.restart(window, cx));
+        assert_eq!(term.read_with(cx, |t, _| t.marked.clone()), "");
+        assert_eq!(term.read_with(cx, |t, _| t.cell.1), 27.0, "a line at 20 px");
+    }
+
+    /// An icon in the app's own font, bold or not, is from the font of icons and not from one the
+    /// system falls back to.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn icons_come_from_the_font_of_icons() {
+        use super::cell_face;
+        use crate::ui::{MONO, TERMINAL_FONT, TERMINAL_ICONS};
+        use gpui_kit::{TextRun, WindowTextSystem, font, px};
+        crate::ui::with_mac_fonts(|cx| {
+            let ts = WindowTextSystem::new(cx.text_system().clone());
+            for icon in ['\u{23fd}', '\u{f07b}', '\u{f0001}'] {
+                let cell = |family| cell_face(&font(family), icon, Flags::BOLD_ITALIC);
+                assert_eq!(cell(MONO), font(MONO).bold().italic());
+                let run = TextRun {
+                    len: icon.len_utf8(),
+                    font: cell(TERMINAL_FONT),
+                    ..Default::default()
+                };
+                let line = ts.layout_line(icon.to_string(), px(13.0), &[run], None);
+                assert_eq!(line.runs.len(), 1);
+                let drawn = ts.get_font_for_id(line.runs[0].font_id).map(|f| f.family);
+                assert_eq!(drawn.as_deref(), Some(TERMINAL_ICONS), "{icon:?}");
+                assert_ne!(line.runs[0].glyphs[0].id.0, 0, "{icon:?}");
+            }
+        });
     }
 
     #[test]

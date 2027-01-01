@@ -166,12 +166,8 @@ impl Doc {
                         desc.subfont.unwrap_or(1).saturating_sub(1),
                     )
                 });
-                let twin = || {
-                    let name = latin_modern(desc.name.as_deref()?)?;
-                    Some((engine::kpsewhich(&name)?, 0))
-                };
                 file.and_then(|(p, i)| load_font(&p, i, cx))
-                    .or_else(|| twin().and_then(|(p, i)| load_font(&p, i, cx)))
+                    .or_else(|| load_font(&twin(desc)?, 0, cx))
             })
             .clone()
     }
@@ -414,36 +410,72 @@ fn load_font(path: &Path, index: u32, cx: &App) -> Option<Font> {
     let attrs = skrifa::FontRef::from_index(&bytes, index)
         .ok()?
         .attributes();
-    let ts = cx.text_system();
-    // an installed font (Times New Roman, say) is known already; a TeX tree's is not
-    let known = |ts: &TextSystem| {
-        let all: HashSet<String> = ts.all_font_names().into_iter().collect();
-        names.iter().find(|n| all.contains(*n)).cloned()
+    let weight = FontWeight(attrs.weight.value());
+    let style = match attrs.style {
+        skrifa::attribute::Style::Normal => FontStyle::Normal,
+        _ => FontStyle::Italic,
     };
     // the families registered here, and how many of their files: a heading's bold is not there yet
     // when the family is known by its regular face
     static ADDED: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
     let mut added = ADDED.lock().unwrap_or_else(|e| e.into_inner());
-    let installed = known(ts).filter(|n| !added.contains_key(n));
-    let mut f = match installed {
-        Some(family) => font(family),
-        None => {
-            ts.add_fonts(vec![bytes.clone().into()]).ok()?;
-            let family = known(ts)?;
-            let files = added.entry(family.clone()).or_default();
-            *files += 1;
-            let mut f = font(family);
+    // an installed font (Times New Roman, say) is known already; a TeX tree's is not
+    let installed = crate::ui::font_names(cx);
+    let known = |n: &&String| installed.binary_search(n).is_ok() && !added.contains_key(*n);
+    if let Some(family) = names.iter().find(known) {
+        return Some(Font {
+            weight,
+            style,
+            ..font(family.clone())
+        });
+    }
+    let ts = cx.text_system();
+    ts.add_fonts(vec![bytes.into()]).ok()?;
+    names.into_iter().find_map(|family| {
+        let files = added.get(&family).map_or(1, |n| n + 1);
+        let f = Font {
             // GPUI keeps the faces a family had when first asked for it, by its name and
             // features: with a feature no font has, it looks again
-            f.features = FontFeatures(Arc::new(vec![("rtdx".into(), *files)]));
+            features: FontFeatures(Arc::new(vec![("rtdx".into(), files)])),
+            weight,
+            style,
+            ..font(family.clone())
+        };
+        // of the names the file gives itself, GPUI knows it by one, and draws another in its
+        // fallback font (all its names listed again take CoreText some 55 ms)
+        let drawn = ts.get_font_for_id(ts.resolve_font(&f))?;
+        (drawn.family == f.family).then(|| {
+            added.insert(family, files);
             f
-        }
-    };
-    f.weight = FontWeight(attrs.weight.value());
-    if attrs.style != skrifa::attribute::Style::Normal {
-        f.style = FontStyle::Italic;
+        })
+    })
+}
+
+/// Where TeX keeps each file of `latin_modern` it was asked for (`None`: it has it not).
+static TWINS: Mutex<BTreeMap<String, Option<PathBuf>>> = Mutex::new(BTreeMap::new());
+
+/// The files `twin` will name for `fonts`, looked up together: TeX takes a tenth of a second or
+/// more to say, too long to wait for as the caret first goes into a font.
+pub(super) fn find_twins<'a>(fonts: impl Iterator<Item = &'a engine::FontDesc>) {
+    let lock = || TWINS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut wanted: BTreeSet<String> = fonts
+        .filter_map(|d| latin_modern(d.name.as_deref()?))
+        .collect();
+    wanted.retain(|n| !lock().contains_key(n));
+    if wanted.is_empty() {
+        return;
     }
-    Some(f)
+    let names: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    let mut got = engine::kpsewhich_all(&names);
+    lock().extend(names.iter().map(|n| (n.to_string(), got.remove(*n))));
+}
+
+/// The file of `desc`'s twin, `latin_modern`.
+fn twin(desc: &engine::FontDesc) -> Option<PathBuf> {
+    let name = latin_modern(desc.name.as_deref()?)?;
+    find_twins([desc].into_iter());
+    let twins = TWINS.lock().unwrap_or_else(|e| e.into_inner());
+    twins.get(&name)?.clone()
 }
 
 /// The OpenType Latin Modern file standing in for a TFM-based font of the Latin Modern or
@@ -636,6 +668,83 @@ mod tests {
                 assert_eq!(s.scroll_offset().y, px(0.0));
             });
         }
+    }
+
+    /// Needs a TeX installation; skipped without one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tex_font_is_registered_in_less_than_the_systems_take_to_list() {
+        use super::load_font;
+        use std::time::{Duration, Instant};
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let names = [
+            "lmroman10-regular.otf",
+            "lmroman10-bold.otf",
+            "lmroman10-italic.otf",
+            "lmsans10-regular.otf",
+        ];
+        let found = crate::engine::kpsewhich_all(&names);
+        let Some(files) = names
+            .map(|n| found.get(n))
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let run = |dispatcher, _| {
+            let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+            let cx = TestAppContext::build_with_text_system(dispatcher, None, text);
+            cx.update(|cx| {
+                // (listed at launch, in the background)
+                crate::ui::font_names(cx);
+                let mut took = Duration::ZERO;
+                let ids = files.iter().map(|file| {
+                    let t = Instant::now();
+                    let font = load_font(file, 0, cx).expect("registered");
+                    took += t.elapsed();
+                    let ts = cx.text_system();
+                    // the font named is one GPUI has, not the fallback for one it has not
+                    assert!(
+                        ts.all_font_names().contains(&font.family.to_string()),
+                        "{font:?}"
+                    );
+                    ts.resolve_font(&font)
+                });
+                let ids: std::collections::HashSet<_> = ids.collect();
+                assert_eq!(ids.len(), files.len(), "each draws in a face of its own");
+                let t = Instant::now();
+                cx.text_system().all_font_names();
+                assert!(took < t.elapsed(), "{took:?} for {} fonts", files.len());
+            });
+        };
+        gpui_kit::run_test(1, &[], 0, &mut { run }, None);
+    }
+
+    /// Needs a TeX installation; skipped without one.
+    #[test]
+    fn a_tfm_fonts_twin_is_there_once_looked_up_ahead() {
+        use super::{find_twins, twin};
+        use std::time::Instant;
+        let tfm = |name: &str| crate::engine::FontDesc {
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let fonts = ["ec-lmr12", "ec-lmbx12", "ec-lmri12", "lmsy10"].map(tfm);
+        let t = Instant::now();
+        find_twins(fonts.iter());
+        let asked = t.elapsed();
+        if twin(&fonts[0]).is_none() {
+            return;
+        }
+        let t = Instant::now();
+        let files = fonts.each_ref().map(|f| {
+            let file = twin(f)?;
+            Some(file.file_name()?.to_str()?.to_string())
+        });
+        assert!(t.elapsed() < asked / 10, "TeX was asked again");
+        let twins = ["regular", "bold", "italic"].map(|s| Some(format!("lmroman12-{s}.otf")));
+        assert_eq!((&files[..3], &files[3]), (&twins[..], &None));
     }
 
     #[test]

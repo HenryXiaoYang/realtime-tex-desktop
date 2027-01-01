@@ -359,6 +359,24 @@ pub(super) fn pages(cx: &App) -> Vec<Page> {
             .keywords(["completion"]),
         ],
     );
+    let terminal = group(
+        "Terminal",
+        [
+            font(
+                "Terminal font",
+                "Maple Mono (built-in)",
+                Some(crate::ui::TERMINAL_FONT),
+                |s| s.terminal_font.clone(),
+                |s, v| s.terminal_font = v,
+            ),
+            number(
+                "Terminal font size",
+                (9.0, 28.0, 1.0),
+                |s| s.terminal_font_size,
+                |s, v| s.terminal_font_size = v,
+            ),
+        ],
+    );
     let find = group(
         "Find",
         [switch(
@@ -467,7 +485,7 @@ pub(super) fn pages(cx: &App) -> Vec<Page> {
         page(
             "Editor",
             "pencil-line",
-            vec![group("Pages", on_pages), source, find],
+            vec![group("Pages", on_pages), source, terminal, find],
         ),
         page("Files", "folder", vec![project]),
         page(

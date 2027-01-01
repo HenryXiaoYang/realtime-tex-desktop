@@ -36,18 +36,24 @@ pub fn atom_regions(src: &str) -> Vec<Range<usize>> {
     out
 }
 
-/// TikZ and other pictures in `src`: `\begin{tikzpicture}…`, `\tikz…;`.
-pub(super) fn picture_regions(src: &str) -> Vec<Range<usize>> {
-    let mut out = vec![];
+/// The environments of `src` that `is` accepts the name of, each to the first `\end` of its name.
+pub(super) fn env_regions(src: &str, is: impl Fn(&str) -> bool) -> Vec<Range<usize>> {
     let toks = tokens(src);
+    let mut out = vec![];
     for (k, (a, _, t)) in toks.iter().enumerate() {
         if let Tok::Begin(n) = t
-            && PICTURES.contains(&n.as_str())
+            && is(n)
             && let Some((_, b, _)) = toks[k..].iter().find(|(_, _, e)| *e == Tok::End(n.clone()))
         {
             out.push(*a..*b);
         }
     }
+    out
+}
+
+/// TikZ and other pictures in `src`: `\begin{tikzpicture}…`, `\tikz…;`.
+pub(super) fn picture_regions(src: &str) -> Vec<Range<usize>> {
+    let mut out = env_regions(src, |n| PICTURES.contains(&n));
     // \tikz… up to its ; outside braces
     let mut from = 0;
     while let Some(i) = src[from..].find("\\tikz").map(|i| i + from) {
@@ -138,16 +144,7 @@ pub(super) const DISPLAYS: &[&str] = &[
 
 /// Display formulas in `src` (`\[…\]`, `$$…$$`, `\begin{align}…`), delimiters included.
 pub fn display_math_regions(src: &str) -> Vec<Range<usize>> {
-    let toks = tokens(src);
-    let mut out = vec![];
-    for (k, (a, _, t)) in toks.iter().enumerate() {
-        if let Tok::Begin(n) = t
-            && DISPLAYS.contains(&n.trim_end_matches('*'))
-            && let Some((_, b, _)) = toks[k..].iter().find(|(_, _, e)| *e == Tok::End(n.clone()))
-        {
-            out.push(*a..*b);
-        }
-    }
+    let mut out = env_regions(src, |n| DISPLAYS.contains(&n.trim_end_matches('*')));
     let s = src.as_bytes();
     let mut i = 0;
     while i < s.len() {

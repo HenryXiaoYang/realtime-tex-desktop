@@ -8,3 +8,8 @@ The interface is drawn with beui for GPUI (https://github.com/HenryXiaoYang/beui
 MIT License, like beUI (https://beui.dev). Its renderers derive from GPUI (Apache License 2.0),
 its fonts Inter, JetBrains Mono and Plus Jakarta Sans are under the SIL Open Font License 1.1,
 and its Lucide icons under the ISC License.
+
+The terminal's font is Maple Mono v8.1 (Maple Mono Normal NL, and Maple Mono Normal NL NF for the
+icons, https://github.com/subframe7536/maple-font).
+Copyright 2022 The Maple Mono Project Authors (https://github.com/subframe7536/maple-font)
+It is under the SIL Open Font License 1.1: assets/fonts/MapleMono-LICENSE.txt.

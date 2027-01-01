@@ -274,6 +274,19 @@ impl Workspace {
         self.tabs.get(self.active)
     }
 
+    /// The ribbon's tabs and the outline, for the feature timings.
+    #[cfg(test)]
+    pub(crate) fn bench_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+        use ribbon::RibbonTab::*;
+        self.ribbon_tab = [Insert, Layout, References, Review, View, Home][i];
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bench_heading(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.go_to_heading(i, cx);
+    }
+
     #[cfg(test)]
     pub(crate) fn active_doc(&self) -> Option<Entity<Doc>> {
         self.doc().cloned()
@@ -339,7 +352,7 @@ impl Workspace {
         if let Some(t) = &mut self.tour {
             t.since.recompiled = true;
         }
-        self.with_doc(cx, |d, cx| d.recompile(window, cx));
+        self.with_doc(cx, |d, cx| d.recompile_by_hand(window, cx));
     }
 
     fn with_doc(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Doc, &mut Context<Doc>)) {

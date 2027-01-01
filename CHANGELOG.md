@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- A paper whose whole body is in one environment (`spacing`, `multicols`, `CJK*`), a long list or a
+  long paragraph no longer freezes the window as you type. A click there puts the caret on the word
+  clicked, also after a footnote.
+- Blocks moved, copied, duplicated or deleted from inside such an environment to outside it leave
+  its `\begin` and `\end` in place, and a deleted listing or `\verb` leaves no brace behind.
+- Click in the text right after an equation that starts its paragraph to type there.
+- Bold, a color or another format over a whole paper goes on its text alone, also in headings,
+  captions and tables, and the paper still typesets. Bold, italic and the like pressed again take it
+  off every paragraph.
+- Enter after a web address with a percent sign no longer closes the app, nor does a table or a
+  `\usepackage` that is not finished.
+- Insert a table or a cross-reference into a long paper, open a search result, type in a large table
+  or put the caret in a title or bold text without a wait.
+- A figure made anew by its script shows on the pages after Recompile. Photos and dense plots are
+  drawn smoother, a page with several keeps up as you type, and an opened photo takes less memory.
+- The terminal has a font and size of its own in Settings → Editor, and no longer follows the source
+  font. It starts out in Maple Mono at 13, which comes with the app and has the Nerd Font icons.
+- The terminal goes on after an accent key or an empty paste.
+- Type Chinese, Japanese and Korean in the terminal: the text shows at the cursor as you compose it,
+  and goes to the shell once you choose it.
+- Replace All, its undo, paste and reload keep each paragraph of a long paper in place on the
+  pages, and no longer freeze the window.
+- A picture's Width refuses a percentage typed with `\linewidth` after it, blue text such as
+  tracked insertions is lighter on dark pages, and the status bar says Typesetting until the
+  first pages and why Next Misspelling found nothing.
+- Spell check reads the document's language from babel, polyglossia or the class, else takes
+  yours, so mistypings such as “teh” are underlined.
+- Recompile (⌘⇧R) while a LaTeX run is under way restarts the typesetting engine, so a run that
+  loops no longer leaves the pages compiling forever. The file is saved first.
 - Right-click on the pages for a short menu about what you clicked: selected text, a misspelled
   word, a paragraph, a table's cell, a picture, a formula, several blocks or empty space. Selected
   text stays selected, and Cut and Copy take it and not its paragraph. Replace a picture with its

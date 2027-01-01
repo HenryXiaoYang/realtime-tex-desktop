@@ -294,7 +294,13 @@ impl Workspace {
         let Some(doc) = self.doc().filter(|d| d.read(cx).path == path).cloned() else {
             return;
         };
-        let now = search(&doc.read(cx).source, &query, case)
+        let src = &doc.read(cx).source;
+        let hits = match self.project_index.try_lock() {
+            Ok(mut index) => index.search(src, &query, case),
+            // a search under way has it, for as long as it reads the project
+            Err(_) => search(src, &query, case),
+        };
+        let now = hits
             .into_iter()
             .min_by_key(|h| h.range.start.abs_diff(hit.range.start));
         match now {
@@ -517,9 +523,14 @@ pub(super) mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    /// Where `project` puts the files of `name`.
+    pub(in crate::ui::workspace) fn project_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("rtd-search-{name}-{}", std::process::id()))
+    }
+
     /// A folder of its own with `files` in it.
     pub(in crate::ui::workspace) fn project(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rtd-search-{name}-{}", std::process::id()));
+        let dir = project_dir(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (path, text) in files {
@@ -613,6 +624,70 @@ pub(super) mod tests {
             summary(&found),
             "The first 500 of 503 matches · the search stopped early: the folder has too many files"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn a_result_is_opened_without_reading_its_file_through_again(cx: &mut TestAppContext) {
+        // some 200 pages
+        let long: String = (0..4000)
+            .map(|i| {
+                let words = "of \\emph{these} words $x_1$ and \\textbf{those} ".repeat(8);
+                format!("Paragraph {i} {words}\n\n")
+            })
+            .collect();
+        let tex = format!("{long}The needle here.\n\n{long}And a needle there.\n");
+        let dir = project("result", &[("long.tex", tex.as_bytes())]);
+        crate::engine::configure("/nonexistent/rtex", "");
+        let (ws, cx) = untouched(&dir, None, cx);
+        ws.update_in(cx, |ws, window, cx| {
+            ws.open_search(window, cx);
+            let query = ws.search.as_ref().unwrap().query.clone();
+            query.update(cx, |q, cx| q.set_text("needle", cx));
+            ws.run_search(cx);
+        });
+        cx.executor().advance_clock(super::AFTER_TYPING * 2);
+        cx.run_until_parked();
+        let hits = cx.read(|cx| {
+            ws.read(cx).search.as_ref().unwrap().found.files[0]
+                .1
+                .clone()
+        });
+        assert_eq!(hits.len(), 2);
+        // how long a click on the result takes, and where it goes
+        let mut click = |i: usize| {
+            ws.update_in(cx, |ws, window, cx| {
+                let t = Instant::now();
+                ws.open_hit("long.tex".into(), hits[i].clone(), window, cx);
+                let took = t.elapsed();
+                let doc = ws.doc().unwrap().read(cx);
+                assert_eq!(doc.path, "long.tex");
+                assert_eq!(doc.picked_text().as_deref(), Some("needle"));
+                (took, doc.caret_offset().unwrap())
+            })
+        };
+        assert_eq!(click(0).1, hits[0].range.end);
+        assert_eq!(click(1).1, hits[1].range.end);
+        let clicked = (0..5).map(|i| click(i % 2).0).min().unwrap();
+        let read = (0..3).map(|_| {
+            let t = Instant::now();
+            crate::document::search::search(&tex, "needle", false);
+            t.elapsed()
+        });
+        let read = read.min().unwrap();
+        assert!(
+            clicked < read * 3 / 4,
+            "{clicked:?}, and {read:?} to read it"
+        );
+        // one is opened all the same while a search has the index
+        let index = cx.read(|cx| ws.read(cx).project_index.clone());
+        let _busy = index.lock().unwrap();
+        let hit = hits[0].clone();
+        ws.update_in(cx, |ws, window, cx| {
+            ws.open_hit("long.tex".into(), hit, window, cx);
+            let doc = ws.doc().unwrap().read(cx);
+            assert_eq!(doc.caret_offset(), Some(hits[0].range.end));
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

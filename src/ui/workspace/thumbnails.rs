@@ -180,7 +180,7 @@ impl Workspace {
                             .gap_2()
                             .text_color(theme.muted_foreground)
                             .child(
-                                beui::loader::Loader::new("rendering")
+                                crate::ui::controls::waiting("rendering")
                                     .size(px(12.0))
                                     .text_color(theme.muted_foreground),
                             )

@@ -3,6 +3,8 @@
 // #[ignore]d (they need a TeX installation): `cargo test --release <name> -- --ignored
 // --nocapture`, with RTD_TYPE=/abs/copy.tex for those that take a document (use a copy: rtex
 // writes beside it).
+#[cfg(target_os = "macos")]
+mod bench;
 mod blocks;
 mod clipboard;
 mod comment;

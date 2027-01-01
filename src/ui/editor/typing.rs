@@ -2126,6 +2126,105 @@ mod tests {
         })
     }
 
+    /// Replace All and its undo are one edit over many paragraphs: before rtex answers, each
+    /// block is still its own paragraph, so a click lands where it did.
+    #[gpui_kit::test]
+    fn an_edit_over_many_paragraphs_keeps_each_block_its_own(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-replace-all-{}", std::process::id()));
+        // (the heading's span ends where the first match begins, as rtex tells it)
+        let body =
+            "\\section{Pets}\nCat one.\n\nThe cat ran to a cat.\n\nNo pets.\n\nOne more cat.";
+        let parts = |s: &str| {
+            let (heading, rest) = s.split_at(s.find('\n').unwrap() + 1);
+            let mut parts = vec![heading.trim_end().to_string()];
+            parts.extend(rest.split("\n\n").map(str::to_string));
+            parts
+        };
+        let (doc, cx) = doc_of(&dir, body, cx);
+        doc.update_in(cx, |d, window, cx| {
+            let blocks = |d: &Doc| {
+                let text = |b: &crate::document::Block| d.source[b.range.clone()].to_string();
+                d.blocks.iter().map(text).collect::<Vec<_>>()
+            };
+            let mut spans = vec![];
+            for (id, part) in (1..).zip(parts(body)) {
+                let start = d.source.find(&part).unwrap();
+                let end = start + part.len() + usize::from(id == 1);
+                let (range, kind) = (ByteRange { start, end }, "Body".into());
+                spans.push(Span { id, range, kind });
+            }
+            d.blocks.take_spans(spans);
+            d.blocks.rebuild(&d.source, &d.preview);
+            d.open_find(true, window, cx);
+            let f = d.find.as_ref().unwrap();
+            let (query, with) = (f.query.clone(), f.with.clone());
+            query.update(cx, |s, cx| s.set_text("cat", cx));
+            with.update(cx, |s, cx| s.set_text("horse", cx));
+            d.refind(cx);
+            d.replace_all(cx);
+            let after = body.replace("cat", "horse").replace("Cat", "horse");
+            assert_eq!(blocks(d), parts(&after));
+            assert!(d.find.as_ref().unwrap().matches.is_empty());
+            d.undo(window, cx);
+            assert_eq!(blocks(d), parts(body));
+            assert_eq!(d.find.as_ref().unwrap().matches.len(), 4);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// rtex answers a large edit paragraph by paragraph, and they are taken together: the
+    /// blocks show all of them after, not only the last.
+    #[gpui_kit::test]
+    fn paragraphs_taken_together_all_reach_the_blocks(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-paragraphs-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "first.\n\nsecond.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            typeset(
+                d,
+                &[
+                    ("first.", &[("first.", 100.0)]),
+                    ("second.", &[("second.", 120.0)]),
+                ],
+            );
+            let lines = |d: &Doc| d.blocks.iter().map(|b| b.rows.len()).collect::<Vec<_>>();
+            assert_eq!(lines(d), [1, 1]);
+            let gone = |par_id| crate::engine::Msg::Paragraph {
+                par_id,
+                removed: true,
+                dl: serde_json::from_str("{}").unwrap(),
+                fragments: vec![],
+                source_revision: 2,
+            };
+            d.wait_layout = Some(2);
+            d.on_msgs(vec![gone(1), gone(2)], window, cx);
+            assert_eq!(lines(d), [1, 1]);
+            d.wait_layout = None;
+            let log = crate::engine::Msg::Log("a line".into());
+            d.on_msgs(vec![gone(1), log, gone(2)], window, cx);
+            assert_eq!(lines(d), [0, 0]);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// LaTeX can run for a long time: the spinner that says so must not ask for every frame of
+    /// the screen, as each one draws the whole window.
+    #[gpui_kit::test]
+    fn compiling_does_not_redraw_every_frame(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-spinner-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "text.", cx);
+        doc.update(cx, |d, cx| {
+            typeset(d, &[("text.", &[("text.", 100.0)])]);
+            d.compiling = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // (what a first drawing asks for once is run first)
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| assert_eq!(window.simulate_next_frame(cx), 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
     /// each glyph 5pt wide.
     fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
@@ -2182,6 +2281,293 @@ mod tests {
         d.preview.apply_layout(vec![page], 1, placements, None);
         d.blocks.take_spans(spans);
         d.blocks.rebuild(&d.source, &d.preview);
+    }
+
+    /// Words that are all different, `n` of them from the `from`th on.
+    fn words(from: usize, n: usize) -> Vec<String> {
+        let letter = |k: usize| char::from(b'a' + (k % 26) as u8);
+        let word = |k: usize| {
+            [k / 676, k / 26, k]
+                .map(|k| [letter(k), letter(k * 7 + 3)])
+                .concat()
+        };
+        (from..from + n).map(|k| word(k).iter().collect()).collect()
+    }
+
+    /// Lines of five words, at most `per_page` on a page, as rtex tells them: `page_of_one` is a
+    /// page whose columns it makes one line of. Each line is a unit of `unit`, if one is given.
+    fn set_on_pages(
+        d: &mut Doc,
+        lines: &[String],
+        per_page: usize,
+        (unit, page_of_one): (Option<u64>, bool),
+        spans: Vec<Span>,
+    ) {
+        let mut placements = vec![];
+        let mut pages = vec![];
+        for (p, lines) in lines.chunks(per_page).enumerate() {
+            let mut json = vec![];
+            let mut baselines = vec![];
+            for (n, text) in lines.iter().enumerate() {
+                let y = (100.0 + 14.0 * n as f64) * PT;
+                baselines.push(y);
+                let glyphs = text.char_indices().filter(|(_, c)| *c != ' ');
+                let items: Vec<_> = glyphs
+                    .map(|(i, c)| {
+                        let x = (72.0 + 5.0 * i as f64) * PT;
+                        serde_json::json!(["g", 1, c as u32, 1, x, y, 5.0 * PT, 0])
+                    })
+                    .collect();
+                json.push(
+                    serde_json::json!({"unit": unit.unwrap_or((p * 100 + n) as u64),
+                    "x": 72.0 * PT, "y": y, "w": 400.0 * PT, "h": 7.0 * PT, "d": 2.0 * PT,
+                    "gsign": 1, "items": items}),
+                );
+            }
+            if page_of_one {
+                let items = json
+                    .iter()
+                    .flat_map(|l| l["items"].as_array().unwrap().clone());
+                json = vec![
+                    serde_json::json!({"unit": 1, "par": 0, "gsign": 1, "x": 72.0 * PT,
+                    "y": 600.0 * PT, "w": 400.0 * PT, "h": 550.0 * PT, "d": 2.0 * PT,
+                    "items": items.collect::<Vec<_>>()}),
+                ];
+            }
+            let page = p as u32 + 1;
+            placements.push(Fragment {
+                page,
+                first_line: 1,
+                x: 72.0 * PT,
+                xs: vec![],
+                baselines,
+            });
+            pages.push(
+                serde_json::from_value(serde_json::json!({"page": page, "dl": {
+                    "fonts": {"1": {"id": 1, "size": 10.0 * PT}}, "lines": json}}))
+                .unwrap(),
+            );
+        }
+        let placed = unit.map(|par_id| Placement {
+            par_id,
+            fragments: placements,
+        });
+        let total = pages.len() as u32;
+        d.preview
+            .apply_layout(pages, total, placed.into_iter().collect(), None);
+        d.blocks.take_spans(spans);
+        d.blocks.rebuild(&d.source, &d.preview);
+    }
+
+    /// A click on a printed word puts the caret in that word, and what is typed goes there: on
+    /// every page of a paper whose body is in one environment, of a long list, and of a long
+    /// paragraph.
+    #[gpui_kit::test]
+    fn a_click_on_any_page_types_in_the_word_clicked(cx: &mut TestAppContext) {
+        const PARAS: usize = 40;
+        // paragraphs of 60 words, set 12 lines each
+        let paras: Vec<Vec<String>> = (0..PARAS).map(|p| words(60 * p, 60)).collect();
+        let lines: Vec<String> = paras
+            .iter()
+            .flat_map(|p| p.chunks(5).map(|l| l.join(" ")))
+            .collect();
+        let text = |sep: &str| {
+            let paras: Vec<String> = paras.iter().map(|p| p.join(" ")).collect();
+            paras.join(sep)
+        };
+        let body = text("\n\n");
+        let cases = [
+            (
+                "\\begin{spacing}{1.5}\n",
+                &body,
+                "\n\\end{spacing}",
+                (Some(1), false),
+            ),
+            (
+                "\\begin{multicols}{2}\n",
+                &body,
+                "\n\\end{multicols}",
+                (None, true),
+            ),
+            (
+                "\\begin{CJK*}{UTF8}{gbsn}\n",
+                &body,
+                "\n\\end{CJK*}",
+                (None, false),
+            ),
+            (
+                "\\begin{itemize}\n\\item ",
+                &text("\n\\item "),
+                "\n\\end{itemize}",
+                (Some(1), false),
+            ),
+            ("", &text(" "), "", (Some(1), false)),
+        ];
+        for (n, (open, body, close, how)) in cases.into_iter().enumerate() {
+            let dir = std::env::temp_dir().join(format!("rtd-any-page-{n}-{}", std::process::id()));
+            let whole = format!("{open}{body}{close}");
+            let (doc, cx) = doc_of(&dir, &whole, cx);
+            doc.update_in(cx, |d, window, cx| {
+                let start = d.source.find(&whole).unwrap();
+                let span = Span {
+                    id: 1,
+                    range: ByteRange {
+                        start,
+                        end: start + whole.len(),
+                    },
+                    kind: if open.is_empty() { "Body" } else { "Env" }.into(),
+                };
+                // (a page ends inside a paragraph)
+                set_on_pages(d, &lines, 47, how, vec![span]);
+                for (at, line) in lines.iter().enumerate().step_by(9) {
+                    let (page, row) = ((at / 47) as u32 + 1, at % 47);
+                    let word = line.split(' ').nth(2).unwrap();
+                    let was = d.source.clone();
+                    let y = (100.0 + 14.0 * row as f64) * PT;
+                    // before its fourth letter
+                    let x = (72.0 + 5.0 * (line.find(word).unwrap() + 3) as f64 + 0.5) * PT;
+                    let on = |b: &crate::document::PlacedRow| {
+                        b.page == page && b.bbox[1] <= y && y <= b.bbox[3]
+                    };
+                    let bi = d.blocks.iter().position(|b| b.rows.iter().any(on)).unwrap();
+                    d.leave(window, cx);
+                    assert!(d.caret_click(bi, page, x, y, cx), "{open} {word}");
+                    d.type_text("X", false, cx);
+                    let typed = format!("{}X{}", &word[..3], &word[3..]);
+                    assert_eq!(
+                        d.source,
+                        was.replacen(word, &typed, 1),
+                        "{open} page {page}"
+                    );
+                    d.undo(window, cx);
+                    assert_eq!(d.source, was);
+                }
+            });
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Blocks deleted from before an environment into it leave the environment whole.
+    #[gpui_kit::test]
+    fn blocks_deleted_into_an_environment_leave_it_whole(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-into-env-{}", std::process::id()));
+        let (first, inside) = ("Before it.", "One.\n\nTwo.\n\nThree.");
+        let around = format!("\\begin{{spacing}}{{1.5}}\n{inside}\n\\end{{spacing}}");
+        let (doc, cx) = doc_of(&dir, &format!("{first}\n\n{around}"), cx);
+        doc.update_in(cx, |d, window, cx| {
+            let span = |id, text: &str, kind: &str| {
+                let start = d.source.find(text).unwrap();
+                let end = start + text.len();
+                let range = ByteRange { start, end };
+                let kind = kind.into();
+                Span { id, range, kind }
+            };
+            let spans = vec![span(1, first, "Body"), span(2, &around, "Env")];
+            d.blocks.take_spans(spans);
+            d.blocks.rebuild(&d.source, &d.preview);
+            assert_eq!(d.blocks.len(), 4);
+            d.delete_blocks(0, 1, window, cx);
+            let left = "\\begin{spacing}{1.5}\n\nTwo.\n\nThree.\n\\end{spacing}";
+            assert!(d.source.contains(left), "{:?}", d.source);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Blocks from in an environment to outside it, moved, copied or duplicated: each environment
+    /// keeps its two ends, and no text is lost.
+    #[gpui_kit::test]
+    fn blocks_over_an_environments_edge_keep_it_whole(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-over-edge-{}", std::process::id()));
+        let parts = [
+            ("First.", "Body"),
+            (
+                "\\begin{spacing}{1.5}\nSecond.\n\nThird.\n\\end{spacing}",
+                "Env",
+            ),
+            ("Fourth.", "Body"),
+            (
+                "\\begin{multicols}{2}\nFifth.\n\nSixth.\n\\end{multicols}",
+                "Env",
+            ),
+        ];
+        let body = parts.map(|p| p.0).join("\n\n");
+        let (doc, cx) = doc_of(&dir, &body, cx);
+        let words = |s: &str| -> Vec<String> {
+            let body = &s[s.find("\\begin{document}").unwrap()..];
+            let words = body.split_whitespace().filter(|w| w.ends_with('.'));
+            words.map(str::to_string).collect()
+        };
+        doc.update_in(cx, |d, window, cx| {
+            let was = d.source.to_string();
+            let spans = parts.iter().zip(1..).map(|((text, kind), id)| {
+                let start = was.find(text).unwrap();
+                let range = ByteRange {
+                    start,
+                    end: start + text.len(),
+                };
+                let kind = kind.to_string();
+                Span { id, range, kind }
+            });
+            let spans: Vec<Span> = spans.collect();
+            let all = words(&was);
+            for (lo, hi) in (0..6).flat_map(|lo| (lo..6).map(move |hi| (lo, hi))) {
+                for act in ["duplicate", "up", "down", "copy", "cut"] {
+                    d.blocks.take_spans(spans.clone());
+                    d.blocks.rebuild(&d.source, &d.preview);
+                    assert_eq!(d.blocks.len(), 6);
+                    let start = |d: &Doc, i: usize| d.blocks[i].range.start;
+                    d.select_blocks(start(d, lo), start(d, hi));
+                    let mut want = all.clone();
+                    let chosen = all[lo..=hi].to_vec();
+                    match act {
+                        "duplicate" => {
+                            d.duplicate_blocks(lo, hi, cx);
+                            want.splice(hi + 1..hi + 1, chosen);
+                        }
+                        "up" => {
+                            d.move_blocks(lo, hi, true, cx);
+                            want[lo.saturating_sub(1)..=hi].rotate_left(usize::from(lo > 0));
+                        }
+                        "down" => {
+                            d.move_blocks(lo, hi, false, cx);
+                            want[lo..=(hi + 1).min(5)].rotate_right(usize::from(hi < 5));
+                        }
+                        "copy" => {
+                            d.copy_blocks(lo, hi, cx);
+                            d.select_blocks(start(d, 5), start(d, 5));
+                            d.paste(false, true, cx);
+                            want.extend(chosen);
+                        }
+                        _ => {
+                            d.copy_blocks(lo, hi, cx);
+                            d.delete_blocks(lo, hi, window, cx);
+                            assert!(crate::document::scan::balanced(&d.source), "{}", d.source);
+                            want.drain(lo..=hi);
+                            assert_eq!(words(&d.source), want, "cut {lo} to {hi}");
+                            let end = d.source.find("\\end{document}").unwrap();
+                            d.set_caret(end, cx);
+                            d.paste(false, true, cx);
+                            want.extend(chosen);
+                        }
+                    }
+                    let now = d.source.to_string();
+                    assert_eq!(words(&now), want, "{act} {lo} to {hi}: {now}");
+                    assert!(
+                        crate::document::scan::balanced(&now),
+                        "{act} {lo} to {hi}: {now}"
+                    );
+                    if matches!(act, "up" | "down") && now != was {
+                        let (a, b) = d.selected.unwrap();
+                        let at = [(a, lo), (b, hi)];
+                        assert!(at.iter().all(|(o, i)| now[*o..].starts_with(&all[*i])));
+                    }
+                    while d.source != was {
+                        d.undo(window, cx);
+                    }
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// What one act does to a selection is one undo step, with a few steps kept and with as many as
@@ -2389,6 +2775,7 @@ mod tests {
                     img,
                     key,
                     pictures: vec![],
+                    figures: vec![],
                     wrap: Default::default(),
                 },
             );

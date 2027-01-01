@@ -1,6 +1,7 @@
 // The sidebar's side of a document: the element at the caret or selected (else the document),
 // its fields, and setting one as an undo step, with the packages it needs.
 use super::*;
+use document::caret::Item;
 use document::element::{self, Element, Field};
 use document::preamble;
 
@@ -11,20 +12,38 @@ impl Doc {
             && let Some((lo, _)) = self.selection()
         {
             let b = self.blocks[lo].range.clone();
-            return element::element_at(&self.source, Some(b.clone()), b.start);
+            let item = self.item_at(b.start);
+            return element::element_in(&self.source, Some(b.clone()), b.start, item);
         }
         let Some(c) = self.caret.as_ref().filter(|_| self.active.is_none()) else {
             return element::element_at(&self.source, None, 0);
         };
         let block = self.block_of(c.off).map(|i| self.blocks[i].range.clone());
-        element::element_at(&self.source, block, c.off)
+        element::element_in(&self.source, block, c.off, self.item_at(c.off))
+    }
+
+    /// The list's item at `off`. A frame asks more than once, and each answer takes reading the
+    /// whole source: the last one is kept with the text it is of.
+    pub(super) fn item_at(&self, off: usize) -> Option<Item> {
+        let mut last = self.last_item.borrow_mut();
+        if last.1 != off || self.source != last.0 {
+            last.0.clone_from(&self.source);
+            (last.1, last.2) = (off, document::caret::item_at(&self.source, off));
+        }
+        last.2.clone()
     }
 
     /// The element and its fields now.
     pub fn element_fields(&self) -> (Element, Vec<Field>) {
         let el = self.element();
-        let mut fields = element::fields(&self.source, &el);
-        if let Some((cols, now)) = self.table_columns(&el) {
+        let fields = self.fields_of(&el);
+        (el, fields)
+    }
+
+    /// The fields of `el`, with their values now.
+    pub fn fields_of(&self, el: &Element) -> Vec<Field> {
+        let mut fields = element::fields(&self.source, el);
+        if let Some((cols, now)) = self.table_columns(el) {
             let label = match cols.len() {
                 1 => "Column alignment",
                 _ => "Alignment of all columns",
@@ -48,7 +67,7 @@ impl Doc {
                 },
             );
         }
-        (el, fields)
+        fields
     }
 
     /// Whether the element at hand is a float over both columns of the paper.

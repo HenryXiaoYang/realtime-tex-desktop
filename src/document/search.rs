@@ -140,11 +140,18 @@ fn body(src: &str) -> Range<usize> {
 /// picture, which stays whole (and unsearched).
 fn paragraphs(src: &str, r: Range<usize>) -> Vec<Range<usize>> {
     let text = &src[r.clone()];
-    let atoms = unsearched(text);
+    let mut atoms = unsearched(text);
+    atoms.sort_by_key(|a| a.start);
+    let mut atoms = atoms.into_iter().peekable();
     let mut out = vec![];
+    // where the last of the atoms begun before `at` ends
+    let mut inside = 0;
     let (mut start, mut at) = (0, 0);
     for line in text.split_inclusive('\n') {
-        if line.trim().is_empty() && !atoms.iter().any(|a| a.start < at && at < a.end) {
+        while let Some(a) = atoms.next_if(|a| a.start < at) {
+            inside = inside.max(a.end);
+        }
+        if line.trim().is_empty() && inside <= at {
             if start < at {
                 out.push(r.start + start..r.start + at);
             }

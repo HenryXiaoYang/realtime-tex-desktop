@@ -45,6 +45,7 @@ What these stand on:
 |---|---|
 | `mod.rs`, `preview.rs` | what is typeset where: the pages of the last full run, with the live paragraphs over them |
 | `blocks.rs` | the pages as blocks to edit, made from rtex's spans |
+| `wrapped.rs`, `columns.rs` | the paragraphs of a body in one environment, and the lines of a page of columns, which rtex tells as one |
 | `glyphmap.rs` | which source a glyph on the page comes from |
 | `scan.rs` | reading TeX without typesetting it: verbatim, formulas, comments, groups |
 | `command.rs` | a command in the source with its `[options]`: found, read and changed |

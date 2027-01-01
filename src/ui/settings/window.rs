@@ -620,6 +620,8 @@ mod tests {
             AppSettings::set(cx, |s| {
                 s.default_zoom = Zoom::FitWidth;
                 s.source_font = "Fira Code".into();
+                s.terminal_font = "Fira Code".into();
+                s.terminal_font_size = 20.0;
                 s.line_numbers = false;
                 s.autosave = false;
             })
@@ -709,6 +711,29 @@ mod tests {
         }
     }
 
+    /// The terminal's font and size are its own: the source keeps what it has.
+    #[gpui_kit::test]
+    fn the_terminals_font_is_not_the_sources(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        show(&view, EDITOR, cx);
+        let before = AppSettings {
+            source_font: "Gone Mono".into(),
+            terminal_font: "Gone Mono".into(),
+            ..AppSettings::default()
+        };
+        cx.update(|_, cx| AppSettings::set(cx, |s| *s = before.clone()));
+        search(&view, "terminal", cx);
+        type_in("Terminal font", "built-in", cx);
+        press("enter", cx);
+        type_in("Terminal font size", "20", cx);
+        let after = AppSettings {
+            terminal_font: "".into(),
+            terminal_font_size: 20.0,
+            ..before
+        };
+        assert_eq!(cx.update(|_, cx| AppSettings::get(cx).clone()), after);
+    }
+
     /// A row's key, clicked, takes the next one pressed; another command's asks first.
     #[gpui_kit::test]
     fn a_shortcut_is_recorded(cx: &mut TestAppContext) {
@@ -791,6 +816,8 @@ mod tests {
                 "Line numbers",
                 "Soft wrap",
                 "Autocomplete",
+                "Terminal font",
+                "Terminal font size",
                 "Match case by default",
             ],
             &["Show hidden files", "Hide files matching", "Outline depth"],

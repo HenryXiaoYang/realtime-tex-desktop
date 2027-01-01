@@ -1,7 +1,7 @@
 // What a field of the sidebar takes: the values it can be set to, the unit a number alone gets, the
 // step of an arrow key, and what to say of a value that will not do.
 use super::document::geometry_opt;
-use super::picture::graphics;
+use super::picture::{graphics, width_percent};
 use super::{Element, Kind};
 use crate::document::command::{find_cmd, opt_of};
 use crate::document::{academic, pagelayout, scan};
@@ -13,7 +13,12 @@ pub(super) fn checked(key: &str, v: &str) -> Option<String> {
     }
     let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
     let ok = match key {
-        "width" => number(v.trim_end_matches('%').trim()) || is_length(v),
+        // (`60\linewidth` is sixty lines wide: the percentage was meant)
+        "width" => {
+            number(v.trim_end_matches('%').trim())
+                || is_length(v)
+                    && width_percent(v).is_none_or(|p| p.parse::<f64>().is_ok_and(|p| p <= 500.0))
+        }
         "scale" | "angle" => number(v),
         "crop_l" | "crop_b" | "crop_r" | "crop_t" => {
             v.parse::<f64>().is_ok_and(|n| (0.0..=90.0).contains(&n))

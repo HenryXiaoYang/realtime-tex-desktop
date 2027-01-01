@@ -10,6 +10,7 @@ use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     TextEdit,
 };
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub const MARK: char = '\u{E000}';
@@ -511,7 +512,7 @@ fn candidates(
                 ));
             }
             // commands the file defines or uses
-            let mut seen: std::collections::HashSet<&str> = COMMANDS.iter().map(|c| c.0).collect();
+            let mut seen: HashSet<&str> = COMMANDS.iter().map(|c| c.0).collect();
             for (i, _) in source.match_indices('\\') {
                 let n = source[i + 1..]
                     .bytes()
@@ -556,8 +557,9 @@ fn candidates(
         }
         Ctx::Ref | Ctx::Cite => {
             let mut keys: Vec<(String, String)> = vec![];
+            let mut seen = HashSet::new();
             let mut add = |k: &str, from: &str| {
-                if !k.is_empty() && !keys.iter().any(|(x, _)| x == k) {
+                if !k.is_empty() && seen.insert(k.to_string()) {
                     keys.push((k.to_string(), from.to_string()));
                 }
             };
@@ -744,6 +746,34 @@ mod tests {
     fn reads_bib_keys() {
         let bib = "@comment{x}\n@article{knuth84,\n title={TeX}}\n@Book{ lamport94 , }";
         assert_eq!(bib_keys(bib), vec!["knuth84", "lamport94"]);
+    }
+
+    #[test]
+    fn a_large_bibliography_gives_each_key_once() {
+        let dir = std::env::temp_dir().join(format!("rtd-cite-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let n = 40_000;
+        let bib: String = (0..n).map(|i| format!("@book{{k{i},\n}}\n")).collect();
+        std::fs::write(dir.join("a.bib"), &bib).unwrap();
+        std::fs::write(dir.join("b.bib"), "@book{k7,\n}\n@book{last,\n}\n").unwrap();
+        let start = std::time::Instant::now();
+        let got = candidates(
+            &Ctx::Cite,
+            &dir,
+            &dir,
+            "\\bibitem{own}\\bibitem{k1}",
+            "",
+            "",
+        );
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+        // in the order of the files, each by the first that has it
+        assert_eq!(got.len(), n + 2);
+        let last = got[n - 1..]
+            .iter()
+            .map(|(key, _, from, _)| (&**key, &**from));
+        let want = [("k39999", "a.bib"), ("last", "b.bib"), ("own", "this file")];
+        assert_eq!(last.collect::<Vec<_>>(), want);
     }
 
     #[test]

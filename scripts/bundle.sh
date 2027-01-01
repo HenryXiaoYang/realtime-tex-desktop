@@ -8,7 +8,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp target/release/realtime-tex-desktop "$app/Contents/MacOS/"
 mkdir -p "$app/Contents/Resources"
-cp assets/AppIcon.icns "$app/Contents/Resources/"
+cp assets/AppIcon.icns assets/fonts/MapleMono-LICENSE.txt "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

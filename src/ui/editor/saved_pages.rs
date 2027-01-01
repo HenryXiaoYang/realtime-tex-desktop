@@ -452,7 +452,7 @@ impl Doc {
         let text = shown.label()?;
         let theme = cx.theme();
         let spinner = (shown != Shown::Failed).then(|| {
-            Loader::new("saved-loading")
+            crate::ui::controls::waiting("saved-loading")
                 .size(px(14.0))
                 .text_color(theme.muted_foreground)
         });

@@ -42,14 +42,75 @@ impl Doc {
         self.refresh_task = None;
     }
 
+    /// What rtex has sent since the last time. A large edit answers with a paragraph for each one
+    /// it changed (Replace All in a long paper: thousands), and making the blocks takes the whole
+    /// document, so a run of paragraphs has them made once.
+    pub(super) fn on_msgs(
+        &mut self,
+        msgs: Vec<engine::Msg>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut due = false;
+        for msg in msgs {
+            match msg {
+                engine::Msg::Paragraph { .. } => {
+                    due |= self.on_paragraph(msg);
+                }
+                engine::Msg::Log(_) => self.on_msg(msg, window, cx),
+                // the others find the pages as the paragraphs before them left them
+                _ => {
+                    if std::mem::take(&mut due) {
+                        self.after_msg(true, true, window, cx);
+                    }
+                    self.on_msg(msg, window, cx);
+                }
+            }
+        }
+        if due {
+            self.after_msg(true, true, window, cx);
+        }
+    }
+
+    /// One changed paragraph typeset: onto the pages, whose blocks `after_msg` then makes.
+    fn on_paragraph(&mut self, msg: engine::Msg) -> bool {
+        let engine::Msg::Paragraph {
+            par_id,
+            removed,
+            dl,
+            fragments,
+            source_revision,
+        } = msg
+        else {
+            return false;
+        };
+        // Moves and structured pastes may retire paragraph IDs before the replacement has a page.
+        if self.wait_layout.is_some_and(|need| source_revision <= need) {
+            return false;
+        }
+        self.performance.answer(
+            self.edited_at,
+            self.edits_sent,
+            self.expected_revision(),
+            source_revision,
+        );
+        let dirty = self.preview.apply_paragraph(
+            par_id,
+            dl,
+            if removed { vec![] } else { fragments },
+            source_revision,
+        );
+        self.bump(dirty);
+        self.status.clear();
+        self.overlay_seen(source_revision);
+        // the fast path typesets a resized picture's paragraph with no full run after it
+        self.image_typeset(source_revision);
+        true
+    }
+
     pub(super) fn on_msg(&mut self, msg: engine::Msg, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(need) = self.wait_layout {
             match &msg {
-                // Moves and structured pastes may retire paragraph IDs before
-                // the replacement units have a page. Keep the prior complete frame.
-                engine::Msg::Paragraph {
-                    source_revision, ..
-                } if *source_revision <= need => return,
                 engine::Msg::Layout {
                     source_revision,
                     stale_since,
@@ -127,6 +188,7 @@ impl Doc {
                     self.fit_width(window, cx);
                 }
                 self.bump(dirty);
+                self.check_figures(cx);
                 self.find_fonts(cx);
                 // a layout with the latest edit in it: kept for the next time the file is opened
                 if stale_since.is_none() && source_revision >= self.expected_revision() {
@@ -155,30 +217,10 @@ impl Doc {
                 self.room_seen(has, true);
                 self.overlay_seen(has);
             }
-            engine::Msg::Paragraph {
-                par_id,
-                removed,
-                dl,
-                fragments,
-                source_revision,
-            } => {
-                self.performance.answer(
-                    self.edited_at,
-                    self.edits_sent,
-                    self.expected_revision(),
-                    source_revision,
-                );
-                let dirty = self.preview.apply_paragraph(
-                    par_id,
-                    dl,
-                    if removed { vec![] } else { fragments },
-                    source_revision,
-                );
-                self.bump(dirty);
-                self.status.clear();
-                self.overlay_seen(source_revision);
-                // the fast path typesets a resized picture's paragraph with no full run after it
-                self.image_typeset(source_revision);
+            engine::Msg::Paragraph { .. } => {
+                if !self.on_paragraph(msg) {
+                    return;
+                }
             }
             engine::Msg::Spans(spans) => {
                 if std::mem::take(&mut self.performance.spans_again)
@@ -334,6 +376,16 @@ impl Doc {
                 self.engine_ended();
             }
         }
+        self.after_msg(rebuild, updates_text, window, cx);
+    }
+
+    fn after_msg(
+        &mut self,
+        rebuild: bool,
+        updates_text: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if rebuild {
             self.blocks.rebuild(&self.source, &self.preview);
         }
@@ -399,13 +451,14 @@ impl Doc {
     }
 
     /// The files of the pages' fonts looked up before they are needed: a page drawn from the
-    /// PDF needs none until a line is typed on it.
+    /// PDF needs none until a line is typed on it, and what is typed is shown in their twins.
     fn find_fonts(&self, cx: &mut Context<Self>) {
         let pages: Vec<_> = self.preview.pages.values().cloned().collect();
         let fonts = self.resources.clone();
         cx.background_executor()
             .spawn(async move {
                 render::prepare_ahead(&fonts, pages.iter().flat_map(|dl| dl.fonts.values()));
+                find_twins(pages.iter().flat_map(|dl| dl.fonts.values()));
             })
             .detach();
     }

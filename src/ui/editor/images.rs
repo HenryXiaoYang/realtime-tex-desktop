@@ -12,6 +12,7 @@ use std::{
 pub(super) struct PageImage {
     pub(super) img: Arc<RenderImage>,
     pub(super) pictures: Vec<page_objects::Placement>,
+    pub(super) figures: Vec<(PathBuf, Option<render::Stamp>)>,
     pub(super) wrap: page_objects::wrap_preview::Map,
     pub(super) key: (u64, (u32, Option<render::DarkPaper>)),
 }
@@ -78,6 +79,35 @@ impl Doc {
         for p in pages {
             *self.versions.entry(p).or_default() += 1;
         }
+    }
+
+    /// Draw again the pages whose figures' files changed since they were drawn (a plot made anew):
+    /// to rtex, which has their names and sizes, such a page is the same. Asked after each full
+    /// run, and off the UI thread.
+    pub(super) fn check_figures(&mut self, cx: &mut Context<Self>) {
+        let mut drawn: HashMap<_, _> = self
+            .images
+            .iter()
+            .filter(|(_, im)| !im.figures.is_empty())
+            .map(|(&n, im)| (n, im.figures.clone()))
+            .collect();
+        if drawn.is_empty() {
+            return;
+        }
+        let check = cx.background_executor().spawn(async move {
+            drawn.retain(|_, figures| figures.iter().any(|(f, was)| render::stamp(f) != *was));
+            drawn.into_keys().collect::<BTreeSet<u32>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let changed = check.await;
+            if !changed.is_empty() {
+                let _ = this.update(cx, |this, cx| {
+                    this.bump(changed);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Rasterize pages near the viewport whose image is missing, outdated or at another zoom;
@@ -202,8 +232,10 @@ impl Doc {
                     union(b.rows.iter().filter(|r| r.page == n).map(|r| r.bbox))
                 })
                 .collect();
-            let fonts = self.resources.clone();
+            let (fonts, root) = (self.resources.clone(), self.root.clone());
             let task = cx.background_executor().spawn(async move {
+                // Stamp before reading so a concurrent write still triggers a redraw.
+                let figures = render::figures(&root, &job);
                 let raster = raster(key, n, &job, || {
                     render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
                 });
@@ -216,10 +248,10 @@ impl Doc {
                         &mut fonts.lock().unwrap_or_else(|e| e.into_inner()),
                     );
                 }
-                (raster, map)
+                (raster, map, figures)
             });
             cx.spawn_in(window, async move |this, cx| {
-                let (((w, h, data), hit), wrap) = task.await;
+                let (((w, h, data), hit), wrap, figures) = task.await;
                 let _ = this.update_in(cx, |this, _, cx| {
                     if generation != this.performance.generation {
                         return;
@@ -249,6 +281,7 @@ impl Doc {
                             img,
                             key: (v, zkey),
                             pictures,
+                            figures,
                             wrap,
                         },
                     );
@@ -483,8 +516,84 @@ fn raster(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    #[::core::prelude::v1::test]
+    use super::{Doc, SP_PER_BP, fingerprint, fs, raster};
+    use crate::ui::settings::AppSettings;
+    use crate::{engine, render};
+    use gpui_kit::{TestAppContext, VisualTestContext};
+    use std::sync::{Arc, Mutex};
+
+    /// The figure of a paper drawn anew by a plot script, and the full run after it: rtex, which
+    /// has the figure's name and size, says no page changed.
+    #[gpui_kit::test]
+    fn a_figure_made_anew_shows_after_a_full_run(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-anew-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.tex"), "\\begin{document}\n\\end{document}\n").unwrap();
+        engine::configure("/nonexistent/rtex", "");
+        // that it is not there is told from another thread
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let resources = Arc::new(Mutex::new(render::Resources::default()));
+        resources.lock().unwrap().root = dir.clone();
+        let root = dir.clone();
+        let (doc, cx) = cx
+            .add_window_view(|window, cx| Doc::new(root, "main.tex".into(), resources, window, cx));
+        let plot = |grey: u8| {
+            let dot = image::RgbImage::from_pixel(8, 8, image::Rgb([grey; 3]));
+            dot.save(dir.join("plot.png")).unwrap();
+        };
+        let mut version = 0;
+        // a full run ends; `pages` are those rtex says changed
+        let mut run = |cx: &mut VisualTestContext, pages: serde_json::Value| {
+            version += 1;
+            let msg = engine::Msg::Layout {
+                pages: serde_json::from_value(pages).unwrap(),
+                pages_total: 2,
+                placements: vec![],
+                layout_version: version,
+                stale_since: None,
+                source_revision: version,
+            };
+            doc.update_in(cx, |d, window, cx| d.on_msg(msg, window, cx));
+            cx.run_until_parked();
+        };
+        // the middle of a page, and its image
+        let shown = |cx: &mut VisualTestContext, n: u32| {
+            cx.read(|cx| {
+                let img = doc.read(cx).images[&n].img.clone();
+                let size = img.size(0);
+                let at = (size.height.0 / 2 * size.width.0 + size.width.0 / 2) * 4;
+                (img.as_bytes(0).unwrap()[at as usize], img)
+            })
+        };
+        let side = 100.0 * SP_PER_BP;
+        let page = |n: u32, file: &str| {
+            serde_json::json!({"page": n, "dl": {
+                "page_width": side, "page_height": side,
+                "other": [["i", 1, 0, 0, side, side]],
+                "images_info": {"1": {"file": file}},
+            }})
+        };
+        plot(255);
+        fs::copy(dir.join("plot.png"), dir.join("other.png")).unwrap();
+        run(
+            cx,
+            serde_json::json!([page(1, "plot.png"), page(2, "other.png")]),
+        );
+        let other = shown(cx, 2);
+        assert_eq!((shown(cx, 1).0, other.0), (255, 255));
+        plot(0);
+        run(cx, serde_json::json!([]));
+        assert_eq!(shown(cx, 1).0, 0, "the old picture");
+        // a page whose figure is as it was is not drawn again
+        assert!(Arc::ptr_eq(&shown(cx, 2).1, &other.1));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn raster_cache_checks_source_and_scale() {
         let file = std::env::temp_dir().join(format!("rtd-raster-{}.pdf", std::process::id()));
         fs::write(&file, b"test").unwrap();

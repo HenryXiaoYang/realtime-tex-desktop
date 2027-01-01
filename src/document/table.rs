@@ -1,7 +1,7 @@
 // A `tabular` in its source: where each cell's TeX is, and the edits that add and remove rows and
 // columns and size them. Cells are kept as the TeX they are (a `\multicolumn`, a nested
 // environment), so nothing is lost by editing the one beside it.
-use super::scan::comment_start;
+use super::scan::{comment_start, is_cmd};
 use std::ops::Range;
 
 pub struct Table {
@@ -38,7 +38,7 @@ const RULES: &[&str] = &[
 
 /// The first `\begin{tabular}{…}` in `block` (a range of `src`), parsed.
 pub fn find(src: &str, block: Range<usize>) -> Option<Table> {
-    use super::scan::{find_live_token, is_cmd};
+    use super::scan::find_live_token;
     const BEGIN: &str = r"\begin{tabular}";
     const END: &str = r"\end{tabular}";
     src.get(block.clone())?;
@@ -1087,6 +1087,19 @@ mod tests {
     }
 
     use crate::document::classes::BOOKTABS;
+
+    #[test]
+    fn a_rows_end_is_not_the_backslash_of_a_command() {
+        let find = |src: &str| {
+            let cells = |t: Table| t.rows.iter().map(|r| r.cells.len()).collect::<Vec<_>>();
+            find(src, 0..src.len()).map(cells)
+        };
+        assert_eq!(find(r"\begin{tabular}{ll}a & b \\end{tabular}"), None);
+        assert_eq!(find(r"\\begin{tabular}{ll}a & b \end{tabular}"), None);
+        let both =
+            r"x \\begin{tabular}{l} \begin{tabular}{ll}a & b \\end{tabular} & c \\\end{tabular}";
+        assert_eq!(find(both), Some(vec![2, 2]));
+    }
 
     #[test]
     fn a_table_takes_the_lines_of_a_journal_of_a_grid_or_none() {
