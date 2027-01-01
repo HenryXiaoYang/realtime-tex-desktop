@@ -152,3 +152,20 @@ pub(in crate::document) fn heading_label(
 ) -> (Option<String>, Option<usize>) {
     (label_after(src, el).map(|l| l.1), heading_end(src, el))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{element_at, set, tests::apply};
+
+    #[test]
+    #[ignore = "bug A25: a `]` in a short title ends it, and the rest is printed"]
+    fn a_short_title_with_a_bracket_is_whole() {
+        for src in ["\\section{Title here}", "\\section[Old]{Title here}"] {
+            let el = element_at(src, Some(0..src.len()), 0);
+            for (typed, want) in [("A 1 b", "[A 1 b]"), ("A [1] b", "[{A [1] b}]")] {
+                let out = apply(src, set(src, &el, "short", typed).unwrap());
+                assert_eq!(out, format!("\\section{want}{{Title here}}"));
+            }
+        }
+    }
+}

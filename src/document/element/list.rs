@@ -136,4 +136,23 @@ mod tests {
             assert_eq!(apply(&s, set(&s, &el, "env", to).unwrap()), list(kept, to));
         }
     }
+
+    #[test]
+    #[ignore = "bug A21: a list's options end at the first bracket of its label"]
+    fn a_label_with_a_bracket_is_read_whole() {
+        for label in ["(\\alph*)", "{[\\arabic*]}"] {
+            let s = format!("\\begin{{enumerate}}[label={label}]\n\\item one\n\\end{{enumerate}}");
+            let el = element_at(&s, Some(0..s.len()), s.find("one").unwrap());
+            for (key, v, want) in [
+                ("nosep", "true", s.replacen("]\n", ", nosep]\n", 1)),
+                (
+                    "env",
+                    "itemize",
+                    "\\begin{itemize}\n\\item one\n\\end{itemize}".into(),
+                ),
+            ] {
+                assert_eq!(apply(&s, set(&s, &el, key, v).unwrap()), want);
+            }
+        }
+    }
 }

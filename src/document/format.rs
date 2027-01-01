@@ -1545,6 +1545,7 @@ pub fn add_lualatex(src: &str) -> Option<(usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::scan::uncommented;
 
     #[test]
     fn the_colours_of_a_paper() {
@@ -2313,5 +2314,55 @@ c &=& d
         let at = src.find(run_in).unwrap();
         let title = set_style(&src, at..at + run_in.len(), Style::Title);
         assert!(title.is_none_or(|t| t.text.contains(text)));
+    }
+
+    #[test]
+    #[ignore = "bug A13: a heading's closing brace goes into the comment before it"]
+    fn a_heading_closes_outside_a_comment() {
+        for (style, want) in [
+            (
+                Style::Heading("section"),
+                "\\begin{document}\\section{Results}\\end{document}",
+            ),
+            (
+                Style::Title,
+                "\\title{Results}\\begin{document}\\maketitle\\end{document}",
+            ),
+        ] {
+            for text in ["Results", "Results % check"] {
+                let mut out = format!("\\begin{{document}}\n{text}\n\\end{{document}}");
+                let at = out.find(text).unwrap();
+                let e = set_style(&out, at..at + text.len(), style).unwrap();
+                out.replace_range(e.range, &e.text);
+                let read: String = uncommented(&out).split_whitespace().collect();
+                assert_eq!(read, want, "{out}");
+                assert_eq!(out.contains("% check"), text.contains("% check"), "{out}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "bug A19: a commented-out item is printed when its list is turned off"]
+    fn a_commented_item_stays_out() {
+        for note in ["% Old", "% \\item Old"] {
+            let src =
+                format!("\\begin{{itemize}}\n\\item One\n{note}\n\\item Two\n\\end{{itemize}}");
+            let at = src.find("One").unwrap();
+            let off = toggle_list(&src, 0..src.len(), at, "itemize").unwrap();
+            assert_eq!(off.text, format!("One\n{note}\n\nTwo"));
+        }
+    }
+
+    #[test]
+    #[ignore = "bug A24: a package is added inside the \\hypersetup{ that opens on the last one's line"]
+    fn a_package_is_not_added_inside_another_commands_group() {
+        let setup = "\\hypersetup{\n  colorlinks=true,\n}\n";
+        for between in ["\n", ""] {
+            let mut src =
+                format!("\\usepackage{{hyperref}}{between}{setup}\\begin{{document}}\nx\n");
+            let (at, text) = add_package(&src, "xcolor").unwrap();
+            src.insert_str(at, &text);
+            assert!(src.contains(setup), "{src}");
+        }
     }
 }

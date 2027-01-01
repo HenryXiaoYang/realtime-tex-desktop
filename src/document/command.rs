@@ -195,3 +195,102 @@ pub(super) fn edit_opts(
         packages,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::document::element::{Change, element_at, set};
+    use crate::document::scan::uncommented;
+    use crate::document::{preamble, tikz};
+
+    /// The options LaTeX reads in `tex` between `head` and `tail`, which must be as they were.
+    fn read(tex: &str, head: &str, tail: &str) -> Option<Vec<String>> {
+        let squeezed = |t: &str| -> String { uncommented(t).split_whitespace().collect() };
+        let all = squeezed(tex);
+        let list = all.strip_prefix(&squeezed(head))?;
+        let list = list.strip_suffix(&squeezed(tail))?;
+        let mut list: Vec<_> = list.split(',').map(str::to_string).collect();
+        list.retain(|o| !o.is_empty());
+        list.sort();
+        Some(list)
+    }
+
+    fn apply(src: &str, c: Change) -> String {
+        let mut out = src.to_string();
+        out.replace_range(c.range, &c.text);
+        out
+    }
+
+    /// Field `key` set to `v` in `src`: a document, or one block.
+    fn field(src: &str, key: &str, v: &str) -> String {
+        let block = (!src.starts_with("\\documentclass")).then_some(0..src.len());
+        let el = element_at(src, block, src.find("two").unwrap_or(0));
+        apply(src, set(src, &el, key, v).unwrap())
+    }
+
+    #[test]
+    #[ignore = "bug A12: the bracket after options goes into the comment on the last one"]
+    fn options_with_a_last_comment_stay_closed() {
+        type Act = fn(&str) -> String;
+        let class: Act = |s| field(s, "fontsize", "12pt");
+        let geometry: Act = |s| field(s, "left", "4cm");
+        let picture: Act = |s| field(s, "angle", "10");
+        let list: Act = |s| field(s, "nosep", "true");
+        let package: Act = |s| apply(s, preamble::remove_package(s, "amsmath").unwrap());
+        let drawing: Act =
+            |s| tikz::styled(s, &tikz::statements(s)[0], &tikz::Style::Dashed).unwrap();
+        let cases = [
+            (
+                class,
+                "\\documentclass[",
+                "\n  11pt, % size\n  a4paper % last\n",
+                "]{article}\n\\begin{document}\nx\n\\end{document}",
+                ["12pt", "a4paper"].as_slice(),
+            ),
+            (
+                geometry,
+                "\\documentclass{article}\n\\usepackage[",
+                "\n  left=2cm, % binding\n  right=3cm % last\n",
+                "]{geometry}\n\\begin{document}\nx\n\\end{document}",
+                &["left=4cm", "right=3cm"],
+            ),
+            (
+                package,
+                "\\documentclass{article}\n\\usepackage{",
+                "\n  amsmath, % maths\n  amssymb % last\n",
+                "}\n\\begin{document}\nx\n\\end{document}",
+                &["amssymb"],
+            ),
+            (
+                picture,
+                "\\begin{figure}\n\\includegraphics[",
+                "\n  height=2cm % last\n",
+                "]{pic}\n\\end{figure}",
+                &["angle=10", "height=2cm"],
+            ),
+            (
+                list,
+                "\\begin{enumerate}[",
+                "\n  label=(\\alph*) % last\n",
+                "]\n\\item one\n\\item two\n\\end{enumerate}",
+                &["label=(\\alph*)", "nosep"],
+            ),
+            (
+                drawing,
+                "\\draw[",
+                "thick, % line\n  blue % last\n",
+                "] (0,0) -- (2,1);",
+                &["blue", "dashed", "thick"],
+            ),
+        ];
+        for commented in [false, true] {
+            for (act, head, options, tail, want) in cases {
+                let plain = uncommented(options);
+                let options = if commented { options } else { &plain };
+                let out = act(&format!("{head}{options}{tail}"));
+                let got = read(&out, head, tail).unwrap_or_else(|| panic!("not closed: {out}"));
+                assert_eq!(got, want, "{out}");
+                assert_eq!(out.contains("% last"), commented, "{out}");
+            }
+        }
+    }
+}
