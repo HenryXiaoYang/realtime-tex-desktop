@@ -309,7 +309,15 @@ impl Doc {
                                         "Kept the old {name}: the new one has LaTeX errors (see Problems)"
                                     )
                                 }
-                                Ok(Some(n)) => {
+                                Ok(Some(Err(why))) => {
+                                    let what = format!("Couldn’t validate {name}");
+                                    d.notices.push(Notice::Failed {
+                                        what: what.clone(),
+                                        why,
+                                    });
+                                    what
+                                }
+                                Ok(Some(Ok(n))) => {
                                     if open && d.exporting.is_none() {
                                         cx.open_with_system(&out);
                                     }

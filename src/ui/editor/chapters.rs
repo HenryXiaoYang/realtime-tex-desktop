@@ -561,6 +561,33 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// LaTeX's good PDF is the writer's, also when the app's own reader fails on it.
+    #[gpui_kit::test]
+    fn a_whole_pdf_the_app_cannot_read_is_exported(cx: &mut TestAppContext) {
+        use crate::ui::editor::Notice;
+        let (root, cx) = project("export-unread", &[("main.tex", MAIN)], cx);
+        let main = open(&root, "main.tex", cx);
+        let pdf = root.join("main.pdf");
+        std::fs::write(&pdf, "old").unwrap();
+        let new = b"%PDF-1.5\nnot for this reader\n%%EOF\n";
+        main.update_in(cx, |d, window, cx| {
+            d.sent();
+            d.notices.clear();
+            d.ask_export(&pdf, cx);
+            let out = d.sent()[0]["out"].as_str().unwrap().to_string();
+            std::fs::write(&out, new).unwrap();
+            let path = Some(out);
+            d.on_msg(Msg::Exported { path, ok: true }, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&pdf).unwrap(), new);
+        main.read_with(cx, |d, _| {
+            assert_eq!(d.status, "Couldn’t validate main.pdf");
+            assert!(matches!(&d.notices[..], [Notice::Failed { what, .. }] if *what == d.status));
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// The app quits without a word of a PDF it did not replace: the next window tells of it.
     #[gpui_kit::test]
     fn a_pdf_the_quit_did_not_replace_is_told_of(cx: &mut TestAppContext) {

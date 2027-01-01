@@ -54,13 +54,20 @@ fn seconds(s: u64) -> String {
     }
 }
 
-/// The PDF rtex made at `made` put at `out`: how many pages it has. One at `out` already gives way
-/// only to a whole PDF without LaTeX's errors (`ok`): None when it stays because of those.
-pub(super) fn put_in_place(made: &Path, out: &Path, ok: bool) -> Result<Option<usize>, String> {
+/// The PDF rtex made at `made` put at `out`: how many pages it has, or why the app's own reader
+/// fails on it. One at `out` already gives way only to a whole PDF without LaTeX's errors (`ok`):
+/// None when it stays because of those.
+pub(super) fn put_in_place(
+    made: &Path,
+    out: &Path,
+    ok: bool,
+) -> Result<Option<Result<usize, String>>, String> {
     let plain = |e| crate::ui::plain_error(&e);
     let bytes = std::fs::read(made).map_err(plain)?;
-    let pages = viewer::validate_export(bytes.clone())
-        .map_err(|why| format!("The new PDF is damaged ({why})"))?;
+    if !viewer::is_whole(&bytes) {
+        return Err("The new PDF is damaged (Missing PDF header or end marker)".into());
+    }
+    let pages = viewer::validate_export(bytes.clone());
     if made == out {
         return Ok(Some(pages));
     }
