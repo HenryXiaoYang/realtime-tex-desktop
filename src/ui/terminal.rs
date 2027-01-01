@@ -4,7 +4,7 @@
 // knows about it.
 use crate::ui::controls::Button;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
+use alacritty_terminal::event_loop::{EventLoop, Msg};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -57,14 +57,14 @@ impl Dimensions for Size {
 /// A shell running and what it is connected to.
 struct Session {
     term: Arc<FairMutex<Term<Proxy>>>,
-    sender: EventLoopSender,
+    send: Box<dyn Fn(Msg)>,
     _events: Task<()>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         // the shell and what it started end with the panel
-        let _ = self.sender.send(Msg::Shutdown);
+        (self.send)(Msg::Shutdown);
     }
 }
 
@@ -180,7 +180,9 @@ impl Terminal {
         });
         self.session = Some(Session {
             term,
-            sender,
+            send: Box::new(move |msg| {
+                let _ = sender.send(msg);
+            }),
             _events: task,
         });
         cx.notify();
@@ -191,7 +193,7 @@ impl Terminal {
     fn write(&self, bytes: impl Into<Vec<u8>>) {
         let bytes = bytes.into();
         if let Some(s) = self.session.as_ref().filter(|_| !bytes.is_empty()) {
-            let _ = s.sender.send(Msg::Input(Cow::Owned(bytes)));
+            (s.send)(Msg::Input(Cow::Owned(bytes)));
         }
     }
 
@@ -255,7 +257,7 @@ impl Terminal {
         self.size = (cols, lines);
         if let Some(s) = &self.session {
             s.term.lock().resize(Size { cols, lines });
-            let _ = s.sender.send(Msg::Resize(WindowSize {
+            (s.send)(Msg::Resize(WindowSize {
                 num_lines: lines as u16,
                 num_cols: cols as u16,
                 cell_width: cell.0 as u16,
@@ -809,12 +811,18 @@ impl Focusable for Terminal {
 
 #[cfg(test)]
 mod tests {
-    use super::{SHELL_KEYS, Terminal, encode, hsla, palette};
+    use super::{
+        DEFAULT, Flags, Msg, Proxy, SHELL_KEYS, Session, Size, Terminal, encode, hsla, palette,
+    };
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
-    use alacritty_terminal::term::TermMode;
+    use alacritty_terminal::sync::FairMutex;
+    use alacritty_terminal::term::{Config, Term, TermMode};
     use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
-    use gpui_kit::Keystroke;
+    use gpui_kit::{Entity, Keystroke, Modifiers, Task, TestAppContext, VisualTestContext};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
 
     fn key(s: &'static str) -> Vec<u8> {
         encode(&Keystroke::parse(s).unwrap(), TermMode::NONE).unwrap_or_default()
@@ -885,6 +893,92 @@ mod tests {
         );
     }
 
+    /// The text on the screen.
+    fn screen(t: &Terminal) -> String {
+        let Some(s) = &t.session else {
+            return String::new();
+        };
+        let term = s.term.lock();
+        let g = term.grid();
+        let line = |l| {
+            (0..g.columns())
+                .map(|c| &g[Line(l as i32)][Column(c)])
+                .filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER))
+                .map(|c| c.c)
+                .collect::<String>()
+        };
+        (0..g.screen_lines())
+            .map(line)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// A terminal that has the keys, and what it has sent, with no shell to take it.
+    fn no_shell(
+        cx: &mut TestAppContext,
+    ) -> (
+        Entity<Terminal>,
+        Rc<RefCell<Vec<u8>>>,
+        &mut VisualTestContext,
+    ) {
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(crate::ui::settings::AppSettings::default());
+        });
+        let sent = Rc::new(RefCell::new(vec![]));
+        let to = sent.clone();
+        let (term, cx) = cx.add_window_view(|window, cx| {
+            let (cols, lines) = DEFAULT;
+            let proxy = Proxy(futures::channel::mpsc::unbounded().0);
+            let term = Term::new(Config::default(), &Size { cols, lines }, proxy);
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            Terminal {
+                cwd: Default::default(),
+                session: Some(Session {
+                    term: Arc::new(FairMutex::new(term)),
+                    send: Box::new(move |msg| {
+                        if let Msg::Input(bytes) = msg {
+                            to.borrow_mut().extend_from_slice(&bytes);
+                        }
+                    }),
+                    _events: Task::ready(()),
+                }),
+                error: None,
+                exited: false,
+                title: Default::default(),
+                focus,
+                bounds: Default::default(),
+                cell: (8.0, 17.0),
+                size: DEFAULT,
+                selecting: false,
+                scrolled: 0.0,
+            }
+        });
+        (term, sent, cx)
+    }
+
+    /// `text` from the system's input method, through the window: on a key the terminal does not
+    /// take, as the window gives its input handler only what nothing else took.
+    fn from_input_method(text: &str, cx: &mut VisualTestContext) {
+        let key = Keystroke {
+            modifiers: Modifiers::command(),
+            key: text.into(),
+            key_char: Some(text.into()),
+        };
+        cx.update(|window, cx| window.dispatch_keystroke(key, cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn keys_and_the_input_method_reach_the_shell_once(cx: &mut TestAppContext) {
+        let (_, sent, cx) = no_shell(cx);
+        cx.simulate_keystrokes("a b enter ctrl-c");
+        assert_eq!(sent.take(), b"ab\r\x03");
+        from_input_method("你好", cx);
+        assert_eq!(sent.take(), "你好".as_bytes());
+    }
+
     /// A shell is started, typed to, and answers: `cargo test --release a_shell_runs -- --ignored
     /// --nocapture`.
     #[gpui_kit::test]
@@ -900,6 +994,7 @@ mod tests {
         });
         let dir = std::env::temp_dir();
         let (term, cx) = cx.add_window_view(|window, cx| Terminal::new(dir.clone(), window, cx));
+        cx.update(|window, cx| window.focus(&term.read(cx).focus.clone(), cx));
         // it goes on after an empty paste
         term.update_in(cx, |t, _, cx| {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
@@ -907,29 +1002,28 @@ mod tests {
             t.paste(cx);
         });
         std::thread::sleep(std::time::Duration::from_millis(300));
-        term.update(cx, |t, _| t.write(b"echo shell-says-$((6*7))\r".to_vec()));
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        loop {
-            cx.run_until_parked();
-            let seen = term.read_with(cx, |t, _| {
-                let s = t.session.as_ref().unwrap();
-                let term = s.term.lock();
-                let g = term.grid();
-                (0..g.screen_lines())
-                    .map(|l| {
-                        (0..g.columns())
-                            .map(|c| g[Line(l as i32)][Column(c)].c)
-                            .collect::<String>()
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            });
-            if seen.contains("shell-says-42") {
-                break;
+        let wait = |cx: &mut VisualTestContext, what: &str, done: &dyn Fn(&Terminal) -> bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !term.read_with(cx, |t, _| done(t)) {
+                let seen = term.read_with(cx, |t, _| screen(t));
+                assert!(std::time::Instant::now() < until, "no {what}:\n{seen}");
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                cx.run_until_parked();
             }
-            assert!(std::time::Instant::now() < until, "no answer:\n{seen}");
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
+        };
+        term.update(cx, |t, _| t.write(b"echo shell-says-$((6*7))\r".to_vec()));
+        wait(cx, "answer", &|t| screen(t).contains("shell-says-42"));
+        term.update(cx, |t, _| t.write("printf '<%s>\\n' "));
+        from_input_method("你好", cx);
+        term.update(cx, |t, _| t.write("\r"));
+        wait(cx, "text from the input method", &|t| {
+            screen(t).contains("<你好>")
+        });
+        // the shell ended, and Enter starts another
+        term.update(cx, |t, _| t.write("exit\r"));
+        wait(cx, "end", &|t| t.exited && t.session.is_none());
+        cx.simulate_keystrokes("enter");
+        assert!(term.read_with(cx, |t, _| !t.exited && t.session.is_some()));
         assert_eq!(term.read_with(cx, |t, _| t.cell.1), 27.0, "a line at 20 px");
     }
 
@@ -938,7 +1032,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn icons_come_from_the_font_of_icons() {
-        use super::{Flags, cell_face};
+        use super::cell_face;
         use crate::ui::{MONO, TERMINAL_FONT, TERMINAL_ICONS};
         use gpui_kit::{TextRun, WindowTextSystem, font, px};
         crate::ui::with_mac_fonts(|cx| {
