@@ -395,3 +395,35 @@ impl Doc {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::insert_menu::tests::doc;
+    use gpui_kit::TestAppContext;
+
+    /// Replace, one match at a time, goes on after what it wrote, which may hold the word again;
+    /// each is an undo step.
+    #[gpui_kit::test]
+    fn replace_goes_on_to_the_next_match(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("replace", "A cat, a cat.", cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            d.open_find(true, window, cx);
+            let f = d.find.as_ref().unwrap();
+            let (query, with) = (f.query.clone(), f.with.clone());
+            query.update(cx, |s, cx| s.set_text("cat", cx));
+            with.update(cx, |s, cx| s.set_text("cats", cx));
+            d.refind(cx);
+            d.replace_current(window, cx);
+            assert_eq!(d.source, base, "the first is only shown");
+            d.replace_current(window, cx);
+            assert_eq!(d.source, base.replacen("cat", "cats", 1));
+            d.replace_current(window, cx);
+            assert_eq!(d.source, base.replace("cat", "cats"));
+            d.undo(window, cx);
+            assert_eq!(d.source, base.replacen("cat", "cats", 1));
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+        });
+    }
+}

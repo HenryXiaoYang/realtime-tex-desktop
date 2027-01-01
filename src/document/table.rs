@@ -1057,6 +1057,7 @@ pub fn apply(src: &str, mut changes: Vec<Change>) -> String {
 mod tests {
     use super::*;
     use crate::document::classes::BOOKTABS;
+    use crate::document::scan::uncommented;
 
     #[test]
     fn a_rows_end_is_not_the_backslash_of_a_command() {
@@ -1174,6 +1175,63 @@ mod tests {
             (1, n),
             "{out}"
         );
+    }
+
+    #[test]
+    #[ignore = "bug A14: the last row's end goes into the comment after it"]
+    fn lines_go_on_a_table_that_ends_in_a_comment() {
+        for (style, want) in [
+            (
+                "all",
+                "\\begin{tabular}{|l|l|}\\hlineA&B\\\\\\hlineC&D\\\\\\hline\\end{tabular}",
+            ),
+            (
+                "journal",
+                "\\begin{tabular}{ll}\\topruleA&B\\\\\\midruleC&D\\\\\\bottomrule\\end{tabular}",
+            ),
+        ] {
+            for src in [&uncommented(COMMENTED), COMMENTED] {
+                let t = table(src);
+                let out = apply(src, t.set_lines(src, style, &BOOKTABS).unwrap());
+                let read: String = uncommented(&out).split_whitespace().collect();
+                assert_eq!(read, want, "{out}");
+                assert_eq!(out.contains("% last"), src.contains("% last"), "{out}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "bug A15: a column is put in the middle of `S[..]`, `D{.}{.}{2}` or `*{3}{c}`"]
+    fn a_column_goes_beside_one_with_arguments() {
+        let (s, d) = ("S[table-format=1.2]", "D{.}{.}{2}");
+        let (add, cut) = (Table::insert_col, Table::del_col);
+        for (spec, act, col, want) in [
+            ("lp{2cm}", add as fn(&_, &_, _) -> _, 2, "lp{2cm}l"),
+            ("lp{2cm}", cut, 1, "l"),
+            (&format!("l{s}"), add, 1, &format!("ll{s}")),
+            (&format!("l{s}"), add, 2, &format!("l{s}l")),
+            (&format!("l{s}"), cut, 1, "l"),
+            (&format!("{s}l"), cut, 1, s),
+            (&format!("l{d}"), add, 2, &format!("l{d}l")),
+            (&format!("l{d}"), cut, 1, "l"),
+            ("*{2}{c}", add, 1, "clc"),
+            ("*{2}{c}", add, 2, "ccl"),
+            ("*{2}{c}", cut, 0, "c"),
+        ] {
+            let src = format!("\\begin{{tabular}}{{{spec}}}\n  1 & 2 \\\\\n\\end{{tabular}}");
+            let out = apply(&src, act(&table(&src), &src, col).unwrap());
+            assert_eq!(spelled_out(&out[table(&out).spec]), want, "{spec}");
+        }
+        // (nor does a grid go through it)
+        for (spec, want) in [
+            ("lp{2cm}", "|l|p{2cm}|"),
+            (&format!("l{s}"), &format!("|l|{s}|")),
+            (&format!("l{d}"), &format!("|l|{d}|")),
+        ] {
+            let src = format!("\\begin{{tabular}}{{{spec}}}\n  1 & 2 \\\\\n\\end{{tabular}}");
+            let out = apply(&src, table(&src).set_lines(&src, "all", &BOOKTABS).unwrap());
+            assert_eq!(out[table(&out).spec], *want);
+        }
     }
 
     #[test]

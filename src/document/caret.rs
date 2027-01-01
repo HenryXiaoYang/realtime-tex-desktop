@@ -1735,7 +1735,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::document::scan::balanced;
+    use crate::document::scan::{balanced, uncommented};
 
     #[test]
     fn a_kept_item_is_not_joined_to_the_text_after_it() {
@@ -1832,6 +1832,19 @@ mod tests {
         assert!(item_at("\\begin{itemize}\\itemsep0pt x", 20).is_none());
     }
 
+    const NESTED: &str = "\\begin{itemize}\n  \\item one\n  \\begin{enumerate}\n    \\item two\n  \\end{enumerate}\n  \\item three\n\\end{itemize}";
+
+    #[test]
+    fn an_item_with_a_list_in_it_ends_after_that_list() {
+        let it = item_at(NESTED, NESTED.find("one").unwrap()).unwrap();
+        assert_eq!(it.list, 0..NESTED.len());
+        assert!(!it.last);
+        assert_eq!(
+            &NESTED[it.text],
+            "one\n  \\begin{enumerate}\n    \\item two\n  \\end{enumerate}"
+        );
+    }
+
     #[test]
     fn enter_adds_an_item_and_leaves_on_an_empty_one() {
         let off = LIST.find("one").unwrap() + 3;
@@ -1873,6 +1886,16 @@ mod tests {
         // the first item cannot nest
         let it = item_at(LIST, LIST.find("one").unwrap()).unwrap();
         assert!(indent_item(LIST, &it, 0).is_none());
+    }
+
+    #[test]
+    fn tab_after_a_nested_list_joins_that_list() {
+        let off = NESTED.find("three").unwrap();
+        let it = item_at(NESTED, off).unwrap();
+        assert_eq!(
+            apply(NESTED, &indent_item(NESTED, &it, off).unwrap()),
+            "\\begin{itemize}\n  \\item one\n  \\begin{enumerate}\n    \\item two\n    \\item |three\n  \\end{enumerate}\n\\end{itemize}"
+        );
     }
 
     #[test]
@@ -2204,6 +2227,15 @@ mod tests {
     }
 
     #[test]
+    fn a_brace_in_a_comment_is_not_kept() {
+        assert_eq!(
+            del("\\textbf{|one % old}\ntwo |three} four"),
+            "\\textbf{|three} four"
+        );
+        assert_eq!(del("a |b % {x\nc| d"), "a | d");
+    }
+
+    #[test]
     fn deleting_a_selection_keeps_markup_it_only_partly_holds() {
         assert_eq!(del("plain te|xt and mo|re"), "plain te|re");
         // all of a command inside goes; a group's end outside stays
@@ -2373,5 +2405,65 @@ mod tests {
         assert!(is_prose("\\textbf{Note:} text"));
         assert!(!is_prose("\\section{A}"));
         assert!(!is_prose("\\textbfx"));
+    }
+
+    #[test]
+    #[ignore = "bug A6: an item joined to one that ends in a comment becomes part of the comment"]
+    fn an_item_joined_after_a_comment_keeps_its_words() {
+        let src = "\\begin{itemize}\n\\item one % note\n\\item two words\n\\end{itemize}";
+        let off = src.find("two").unwrap();
+        let it = item_at(src, off).unwrap();
+        let out = apply(src, &backspace_item(src, &it, off).unwrap());
+        assert_eq!(
+            out.replace('|', ""),
+            "\\begin{itemize}\n\\item one % note\ntwo words\n\\end{itemize}"
+        );
+        // (what is typed next is printed too)
+        assert!(uncommented(&out).contains('|'), "{out}");
+    }
+
+    #[test]
+    #[ignore = "bug A20: the second half of a split list loses the list's options"]
+    fn a_split_list_keeps_its_options() {
+        type Act = fn(&str, &Item, usize) -> Option<Edit>;
+        for options in ["", "[label=(\\alph*)]", "[label={[\\arabic*]}]"] {
+            let list =
+                |items: &str| format!("\\begin{{enumerate}}{options}\n{items}\n\\end{{enumerate}}");
+            let nested = |inner: &str| format!("\\begin{{itemize}}\n{inner}\n\\end{{itemize}}");
+            let (one, two) = (list("\\item one"), list("\\item two"));
+            for (act, src, want) in [
+                (
+                    backspace_item as Act,
+                    list("\\item |one\n\\item two"),
+                    format!("|one\n\n{two}"),
+                ),
+                (
+                    enter_in_item,
+                    list("\\item one\n\\item |\n\\item two"),
+                    format!("{one}\n\n|\n\n{two}"),
+                ),
+                (
+                    outdent_item,
+                    nested(&format!(
+                        "\\item top\n{}",
+                        list("\\item one\n\\item |mid\n\\item two")
+                    )),
+                    nested(&format!("\\item top\n{one}\n\\item |mid\n{two}")),
+                ),
+                // nothing left of it: no list without an item, which LaTeX stops at
+                (backspace_item, list("\\item |one"), "|one".into()),
+                (enter_in_item, list("\\item |"), "|".into()),
+                (
+                    enter_in_item,
+                    list("\\item |\n\\item two"),
+                    format!("|\n\n{two}"),
+                ),
+            ] {
+                let off = src.find('|').unwrap();
+                let s = src.replace('|', "");
+                let it = item_at(&s, off).unwrap();
+                assert_eq!(apply(&s, &act(&s, &it, off).unwrap()), want, "{src}");
+            }
+        }
     }
 }

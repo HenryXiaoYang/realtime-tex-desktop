@@ -288,4 +288,48 @@ mod tests {
         out.replace_range(r, &t);
         assert_eq!(out, "Some \\textbf{strong} text");
     }
+
+    #[test]
+    #[ignore = "bug A8: words on a line of their own leave a blank line, a paragraph break, when deleted"]
+    fn a_line_deleted_leaves_no_paragraph_break() {
+        // the paragraphs TeX makes of `tex`
+        let paragraphs = |tex: &str| -> Vec<String> {
+            let lines: Vec<&str> = tex.lines().map(str::trim).collect();
+            let all = lines.join("\n");
+            let words = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
+            let paras = all.split("\n\n").map(words);
+            paras.filter(|p| !p.is_empty()).collect()
+        };
+        for (src, want) in [
+            ("One here. Gone. Two here.", &["One here. Two here."][..]),
+            (
+                "One here.\n\nGone.\n\nTwo here.",
+                &["One here.", "Two here."],
+            ),
+            ("One here.\nGone.\n\nTwo here.", &["One here.", "Two here."]),
+            ("One here.\nGone.\nTwo here.", &["One here. Two here."]),
+            (
+                "  One here.\n  Gone.\n  Two here.",
+                &["One here. Two here."],
+            ),
+            (
+                "One here.\nGone.\nGone.\nTwo here.",
+                &["One here. Two here."],
+            ),
+            (
+                "Start \\textbf{One here.\nGone.\nTwo here.} end.",
+                &["Start \\textbf{One here. Two here.} end."],
+            ),
+        ] {
+            let (mut deleted, mut replaced) = (src.to_string(), src.to_string());
+            for m in find(src, &whole(src), "Gone.", true).into_iter().rev() {
+                let e = delete_range(&deleted, m.start, m.end);
+                deleted.replace_range(e.range, &e.text);
+                let (range, text) = replace(src, m, "");
+                replaced.replace_range(range, &text);
+            }
+            assert_eq!(paragraphs(&deleted), want, "deleted from {src:?}");
+            assert_eq!(paragraphs(&replaced), want, "replaced in {src:?}");
+        }
+    }
 }

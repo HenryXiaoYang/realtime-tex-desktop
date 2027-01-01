@@ -261,4 +261,23 @@ mod tests {
             .contains("\\caption{50\\% \\& \\#1 {x} $y_2$ a\\_b}")
         );
     }
+
+    #[test]
+    #[ignore = "bug A7: a `_` or `^` in a key or in \\(..\\) is escaped, and LaTeX stops"]
+    fn a_caption_keeps_the_keys_in_it() {
+        for (typed, want) in [
+            ("a_b at $x_1^2$", "a\\_b at $x_1^2$"),
+            (
+                "As in \\ref{fig:my_plot}, after \\cite{smith_2020}",
+                "As in \\ref{fig:my_plot}, after \\cite{smith_2020}",
+            ),
+            (
+                "a_b \\citep[see][p.~5]{smith_2020,lee_21}",
+                "a\\_b \\citep[see][p.~5]{smith_2020,lee_21}",
+            ),
+            ("a_b at \\(x_1^2\\)", "a\\_b at \\(x_1^2\\)"),
+        ] {
+            assert_eq!(tex_text(typed).as_deref(), Some(want));
+        }
+    }
 }

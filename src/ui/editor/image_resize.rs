@@ -547,8 +547,10 @@ impl Doc {
 }
 
 #[cfg(test)]
-mod turn_tests {
-    use super::turn_angle;
+mod tests {
+    use super::super::insert_menu::tests::{TAIL, doc};
+    use super::{Doc, Grip, ImageBox, Resizing, SP_PER_BP, Turning, page_px, turn_angle};
+    use gpui_kit::{Bounds, TestAppContext, point, px};
 
     const C: (f64, f64) = (1000.0, 1000.0);
 
@@ -588,5 +590,73 @@ mod turn_tests {
     fn other_angles_come_in_whole_degrees() {
         let a = turn_angle(C, (1000.0 + 800.0 * 0.2588, 1000.0 - 800.0 * 0.9659));
         assert_eq!(a, -15.0);
+    }
+
+    /// A picture's handle dragged writes what it changed, as one undo step; a click on it writes
+    /// nothing. Turned back to straight, the angle goes.
+    #[gpui_kit::test]
+    fn a_resize_is_written_once(cx: &mut TestAppContext) {
+        let figure = |opts: &str| {
+            format!("\\begin{{figure}}\n  \\includegraphics[{opts}]{{my pic.png}}\n\\end{{figure}}")
+        };
+        let bp = |v: f64| v * SP_PER_BP;
+        let (doc, cx) = doc("resize", &figure(r"width=0.5\linewidth, angle=30"), cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            d.page_bounds.set(vec![(1, Bounds::default())]);
+            let pos = |d: &Doc, x: f64, y: f64| {
+                let at = |v| px(page_px(bp(v), d.zoom));
+                point(at(x), at(y))
+            };
+            // (a size loads graphicx, if need be)
+            let body = |d: &Doc| {
+                let (_, body) = d.source.split_once("\\begin{document}\n").unwrap();
+                body.strip_suffix(TAIL).unwrap().to_string()
+            };
+            // 50 by 40 on a line 100 wide (bp)
+            let img = ImageBox {
+                page: 1,
+                start: d.blocks[0].range.start,
+                rect: [0.0, 0.0, bp(50.0), bp(40.0)],
+                line: (0.0, bp(100.0)),
+                centered: false,
+                percent: 50.0,
+                height_set: false,
+                angle: 30.0,
+            };
+            for (grip, to, want) in [
+                (Grip::SE, (50.0, 40.0), r"width=0.5\linewidth, angle=30"),
+                (Grip::SE, (60.0, 48.0), r"width=0.6\linewidth, angle=30"),
+                // (40 bp are 1.41 cm)
+                (
+                    Grip::new(1, 0),
+                    (60.0, 20.0),
+                    r"width=0.6\linewidth, angle=30, height=1.41cm",
+                ),
+            ] {
+                d.select_block(0, cx);
+                d.resizing = Some(Resizing::held(img.clone(), grip));
+                // (on the way it goes further)
+                d.resize_to(1, pos(d, 80.0, 64.0), cx);
+                d.resize_to(1, pos(d, to.0, to.1), cx);
+                d.resize_end(cx);
+                assert_eq!(body(d), figure(want), "{grip:?} {to:?}");
+                let steps = usize::from(d.source != base);
+                assert_eq!(d.source.steps().len(), steps, "{grip:?} {to:?}");
+                d.undo(window, cx);
+                assert_eq!(d.source, base);
+            }
+            d.select_block(0, cx);
+            d.turning = Some(Turning::new(img.clone()));
+            d.turn_end(cx);
+            assert_eq!(d.source, base, "a click on the round handle");
+            assert!(d.source.steps().is_empty());
+            d.turning = Some(Turning::new(img));
+            d.turn_to(1, pos(d, 25.0, -60.0), cx);
+            d.turn_end(cx);
+            assert_eq!(body(d), figure(r"width=0.5\linewidth"));
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+        });
     }
 }

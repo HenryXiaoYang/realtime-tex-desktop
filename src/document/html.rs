@@ -335,4 +335,32 @@ mod tests {
         assert_eq!(tex(word), "\\textbf{Bold} plain");
         assert_eq!(tex("<meta charset='utf-8'><span>plain</span>"), "plain");
     }
+
+    /// Google Docs wraps what it copies in a `<b>` that is not bold.
+    #[test]
+    #[ignore = "bug A18: a paste from Google Docs is one \\textbf{} over its paragraphs"]
+    fn a_paste_from_docs_is_not_all_bold() {
+        let docs = |inner: &str| {
+            format!(
+                "<meta charset=\"utf-8\"><b style=\"font-weight:normal;\" id=\"docs-internal-guid-1a2b\">{inner}</b>"
+            )
+        };
+        let par = |weight: &str, text: &str| {
+            format!("<p dir=\"ltr\"><span style=\"font-weight:{weight};\">{text}</span></p>")
+        };
+        let (one, two) = (par("400", "One here."), par("700", "Two here."));
+        assert_eq!(tex(&one), "One here.");
+        assert_eq!(tex(&docs("<span>plain words</span>")), "plain words");
+        // (an empty line is no paragraph, and no `\\` of its own)
+        for gap in ["", "<br />", "<p><br></p>"] {
+            assert_eq!(
+                tex(&docs(&format!("{one}{gap}{two}"))),
+                "One here.\n\n\\textbf{Two here.}"
+            );
+            assert_eq!(
+                tex(&format!("{one}{gap}{two}")),
+                "One here.\n\n\\textbf{Two here.}"
+            );
+        }
+    }
 }

@@ -1363,6 +1363,59 @@ mod tests {
         assert_eq!(m.deletion(stop(&m, p), true, src), None);
     }
 
+    /// What a Backspace (`back`) or Delete removes at source offset `off` of `src`, printed as `page`.
+    fn deleted(page: &str, src: &str, off: usize, back: bool) -> Option<Range<usize>> {
+        let m = crate::document::caret::char_map(&glyph_text_of(&[&row(page, 100.0)]), src, 0);
+        let stop = m.stops.iter().position(|s| s.off == off).expect("a stop");
+        m.deletion(stop, back, src)
+    }
+
+    #[test]
+    fn backspace_never_joins_a_word_to_a_command() {
+        // the one space ends `\small`, which goes with it
+        let src = "a {\\small x} b";
+        assert_eq!(deleted("a x b", src, 10, true), Some(3..10));
+        // of two, the first stays
+        let src = "a {\\small  x} b";
+        assert_eq!(deleted("a x b", src, 11, true), Some(10..11));
+    }
+
+    #[test]
+    fn of_two_formulas_side_by_side_the_one_at_the_caret_goes() {
+        assert_eq!(deleted("a m vb", "a $m$ $v$b", 9, true), Some(6..9));
+        assert_eq!(deleted("am v b", "a$m$ $v$ b", 1, false), Some(1..4));
+    }
+
+    /// As in a list item, where the formula is no block of its own.
+    #[test]
+    fn a_display_formula_in_a_block_goes_whole() {
+        let src = "So\n\\[ ab \\]\nend";
+        assert_eq!(deleted("So ab end", src, 8, true), Some(3..11));
+        assert_eq!(deleted("So ab end", src, 6, false), Some(3..11));
+    }
+
+    #[test]
+    fn a_ligature_is_its_letters_in_the_source() {
+        let (page, src) = (
+            "ﬁrst ﬂow oﬃce aﬀect baﬄe",
+            "first flow office affect baffle",
+        );
+        let gt = glyph_text_of(&[&row(page, 100.0)]);
+        assert_eq!(text(&gt), src);
+        let each: Vec<_> = (0..src.len()).map(|i| Some(i..i + 1)).collect();
+        assert_eq!(char_sources(&gt, src), each);
+        // a click in its left half and in its right half
+        for (x, letter) in [(1.25, 0), (3.75, 1)] {
+            assert_eq!(char_at(&gt, x * PT, 98.0 * PT).unwrap().0, letter);
+        }
+        let m = crate::document::caret::char_map(&gt, src, 0);
+        assert!(
+            [0, 1, 2]
+                .iter()
+                .all(|at| m.stops.iter().any(|s| s.off == *at))
+        );
+    }
+
     #[test]
     fn macro_text_maps_after_the_text_before_it() {
         let src = "see Section~\\ref{sec:intro} for more";

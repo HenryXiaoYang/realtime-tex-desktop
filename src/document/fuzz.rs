@@ -2,10 +2,11 @@
 // bits of real TeX (comments, escapes, multi-byte text, `\multicolumn`, nested groups, junk), every
 // edit tried at every place, and what must hold afterwards checked: no panic, every range lands
 // on a character boundary and edits do not overlap, braces stay balanced, and the words on the
-// page are the words that were there. The generator is seeded, so a failure replays.
+// page are the words that were there, for LaTeX too, which reads no comments. The generator is
+// seeded, so a failure replays.
 use super::Preview;
 use super::format::{self, Align, Font, Size, Style as Para};
-use super::scan::balanced;
+use super::scan::{balanced, comment_start, group_close};
 use super::table::{self, Change};
 use super::tikz::{self, Shape, Style as Draw};
 use crate::engine::{ByteRange, Fragment, Placement, Span};
@@ -42,13 +43,190 @@ impl Rng {
     }
 }
 
+/// The live bugs found here: how the failures they make start, and what must be in the input for it
+/// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
+/// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
+const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
+    ("A3", "style normal: a label is gone", a_heading),
+    ("A3", "style quote: a label is gone", a_heading),
+    ("A3", "style section: a label is gone", a_heading),
+    ("A5", "deletion: a line goes into a comment", a_note),
+    (
+        "A6",
+        "item backspace: a brace goes into a comment",
+        a_note_above,
+    ),
+    (
+        "A6",
+        "item backspace: text goes into or out of a comment",
+        a_note_above,
+    ),
+    (
+        "A8",
+        "delete range: one paragraph became two",
+        whole_lines_selected,
+    ),
+    (
+        "A8",
+        "delete range: a paragraph ends in a command's argument",
+        whole_lines_selected,
+    ),
+    (
+        "A8",
+        "replace: one paragraph became two",
+        whole_lines_selected,
+    ),
+    (
+        "A8",
+        "replace: a paragraph ends in a command's argument",
+        whole_lines_selected,
+    ),
+    (
+        "A13",
+        "style section: a brace goes into a comment",
+        a_note_last,
+    ),
+    (
+        "A35",
+        "line break: a paragraph ends in a command's argument",
+        at_a_line_end,
+    ),
+    ("A35", "line break: one paragraph became two", at_a_line_end),
+    (
+        "A35",
+        "soft enter: a paragraph ends in a command's argument",
+        at_a_line_end,
+    ),
+    (
+        "A36",
+        "item backspace: a list does not start with an item",
+        with_options,
+    ),
+    (
+        "A36",
+        "item outdent: a list does not start with an item",
+        with_options,
+    ),
+    ("A17", "set numbered: an alignat loses its columns", any),
+    ("A34", "set label: an alignat loses its columns", any),
+    (
+        "A14",
+        "set_lines all: LaTeX reads other cells",
+        a_note_in_the_last_row,
+    ),
+    (
+        "A14",
+        "set_lines journal: LaTeX reads other cells",
+        a_note_in_the_last_row,
+    ),
+    (
+        "A18",
+        "html_to_tex: a paragraph ends in a command's argument",
+        a_block_in_a_format,
+    ),
+    (
+        "A18",
+        "html_to_tex: a paragraph starts with a line break",
+        |h| h.contains("<br"),
+    ),
+    ("A20", "item backspace: a list loses its options", any),
+    ("A20", "item enter: a list loses its options", any),
+    ("A20", "item outdent: a list loses its options", any),
+];
+
+fn any(_: &str) -> bool {
+    true
+}
+
+fn a_heading(src: &str) -> bool {
+    src.trim_start_matches(OPEN).starts_with("\\section")
+}
+
+fn with_options(src: &str) -> bool {
+    src.contains("\\begin{enumerate}[")
+}
+
+fn a_note(src: &str) -> bool {
+    src.lines().any(|l| comment_start(l).is_some())
+}
+
+/// A comment ends what stands above an item that begins before the caret.
+fn a_note_above(src: &str) -> bool {
+    let head = src.split(OPEN).next().unwrap();
+    let mut items = head.match_indices("\\item");
+    items.any(|(i, _)| head[..i].trim_end().lines().last().is_some_and(a_note))
+}
+
+/// No words after the last comment; in a heading one anywhere, as its title may have it.
+fn a_note_last(src: &str) -> bool {
+    if a_heading(src) {
+        return a_note(src);
+    }
+    let src = src.replace(CLOSE, "");
+    let lines: Vec<&str> = src.lines().collect();
+    let last = lines.iter().rposition(|l| comment_start(l).is_some());
+    last.is_some_and(|i| words(&lines[i + 1..].concat()).is_empty())
+}
+
+fn a_note_in_the_last_row(src: &str) -> bool {
+    a_note(src.rsplit("\\\\").next().unwrap())
+}
+
+/// Nothing else is printed on the lines the selection begins and ends in.
+fn whole_lines_selected(src: &str) -> bool {
+    let (head, tail) = (src.split(OPEN).next(), src.split(CLOSE).next_back());
+    let line = [
+        head.unwrap().rsplit('\n').next(),
+        tail.unwrap().split('\n').next(),
+    ];
+    line.iter().all(|l| letters(l.unwrap()).is_empty())
+}
+
+fn at_a_line_end(src: &str) -> bool {
+    let after = src.split(OPEN).next_back().unwrap();
+    let line = after.split_once('\n');
+    line.is_some_and(|(rest, _)| letters(&read(rest)).is_empty())
+}
+
+/// Something is opened that formats words, and a block or a break comes after it.
+fn a_block_in_a_format(html: &str) -> bool {
+    let formats = [
+        "<h", "<pre", "<b>", "<strong", "<i>", "<em", "<u>", "<code", "<span", "<font",
+    ];
+    let blocks = [
+        "<p", "</p", "<br", "<h", "</h", "<ul", "</ul", "<ol", "</ol", "<li", "</li", "<pre",
+        "</pre", "<table", "<td", "</t", "<div", "</div", "<block", "</block",
+    ];
+    let first = formats.iter().filter_map(|t| html.find(t)).min();
+    first.is_some_and(|i| blocks.iter().any(|t| html[i + 2..].contains(t)))
+}
+
 /// What went wrong, by kind: the shortest input that did it.
-#[derive(Default)]
-struct Failures(BTreeMap<String, String>);
+struct Failures {
+    found: BTreeMap<String, String>,
+    bug: &'static str,
+}
 
 impl Failures {
+    fn of(bug: &'static str) -> Self {
+        Failures {
+            found: BTreeMap::new(),
+            bug,
+        }
+    }
+
+    fn known(&self, kind: &str, input: &str) -> bool {
+        let src = input.split("\n=> ").next().unwrap();
+        let mut others = KNOWN.iter().filter(|k| k.0 != self.bug);
+        others.any(|(_, start, has)| kind.starts_with(start) && has(src))
+    }
+
     fn note(&mut self, kind: impl Into<String>, input: &str) {
-        let kept = self.0.entry(kind.into()).or_insert_with(|| input.into());
+        let kind = kind.into();
+        if self.known(&kind, input) {
+            return;
+        }
+        let kept = self.found.entry(kind).or_insert_with(|| input.into());
         if input.len() < kept.len() {
             *kept = input.into();
         }
@@ -74,14 +252,14 @@ impl Failures {
     }
 
     fn report(self) {
-        if self.0.is_empty() {
+        if self.found.is_empty() {
             return;
         }
         let mut out = String::new();
-        for (kind, input) in &self.0 {
+        for (kind, input) in &self.found {
             out.push_str(&format!("\n- {kind}\n  input: {input:?}\n"));
         }
-        panic!("{} kinds of failure:{out}", self.0.len());
+        panic!("{} kinds of failure:{out}", self.found.len());
     }
 }
 
@@ -130,6 +308,15 @@ fn changes_fit(f: &mut Failures, what: &str, src: &str, ch: &[Change]) -> bool {
 
 /// What a reader sees of `s`: its capital letters and non-ASCII text, commands left out.
 fn words(s: &str) -> String {
+    shown(s, |c| c.is_ascii_uppercase() || !c.is_ascii())
+}
+
+/// All the letters and digits of `s`, commands left out.
+fn letters(s: &str) -> String {
+    shown(s, char::is_alphanumeric)
+}
+
+fn shown(s: &str, seen: fn(char) -> bool) -> String {
     let mut out = String::new();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -141,11 +328,91 @@ fn words(s: &str) -> String {
             } else {
                 chars.next();
             }
-        } else if c.is_ascii_uppercase() || !c.is_ascii() {
+        } else if seen(c) {
             out.push(c);
         }
     }
     out
+}
+
+/// `tex` as LaTeX reads it: a comment goes with its line end and the spaces that start the next
+/// line, and a line with nothing on it ends the paragraph.
+fn read(tex: &str) -> String {
+    let (mut out, mut noted) = (String::new(), false);
+    for line in tex.split_inclusive('\n') {
+        if line.trim().is_empty() && line.ends_with('\n') {
+            out.push_str("\n\n");
+            noted = false;
+            continue;
+        }
+        let line = if noted { line.trim_start() } else { line };
+        let note = comment_start(line);
+        out.push_str(&line[..note.unwrap_or(line.len())]);
+        noted = note.is_some();
+    }
+    out
+}
+
+/// Whether a brace, a bracket or an environment of `tex`, as read, has no other half.
+fn broken(tex: &str) -> bool {
+    !balanced(tex) || tex.matches('[').count() != tex.matches(']').count()
+}
+
+/// Whether a comment of `src` has more in it in `out`.
+fn swallows(src: &str, out: &str) -> bool {
+    let notes = |t: &str| -> Vec<String> {
+        let notes = t
+            .lines()
+            .filter_map(|l| Some(l[comment_start(l)?..].trim_end().to_string()));
+        notes.collect()
+    };
+    let had = notes(src);
+    let new = notes(out).into_iter().filter(|n| !had.contains(n));
+    new.into_iter()
+        .any(|n| had.iter().any(|h| n.starts_with(h)))
+}
+
+/// Whether a list of `tex`, as read, starts with something else than an item, or has nothing in it.
+fn itemless(tex: &str) -> bool {
+    ["\\begin{itemize}", "\\begin{enumerate}"]
+        .iter()
+        .any(|begin| {
+            let mut lists = tex.split(begin).skip(1);
+            lists.any(|l| {
+                !l.trim_start_matches("[label=(\\alph*)]")
+                    .trim_start()
+                    .starts_with("\\item")
+            })
+        })
+}
+
+/// Whether a paragraph of `tex`, as read, ends in the argument of a command that takes one
+/// paragraph only.
+fn ends_in_argument(tex: &str) -> bool {
+    let commands = [
+        "\\textbf{",
+        "\\textit{",
+        "\\emph{",
+        "\\texttt{",
+        "\\underline{",
+        "\\section{",
+    ];
+    commands.iter().any(|c| {
+        let mut opens = tex.match_indices(c).map(|(i, _)| i + c.len() - 1);
+        opens.any(|i| group_close(tex, i).is_some_and(|e| tex[i..e].contains("\n\n")))
+    })
+}
+
+/// How many paragraphs of `tex`, as read, have words in them.
+fn paragraphs(tex: &str) -> usize {
+    let text = tex.split("\n\n").filter(|p| !words(p).is_empty());
+    text.count()
+}
+
+/// Whether the words around `r` of `src` are still printed in `out`, where `r` was changed.
+fn around_stays(src: &str, r: &Range<usize>, out: &str, words: fn(&str) -> String) -> bool {
+    let [head, tail, all] = [&src[..r.start], &src[r.end..], out].map(|t| words(&read(t)));
+    all.len() >= head.len() + tail.len() && all.starts_with(&head) && all.ends_with(&tail)
 }
 
 // ---------------------------------------------------------------- tables
@@ -212,7 +479,10 @@ const JUNK: &[&str] = &[
     ">{",
 ];
 
-fn gen_table(r: &mut Rng) -> (String, bool) {
+/// Columns of more than a letter and its `{…}`, the last over two.
+const WIDE: &[&str] = &["S[table-format=1.2]", "D{.}{.}{2}", "*{2}{c}"];
+
+fn gen_table(r: &mut Rng, bug: &str) -> (String, bool) {
     let clean = r.chance(80);
     let cols = 1 + r.below(4);
     let mut spec = String::new();
@@ -221,8 +491,16 @@ fn gen_table(r: &mut Rng) -> (String, bool) {
         if bars {
             spec.push('|');
         }
-        for _ in 0..cols {
-            spec.push_str(r.pick(COLS));
+        let mut left = cols;
+        while left > 0 {
+            let wide = bug == "A15" && r.chance(40);
+            let col = *r.pick(if wide { WIDE } else { COLS });
+            let over = if col.starts_with('*') { 2 } else { 1 };
+            if over > left {
+                continue;
+            }
+            left -= over;
+            spec.push_str(col);
             if bars {
                 spec.push('|');
             }
@@ -294,6 +572,92 @@ fn cell_texts(src: &str, t: &table::Table) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The cells as LaTeX reads them.
+fn cells_read(src: &str) -> Vec<Vec<String>> {
+    let src = read(src);
+    table::find(&src, 0..src.len()).map_or(vec![], |t| cell_texts(&src, &t))
+}
+
+/// The letters of the columns that LaTeX makes of the table's spec: None where it stops.
+fn columns(spec: &str) -> Option<String> {
+    let (mut out, mut at) = (String::new(), 0);
+    let arg = |at: &mut usize| {
+        let open = *at;
+        *at += match spec[open..].starts_with('{') {
+            true => group_close(spec, open)? + 1 - open,
+            false => spec[open..].chars().next()?.len_utf8(),
+        };
+        Some(spec[open..*at].trim_matches(['{', '}']))
+    };
+    while let Some(c) = spec[at..].chars().next() {
+        if c == '{' {
+            out += &columns(arg(&mut at)?)?;
+            continue;
+        }
+        at += c.len_utf8();
+        // (what belongs to the letter: `p{3cm}`, `D{.}{.}{2}`, `S[table-format=1.2]`)
+        let args = match c {
+            'p' | 'm' | 'b' | '@' | '>' => 1,
+            'D' => 3,
+            _ => 0,
+        };
+        for _ in 0..args {
+            arg(&mut at)?;
+        }
+        if c == 'S' && spec[at..].starts_with('[') {
+            at += spec[at..].find(']')? + 1;
+        }
+        match c {
+            '|' | ' ' | '@' | '>' => {}
+            '*' => {
+                let times = arg(&mut at)?.parse().ok()?;
+                out += &columns(arg(&mut at)?)?.repeat(times);
+            }
+            'l' | 'c' | 'r' | 'p' | 'm' | 'b' | 'D' | 'S' => out.push(c),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Whether the table of `out`, edited from `src`, has the cells `want` for LaTeX, and the columns it
+/// had but for the one edited, `col`.
+fn table_reads(
+    f: &mut Failures,
+    what: &str,
+    src: &str,
+    out: &str,
+    mut want: Vec<Vec<String>>,
+    col: Option<usize>,
+) {
+    let input = format!("{src}\n=> {out}");
+    if !broken(&read(src)) && broken(&read(out)) {
+        f.note(format!("{what}: a brace or bracket is lost"), &input);
+    }
+    // (an empty last row prints nothing)
+    let mut cells = cells_read(out);
+    for rows in [&mut want, &mut cells] {
+        while rows.last().is_some_and(|r| r.iter().all(String::is_empty)) {
+            rows.pop();
+        }
+    }
+    if cells != want {
+        f.note(format!("{what}: LaTeX reads other cells"), &input);
+    }
+    let others = |tex: &str, new: bool| {
+        let t = table::find(tex, 0..tex.len())?;
+        let mut all: Vec<char> = columns(&tex[t.spec])?.chars().collect();
+        if let Some(col) = col.filter(|c| *c < all.len() && !new) {
+            all.remove(col);
+        }
+        Some(all)
+    };
+    let had = others(src, what == "add_col");
+    if had.is_some() && others(out, what == "del_col") != had {
+        f.note(format!("{what}: the other columns change"), &input);
+    }
+}
+
 fn table_ranges_fit(f: &mut Failures, src: &str, t: &table::Table) {
     let mut all: Vec<Range<usize>> = vec![t.spec.clone(), t.body.clone()];
     for r in &t.rows {
@@ -326,6 +690,10 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
     let (rows, cols) = (t.rows.len(), t.cols());
     let sound = clean && uniform(&t) && rows > 0;
     let before = cell_texts(src, &t);
+
+    // (LaTeX stops at a line after a row without its `\\`)
+    let ruled = |c: &String| ["line", "rule"].iter().any(|r| c.contains(r));
+    let plain = !src.contains("multicolumn") && !cells_read(src).iter().flatten().any(ruled);
 
     // reading things never panics, at any index
     f.guard("table reads", src, || {
@@ -423,6 +791,12 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
                 })
                 .flatten(),
             ),
+            (
+                "set_align",
+                f.guard("set_align", src, || t.set_align(src, col..col + 1, 'r'))
+                    .flatten()
+                    .map(|(c, _)| vec![c]),
+            ),
         ];
         for (what, res) in ops {
             let Some(ch) = res else { continue };
@@ -441,6 +815,17 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
             };
             if !(sound && col < cols) {
                 continue;
+            }
+            if plain {
+                let mut want = cells_read(src);
+                for row in &mut want {
+                    match what {
+                        "add_col" => row.insert(col, String::new()),
+                        "del_col" => drop(row.remove(col)),
+                        _ => {}
+                    }
+                }
+                table_reads(f, what, src, &out, want, Some(col));
             }
             match what {
                 "add_col" if t2.width(&out) != t.width(src) + 1 => {
@@ -471,15 +856,46 @@ fn fuzz_table_one(f: &mut Failures, src: &str, clean: bool) {
             }
         }
     }
+
+    for style in ["all", "journal", "none"] {
+        let rules = super::classes::BOOKTABS;
+        let set = f.guard("set_lines", src, || t.set_lines(src, style, &rules));
+        let Some(ch) = set
+            .flatten()
+            .filter(|ch| changes_fit(f, "set_lines", src, ch))
+        else {
+            continue;
+        };
+        if sound && plain {
+            let what = format!("set_lines {style}");
+            table_reads(f, &what, src, &after(src, ch), cells_read(src), None);
+        }
+    }
 }
 
 #[test]
 fn fuzz_tables() {
-    let mut f = Failures::default();
-    let (n, seed) = runs(4000);
+    tables(4000, "");
+}
+
+#[test]
+#[ignore = "bug A14: a row ending in a comment gets its `\\\\` in it"]
+fn fuzz_lines_under_a_last_row_with_a_comment() {
+    tables(4000, "A14");
+}
+
+#[test]
+#[ignore = "bug A15: S[..], D{..}{..}{..} and *{n}{..} are misread"]
+fn fuzz_columns_of_numbers_and_repeated_columns() {
+    tables(4000, "A15");
+}
+
+fn tables(n: usize, bug: &'static str) {
+    let mut f = Failures::of(bug);
+    let (n, seed) = runs(n);
     let mut r = Rng(0x9E37_79B9_7F4A_7C15 ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
-        let (src, clean) = gen_table(&mut r);
+        let (src, clean) = gen_table(&mut r, bug);
         fuzz_table_one(&mut f, &src, clean);
     }
     f.report();
@@ -494,6 +910,9 @@ const WORDS: &[&str] = &["AB", "CD", "E", "é日", "😀x", "ÉCOLE", "X Y"];
 struct Gen {
     s: String,
     spots: Vec<usize>,
+    bug: &'static str,
+    /// With lone braces in its comments: few, as half of the edits are not tried on them (A31).
+    lone: bool,
 }
 
 impl Gen {
@@ -506,7 +925,7 @@ impl Gen {
 
 fn gen_inline(r: &mut Rng, g: &mut Gen, depth: usize) {
     for _ in 0..1 + r.below(4) {
-        let n = if depth >= 3 { 0 } else { r.below(13) };
+        let n = if depth >= 3 { 0 } else { r.below(14) };
         let wrap = |g: &mut Gen, r: &mut Rng, open: &str| {
             g.s.push_str(open);
             gen_inline(r, g, depth + 1);
@@ -514,8 +933,11 @@ fn gen_inline(r: &mut Rng, g: &mut Gen, depth: usize) {
         };
         match n {
             0..=3 => {
-                let w = format!("{} ", r.pick(WORDS));
+                // (at times at the end of its line)
+                let line = r.chance(20);
+                let w = format!("{}{}", r.pick(WORDS), if line { "" } else { " " });
                 g.text(&w);
+                g.s.push_str(if line { "\n" } else { "" });
             }
             4 => wrap(g, r, "\\textbf{"),
             5 => wrap(g, r, "\\emph{"),
@@ -525,20 +947,37 @@ fn gen_inline(r: &mut Rng, g: &mut Gen, depth: usize) {
             9 => g.text("$x_{1}$ "),
             10 => g.text("100\\% "),
             11 => g.s.push_str("% note ZZ\n"),
+            12 if g.lone => g.s.push_str(r.pick(&["% note } ZZ\n", "% {note ZZ\n"])),
             _ => wrap(g, r, "\\uline{"),
         }
     }
 }
 
+fn gen_list(r: &mut Rng, g: &mut Gen, depth: usize) {
+    let (env, options) = *r.pick(&[("itemize", ""), ("enumerate", "[label=(\\alph*)]")]);
+    g.s.push_str(&format!("\\begin{{{env}}}{options}"));
+    for k in 0..2 + r.below(2) {
+        if g.bug == "A33" && k == 0 && r.chance(30) {
+            g.s.push_str("\n% ZZ");
+        }
+        if g.bug == "A19" && k > 0 && r.chance(30) {
+            g.s.push_str("\n% \\item ZZ");
+        }
+        g.s.push_str("\n\\item ");
+        if !r.chance(5) {
+            gen_inline(r, g, 1);
+        }
+        if depth == 0 && r.chance(30) {
+            g.s.push('\n');
+            gen_list(r, g, 1);
+        }
+    }
+    g.s.push_str(&format!("\n\\end{{{env}}}"));
+}
+
 fn gen_block(r: &mut Rng, g: &mut Gen) {
     match r.below(8) {
-        0 => {
-            g.s.push_str("\\begin{itemize}\n\\item ");
-            gen_inline(r, g, 1);
-            g.s.push_str("\n\\item ");
-            gen_inline(r, g, 1);
-            g.s.push_str("\n\\end{itemize}");
-        }
+        0 => gen_list(r, g, 0),
         1 => {
             g.s.push_str("\\begin{center}\n");
             gen_inline(r, g, 1);
@@ -548,6 +987,13 @@ fn gen_block(r: &mut Rng, g: &mut Gen) {
             g.s.push_str("\\section{");
             gen_inline(r, g, 2);
             g.s.push('}');
+            if r.chance(50) {
+                g.s.push_str("\\label{s}");
+            }
+            if g.bug == "A3" && r.chance(50) {
+                g.s.push(' ');
+                gen_inline(r, g, 1);
+            }
         }
         3 => {
             g.s.push_str("\\centering ");
@@ -558,14 +1004,21 @@ fn gen_block(r: &mut Rng, g: &mut Gen) {
             gen_inline(r, g, 1);
             g.s.push_str("\n\\end{flushright}");
         }
-        _ => gen_inline(r, g, 0),
+        _ => {
+            gen_inline(r, g, 0);
+            if r.chance(10) {
+                g.s.push_str("\\label{s}");
+            }
+        }
     }
 }
 
-fn gen_doc(r: &mut Rng) -> (String, Vec<Range<usize>>, Vec<usize>) {
+fn gen_doc(r: &mut Rng, bug: &'static str) -> (String, Vec<Range<usize>>, Vec<usize>) {
     let mut g = Gen {
         s: String::new(),
         spots: vec![],
+        bug,
+        lone: bug == "A31" || r.chance(10),
     };
     let mut blocks = vec![];
     for k in 0..1 + r.below(4) {
@@ -702,6 +1155,13 @@ fn fmt_ops() -> Vec<(String, FmtFn)> {
         Box::new(move |s, _, sel| Some(fmt(super::caret::delete_range(s, sel.start, sel.end)))),
     ));
     v.push((
+        "replace".into(),
+        Box::new(move |s, _, sel| {
+            let (range, text) = super::find::replace(s, sel, "");
+            Some(fmt(super::caret::Edit::marked(range, &text)))
+        }),
+    ));
+    v.push((
         "enter".into(),
         Box::new(move |s, b, sel| {
             super::caret::enter_in_paragraph(s, b, sel.start, false).map(fmt)
@@ -757,20 +1217,20 @@ fn fmt_ops() -> Vec<(String, FmtFn)> {
     v
 }
 
-/// What the edit gets wrong, if anything: a short, stable name for it.
-fn judge(c: &Case, name: &str, op: &FmtFn) -> Option<String> {
+/// What the edit gets wrong: a short, stable name for each thing.
+fn judge(c: &Case, name: &str, op: &FmtFn) -> Vec<String> {
     let block = 0..c.src.len();
     let res = match catch_unwind(AssertUnwindSafe(|| {
         op(&c.src, block.clone(), c.sel.clone())
     })) {
         Ok(r) => r,
-        Err(_) => return Some(format!("{name}: panics")),
+        Err(_) => return vec![format!("{name}: panics")],
     };
-    let fm = res?;
+    let Some(fm) = res else { return vec![] };
     if !on_edges(&c.src, &fm.range) {
-        return Some(format!(
+        return vec![format!(
             "{name}: range is off the text or inside a character"
-        ));
+        )];
     }
     let out = format!(
         "{}{}{}",
@@ -779,24 +1239,75 @@ fn judge(c: &Case, name: &str, op: &FmtFn) -> Option<String> {
         &c.src[fm.range.end..]
     );
     if !on_edges(&out, &fm.select) {
-        return Some(format!(
+        return vec![format!(
             "{name}: the selection after is off the new text or inside a character"
-        ));
+        )];
     }
-    if balanced(&c.src) && !balanced(&out) {
-        return Some(format!("{name}: braces or environments no longer balance"));
-    }
-    if name == "delete range" {
+    let (was, now) = (read(&c.src), read(&out));
+    let mut wrong = vec![];
+    let mut wrong_if = |is: bool, what: &str| {
+        if is {
+            wrong.push(format!("{name}: {what}"));
+        }
+    };
+    wrong_if(
+        !broken(&was) && broken(&now),
+        match swallows(&c.src, &out) {
+            true => "a brace goes into a comment",
+            false => "braces or environments no longer balance",
+        },
+    );
+    wrong_if(
+        !itemless(&was) && itemless(&now),
+        "a list does not start with an item",
+    );
+    wrong_if(
+        !ends_in_argument(&was) && ends_in_argument(&now),
+        "a paragraph ends in a command's argument",
+    );
+    if ["delete range", "replace"].contains(&name) {
         // the text around the selection stays, in order
         let (head, tail) = (words(&c.src[..c.sel.start]), words(&c.src[c.sel.end..]));
         let w = words(&out);
-        if !(w.starts_with(&head) && w.ends_with(&tail) && w.len() >= head.len() + tail.len()) {
-            return Some(format!("{name}: the text around the selection changed"));
-        }
-    } else if name != "insert block" && words(&c.src) != words(&out) {
-        return Some(format!("{name}: the words changed"));
+        wrong_if(
+            !(w.starts_with(&head) && w.ends_with(&tail) && w.len() >= head.len() + tail.len()),
+            "the text around the selection changed",
+        );
+        wrong_if(
+            !around_stays(&c.src, &c.sel, &out, words),
+            "text goes into or out of a comment",
+        );
+        wrong_if(
+            paragraphs(&now) > paragraphs(&was),
+            "one paragraph became two",
+        );
+    } else if name != "insert block" {
+        wrong_if(words(&c.src) != words(&out), "the words changed");
+        wrong_if(
+            words(&was) != words(&now),
+            "text goes into or out of a comment",
+        );
+        let labels = |t: &str| t.matches("\\label{s}").count();
+        wrong_if(labels(&now) != labels(&was), "a label is gone");
     }
-    None
+    wrong_if(
+        name == "line break" && paragraphs(&now) > paragraphs(&was),
+        "one paragraph became two",
+    );
+    if ["item enter", "item outdent", "item backspace"].contains(&name) {
+        let bare = |t: &str| {
+            let begins = t.matches("\\begin{enumerate}").count();
+            begins - t.matches("\\begin{enumerate}[").count()
+        };
+        wrong_if(
+            bare(&out) > bare(&c.src),
+            match bare(&out) > bare(&c.src) + 1 {
+                true => "more than one list loses its options",
+                false => "a list loses its options",
+            },
+        );
+    }
+    wrong
 }
 
 /// Where the group (`{…}`) opened at `open` ends.
@@ -850,10 +1361,16 @@ fn smaller(m: &str) -> Vec<String> {
             }
         }
     }
-    for w in WORDS.iter().map(|w| format!("{w} ")).chain([
+    let words = WORDS
+        .iter()
+        .flat_map(|w| [format!("{w} "), format!("{w}\n")]);
+    for w in words.chain([
         "$x_{1}$ ".into(),
         "100\\% ".into(),
         "% note ZZ\n".into(),
+        "% note } ZZ\n".into(),
+        "% {note ZZ\n".into(),
+        "\\label{s}".into(),
     ]) {
         let mut at = 0;
         while let Some(k) = m[at..].find(&w) {
@@ -866,18 +1383,18 @@ fn smaller(m: &str) -> Vec<String> {
     out
 }
 
-/// The smallest paragraph that still goes wrong the same way.
-fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str) -> Case {
+/// The smallest paragraph that still goes wrong the same way, and not by a bug known.
+fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str, f: &Failures) -> Case {
     let mut best = c;
     'again: loop {
         for t in smaller(&best.marked()) {
             let Some(cand) = Case::parse(&t) else {
                 continue;
             };
-            if !balanced(&cand.src) {
+            if broken(&read(&cand.src)) || f.known(kind, &cand.marked()) {
                 continue;
             }
-            if judge(&cand, name, op).as_deref() == Some(kind) {
+            if judge(&cand, name, op).iter().any(|k| k == kind) {
                 best = cand;
                 continue 'again;
             }
@@ -888,13 +1405,88 @@ fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str) -> Case {
 
 #[test]
 fn fuzz_formatting() {
-    let mut f = Failures::default();
-    let (n, seed) = runs(4000);
+    formatting(4300, "");
+}
+
+#[test]
+#[ignore = "bug A3: a style drops the heading's label and run-in text"]
+fn fuzz_headings_keep_their_label_and_text() {
+    formatting(1000, "A3");
+}
+
+#[test]
+#[ignore = "bug A6: an item joined to one that ends in a comment goes into it"]
+fn fuzz_items_joined_after_a_comment() {
+    formatting(1000, "A6");
+}
+
+#[test]
+#[ignore = "bug A8: a line deleted leaves a blank line"]
+fn fuzz_deleting_keeps_paragraphs_whole() {
+    formatting(1000, "A8");
+}
+
+#[test]
+#[ignore = "bug A13: the closing brace goes into the comment"]
+fn fuzz_headings_made_of_text_with_a_comment() {
+    formatting(1000, "A13");
+}
+
+#[test]
+#[ignore = "bug A19: a list taken off prints its commented-out items"]
+fn fuzz_lists_with_a_commented_item() {
+    formatting(1000, "A19");
+}
+
+#[test]
+#[ignore = "bug A20: the second half loses the options"]
+fn fuzz_a_list_split_in_two_keeps_its_options() {
+    formatting(1000, "A20");
+}
+
+#[test]
+#[ignore = "bug A31: a brace in a comment is taken for a group's"]
+fn fuzz_a_lone_brace_in_a_comment() {
+    formatting(1000, "A31");
+}
+
+#[test]
+#[ignore = "bug A33: what stands between `\\begin` and the first item is deleted"]
+fn fuzz_leaving_a_list_keeps_what_stands_before_its_items() {
+    formatting(1000, "A33");
+}
+
+#[test]
+#[ignore = "bug A35: `\\\\` and a line end, before the line end, are a blank line"]
+fn fuzz_a_line_break_at_the_end_of_a_line() {
+    formatting(1000, "A35");
+}
+
+#[test]
+#[ignore = "bug A36: a list with options left with no item stays"]
+fn fuzz_an_item_that_leaves_its_list_alone() {
+    formatting(1000, "A36");
+}
+
+/// The edits that take a lone brace in a comment for the end or the start of a group (A31).
+const COUNTS_LONE: &[&str] = &[
+    "toggle",
+    "font",
+    "enter",
+    "soft enter",
+    "line break",
+    "style",
+    "item enter",
+];
+
+fn formatting(n: usize, bug: &'static str) {
+    let mut f = Failures::of(bug);
+    let (n, seed) = runs(n);
     let mut r = Rng(0xD1B5_4A32_D192_ED03 ^ seed.wrapping_mul(0x9E37_79B9));
     let ops = fmt_ops();
     let mut seen = std::collections::BTreeSet::new();
     for _ in 0..n {
-        let (src, blocks, spots) = gen_doc(&mut r);
+        let (src, blocks, spots) = gen_doc(&mut r, bug);
         let block = blocks[r.below(blocks.len())].clone();
         let mine: Vec<usize> = spots
             .iter()
@@ -913,45 +1505,58 @@ fn fuzz_formatting() {
             _ => a.min(b)..a.max(b),
         };
         let case = Case { src: text, sel };
+        let lone = case.src.contains("% note }") || case.src.contains("% {note");
         for (name, op) in &ops {
-            let Some(kind) = judge(&case, name, op) else {
-                // done again over what it left selected (a toggle turns off, a size moves on): the
-                // paragraph must still be sound
-                let Some(fm) = op(&case.src, 0..case.src.len(), case.sel.clone()) else {
-                    continue;
-                };
-                let out = format!(
-                    "{}{}{}",
-                    &case.src[..fm.range.start],
-                    fm.text,
-                    &case.src[fm.range.end..]
-                );
-                let next = Case {
-                    src: out,
-                    sel: fm.select,
-                };
-                let again = judge(&next, name, op).or_else(|| {
-                    let cmd = name.strip_prefix("toggle ")?;
-                    let new = |s: &str| !s.contains(&format!("\\{cmd}")) && !s.contains("\\emph");
-                    let off = op(&next.src, 0..next.src.len(), next.sel.clone())?;
-                    let mut back = next.src.clone();
-                    back.replace_range(off.range, &off.text);
-                    let stays = !case.sel.is_empty() && new(&case.src) && back != case.src;
-                    stays.then(|| format!("{name}: is not taken off"))
-                });
-                if let Some(kind) = again {
-                    let kind = format!("{kind} (the second time)");
-                    if seen.insert(kind.clone()) {
-                        f.note(kind, &next.marked());
-                    }
-                }
-                continue;
-            };
-            if !seen.insert(kind.clone()) {
+            if lone && bug != "A31" && COUNTS_LONE.iter().any(|n| name.starts_with(n)) {
                 continue;
             }
-            let small = shrink(case.clone(), name, op, &kind);
-            f.note(kind, &small.marked());
+            let wrong = judge(&case, name, op);
+            for kind in &wrong {
+                if !f.known(kind, &case.marked()) && seen.insert(kind.clone()) {
+                    let small = shrink(case.clone(), name, op, kind, &f);
+                    let fm = op(&small.src, 0..small.src.len(), small.sel.clone());
+                    let mut out = small.src.clone();
+                    if let Some(fm) = fm {
+                        out.replace_range(fm.range, &fm.text);
+                    }
+                    f.note(kind, &format!("{}\n=> {out}", small.marked()));
+                }
+            }
+            if !wrong.is_empty() {
+                continue;
+            }
+            // done again over what it left selected (a toggle turns off, a size moves on): the
+            // paragraph must still be sound
+            let Some(fm) = op(&case.src, 0..case.src.len(), case.sel.clone()) else {
+                continue;
+            };
+            let out = format!(
+                "{}{}{}",
+                &case.src[..fm.range.start],
+                fm.text,
+                &case.src[fm.range.end..]
+            );
+            let next = Case {
+                src: out,
+                sel: fm.select,
+            };
+            let mut again = judge(&next, name, op);
+            if let Some(cmd) = name.strip_prefix("toggle ")
+                && let Some(off) = op(&next.src, 0..next.src.len(), next.sel.clone())
+            {
+                let new = |s: &str| !s.contains(&format!("\\{cmd}")) && !s.contains("\\emph");
+                let mut back = next.src.clone();
+                back.replace_range(off.range, &off.text);
+                if !case.sel.is_empty() && new(&case.src) && back != case.src {
+                    again.push(format!("{name}: is not taken off"));
+                }
+            }
+            for kind in again {
+                let kind = format!("{kind} (the second time)");
+                if !f.known(&kind, &next.marked()) && seen.insert(kind.clone()) {
+                    f.note(kind, &next.marked());
+                }
+            }
         }
         f.guard("reads", &case.src, || {
             let _ = format::formats_at(&case.src, 0..case.src.len(), case.sel.start);
@@ -983,13 +1588,17 @@ const STMTS: &[&str] = &[
     "\\node {éé} ;",
     "% é日 comment (5,5) \\node {gone}\n  \\draw (6,6) circle (0.5);",
     "\\draw (0,0) -- (1,1); % ünï (7,7)",
+    "\\draw[red, % c\n  thick] (0,0) -- (1,1);",
 ];
 
-fn gen_pic(r: &mut Rng) -> String {
+fn gen_pic(r: &mut Rng, bug: &str) -> String {
     let mut s = String::from("\\begin{tikzpicture}[scale=1]\n");
     for _ in 0..1 + r.below(5) {
         s.push_str("  ");
-        s.push_str(r.pick(STMTS));
+        s.push_str(match bug == "A12" && r.chance(30) {
+            true => "\\draw[red, % c\n  thick % d\n  ] (0,0) -- (1,1);",
+            false => r.pick(STMTS),
+        });
         s.push('\n');
     }
     if r.chance(10) {
@@ -1005,11 +1614,21 @@ const LABELS: &[&str] = &[
 
 #[test]
 fn fuzz_tikz() {
-    let mut f = Failures::default();
-    let (n, seed) = runs(4000);
+    pictures(4000, "");
+}
+
+#[test]
+#[ignore = "bug A12: a style's `]` goes into the comment before it"]
+fn fuzz_pictures_with_a_last_comment() {
+    pictures(1000, "A12");
+}
+
+fn pictures(n: usize, bug: &'static str) {
+    let mut f = Failures::of(bug);
+    let (n, seed) = runs(n);
     let mut r = Rng(0xA5A5_1234_DEAD_BEEF ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
-        let src = gen_pic(&mut r);
+        let src = gen_pic(&mut r, bug);
         let pts = f
             .guard("points", &src, || tikz::points(&src))
             .unwrap_or_default();
@@ -1110,6 +1729,12 @@ fn fuzz_tikz() {
                 if balanced(&src) && !balanced(&out) {
                     f.note(format!("styled {e:?}: braces no longer balance"), &src);
                 }
+                if !broken(&read(&src)) && broken(&read(&out)) {
+                    f.note(
+                        format!("styled {e:?}: a brace or bracket is lost to a comment"),
+                        &format!("{src}\n=> {out}"),
+                    );
+                }
                 if tikz::points(&out).len() != pts.len() {
                     f.note(format!("styled {e:?}: the number of points changed"), &src);
                 }
@@ -1183,6 +1808,44 @@ const PIECES: &[&str] = &[
     "\\begin{enumerate}[label=\\alph*)]\n\\item One\n\\end{enumerate}\n\n",
     "\\end{document}\n",
     "% a comment \\caption{x}\n",
+    "% a lone } and {{\n",
+    "\\documentclass[11pt, % size\n  a4paper]{article}\n",
+    "\\usepackage[a4paper, % paper }\n  margin=2cm]{geometry}\n",
+    "\\includegraphics[width=3cm, % half {\n  angle=90]{pic.png}\n\n",
+    "\\begin{enumerate}[label=\\alph*), % letters\n  start=2]\n\\item One\n\\end{enumerate}\n\n",
+];
+
+/// What only the run of a bug has.
+const ALIGNAT: &[&str] = &["\\begin{alignat}{2}\na &= b &\\quad c &= d\n\\end{alignat}\n\n"];
+const MORE: &[(&str, &[&str])] = &[
+    ("A17", ALIGNAT),
+    ("A34", ALIGNAT),
+    (
+        "A7",
+        &[
+            "\\begin{figure}\n\\includegraphics{pic.png}\n\\caption{As \\cite{k_1} in \\ref{fig:a_b}}\n\\end{figure}\n\n",
+            "\\begin{figure}\n\\includegraphics{pic.png}\n\\caption{At \\(x_1\\)}\n\\end{figure}\n\n",
+        ],
+    ),
+    (
+        "A12",
+        &[
+            "\\documentclass[\n  11pt, % size\n  a4paper % paper\n]{article}\n",
+            "\\usepackage[a4paper, % paper\n  margin=2cm % all\n]{geometry}\n",
+            "\\includegraphics[width=3cm, % half\n  angle=90 % up\n]{pic.png}\n\n",
+            "\\begin{enumerate}[label=\\alph*), % letters\n  start=2 % b\n]\n\\item One\n\\end{enumerate}\n\n",
+        ],
+    ),
+    (
+        "A32",
+        &[
+            "\\begin{enumerate}[label=\\alph*), % as in [3]\n  start=2]\n\\item One\n\\end{enumerate}\n\n",
+        ],
+    ),
+    (
+        "A21",
+        &["\\begin{enumerate}[label={[\\arabic*]}]\n\\item One\n\\end{enumerate}\n\n"],
+    ),
 ];
 
 const VALUES: &[&str] = &[
@@ -1220,14 +1883,59 @@ const VALUES: &[&str] = &[
 
 #[test]
 fn fuzz_element_fields() {
+    fields(1500, "");
+}
+
+#[test]
+#[ignore = "bug A7: keys and formulas in a caption are escaped"]
+fn fuzz_captions_with_keys_and_formulas() {
+    fields(500, "A7");
+}
+
+#[test]
+#[ignore = "bug A12: the options' `]` goes into the comment before it"]
+fn fuzz_options_with_a_last_comment() {
+    fields(500, "A12");
+}
+
+#[test]
+#[ignore = "bug A17: numbered on or off drops the `{2}`"]
+fn fuzz_alignat_keeps_its_columns() {
+    fields(500, "A17");
+}
+
+#[test]
+#[ignore = "bug A34: the label goes between `\\begin{alignat}` and its `{2}`"]
+fn fuzz_a_label_on_an_alignat() {
+    fields(500, "A34");
+}
+
+#[test]
+#[ignore = "bug A21: the options are taken to end at the label's `]`"]
+fn fuzz_a_list_label_with_a_bracket() {
+    fields(500, "A21");
+}
+
+#[test]
+#[ignore = "bug A32: the options are taken to end at the comment's `]`"]
+fn fuzz_options_with_a_bracket_in_a_comment() {
+    fields(500, "A32");
+}
+
+fn fields(n: usize, bug: &'static str) {
     use super::element;
-    let mut f = Failures::default();
-    let (n, seed) = runs(1500);
+    let mut f = Failures::of(bug);
+    let own = MORE
+        .iter()
+        .find(|(b, _)| *b == bug)
+        .map_or(&[][..], |m| m.1);
+    let (n, seed) = runs(n);
     let mut r = Rng(0xFEED_FACE_CAFE_BEEF ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
         let mut src = String::new();
         for _ in 0..3 + r.below(8) {
-            src.push_str(r.pick(PIECES));
+            let more = !own.is_empty() && r.chance(30);
+            src.push_str(r.pick(if more { own } else { PIECES }));
         }
         let edges: Vec<usize> = src
             .char_indices()
@@ -1258,8 +1966,12 @@ fn fuzz_element_fields() {
         for fld in &fields {
             // what each kind of field can be given: the sidebar offers a choice, a switch or a number
             // box only what it holds, and any text to a text box
+            let longer = format!("{} more", fld.value);
             let values: Vec<String> = match &fld.input {
-                element::Input::Text => VALUES.iter().map(|v| v.to_string()).collect(),
+                element::Input::Text => {
+                    let values = VALUES.iter().map(|v| v.to_string());
+                    values.chain([longer.clone()]).collect()
+                }
                 element::Input::Number => ["0", "5", "50", "100", "1.5", "12"]
                     .map(String::from)
                     .to_vec(),
@@ -1302,6 +2014,34 @@ fn fuzz_element_fields() {
                         format!("set {} to {v:?}: a lone brace breaks the document", fld.key),
                         &format!("{src}\n=> {out}"),
                     );
+                }
+                let bare = |t: &str| {
+                    let heads = ["\\begin{alignat}", "\\begin{alignat*}"];
+                    let after = heads.iter().flat_map(|h| t.split(h).skip(1));
+                    after.filter(|rest| !rest.starts_with('{')).count()
+                };
+                let labels = |t: &str| t.matches("label={[\\arabic*]}").count();
+                for (wrong, what) in [
+                    (
+                        !broken(&read(&src)) && !broken(&read(v)) && broken(&read(&out)),
+                        "a brace or bracket is lost to a comment",
+                    ),
+                    (
+                        v == longer && !fld.value.is_empty() && !out.contains(&fld.value),
+                        "a word typed after it changes the rest",
+                    ),
+                    (bare(&out) > bare(&src), "an alignat loses its columns"),
+                    (
+                        !["label", "env"].contains(&fld.key) && labels(&out) != labels(&src),
+                        "the items are labelled otherwise",
+                    ),
+                ] {
+                    if wrong {
+                        f.note(
+                            format!("set {}: {what}", fld.key),
+                            &format!("{src}\n{v:?} => {out}"),
+                        );
+                    }
                 }
                 // what was set reads back, for a value that is plain
                 let plain =
@@ -1424,9 +2164,19 @@ fn soup(r: &mut Rng, pool: &[&str], max: usize) -> String {
 
 #[test]
 fn fuzz_parsers() {
+    parsers(6000, "");
+}
+
+#[test]
+#[ignore = "bug A18: `\\textbf{}` over paragraphs, and a paragraph of only `\\\\`"]
+fn fuzz_pasted_blocks_in_bold() {
+    parsers(6000, "A18");
+}
+
+fn parsers(n: usize, bug: &'static str) {
     use super::{find as finder, html, insert, math, outline};
-    let mut f = Failures::default();
-    let (n, seed) = runs(6000);
+    let mut f = Failures::of(bug);
+    let (n, seed) = runs(n);
     let mut r = Rng(0xBADC_0FFE_E0DD_F00D ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
         // pasted HTML: no panic, TeX that holds together, and the words that were there
@@ -1443,6 +2193,22 @@ fn fuzz_parsers() {
             if !balanced(&tex) {
                 f.note(
                     "html_to_tex: the TeX does not balance",
+                    &format!("{h}\n=> {tex}"),
+                );
+            }
+            if ends_in_argument(&read(&tex)) {
+                f.note(
+                    "html_to_tex: a paragraph ends in a command's argument",
+                    &format!("{h}\n=> {tex}"),
+                );
+            }
+            if read(&tex)
+                .split("\n\n")
+                .skip(1)
+                .any(|p| p.trim_start().starts_with("\\\\"))
+            {
+                f.note(
+                    "html_to_tex: a paragraph starts with a line break",
                     &format!("{h}\n=> {tex}"),
                 );
             }
@@ -1487,6 +2253,7 @@ fn fuzz_parsers() {
                 "\\end{equation}",
                 "%",
                 "\n",
+                "% ZZ\nAB ",
                 "\\label{a}",
                 "\\label{",
                 "@article{k,",
@@ -1543,9 +2310,21 @@ fn fuzz_parsers() {
                         continue;
                     }
                     let out = format!("{}{}{}", &t[..range.start], text, &t[range.end..]);
-                    if balanced(&t) && !balanced(&out) {
+                    if balanced(&t) && !balanced(&out) || !broken(&read(&t)) && broken(&read(&out))
+                    {
                         f.note(
                             "replace: the TeX no longer balances",
+                            &format!("{t}\n=> {out}"),
+                        );
+                    }
+                    // (a `%` in a key is no comment to the finder)
+                    let before = &t[..m.start];
+                    let key = before
+                        .find("\\label{")
+                        .is_some_and(|l| before[l..].contains('%'));
+                    if !key && !around_stays(&t, m, &out, words) {
+                        f.note(
+                            "replace: text goes into or out of a comment",
                             &format!("{t}\n=> {out}"),
                         );
                     }
@@ -1560,9 +2339,19 @@ fn fuzz_parsers() {
 /// panic, and what must hold afterwards.
 #[test]
 fn fuzz_review_styles_layout() {
+    review_styles_layout(6000, "");
+}
+
+#[test]
+#[ignore = "bug A31: a brace in a comment is taken for the end of a change mark"]
+fn fuzz_marks_with_a_lone_brace_in_a_comment() {
+    review_styles_layout(6000, "A31");
+}
+
+fn review_styles_layout(n: usize, bug: &'static str) {
     use super::{pagelayout, review, spell, styles};
-    let mut f = Failures::default();
-    let (n, seed) = runs(6000);
+    let mut f = Failures::of(bug);
+    let (n, seed) = runs(n);
     let mut r = Rng(0x5EED_CAFE_0001 ^ seed.wrapping_mul(0x9E37_79B9));
     let pool = [
         "\\begin{document}\n",
@@ -1596,27 +2385,35 @@ fn fuzz_review_styles_layout() {
         "NASA ",
         "r2d2 ",
     ];
+    let sound = |t: &str| match bug {
+        "" => balanced(t),
+        _ => !broken(&read(t)),
+    };
     for _ in 0..n {
         let mut t = soup(&mut r, &pool, 40);
+        if bug == "A31" {
+            t = t.replace('%', "% }\n");
+        }
         if r.chance(80) && !t.contains("\\begin{document}") {
             t.insert_str(0, "\\documentclass{article}\n\\begin{document}\n");
         }
+        let whole = sound(&t);
         for accept in [true, false] {
             if let Some(out) = f.guard("review::resolve", &t, || review::resolve(&t, accept)) {
                 if let Some(out) = out {
-                    if balanced(&t) && !balanced(&out) {
+                    if whole && !sound(&out) {
                         f.note(
                             "resolve: the TeX no longer balances",
                             &format!("{t}\n=> {out}"),
                         );
                     }
-                    if review::resolve(&out, accept).is_some() && balanced(&t) {
+                    if review::resolve(&out, accept).is_some() && whole {
                         f.note(
                             "resolve: marks are left after resolving",
                             &format!("{t}\n=> {out}"),
                         );
                     }
-                } else if balanced(&t) && review::count(&t) > 0 {
+                } else if whole && review::count(&t) > 0 {
                     f.note("resolve: None though count says marks", &t);
                 }
             }
@@ -1634,7 +2431,7 @@ fn fuzz_review_styles_layout() {
                 f.note("define: the range is off the text", &t);
             } else {
                 let out = format!("{}{}{}", &t[..c.range.start], c.text, &t[c.range.end..]);
-                if balanced(&t) && !balanced(&out) {
+                if whole && !sound(&out) {
                     f.note("define: the TeX no longer balances", &t);
                 }
                 if !styles::styles(&out).iter().any(|(n, _)| n == name)
@@ -1659,7 +2456,7 @@ fn fuzz_review_styles_layout() {
                     continue;
                 }
                 let out = format!("{}{}{}", &t[..c.range.start], c.text, &t[c.range.end..]);
-                if balanced(&t) && !balanced(&out) {
+                if whole && !sound(&out) {
                     f.note(
                         "set_meta: the TeX no longer balances",
                         &format!("{t}\n=> {out}"),
@@ -1674,10 +2471,7 @@ fn fuzz_review_styles_layout() {
                 };
                 // (a field cleared shows the one before, when there were two)
                 let several = want.is_empty() && t.matches(&format!("\\{key}")).count() > 1;
-                if balanced(&t)
-                    && super::preamble::begin_document(&t).is_some()
-                    && got != want
-                    && !several
+                if whole && super::preamble::begin_document(&t).is_some() && got != want && !several
                 {
                     f.note(
                         format!("set_meta: {key} reads back {got:?}, not {want:?}"),
@@ -1770,7 +2564,12 @@ impl Paper {
         let (mut line, mut notes) = (String::new(), vec![]);
         for _ in 0..1 + r.below(4) {
             let w = self.words(r, 14);
-            let (open, close) = *r.pick(&[("", ""), ("\\textbf{", "}"), ("\\verb|", "{|")]);
+            let (open, close) = *r.pick(&[
+                ("", ""),
+                ("\\textbf{", "}"),
+                ("{\\small ", "}"),
+                ("\\verb|", "{|"),
+            ]);
             self.src.push_str(&format!("{open}{w}{close}"));
             line.push_str(&w);
             line.push_str(if close == "{|" { "{ " } else { " " });
@@ -2032,9 +2831,20 @@ impl Paper {
 /// after an edit the blocks are those found again.
 #[test]
 fn fuzz_wrapped_papers() {
+    wrapped_papers(60, "");
+}
+
+#[test]
+#[ignore = "bug A5: the line goes into the comment above it"]
+fn fuzz_deleting_at_the_start_of_a_line_after_a_comment() {
+    wrapped_papers(60, "A5");
+}
+
+fn wrapped_papers(n: usize, bug: &'static str) {
+    use super::caret::sane_deletion;
     use super::{Block, blocks, shift_blocks};
-    let mut f = Failures::default();
-    let (n, seed) = runs(60);
+    let mut f = Failures::of(bug);
+    let (n, seed) = runs(n);
     let mut r = Rng(0x0DDB_A11A_D0BE_5EED ^ seed.wrapping_mul(0x9E37_79B9));
     let ranges = |bs: &[Block]| bs.iter().map(|b| b.range.clone()).collect::<Vec<_>>();
     let (mut seen, mut known, mut wrong) = (0, 0, 0);
@@ -2065,6 +2875,35 @@ fn fuzz_wrapped_papers() {
                 let off = |o: &usize| !on_edges(src, &(b.range.start..*o)) || *o > b.range.end;
                 if map.stops.iter().any(|s| off(&s.off)) {
                     f.note("a caret stop is off its block", src);
+                }
+                // Backspace and Delete at each caret place take what is beside it and no more
+                for (i, stop) in map.stops.iter().enumerate().filter(|_| !odd) {
+                    for back in [true, false] {
+                        let gone = f.guard("deletion", src, || map.deletion(i, back, src));
+                        let Some(gone) = gone.flatten() else { continue };
+                        if !on_edges(src, &gone) {
+                            f.note("deletion: the range is off the text", src);
+                            continue;
+                        }
+                        if !sane_deletion(src, &gone, stop.off, back) {
+                            continue;
+                        }
+                        // (the lines around it: a comment goes no further)
+                        let from = src[..gone.start].rfind('\n').map_or(0, |i| i + 1);
+                        let to = src[gone.end..]
+                            .find('\n')
+                            .map_or(src.len(), |i| gone.end + i);
+                        let (near, at) = (&src[from..to], gone.start - from..gone.end - from);
+                        let mut out = near.to_string();
+                        out.replace_range(at.clone(), "");
+                        if !around_stays(near, &at, &out, letters) {
+                            let what = match swallows(near, &out) {
+                                true => "a line goes into a comment",
+                                false => "more goes than was beside the caret",
+                            };
+                            f.note(format!("deletion: {what}"), &format!("{near}\n=> {out}"));
+                        }
+                    }
                 }
                 // (a word that is in the paper once)
                 for w in map.chars.split(|c| c.ch == ' ').filter(|w| w.len() >= 7) {

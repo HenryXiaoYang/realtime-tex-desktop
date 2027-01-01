@@ -1218,6 +1218,36 @@ mod tests {
         assert!(read(false).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
+    /// One of the files, in a tab or not, changed since the preview: none of them is changed.
+    #[gpui_kit::test]
+    fn a_change_over_files_is_made_in_all_or_none(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use crate::document::academic::Operation;
+        let main = "\\label{fig:b} \\ref{fig:b}\n";
+        let files = [("main.tex", main), ("part.tex", "See \\ref{fig:b}.\n")];
+        let rename = Operation::Rename("fig:b".into(), "fig:second".into());
+        let plan = rename.plan(files.map(|(f, text)| (f.into(), text.into())).into());
+        let plan = plan.unwrap();
+        assert_eq!(plan.len(), 2);
+        let newer = "See \\ref{fig:b}. Added since.\n";
+        for open in [false, true] {
+            let dir = project("all-or-none", &files.map(|(f, text)| (f, text.as_bytes())));
+            crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+            let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+            ws.update_in(cx, |ws, w, cx| {
+                if open {
+                    ws.open("part.tex".into(), w, cx);
+                    ws.activate(0, cx);
+                }
+                std::fs::write(dir.join("part.tex"), newer).unwrap();
+                assert!(!ws.apply_plan(&plan, w, cx));
+                assert!(ws.status.contains("Nothing applied"), "{}", ws.status);
+                let source = |i: usize| ws.tabs[i].read(cx).source.clone();
+                assert_eq!([source(0), source(1)], [main, newer]);
+            });
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
     /// Citing from a .bib file the document does not name links it, in the undo step of the
     /// citation and in the main file, in the way that is set up; a second time adds nothing.
     #[gpui_kit::test]
