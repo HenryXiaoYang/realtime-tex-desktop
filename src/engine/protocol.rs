@@ -216,6 +216,8 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
                 fragments: serde_json::from_value(v["fragments"].take()).unwrap_or_default(),
                 source_revision: rev(&v),
             }),
+            // (said of an edit to a paragraph that is gone from the layout: rtex starts no run for it)
+            "BackgroundScheduled" if v["reasons"][0] == "context no longer available" => None,
             "BackgroundScheduled" => Some(Msg::Compiling),
             "Diagnostics" => Some(Msg::Diagnostics(
                 serde_json::from_value(v["items"].take()).ok()?,
@@ -333,5 +335,18 @@ mod tests {
         // a failed full run ends the compile (the spinner) and keeps the last layout
         let failed = r#"{"event":"LayoutUpdate","compile":{"state":"Failed"}}"#;
         assert!(matches!(parse(failed), Some(Msg::Failed)));
+    }
+
+    /// A run that rtex only says it starts is not waited for: none would end it.
+    #[test]
+    fn a_run_that_never_starts_is_not_waited_for() {
+        let scheduled = |reason: &str| {
+            let event = serde_json::json!({"event": "BackgroundScheduled", "par_id": 10,
+                "reasons": [reason], "edit_id": 222});
+            parse(&event.to_string())
+        };
+        assert!(scheduled("context no longer available").is_none());
+        let run = scheduled("paragraph boundaries changed");
+        assert!(matches!(run, Some(Msg::Compiling)));
     }
 }
