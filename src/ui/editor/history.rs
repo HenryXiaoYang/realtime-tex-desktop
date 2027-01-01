@@ -247,6 +247,54 @@ mod tests {
         });
     }
 
+    /// With Auto-save off the draft is all there is of what was typed when the app dies.
+    #[gpui_kit::test]
+    fn a_crash_leaves_the_draft_to_the_next_opening(cx: &mut gpui_kit::TestAppContext) {
+        use super::{Doc, Notice};
+        use std::{fs, time::Duration};
+        let root = super::disk::kept_dir().join("crash");
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("chapter.txt");
+        fs::write(&file, "original").unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(super::AppSettings {
+                autosave: false,
+                ..Default::default()
+            });
+        });
+        let open = |cx: &mut gpui_kit::TestAppContext| {
+            let root = root.clone();
+            let (doc, _) = cx.add_window_view(|w, cx| {
+                Doc::new(root, "chapter.txt".into(), Default::default(), w, cx)
+            });
+            doc
+        };
+        let doc = open(cx);
+        let dir = doc.update(cx, |d, cx| {
+            d.type_at_start("edited ", cx);
+            // (it waits by the real clock)
+            *d.recovery_due.as_mut().expect("a draft is due") -= Duration::from_secs(2);
+            d.history_dir()
+        });
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        let text = |p: &std::path::Path| fs::read_to_string(p).unwrap();
+        assert_eq!(text(&dir.join("draft")), "edited original");
+        // the file opened anew, nothing having been saved or closed
+        let again = open(cx);
+        cx.read(|cx| {
+            let d = again.read(cx);
+            assert!(d.notices.contains(&Notice::Recovery));
+            assert_eq!(d.source, "original");
+        });
+        let recovered = &versions(&dir)[0];
+        assert!(recovered.to_string_lossy().contains("Recovered"));
+        assert_eq!(text(recovered), "edited original");
+        assert_eq!(text(&file), "original");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[gpui_kit::test]
     fn saves_close_together_keep_one_automatic_version(cx: &mut gpui_kit::TestAppContext) {
         use super::Doc;

@@ -310,6 +310,35 @@ impl Doc {
         self.activate(block, at - from, window, cx);
     }
 
+    /// `text` typed in the open LaTeX box, as its own keys do.
+    pub(crate) fn type_in_box(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |s, cx| s.replace_text_in_range(None, text, window, cx));
+    }
+
+    /// `text` typed at the end of the preamble in the Document panel, as its own keys do.
+    pub(crate) fn type_in_preamble(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const BEGIN: &str = "\\begin{document}";
+        let end = self.source.find(BEGIN).unwrap() + BEGIN.len();
+        self.blocks.take_spans(vec![engine::Span {
+            id: 1,
+            range: engine::ByteRange { start: 0, end },
+            kind: "Preamble".into(),
+        }]);
+        // (as the panel does each time it is drawn)
+        self.refresh_preamble_editor(window, cx);
+        self.preamble.update(cx, |s, cx| {
+            let end = s.value().len();
+            s.set_selected_range(end..end, cx);
+            s.replace_text_in_range(None, text, window, cx);
+        });
+    }
+
     /// The LaTeX box open at the end of the file, with text that is not in the source yet.
     pub(crate) fn box_past_the_end(
         &mut self,
