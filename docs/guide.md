@@ -40,6 +40,11 @@ Open **View → Terminal** (Control + backtick) in the resizable right panel.
 Closing the panel keeps the shell running and restores the inspector if it
 was visible. Problems and Logs can stay open below the pages.
 
+The terminal's font is Maple Mono, which comes with the app and has the Nerd Font icons that many
+shell prompts use. To change the font or its size, go to **Settings → Editor → Terminal**. The
+terminal draws no ligatures in any font. If the font you picked is no longer installed, it uses
+Maple Mono.
+
 ## Navigate a project
 
 Open **Go** in the menu bar. In a list, type to filter, use ↑ and ↓ to move, then press Return or click a result. Escape cancels.
@@ -580,7 +585,8 @@ Settings (⌘, or the gear in the status bar) has six pages:
   (⌘Q again quits without waiting), opening an exported PDF.
 - Appearance: light, dark or system, font size, dark pages, blinking caret, ribbon and sidebar.
 - Editor: the zoom files open at, Visual or Source, live formula preview, the `\` key, pinch to
-  zoom, source fonts, line numbers, soft wrap, autocomplete, Find's match case.
+  zoom, source fonts, line numbers, soft wrap, autocomplete, the terminal's font and size, Find's
+  match case.
 - Files: hidden files, names to hide, outline depth.
 - Typesetting: the rtex binary and TeX folder, downloading rtex, the live paragraph time limit,
   picture reuse, a diagnostics folder, clearing the build cache.

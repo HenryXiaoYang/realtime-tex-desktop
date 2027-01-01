@@ -17,6 +17,8 @@
   or put the caret in a title or bold text without a wait.
 - A figure made anew by its script shows on the pages after Recompile. Photos and dense plots are
   drawn smoother, a page with several keeps up as you type, and an opened photo takes less memory.
+- The terminal has a font and size of its own in Settings → Editor, and no longer follows the source
+  font. It starts out in Maple Mono at 13, which comes with the app and has the Nerd Font icons.
 - The terminal goes on after an accent key or an empty paste.
 - Replace All, its undo, paste and reload keep each paragraph of a long paper in place on the
   pages, and no longer freeze the window.
