@@ -556,6 +556,80 @@ mod tests {
         assert!(after(&files, &[("p", "q")]).is_empty());
     }
 
+    /// Whatever command names the file that moves, the name follows or is counted as one to look at;
+    /// of another file's move nothing is said.
+    #[test]
+    #[ignore = "bug A10: a rename misses \\input without braces, listings, \\includepdf, \\import and subfiles"]
+    fn a_rename_says_what_it_cannot_follow() {
+        // the TeX, the file that moves in it, where to, and the TeX that follows it
+        let cases = [
+            ("\\input{intro}", "intro.tex", "start.tex", "\\input{start}"),
+            (
+                "\\input intro\n",
+                "intro.tex",
+                "start.tex",
+                "\\input start\n",
+            ),
+            (
+                "\\input intro.tex\n",
+                "intro.tex",
+                "start.tex",
+                "\\input start.tex\n",
+            ),
+            (
+                "\\lstinputlisting[language=Python]{code.py}",
+                "code.py",
+                "run.py",
+                "\\lstinputlisting[language=Python]{run.py}",
+            ),
+            (
+                "\\verbatiminput{code.py}",
+                "code.py",
+                "run.py",
+                "\\verbatiminput{run.py}",
+            ),
+            (
+                "\\includepdf[pages=-]{plan.pdf}",
+                "plan.pdf",
+                "map.pdf",
+                "\\includepdf[pages=-]{map.pdf}",
+            ),
+            (
+                "\\import{parts/}{one}",
+                "parts/one.tex",
+                "parts/two.tex",
+                "\\import{parts/}{two}",
+            ),
+            (
+                "\\documentclass[main.tex]{subfiles}",
+                "main.tex",
+                "thesis.tex",
+                "\\documentclass[thesis.tex]{subfiles}",
+            ),
+        ];
+        let mut missed = vec![];
+        for (tex, old, new, followed) in cases {
+            let files = [
+                ("chapter.tex", tex),
+                ("main.tex", DOC),
+                ("intro.tex", ""),
+                ("parts/one.tex", ""),
+                ("code.py", ""),
+                ("plan.pdf", ""),
+                ("other.tex", ""),
+            ];
+            let other = plan(&files, &[("other.tex", "another.tex")]);
+            assert_eq!((other.revisions.len(), other.unsure), (0, 0), "{tex}");
+            let got = plan(&files, &[(old, new)]);
+            match &got.revisions[..] {
+                [r] => assert_eq!(r.after, followed),
+                _ if got.unsure == 1 => {}
+                _ => missed.push(tex),
+            }
+        }
+        assert!(missed.is_empty(), "without a word: {missed:?}");
+    }
+
     #[test]
     fn what_is_not_certain_stays_and_is_counted() {
         let main = format!(

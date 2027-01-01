@@ -1044,7 +1044,7 @@ fn trash_command(path: &Path) -> std::process::Command {
 #[cfg(test)]
 mod tests {
     use super::super::search::tests::{project, untouched};
-    use super::{Workspace, is_in, outermost};
+    use super::{Workspace, is_in, move_all, outermost};
     use crate::ui::keymap::platform_key;
     use crate::ui::workspace::notices::TOLD;
     use gpui_kit::test::TestWindowExt as _;
@@ -1215,6 +1215,46 @@ mod tests {
             TOLD.take()
                 .contains("Couldn’t update the names in other.tex"),
             "and it is said"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A name that only running TeX would resolve stays as it is, and the writer is told.
+    #[gpui_kit::test]
+    fn a_name_that_may_mean_the_file_is_told_of(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = thesis("ops-unsure", cx);
+        let odd = "\\newcommand\\here{.}\\input{\\here/intro}\n";
+        std::fs::write(dir.join("odd.tex"), odd).unwrap();
+        run(&ws, cx, |ws, window, cx| {
+            ws.rename_to("intro.tex".into(), "start.tex", window, cx)
+        });
+        TOLD.take();
+        answer("enter", cx);
+        assert_eq!(read(&dir, "odd.tex"), odd);
+        let told = TOLD.take();
+        assert!(told.contains("1 name in the TeX may mean it too"), "{told}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A chapter that is not UTF-8 (pdfLaTeX takes Latin-1) has its name changed too, or the
+    /// writer is told of the chapter.
+    #[gpui_kit::test]
+    #[ignore = "bug A11: a rename skips a Latin-1 chapter without a word"]
+    fn a_rename_says_which_file_it_could_not_read(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = thesis("ops-latin", cx);
+        let old = dir.join("old.tex");
+        std::fs::write(&old, b"Caf\xe9 \\input{intro}\n").unwrap();
+        run(&ws, cx, |ws, window, cx| {
+            ws.rename_to("intro.tex".into(), "start.tex", window, cx)
+        });
+        TOLD.take();
+        answer("enter", cx);
+        assert!(read(&dir, "main.tex").contains("\\include{start}"));
+        let told = TOLD.take();
+        let now = std::fs::read(&old).unwrap();
+        assert!(
+            now == b"Caf\xe9 \\input{start}\n" || told.contains("old.tex"),
+            "only said: {told}"
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1578,6 +1618,16 @@ mod tests {
         for d in [dir, out] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    #[test]
+    fn a_move_that_fails_leaves_every_file_where_it_was() {
+        let dir = project("ops-part", &[("a.txt", b"a"), ("d/b.txt", b"b")]);
+        let to_d = |name: &str| (name.to_string(), format!("d/{name}"));
+        assert!(move_all(&dir, &[to_d("a.txt"), to_d("gone.txt")]).is_err());
+        assert_eq!(read(&dir, "a.txt"), "a");
+        assert!(!dir.join("d/a.txt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
