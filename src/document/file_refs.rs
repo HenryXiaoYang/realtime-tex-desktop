@@ -11,28 +11,58 @@ use std::ops::Range;
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Input,
+    /// After `\input` without braces: as far as the next space.
+    Bare,
+    /// The document a subfile is part of, from the subfile's own folder.
+    Main,
+    /// By `\import` and its like, whose file looks for its own from another folder.
+    Import,
     Include,
     Picture,
     Bibliography,
     BibResource,
     /// A folder of \graphicspath, which pictures are looked for in.
     Folder,
+    /// A package, a class or a style of the project, always without its ending.
+    Style(&'static str),
+}
+
+/// A name in the TeX.
+struct Name {
+    kind: Kind,
+    /// The folder `\import` has for it, as it is written; empty for any other.
+    dir: Range<usize>,
+    at: Range<usize>,
 }
 
 /// The endings graphicx tries, in its order, for a picture named without one.
 const PICTURES: [&str; 8] = ["pdf", "png", "jpg", "mps", "jpeg", "PDF", "PNG", "JPG"];
 
-/// The names in `src`: how each is looked for, and where it stands.
-fn names(src: &str) -> Vec<(Kind, Range<usize>)> {
+/// The names in `src`.
+fn names(src: &str) -> Vec<Name> {
     let verbatim = scan::verbatim_regions(src);
     let mut out = vec![];
+    let named = |kind, at| Name {
+        kind,
+        dir: 0..0,
+        at,
+    };
     for (at, _) in src.match_indices('\\') {
         let (word, end) = command(src, at);
         let (kind, list) = match word {
-            "input" | "subfile" => (Kind::Input, false),
+            "input" | "subfile" | "subfileinclude" | "includestandalone" | "lstinputlisting"
+            | "verbatiminput" | "VerbatimInput" | "BVerbatimInput" | "LVerbatimInput"
+            | "inputminted" => (Kind::Input, false),
+            "import" | "subimport" | "includefrom" | "subincludefrom" | "inputfrom"
+            | "subinputfrom" => (Kind::Import, false),
+            "documentclass" | "LoadClass" => (Kind::Style("cls"), false),
+            "usepackage" | "RequirePackage" => (Kind::Style("sty"), true),
+            "bibliographystyle" => (Kind::Style("bst"), false),
             "include" => (Kind::Include, false),
             "includeonly" => (Kind::Include, true),
-            "includegraphics" | "adjincludegraphics" => (Kind::Picture, false),
+            "includegraphics" | "adjincludegraphics" | "includepdf" | "includesvg" => {
+                (Kind::Picture, false)
+            }
             "bibliography" => (Kind::Bibliography, true),
             "addbibresource" => (Kind::BibResource, false),
             "graphicspath" => (Kind::Folder, false),
@@ -42,24 +72,48 @@ fn names(src: &str) -> Vec<(Kind, Range<usize>)> {
             continue;
         }
         let mut open = skip(src, end + usize::from(src[end..].starts_with('*')));
+        let mut opts = None;
         while src[open..].starts_with('[')
             && let Some(close) = scan::opts_close(src, open)
         {
+            opts = Some(open + 1..close);
             open = skip(src, close + 1);
         }
-        let Some(close) = Some(open)
-            .filter(|&o| src[o..].starts_with('{'))
-            .and_then(|o| scan::group_close(src, o))
-        else {
+        let group = |open: usize| {
+            let close = src[open..]
+                .starts_with('{')
+                .then(|| scan::group_close(src, open));
+            close.flatten()
+        };
+        let Some(mut close) = group(open) else {
+            if word == "input" {
+                out.push(bare(src, open));
+            }
             continue;
         };
+        // (the language comes first, or the folder)
+        let mut dir = 0..0;
+        if word == "inputminted" || kind == Kind::Import {
+            let next = skip(src, close + 1);
+            let Some(end) = group(next) else {
+                continue;
+            };
+            if kind == Kind::Import {
+                dir = open + 1..close;
+            }
+            (open, close) = (next, end);
+        }
+        if word == "documentclass" && &src[open + 1..close] == "subfiles" {
+            out.extend(opts.map(|at| named(Kind::Main, at)));
+            continue;
+        }
         if kind == Kind::Folder {
             let mut i = skip(src, open + 1);
             while i < close
                 && src[i..].starts_with('{')
                 && let Some(end) = scan::group_close(src, i)
             {
-                out.push((kind, i + 1..end));
+                out.push(named(kind, i + 1..end));
                 i = skip(src, end + 1);
             }
             continue;
@@ -73,12 +127,32 @@ fn names(src: &str) -> Vec<(Kind, Range<usize>)> {
                 range = range.start + 1..range.end - 1;
             }
             if !range.is_empty() {
-                out.push((kind, range));
+                let (dir, at) = (dir.clone(), range);
+                out.push(Name { kind, dir, at });
             }
             from += part.len() + 1;
         }
     }
     out
+}
+
+/// The name that `\input` without braces reads at `at`.
+fn bare(src: &str, at: usize) -> Name {
+    let rest = &src[at..];
+    let quoted = rest.strip_prefix('"').and_then(|r| r.find('"'));
+    let (kind, at) = match quoted {
+        Some(len) => (Kind::Input, at + 1..at + 1 + len),
+        None => {
+            let ends = |c: char| c.is_whitespace() || ['{', '}', '%'].contains(&c);
+            let len = rest.find(ends).unwrap_or(rest.len());
+            (Kind::Bare, at..at + len)
+        }
+    };
+    Name {
+        kind,
+        dir: 0..0,
+        at,
+    }
 }
 
 /// Whether TeX reads `name` as it stands.
@@ -162,13 +236,16 @@ fn find(
 ) -> Option<(String, Option<usize>)> {
     let with = |ext: &str| format!("{name}.{ext}");
     let tries = match kind {
-        Kind::Input => vec![with("tex"), name.to_string()],
+        Kind::Input | Kind::Bare | Kind::Main | Kind::Import => {
+            vec![with("tex"), name.to_string()]
+        }
         Kind::Include => vec![with("tex")],
         Kind::Bibliography => vec![with("bib"), name.to_string()],
         Kind::BibResource => vec![name.to_string(), with("bib")],
         Kind::Picture => std::iter::once(name.to_string())
             .chain(PICTURES.map(with))
             .collect(),
+        Kind::Style(ending) => vec![with(ending)],
         Kind::Folder => return None,
     };
     let folders = setting.pictures.iter().enumerate();
@@ -242,7 +319,8 @@ fn renamed(
             .strip_suffix(&format!(".{ending}"))
             .filter(|_| !ends(name));
         for new in short.into_iter().chain([full.as_str()]) {
-            if plain(new) && !new.contains([',', '"']) && means(new) {
+            let ends = kind == Kind::Bare && new.contains(' ');
+            if plain(new) && !new.contains([',', '"']) && !ends && means(new) {
                 return Outcome::To(new.to_string());
             }
         }
@@ -250,11 +328,37 @@ fn renamed(
     Outcome::Unsure
 }
 
+/// The name of a file without its folder and its ending.
+fn stem(path: &str) -> &str {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    base.rsplit_once('.').map_or(base, |(stem, _)| stem)
+}
+
 /// Whether a name made by a macro has the name of `from` in it.
 fn mentions(name: &str, from: &str) -> bool {
+    !stem(from).is_empty() && name.contains(stem(from))
+}
+
+/// How often `text` has the name of `from` outside of `names`: a command that is not known here may
+/// read it (`\addplot table {data.csv}`).
+fn elsewhere(text: &str, names: &[Name], from: &str) -> usize {
     let base = from.rsplit('/').next().unwrap_or(from);
-    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
-    !stem.is_empty() && name.contains(stem)
+    // (a folder's, or a word of the text)
+    let base = match base.contains('.') {
+        true => base.to_string(),
+        false => format!("{base}/"),
+    };
+    let part = |c: char| c.is_alphanumeric() || ['-', '_', '.'].contains(&c);
+    let found = text.match_indices(&base).filter(|(at, _)| {
+        let rest = &text[at + base.len()..];
+        !names
+            .iter()
+            .any(|n| n.dir.contains(at) || n.at.contains(at))
+            && !text[..*at].ends_with(part)
+            && (base.ends_with('/') || !rest.starts_with(part))
+            && live(text, *at, &scan::verbatim_regions(text))
+    });
+    found.count()
 }
 
 /// What a move does to the names in a project.
@@ -286,6 +390,19 @@ pub fn follow(
     };
     let text_of = |path: &str| files.iter().find(|f| f.0 == path).map(|f| f.1.as_str());
     let named: Vec<Vec<_>> = files.iter().map(|(_, text)| names(text)).collect();
+    let imports = files.iter().zip(&named).flat_map(|((_, text), names)| {
+        let names = names.iter().filter(|n| n.kind == Kind::Import);
+        names.map(|n| format!("{}{}", &text[n.dir.clone()], &text[n.at.clone()]))
+    });
+    let imports: Vec<String> = imports.collect();
+    let imported = |path: &str| {
+        imports.iter().any(|name| {
+            let name = name.trim_start_matches(['.', '/']);
+            let file = path.strip_suffix(name.strip_suffix(".tex").map_or(".tex", |_| ""));
+            let folder = file.and_then(|f| f.strip_suffix(name));
+            folder.is_some_and(|f| f.is_empty() || f.ends_with('/'))
+        })
+    };
 
     // each document, with the files it brings in and its setting before and after
     let document = |main: &str| {
@@ -302,11 +419,11 @@ pub fn follow(
             if !read.insert(path) {
                 continue;
             }
-            for (kind, range) in &named[i] {
-                let name = &files[i].1[range.clone()];
+            for Name { kind, at, .. } in &named[i] {
+                let name = &files[i].1[at.clone()];
                 match kind {
                     Kind::Folder => setting.pictures.push(name.to_string()),
-                    Kind::Input | Kind::Include => {
+                    Kind::Input | Kind::Bare | Kind::Include => {
                         next.extend(find(*kind, name, &setting, is_file).map(|f| f.0))
                     }
                     _ => {}
@@ -348,13 +465,31 @@ pub fn follow(
             };
             settings.push(document(main).1);
         }
+        // (what it names is looked for from a folder that is not certain)
+        if imported(path) {
+            settings.clear();
+        }
+        let own = |path: &str| Setting {
+            dir: parent(path).to_string(),
+            pictures: vec![],
+        };
+        let own = [(own(path), own(&moved(moves, path)))];
+        let any = |is: &dyn Fn(&str) -> bool| usize::from(moves.iter().any(|(from, _)| is(from)));
+        for (from, _) in moves {
+            plan.unsure += elsewhere(text, &named[i], from);
+        }
         let mut edits: Vec<(Range<usize>, String)> = vec![];
-        for (kind, range) in &named[i] {
-            let name = &text[range.clone()];
+        for Name { kind, dir, at } in &named[i] {
+            let (folders, file) = (&text[dir.clone()], &text[at.clone()]);
+            let name = &format!("{folders}{file}");
             if !plain(name) {
-                plan.unsure += usize::from(moves.iter().any(|(from, _)| mentions(name, from)));
+                plan.unsure += any(&|from| mentions(name, from));
                 continue;
             }
+            let settings = match kind {
+                Kind::Main => &own[..],
+                _ => &settings,
+            };
             // the same in every document the file is part of, but where it means no file at all
             let mut outcomes: Vec<Outcome> = settings
                 .iter()
@@ -369,8 +504,21 @@ pub fn follow(
                 .collect();
             outcomes.dedup();
             match &outcomes[..] {
+                // (in a folder that only LaTeX knows of)
+                [] if !matches!(kind, Kind::Style(_)) => {
+                    plan.unsure += any(&|from| stem(from) == stem(name));
+                }
                 [] | [Outcome::Same] => {}
-                [Outcome::To(new)] => edits.push((range.clone(), new.clone())),
+                [Outcome::To(new)] => {
+                    let folder = || new.strip_suffix(file).filter(|f| f.ends_with('/'));
+                    if let Some(file) = new.strip_prefix(folders) {
+                        edits.push((at.clone(), file.to_string()));
+                    } else if let Some(folder) = folder() {
+                        edits.push((dir.clone(), folder.to_string()));
+                    } else {
+                        plan.unsure += 1;
+                    }
+                }
                 _ => plan.unsure += 1,
             }
         }
@@ -559,7 +707,6 @@ mod tests {
     /// Whatever command names the file that moves, the name follows or is counted as one to look at;
     /// of another file's move nothing is said.
     #[test]
-    #[ignore = "bug A10: a rename misses \\input without braces, listings, \\includepdf, \\import and subfiles"]
     fn a_rename_says_what_it_cannot_follow() {
         // the TeX, the file that moves in it, where to, and the TeX that follows it
         let cases = [
@@ -628,6 +775,90 @@ mod tests {
             }
         }
         assert!(missed.is_empty(), "without a word: {missed:?}");
+    }
+
+    #[test]
+    fn other_commands_that_name_a_file_are_followed() {
+        for (tex, old, new, want) in [
+            // (the folder that moves, and a name that braces alone could hold)
+            (
+                "\\import{parts/}{one}",
+                "parts",
+                "text",
+                Some("\\import{text/}{one}"),
+            ),
+            ("\\import{parts/}{one}", "parts/one.tex", "one.tex", None),
+            ("\\input intro", "intro.tex", "the intro.tex", None),
+            (
+                "\\input \"intro\"",
+                "intro.tex",
+                "the intro.tex",
+                Some("\\input \"the intro\""),
+            ),
+            (
+                "\\inputminted{python}{code.py}",
+                "code.py",
+                "run.py",
+                Some("\\inputminted{python}{run.py}"),
+            ),
+            (
+                "\\usepackage{mine, amsmath}",
+                "mine.sty",
+                "ours.sty",
+                Some("\\usepackage{ours, amsmath}"),
+            ),
+            // no command known here, but the file's name
+            ("\\addplot table {data/a.csv};", "data/a.csv", "b.csv", None),
+            ("\\addplot table {data/a.csv};", "data", "numbers", None),
+        ] {
+            let main = format!("{DOC}{tex}");
+            let files = [
+                ("main.tex", main.as_str()),
+                ("intro.tex", ""),
+                ("parts/one.tex", ""),
+                ("code.py", ""),
+                ("mine.sty", ""),
+                ("data/a.csv", ""),
+            ];
+            let got = plan(&files, &[(old, new)]);
+            let now = got.revisions.first().map(|r| &r.after[DOC.len()..]);
+            let unsure = usize::from(want.is_none());
+            assert_eq!((now, got.unsure), (want, unsure), "{tex}, {old} to {new}");
+        }
+        // what an imported file names is looked for from its own folder first
+        let files = [
+            ("main.tex", "\\documentclass{book}\\import{parts/}{one}"),
+            ("parts/one.tex", "\\input{two}"),
+            ("parts/two.tex", ""),
+            ("two.tex", ""),
+        ];
+        for moves in [
+            ("parts/two.tex", "parts/three.tex"),
+            ("two.tex", "three.tex"),
+        ] {
+            let got = plan(&files, &[moves]);
+            assert_eq!((got.revisions.len(), got.unsure), (0, 1), "{moves:?}");
+        }
+        // a subfile names its document from its own folder, wherever that goes
+        let files = [
+            ("main.tex", "\\documentclass{book}\\subfile{ch/one}"),
+            ("ch/one.tex", "\\documentclass[../main]{subfiles}"),
+        ];
+        let got = after(&files, &[("ch/one.tex", "ch/a/one.tex")]);
+        assert_eq!(got[1].1, "\\documentclass[../../main]{subfiles}");
+        // a word of the text, and a package of LaTeX's own
+        let files = [
+            (
+                "main.tex",
+                "\\documentclass{article}\\usepackage{color} See intro.",
+            ),
+            ("intro.tex", ""),
+            ("color.tex", ""),
+        ];
+        for moves in [("intro.tex", "start.tex"), ("color.tex", "hue.tex")] {
+            let got = plan(&files, &[moves]);
+            assert_eq!((got.revisions.len(), got.unsure), (0, 0), "{moves:?}");
+        }
     }
 
     #[test]
