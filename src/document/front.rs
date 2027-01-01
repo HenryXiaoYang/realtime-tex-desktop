@@ -56,13 +56,13 @@ struct Holder {
 }
 
 fn holder(src: &str, part: Part) -> Option<Holder> {
-    let verbatim = verbatim_regions(src);
-    let live = |from: usize, token: &str| find_live_token(src, from..src.len(), token, &verbatim);
     let (envs, command) = HOLDERS[part as usize];
     // (most often there is none: one quick look, for the pages ask at every layout)
     if !src.contains(command[1..].trim_end_matches('s')) {
         return None;
     }
+    let verbatim = verbatim_regions(src);
+    let live = |from: usize, token: &str| find_live_token(src, from..src.len(), token, &verbatim);
     for env in envs {
         let (open, close) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
         if let Some(at) = live(0, &open)

@@ -117,6 +117,8 @@ pub enum Msg {
         layout_version: u64,
         /// Set while the layout is behind the source: overlays from this revision on stay.
         stale_since: Option<u64>,
+        /// LaTeX is at it again: the numbers and the contents on these pages may not be right yet.
+        again: bool,
         /// The source revision it has (rtex counts one per edit, from 1).
         source_revision: u64,
     },
@@ -179,6 +181,9 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
                     placements: serde_json::from_value(placements).ok()?,
                     layout_version: v["versions"]["layout_version"].as_u64().unwrap_or(0),
                     source_revision: rev(&v),
+                    // (a run that ended with errors is Converging too, for another reason)
+                    again: conv["state"] == "Converging"
+                        && conv["reasons"][0] == "another pass is running",
                     // A restored layout predates every edit in this session. Keep all
                     // overlays and wait for the first pass before saving pages or
                     // completing an export on quit. Older engines omit this flag.
@@ -211,6 +216,8 @@ pub(super) fn parse(line: &str) -> Option<Msg> {
                 fragments: serde_json::from_value(v["fragments"].take()).unwrap_or_default(),
                 source_revision: rev(&v),
             }),
+            // (said of an edit to a paragraph that is gone from the layout: rtex starts no run for it)
+            "BackgroundScheduled" if v["reasons"][0] == "context no longer available" => None,
             "BackgroundScheduled" => Some(Msg::Compiling),
             "Diagnostics" => Some(Msg::Diagnostics(
                 serde_json::from_value(v["items"].take()).ok()?,
@@ -267,22 +274,29 @@ mod tests {
     fn restored_pages_wait_for_the_first_pass() {
         let mut event = serde_json::json!({
             "event": "LayoutUpdate", "pages_changed": [], "pages_total": 1,
-            "placements": [], "convergence": {"state": "Converging", "pass": 0}
+            "placements": [], "convergence": {"state": "Converging", "pass": 1,
+                "reasons": ["another pass is running"]}
         });
         let pending = |event: &serde_json::Value| {
-            let Some(Msg::Layout { stale_since, .. }) = parse(&event.to_string()) else {
+            let Some(Msg::Layout {
+                stale_since, again, ..
+            }) = parse(&event.to_string())
+            else {
                 panic!("expected a layout");
             };
-            stale_since
+            (stale_since, again)
         };
-        assert_eq!(pending(&event), None);
+        assert_eq!(pending(&event), (None, true));
         event["restored"] = true.into();
-        assert_eq!(pending(&event), Some(0));
+        assert_eq!(pending(&event), (Some(0), true));
         event["restored"] = false.into();
         event["convergence"] = serde_json::json!({"state": "Stale", "pending_since": 3});
-        assert_eq!(pending(&event), Some(3));
+        assert_eq!(pending(&event), (Some(3), false));
+        event["convergence"] = serde_json::json!({"state": "Converging", "pass": 2,
+            "reasons": ["3 compile errors"]});
+        assert_eq!(pending(&event), (None, false));
         event["convergence"] = serde_json::json!({"state": "Converged"});
-        assert_eq!(pending(&event), None);
+        assert_eq!(pending(&event), (None, false));
     }
 
     #[test]
@@ -321,5 +335,18 @@ mod tests {
         // a failed full run ends the compile (the spinner) and keeps the last layout
         let failed = r#"{"event":"LayoutUpdate","compile":{"state":"Failed"}}"#;
         assert!(matches!(parse(failed), Some(Msg::Failed)));
+    }
+
+    /// A run that rtex only says it starts is not waited for: none would end it.
+    #[test]
+    fn a_run_that_never_starts_is_not_waited_for() {
+        let scheduled = |reason: &str| {
+            let event = serde_json::json!({"event": "BackgroundScheduled", "par_id": 10,
+                "reasons": [reason], "edit_id": 222});
+            parse(&event.to_string())
+        };
+        assert!(scheduled("context no longer available").is_none());
+        let run = scheduled("paragraph boundaries changed");
+        assert!(matches!(run, Some(Msg::Compiling)));
     }
 }

@@ -598,9 +598,8 @@ colors that earlier versions kept there are no longer used.
 
 ## Reopening large documents
 
-The official rtex 0.0.11 download supports normal editing. Engines with layout restoration
-can also show the previous layout before the first new pass finishes. Those pages may be
-out of date. Pending edits remain in the editor and export waits for fresh output.
+The official rtex 0.0.12 download shows the previous layout before the first new pass
+finishes. Those pages may be out of date. Pending edits remain in the editor and export waits for fresh output.
 The engine may keep source text and PDF files under `bg/restore` in the build folder.
 Exclude that folder when sharing a project. Treat local history, discussion files and
 saved blocks as copies of potentially sensitive text.

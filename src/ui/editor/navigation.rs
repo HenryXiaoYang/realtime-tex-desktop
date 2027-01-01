@@ -232,7 +232,7 @@ impl Doc {
         let mut y = PAGES_TOP;
         for (&p, dl) in &self.preview.pages {
             page_tops.insert(p, y);
-            y += page_px(dl.page_height.unwrap_or(52099153.0), self.zoom) + PAGE_GAP;
+            y += self.page_h(dl.page_height.unwrap_or(52099153.0)) + PAGE_GAP;
         }
         let top = |b: &document::Block| {
             b.rows.first().map(|r| {
@@ -307,9 +307,16 @@ impl Doc {
             if n == page {
                 break;
             }
-            y += page_px(dl.page_height.unwrap_or(0.0), self.zoom) + PAGE_GAP;
+            y += self.page_h(dl.page_height.unwrap_or(52099153.0)) + PAGE_GAP;
         }
         y
+    }
+
+    /// How high a page of `height` sp is drawn, in px: the window lays out whole pixels, and what
+    /// each page is rounded by adds up to lines far down a long document.
+    pub(super) fn page_h(&self, height: f64) -> f32 {
+        // (half a pixel goes down, as GPUI has it)
+        (page_px(height, self.zoom) * self.pixels - 0.5).ceil() / self.pixels
     }
 
     /// The pages' sizes at zoom 1 (px): width and height, in order.
@@ -548,7 +555,7 @@ impl Doc {
             .page_heights()
             .into_iter()
             .take_while(|(i, _)| *i < n)
-            .map(|(_, h)| page_px(h, self.zoom) + PAGE_GAP)
+            .map(|(_, h)| self.page_h(h) + PAGE_GAP)
             .sum::<f32>();
         self.scroll
             .set_offset(point(self.scroll.offset().x, px(-top)));

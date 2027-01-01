@@ -56,9 +56,7 @@ impl Doc {
         let zkey = ((scale * 1e6) as u32, dark);
         self.performance.raster_key = Some(zkey);
         if self.live.as_ref().is_some_and(|l| l.2 != dark) {
-            if let Some((old, ..)) = self.live.take() {
-                let _ = window.drop_image(old);
-            }
+            self.drop_live(window);
             self.render_live(window, cx);
         }
         let mut y = PAGES_TOP;
@@ -68,7 +66,7 @@ impl Doc {
         let scale_factor = window.scale_factor();
         let mut wanted = BTreeSet::new();
         for (n, height) in self.page_heights() {
-            let h = page_px(height, self.zoom);
+            let h = self.page_h(height);
             let page_width = self
                 .preview
                 .pages
@@ -268,6 +266,8 @@ impl Doc {
             dark,
             other_reflow: vec![],
         };
+        self.live_drawings.0 += 1;
+        let drawing = self.live_drawings.0;
         let fonts = self.resources.clone();
         let task = cx.background_executor().spawn(async move {
             render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
@@ -275,6 +275,10 @@ impl Doc {
         cx.spawn_in(window, async move |this, cx| {
             let (w, h, data) = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if drawing <= this.live_drawings.1 {
+                    return;
+                }
+                this.live_drawings.1 = drawing;
                 if let Some((old, ..)) = this.live.replace((to_image(w, h, data), region, dark)) {
                     let _ = window.drop_image(old);
                 }
@@ -282,6 +286,14 @@ impl Doc {
             });
         })
         .detach();
+    }
+
+    /// Let go of that result, and of any still being drawn.
+    pub(super) fn drop_live(&mut self, window: &mut Window) {
+        self.live_drawings.1 = self.live_drawings.0;
+        if let Some((old, ..)) = self.live.take() {
+            let _ = window.drop_image(old);
+        }
     }
 
     /// Pages on dark paper: the dark theme, unless the settings keep pages white.
@@ -297,9 +309,7 @@ impl Doc {
         for (_, (_, img)) in self.view_images.drain() {
             let _ = window.drop_image(img);
         }
-        if let Some((img, ..)) = self.live.take() {
-            let _ = window.drop_image(img);
-        }
+        self.drop_live(window);
     }
 }
 
@@ -410,6 +420,7 @@ mod tests {
                 placements: vec![],
                 layout_version: version,
                 stale_since: None,
+                again: false,
                 source_revision: version,
             };
             doc.update_in(cx, |d, window, cx| d.on_msg(msg, window, cx));

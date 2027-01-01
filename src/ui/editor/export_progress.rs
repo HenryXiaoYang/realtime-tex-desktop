@@ -94,6 +94,12 @@ impl Doc {
     /// A full LaTeX run started (one already timed goes on).
     pub(super) fn full_run_started(&mut self) {
         self.full_since.get_or_insert_with(Instant::now);
+        self.numbers_left = false;
+    }
+
+    /// Whether a full run is under way whose text the pages do not have yet.
+    pub(super) fn text_behind(&self) -> bool {
+        self.compiling && !self.numbers_left
     }
 
     /// The pages caught up with the source: the full run that did it is timed.

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- rtex 0.0.12, which the app downloads by itself: a paper opens on its last pages and can be typed
+  in sooner, typing goes on while a new layout comes in, a loop in the TeX no longer blocks later
+  edits, and the theorems and environments of a class in the project are typed in on the page.
+- Deep in a long paper, the page stays under the pointer as you zoom, and a jump, a page number and
+  the edge scrolling go by what is in view.
+- A long paper no longer stops for up to half a second when typing pauses and its words are
+  spell-checked.
+- The status bar says Typesetting until LaTeX has run for the last time, and a reference shows the
+  number it is to get until then, not ??.
+- The result under a formula's source is of the text as it is now, in a fast edit too.
 - A paper whose whole body is in one environment (`spacing`, `multicols`, `CJK*`), a long list or a
   long paragraph no longer freezes the window as you type. A click there puts the caret on the word
   clicked, also after a footnote.
@@ -146,5 +156,5 @@
 
 ### Engine
 
-- Pin the official rtex download to 0.0.11. With engines that send restored layouts,
+- Pin the official rtex download to 0.0.12. With engines that send restored layouts,
   preserve pending edits and wait for a fresh layout before completing an export.

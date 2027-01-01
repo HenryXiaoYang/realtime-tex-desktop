@@ -427,19 +427,17 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
     };
     let here = text("", figure);
     let there = text("", "\\input{ch/one}\n");
-    for (main, chapter) in [(&here, ""), (&there, figure)] {
+    // (a folder each: the windows before still have their rtex)
+    for (name, main, chapter) in [("numbers", &here, ""), ("numbers-in", &there, figure)] {
         let files = [("main.tex", main.as_str()), ("ch/one.tex", chapter)];
-        let mut p = Paper::new("numbers", &files, "See", cx);
+        let mut p = Paper::new(name, &files, "See", cx);
         p.page_has("See it here");
         p.caret("here");
         p.open(Workspace::open_reference_picker);
         p.keys("rod|enter");
         let covered = p.page_has("See it Figure 1here");
-        // (the page's text is a frame ahead of what is drawn)
-        assert!(
-            covered.len() > 2 && covered[1..].iter().all(|c| *c),
-            "{covered:?}"
-        );
+        // (the page's text is a frame ahead of what is drawn; rtex may bring the number at once)
+        assert!(covered.iter().skip(1).all(|c| *c), "{covered:?}");
         p.settle();
         assert!(p.cx.debug_bounds("awaited").is_none());
         let source = p.source();
@@ -449,7 +447,7 @@ fn numbers_come_to_the_page(cx: &mut TestAppContext) {
     let bib = "\\bibliographystyle{plainnat}\n\\bibliography{refs}\n";
     let cited = text("\\usepackage{natbib}\n", bib);
     let mut p = Paper::new(
-        "numbers",
+        "numbers-cited",
         &[("main.tex", &cited), ("refs.bib", BIB)],
         "See",
         cx,

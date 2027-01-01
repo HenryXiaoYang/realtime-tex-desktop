@@ -219,10 +219,17 @@ pub fn words(src: &str, blocks: &[Range<usize>]) -> Vec<(String, Range<usize>)> 
         let Some(text) = src.get(b.clone()) else {
             continue;
         };
-        let atoms = silent(text);
+        let mut atoms = silent(text);
+        atoms.sort_by_key(|a| a.start);
+        let (mut next, mut until) = (atoms.into_iter().peekable(), 0);
         let chars: Vec<(char, Range<usize>)> = visible_chars(text)
             .into_iter()
-            .filter(|(_, r)| !atoms.iter().any(|a| a.start <= r.start && r.end <= a.end))
+            .filter(|(_, r)| {
+                while let Some(a) = next.next_if(|a| a.start <= r.start) {
+                    until = until.max(a.end);
+                }
+                r.end > until
+            })
             .map(|(c, r)| (c, r.start + b.start..r.end + b.start))
             .collect();
         let is_apostrophe = |c: char| c == '\'' || c == '\u{2019}';

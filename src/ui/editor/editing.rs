@@ -177,9 +177,7 @@ impl Doc {
             s.set_selected_range(c..c, cx);
             s.focus(window, cx);
         });
-        if let Some((old, ..)) = self.live.take() {
-            let _ = window.drop_image(old);
-        }
+        self.drop_live(window);
         self.render_live(window, cx);
         cx.notify();
     }
@@ -209,9 +207,7 @@ impl Doc {
         if self.input.focus_handle(cx).is_focused(window) {
             self.focus.focus(window, cx);
         }
-        if let Some((old, ..)) = self.live.take() {
-            let _ = window.drop_image(old);
-        }
+        self.drop_live(window);
         cx.notify();
         after
     }

@@ -1065,7 +1065,7 @@ impl Doc {
             });
             // the page's map lags the source while TeX catches up: then it is not trusted, and
             // what it gives is checked to be what lies beside the caret either way
-            let stale = self.spans_pending > 0 || self.compiling;
+            let stale = self.spans_pending > 0 || self.text_behind();
             let mapped = spaces
                 .or_else(|| {
                     if stale {
@@ -1406,7 +1406,7 @@ impl Doc {
         };
         // rtex that has not said in a while that it has the text is not going to, unless LaTeX is
         // still at it
-        let late = !self.compiling && self.edited_at.elapsed() > Duration::from_secs(2);
+        let late = !self.text_behind() && self.edited_at.elapsed() > Duration::from_secs(2);
         // the room made for a new block closes once the page has the block, and what is typed on
         // since goes on where the page put it
         if let Some(r) = self.room.as_ref()
@@ -2435,6 +2435,44 @@ mod tests {
             });
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// The picture of a formula being edited is of the text as it is now, in whatever order the
+    /// drawings of it end, and of none once its box is closed.
+    #[gpui_kit::test(iterations = 20)]
+    fn a_formula_shows_its_latest_text_and_nothing_once_closed(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-live-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "first second third fourth fifth", cx);
+        let show = |d: &mut Doc, lines: &[&str]| {
+            let start = d.source.find("first").unwrap();
+            let end = start + "first second third fourth fifth".len();
+            let span = Span {
+                id: 1,
+                range: ByteRange { start, end },
+                kind: "Body".into(),
+            };
+            let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            set_on_pages(d, &lines, 47, (Some(1), false), vec![span]);
+        };
+        let tall = doc.update_in(cx, |d, window, cx| {
+            show(d, &["first second third fourth fifth"]);
+            let range = d.blocks[0].range.clone();
+            d.open_box(super::Active::new(1, range, false, None));
+            d.render_live(window, cx);
+            show(d, &["first second third", "fourth fifth"]);
+            d.render_live(window, cx);
+            super::union(d.blocks[0].rows.iter().map(|r| r.bbox)).unwrap()[3]
+        });
+        cx.run_until_parked();
+        doc.update_in(cx, |d, window, cx| {
+            let [_, y, _, h] = d.live.as_ref().unwrap().1;
+            assert!(y + h > tall, "an older text");
+            d.render_live(window, cx);
+            d.close_box(window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| doc.read(cx).live.is_none()), "a closed box's");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Blocks deleted from before an environment into it leave the environment whole.
