@@ -2381,6 +2381,74 @@ pub(super) mod tests {
         d.blocks.rebuild(&d.source, &d.preview);
     }
 
+    /// The body made of `blocks`, as `typeset` takes them, after Backspace before the word `at`,
+    /// with the caret as `|`.
+    fn backspaced(
+        name: &str,
+        blocks: &[(&str, &[(&str, f64)])],
+        at: &str,
+        cx: &mut TestAppContext,
+    ) -> String {
+        let dir = std::env::temp_dir().join(format!("rtd-{name}-{}", std::process::id()));
+        let body: Vec<&str> = blocks.iter().map(|b| b.0).collect();
+        let (doc, cx) = doc_of(&dir, &body.join("\n\n"), cx);
+        let out = doc.update(cx, |d, cx| {
+            typeset(d, blocks);
+            d.set_caret(d.source.find(at).unwrap(), cx);
+            d.delete(true, cx);
+            let mut out = d.source.to_string();
+            out.insert(d.caret.as_ref().unwrap().off, '|');
+            out
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+        let (_, body) = out.split_once("\\begin{document}\n").unwrap();
+        body.strip_suffix("\n\\end{document}\n").unwrap().into()
+    }
+
+    #[gpui_kit::test]
+    #[ignore = "bug A5: Backspace at a line's start makes the line part of the comment above it"]
+    fn backspace_never_joins_a_line_to_a_comment(cx: &mut TestAppContext) {
+        let mut out = |src| {
+            let line = ("One two three.", 100.0);
+            backspaced("line-comment", &[(src, &[line])], "two", cx)
+        };
+        assert_eq!(out("One\ntwo three."), "One|two three.");
+        for src in ["One % note\ntwo three.", "One\n% a whole note\ntwo three."] {
+            // (the space before the comment may go: the words join there)
+            let out = out(src);
+            assert!(!out.contains("note|"), "{out:?}");
+            assert!(out.replace('|', "").contains("note\ntwo three."), "{out:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    #[ignore = "bug A6: a paragraph joined to one that ends in a comment becomes part of the comment"]
+    fn joining_after_a_comment_keeps_the_words(cx: &mut TestAppContext) {
+        for (first, printed, want) in [
+            ("One here.", "One here.", "One here. Two words."),
+            ("One 50\\%", "One 50%", "One 50\\% Two words."),
+            (
+                "One here. % note",
+                "One here.",
+                "One here. % note\nTwo words.",
+            ),
+            (
+                "One here.\n% a note",
+                "One here.",
+                "One here.\n% a note\nTwo words.",
+            ),
+        ] {
+            let blocks = [
+                (first, &[(printed, 100.0)][..]),
+                ("Two words.", &[("Two words.", 120.0)]),
+            ];
+            let out = backspaced("join-comment", &blocks, "Two", cx);
+            assert_eq!(out.replace('|', ""), want);
+            // (what is typed next is printed too)
+            assert!(!out.contains("note|"), "{out:?}");
+        }
+    }
+
     /// Words that are all different, `n` of them from the `from`th on.
     fn words(from: usize, n: usize) -> Vec<String> {
         let letter = |k: usize| char::from(b'a' + (k % 26) as u8);
