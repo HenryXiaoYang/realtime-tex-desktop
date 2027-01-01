@@ -300,6 +300,24 @@ mod tests {
     }
 
     #[test]
+    fn an_export_with_errors_is_not_ok() {
+        let answer = |path: serde_json::Value, status: serde_json::Value| {
+            let v = serde_json::json!({"event": "PdfExported", "path": path, "status": status});
+            match parse(&v.to_string()) {
+                Some(Msg::Exported { path, ok }) => (path, ok),
+                m => panic!("{m:?}"),
+            }
+        };
+        let made = || Some("/p/main.pdf".to_string());
+        let path = || "/p/main.pdf".into();
+        let state = |s: &str| serde_json::json!({"state": s});
+        assert_eq!(answer(path(), state("Ok")), (made(), true));
+        let errors = serde_json::json!({"state": "CompiledWithErrors", "count": 3});
+        assert_eq!(answer(path(), errors), (made(), false));
+        assert_eq!(answer(().into(), state("Failed")), (None, false));
+    }
+
+    #[test]
     fn a_file_given_as_it_was_changes_nothing() {
         let answer = |reply, reason: &str, routed| {
             let v = serde_json::json!({"reply": reply, "result":
