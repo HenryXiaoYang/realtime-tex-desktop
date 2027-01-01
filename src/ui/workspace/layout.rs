@@ -231,7 +231,7 @@ mod e2e {
     /// hidden panel back until the window widens.
     #[gpui_kit::test]
     fn layout_follows_the_width(cx: &mut TestAppContext) {
-        let dir = std::env::temp_dir().join(format!("rtd-layout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rtd-layout-width-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
