@@ -101,7 +101,7 @@ fn set_equation_env(src: &str, el: &Element, env: &str, starred: bool) -> Option
         // alignat's {columns} belongs to it alone
         match inner
             .strip_prefix('{')
-            .filter(|_| name.starts_with("alignat"))
+            .filter(|_| name.starts_with("alignat") && env != "alignat")
         {
             Some(r) => r.split_once('}').map_or(inner, |(_, b)| b),
             None => inner,
@@ -143,7 +143,6 @@ mod tests {
     use super::super::{element_at, set, tests::apply};
 
     #[test]
-    #[ignore = "bug A17: alignat loses its number of columns with its numbers"]
     fn alignat_keeps_its_columns() {
         let body = "\na &= b & c &= d\n";
         let of =
@@ -153,6 +152,12 @@ mod tests {
             (&on, "env", "align", &of("align", "")),
             (&on, "numbered", "", &off),
             (&off, "numbered", "true", &on),
+            (
+                &on,
+                "label",
+                "eq:a",
+                &on.replace("{2}", "{2}\n  \\label{eq:a}"),
+            ),
         ] {
             let el = element_at(src, Some(0..src.len()), 0);
             assert_eq!(&apply(src, set(src, &el, key, v).unwrap()), want);

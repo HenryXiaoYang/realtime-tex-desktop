@@ -47,8 +47,6 @@ impl Rng {
 /// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
 /// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
 const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
-    ("A17", "set numbered: an alignat loses its columns", any),
-    ("A34", "set label: an alignat loses its columns", any),
     (
         "A18",
         "html_to_tex: a paragraph ends in a command's argument",
@@ -1751,13 +1749,11 @@ fn fuzz_options_with_a_last_comment() {
 }
 
 #[test]
-#[ignore = "bug A17: numbered on or off drops the `{2}`"]
 fn fuzz_alignat_keeps_its_columns() {
     fields(500, "A17");
 }
 
 #[test]
-#[ignore = "bug A34: the label goes between `\\begin{alignat}` and its `{2}`"]
 fn fuzz_a_label_on_an_alignat() {
     fields(500, "A34");
 }

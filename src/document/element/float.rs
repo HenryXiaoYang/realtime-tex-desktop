@@ -7,7 +7,8 @@ use crate::document::scan::{group_close, opts_close};
 use crate::document::{classes, preamble};
 use std::ops::Range;
 
-/// A figure's or table's `\begin{env}` line: its end, and its [placement].
+/// A figure's or table's `\begin{env}` line: its end, and its [placement]. An alignat's runs past
+/// its number of columns.
 pub(super) fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<usize>>, usize)> {
     let t = src.get(el.range.clone())?;
     let rest = t.strip_prefix("\\begin{")?;
@@ -52,6 +53,10 @@ pub(super) fn env_head(src: &str, el: &Element) -> Option<(String, Option<Range<
     } else {
         (None, after)
     };
+    let columns = blanks(src, end..el.range.end.max(end));
+    let columns = (name.trim_end_matches('*') == "alignat" && src[columns..].starts_with('{'))
+        .then(|| group_close(src, columns));
+    let end = columns.flatten().map_or(end, |close| close + 1);
     (end <= el.range.end).then_some((name, opts, end))
 }
 
