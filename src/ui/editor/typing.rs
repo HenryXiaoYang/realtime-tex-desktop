@@ -2081,7 +2081,7 @@ pub(super) fn caret_actions(view: Stateful<Div>, cx: &mut Context<Doc>) -> State
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{Doc, Overlay};
     use crate::engine::{ByteRange, Fragment, Placement, Span};
     use crate::ui::editor::{page_px, text_selection::BLOCKS_TAG};
@@ -2325,7 +2325,7 @@ mod tests {
 
     /// Page 1 as if typeset: each block's source with its `lines` of 10pt text (baseline in pt),
     /// each glyph 5pt wide.
-    fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
+    pub(in crate::ui::editor) fn typeset(d: &mut Doc, blocks: &[(&str, &[(&str, f64)])]) {
         let line = |(text, y): &(&str, f64)| {
             let glyphs = text.char_indices().filter(|(_, c)| *c != ' ');
             let items = glyphs.map(|(i, c)| {

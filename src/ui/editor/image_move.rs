@@ -484,7 +484,10 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::{align_after, drop_slot, moved, slot_line};
+    use super::super::insert_menu::tests::{HEAD, TAIL, doc};
+    use super::super::typing::tests::typeset;
+    use super::{Context, Doc, align_after, drop_slot, moved, page_px, slot_line};
+    use gpui_kit::{Bounds, TestAppContext, point, px};
     use std::ops::Range;
 
     // three blocks: a paragraph, a figure and a paragraph, on one page
@@ -655,5 +658,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// On a page with `parts`, a line each 20pt apart from 100pt on, the one that is `held` dragged
+    /// by its grip to `y` points down.
+    fn drag(d: &mut Doc, parts: &[&str], held: &str, y: f64, cx: &mut Context<Doc>) {
+        let line = |(i, p)| [(p, 100.0 + 20.0 * f64::from(i))];
+        let lines: Vec<_> = (0..).zip(parts.iter().copied()).map(line).collect();
+        typeset(
+            d,
+            &lines.iter().map(|l| (l[0].0, &l[..])).collect::<Vec<_>>(),
+        );
+        d.page_bounds.set(vec![(1, Bounds::default())]);
+        d.select_block(parts.iter().position(|p| *p == held).unwrap(), cx);
+        d.move_block_start(point(px(0.0), px(0.0)));
+        d.move_to(1, point(px(0.0), px(page_px(y * 65536.0, d.zoom))), cx);
+    }
+
+    /// A paragraph dragged to the end stays before `\end{document}`, where LaTeX reads it, in one
+    /// undo step; let go where it was, or held while the text changed, it changes nothing.
+    #[gpui_kit::test]
+    fn a_dragged_block_stays_in_the_document(cx: &mut TestAppContext) {
+        let parts = ["One.", "Two.", "Three."];
+        let (doc, cx) = doc("drag", &parts.join("\n\n"), cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            for (held, y, want) in [
+                ("One.", 300.0, "Two.\n\nThree.\n\nOne."),
+                ("Three.", 50.0, "Three.\n\nOne.\n\nTwo."),
+                ("One.", 130.0, "Two.\n\nOne.\n\nThree."),
+            ] {
+                drag(d, &parts, held, y, cx);
+                d.move_end(cx);
+                assert_eq!(d.source, format!("{HEAD}{want}{TAIL}"));
+                let at = d.selected.unwrap().0;
+                assert!(d.source[at..].starts_with(held), "{held} selected");
+                assert_eq!(d.source.steps().len(), 1, "{want:?}");
+                d.undo(window, cx);
+                assert_eq!(d.source, base);
+            }
+            drag(d, &parts, "Two.", 122.0, cx);
+            d.move_end(cx);
+            assert_eq!(d.source, base, "let go where it was");
+            drag(d, &parts, "One.", 300.0, cx);
+            d.spans_pending = 1;
+            d.move_end(cx);
+            assert_eq!(d.source, base, "the blocks are not known yet");
+            assert!(d.source.steps().is_empty());
+            d.spans_pending = 0;
+            drag(d, &parts, "Two.", 300.0, cx);
+            d.replace(HEAD.len()..HEAD.len(), "Now: ", cx);
+            d.move_end(cx);
+            assert_eq!(d.source, base.replace("One.", "Now: One."));
+        });
     }
 }

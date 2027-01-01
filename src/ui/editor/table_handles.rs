@@ -669,8 +669,13 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::{Insert, Lines, SP_PER_BP, insert_near, insert_spot};
+    use super::super::insert_menu::tests::doc;
+    use super::{
+        Context, Doc, Edge, Insert, LineDrag, Lines, Op, PT, SP_PER_BP, insert_near, insert_spot,
+        page_px, table,
+    };
     use crate::document::table_lines::{ColLine, RowLine};
+    use gpui_kit::{Bounds, TestAppContext, point, px};
 
     #[test]
     fn the_pointer_just_outside_a_table_shows_the_nearest_lines_plus() {
@@ -734,5 +739,161 @@ mod tests {
             insert_spot(&lines, Insert::Col(1), 1.0),
             Some((200.0, 88.0))
         );
+    }
+
+    /// What is in the cells of the document's table.
+    fn cells(src: &str) -> Vec<Vec<&str>> {
+        let t = table::find(src, src.find("\\begin{tabular}").unwrap()..src.len()).unwrap();
+        let text = |c: &std::ops::Range<usize>| src[c.clone()].trim();
+        let rows = t.rows.iter().map(|r| r.cells.iter().map(text).collect());
+        rows.collect()
+    }
+
+    /// A row or column put in or taken out, by the menu, the ⊕ and Tab: the other cells as they
+    /// were, the next word typed in the new one, and one undo for it. So for cells pasted over.
+    #[gpui_kit::test]
+    fn a_row_or_column_is_one_undo_step(cx: &mut TestAppContext) {
+        type Act = fn(&mut Doc, &mut Context<Doc>);
+        let at = |d: &Doc, cell: &str| d.source.find(cell).unwrap();
+        let acts: &[(&str, Act, &[&[&str]])] = &[
+            (
+                "row above",
+                |d, cx| d.table_op(1, Op::RowAbove, (1, 1), cx),
+                &[&["a1", "b1"], &["x", ""], &["a2", "b2"]],
+            ),
+            (
+                "row below",
+                |d, cx| d.table_op(1, Op::RowBelow, (1, 1), cx),
+                &[&["a1", "b1"], &["a2", "b2"], &["x", ""]],
+            ),
+            (
+                "column left",
+                |d, cx| d.table_op(1, Op::ColLeft, (1, 1), cx),
+                &[&["a1", "", "b1"], &["a2", "x", "b2"]],
+            ),
+            (
+                "column right",
+                |d, cx| d.table_op(1, Op::ColRight, (1, 1), cx),
+                &[&["a1", "b1", ""], &["a2", "b2", "x"]],
+            ),
+            (
+                "the row line's ⊕",
+                |d, cx| d.insert_line(1, Insert::Row(1), cx),
+                &[&["a1", "b1"], &["x", ""], &["a2", "b2"]],
+            ),
+            (
+                "the column line's ⊕, the caret in the second row",
+                |d, cx| d.insert_line(1, Insert::Col(1), cx),
+                &[&["a1", "", "b1"], &["a2", "x", "b2"]],
+            ),
+            (
+                "Tab in the last cell",
+                |d, cx| assert!(d.table_tab(false, cx)),
+                &[&["a1", "b1"], &["a2", "b2"], &["x", ""]],
+            ),
+            (
+                "delete the row",
+                |d, cx| d.table_op(1, Op::DelRow, (1, 1), cx),
+                &[&["a1", "b1"]],
+            ),
+            (
+                "delete the column",
+                |d, cx| d.table_op(1, Op::DelCol, (1, 1), cx),
+                &[&["a1"], &["a2"]],
+            ),
+            (
+                "cells pasted over",
+                |d, cx| {
+                    d.set_caret(d.source.find("a2").unwrap(), cx);
+                    d.paste_grid(table::Grid::parse("A&B\t50%").unwrap(), cx)
+                },
+                &[&["a1", "b1"], &[r"A\&B", r"50\%"]],
+            ),
+        ];
+        let table = "\\begin{tabular}{ll}\n  a1 & b1 \\\\\n  a2 & b2 \\\\\n\\end{tabular}";
+        let (doc, cx) = doc("rows", &format!("Before.\n\n{table}\n\nAfter."), cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            for (what, act, want) in acts {
+                d.lay_paragraphs();
+                d.source.set_steps(vec![], vec![]);
+                d.set_caret(at(d, "b2") + 2, cx);
+                act(d, cx);
+                let done = d.source.clone();
+                let new = want.iter().any(|r| r.contains(&"x"));
+                if new {
+                    d.type_text("x", false, cx);
+                }
+                assert_eq!(cells(&d.source), *want, "{what}");
+                let (before, _) = base.split_once("\\begin{tabular}").unwrap();
+                let (_, after) = base.split_once("\\end{tabular}").unwrap();
+                assert!(d.source.starts_with(before), "{what}");
+                assert!(d.source.ends_with(after), "{what}");
+                if new {
+                    d.undo(window, cx);
+                    assert_eq!(d.source, done, "{what}: the word");
+                }
+                d.undo(window, cx);
+                assert_eq!(d.source, base, "{what}: one step");
+                assert!(d.source.steps().is_empty(), "{what}: one step");
+            }
+
+            // Tab and Shift-Tab between the cells there are only move
+            d.lay_paragraphs();
+            d.set_caret(at(d, "a1"), cx);
+            for (back, cell) in [(false, "b1"), (false, "a2"), (true, "b1"), (true, "a1")] {
+                assert!(d.table_tab(back, cx));
+                assert_eq!(d.caret_offset(), Some(at(d, cell) + 2), "{cell}");
+            }
+            assert!(d.table_tab(true, cx), "the first cell");
+            assert_eq!(d.caret_offset(), Some(at(d, "a1") + 2));
+            assert_eq!(d.source, base);
+            assert!(d.source.steps().is_empty());
+        });
+    }
+
+    /// A table's line dragged writes the size as it goes, as one undo step: the 200 kept are the
+    /// writer's. A click on it, the pointer's jitter in it, writes nothing.
+    #[gpui_kit::test]
+    fn a_line_drag_is_one_undo_step(cx: &mut TestAppContext) {
+        let table = "\\begin{tabular}{p{4cm}l}\n  a & b \\\\\n\\end{tabular}";
+        let (doc, cx) = doc("line", table, cx);
+        doc.update_in(cx, |d, window, cx| {
+            let base = d.source.clone();
+            d.page_bounds.set(vec![(1, Bounds::default())]);
+            d.select_block(0, cx);
+            // the first column's line, 50pt from its left, dragged `to` points to the right
+            let mut drag = |d: &mut Doc, to: &[f64]| {
+                d.line_drag = Some(LineDrag {
+                    page: 1,
+                    edge: Edge::Col(0),
+                    lines: Lines {
+                        bbox: [0.0; 4],
+                        cols: vec![],
+                        rows: vec![],
+                    },
+                    from: 0.0,
+                    size: 50.0,
+                    now: 50.0,
+                    began: false,
+                });
+                for pt in to {
+                    let x = px(page_px(pt * PT, d.zoom));
+                    d.line_drag_to(1, point(x, px(0.0)), cx);
+                }
+                d.line_drag_end(cx);
+            };
+            drag(d, &[1.0, 0.0]);
+            assert_eq!(d.source, base, "a click");
+            assert!(d.source.steps().is_empty(), "a click");
+
+            let steps = ["an edit before".to_string(), base.clone()];
+            d.source.set_steps(steps[..1].to_vec(), vec![]);
+            drag(d, &[20.0, 30.0, 40.0]);
+            assert_eq!(d.source, base.replace("p{4cm}", "p{90pt}"));
+            assert_eq!(d.source.steps(), steps);
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+        });
     }
 }
