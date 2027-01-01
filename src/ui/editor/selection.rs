@@ -37,6 +37,7 @@ impl Doc {
 
     /// Whole blocks selected instead of a caret: from the one that starts at `anchor` to `head`'s.
     pub(super) fn select_blocks(&mut self, anchor: usize, head: usize) {
+        self.picked_block = None;
         self.selected = Some((anchor, head));
         self.caret = None;
     }
@@ -49,6 +50,7 @@ impl Doc {
     }
 
     pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.picked_block = None;
         self.selected = None;
         cx.notify();
     }
@@ -158,7 +160,12 @@ impl Doc {
             .count();
         self.leave(window, cx);
         self.checkpoint();
+        let picture = lo == hi && self.remember_flow_deletion(lo);
         if self.replace(r.start..r.end + ws, "", cx) {
+            if picture {
+                self.present_together();
+                self.run_after_edits(cx);
+            }
             self.selected = Some((r.start, r.start));
         }
     }

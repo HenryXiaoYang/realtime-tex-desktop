@@ -403,7 +403,13 @@ fn in_comment(src: &str, at: usize) -> bool {
 /// The files `text` brings in with `\input`, `\include` and `\subfile`: where the command stands, to
 /// its `}` or the last letter of a name without braces, and the name it gives.
 pub(super) fn includes(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    scan_includes(text).0
+}
+
+/// A dynamic or unfinished filename is not proof that a file is absent.
+fn scan_includes(text: &str) -> (Vec<(std::ops::Range<usize>, String)>, bool) {
     let mut out = vec![];
+    let mut complete = true;
     let verbatim = super::scan::verbatim_regions(text);
     for cmd in ["\\input", "\\include", "\\subfile"] {
         for (i, _) in text.match_indices(cmd) {
@@ -418,6 +424,7 @@ pub(super) fn includes(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
             let open = open + text[open..].len() - text[open..].trim_start_matches(' ').len();
             let (name, close) = if text[open..].starts_with('{') {
                 let Some(close) = group_close(text, open) else {
+                    complete = false;
                     continue;
                 };
                 (&text[open + 1..close], close)
@@ -425,18 +432,25 @@ pub(super) fn includes(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
                 // TeX's own `\input name`: up to a space, or another command
                 let end = text[open..].find(|c: char| c.is_whitespace() || "\\{}%".contains(c));
                 let end = end.map_or(text.len(), |end| open + end);
+                if end == open || text[end..].starts_with('\\') {
+                    complete = false;
+                    continue;
+                }
                 (&text[open..end], end - 1)
             } else {
+                complete = false;
                 continue;
             };
             let name = name.trim();
-            if !name.is_empty() && !name.contains(['\\', '#', '$']) {
+            if !name.is_empty() && !name.contains(['\\', '#', '$', '%', '{', '}', '~']) {
                 out.push((i..close + 1, name.to_string()));
+            } else {
+                complete = false;
             }
         }
     }
     out.sort_by_key(|(at, _)| at.start);
-    out
+    (out, complete)
 }
 
 /// The file that `name` in a document whose names count from `dir` means, by the file itself and
@@ -460,32 +474,64 @@ pub fn tex_tree(
     dir: &Path,
     read: &dyn Fn(&Path) -> Option<String>,
 ) -> Vec<(std::path::PathBuf, String)> {
+    checked_tex_tree(path, text, dir, read, None).0
+}
+
+/// For new-file initialization, distinguish a complete walk from a partial one.
+pub(super) fn checked_tex_tree(
+    path: &Path,
+    text: &str,
+    dir: &Path,
+    read: &dyn Fn(&Path) -> Option<String>,
+    new_file: Option<&Path>,
+) -> (Vec<(std::path::PathBuf, String)>, bool) {
     fn walk(
         path: &Path,
         text: &str,
         dir: &Path,
         read: &dyn Fn(&Path) -> Option<String>,
+        new_file: Option<&Path>,
         out: &mut Vec<(std::path::PathBuf, String)>,
-    ) {
-        // by the file itself, not the way it was named (`./a`, `b/../a`); a cap against a very
-        // large project, or names that go round in a loop
+    ) -> bool {
         let path = path.canonicalize().unwrap_or(path.to_path_buf());
-        if out.len() >= 200 || out.iter().any(|(p, _)| *p == path) {
-            return;
+        if out.iter().any(|(p, _)| *p == path) {
+            return true;
+        }
+        if out.len() >= 200 {
+            return false;
         }
         out.push((path, text.to_string()));
-        for (_, name) in includes(text) {
+        let (names, mut complete) = scan_includes(text);
+        for (_, name) in names {
             let Some(p) = brought_in(dir, &name) else {
+                // A missing literal cannot contain more inputs. It can still name
+                // the file being created, which need not exist on disk yet.
+                for candidate in [dir.join(format!("{name}.tex")), dir.join(&name)] {
+                    if !candidate.starts_with(dir)
+                        || !matches!(candidate.try_exists(), Ok(false))
+                        || new_file.is_some_and(|target| {
+                            candidate
+                                .file_name()
+                                .zip(target.file_name())
+                                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                        })
+                    {
+                        complete = false;
+                    }
+                }
                 continue;
             };
             if let Some(t) = read(&p) {
-                walk(&p, &t, dir, read, out);
+                complete &= walk(&p, &t, dir, read, new_file, out);
+            } else {
+                complete = false;
             }
         }
+        complete
     }
     let mut out = vec![];
-    walk(path, text, dir, read, &mut out);
-    out
+    let complete = walk(path, text, dir, read, new_file, &mut out);
+    (out, complete)
 }
 
 /// The kind of thing the `\label` at `at` names, and its title.
@@ -994,7 +1040,7 @@ pub fn save_into_figures(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Resul
     let name: String = name
         .chars()
         .map(|c| {
-            if c.is_whitespace() || "%#{}\\~$&^".contains(c) {
+            if c.is_whitespace() || "%#{}\\~$&^\"".contains(c) {
                 '-'
             } else {
                 c
@@ -1019,10 +1065,13 @@ pub fn save_into_figures(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Resul
                 file = format!("{stem}-{n}.{ext}");
                 n += 1;
             }
-            Err(_) => {
-                std::fs::write(&p, bytes)?;
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                use std::io::Write;
+                let mut file = std::fs::File::create_new(&p)?;
+                file.write_all(bytes)?;
                 break;
             }
+            Err(e) => return Err(e),
         }
     }
     Ok(format!("figures/{file}"))

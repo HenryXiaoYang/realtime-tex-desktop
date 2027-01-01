@@ -1,0 +1,107 @@
+% From the repository root, with LuaLaTeX and the bundled rtex on hand:
+% LUAINPUTS="$(dirname "$(ls target/rtex-release/*/share/rtex/tex/rtex-dl.lua | head -1)"):" \
+%   lualatex -halt-on-error -output-directory=/tmp scripts/tests/page_wrap.tex
+\documentclass{article}
+\usepackage{amsmath,luacode}
+\pagestyle{empty}
+\hoffset=6pt \voffset=7pt
+\begin{luacode*}
+dofile('src/document/page_wrap.lua')
+local dl = dofile(assert(kpse.find_file('rtex-dl.lua','lua'), 'Set LUAINPUTS to the rtex tex directory'))
+local par = luatexbase.new_attribute('rtex_par')
+local line = luatexbase.new_attribute('rtex_line')
+local unit = luatexbase.new_attribute('rtex_unit')
+local seq, page = 0, 0
+luatexbase.add_to_callback('post_linebreak_filter',function(head)
+  seq = seq+1
+  local i = 0
+  for n in node.traverse_id(node.id('hlist'),head) do
+    i = i+1
+    node.set_attribute(n,par,seq)
+    node.set_attribute(n,line,i)
+    node.set_attribute(n,unit,seq)
+  end
+  return true
+end,'wrap-test')
+local pt = 65536
+local function capture(box)
+  local rows = 0
+  local bytes = dl.page_binary(box,par,line,page,{attr_unit=unit,row_of=function(u,p,i)
+    assert(u == p and i > 0)
+    rows = rows+1
+    return rows
+  end})
+  assert(bytes:sub(1,4) == 'RTDL')
+  return rows, bytes
+end
+local function check(box, original)
+  local glyphs, shared, formulas = {}, 0, 0
+  local ox, oy = 4736286+tex.hoffset, 4736286+tex.voffset
+  for _, row in ipairs(dl.paragraph(box).lines) do
+    local left, right, math_on = false, false, false
+    for _, item in ipairs(row.items) do
+      if item[1] == 'm' then
+        math_on = item[2] == 'on'
+        if math_on then formulas = formulas+1 end
+      elseif item[1] == 'g' then
+        glyphs[#glyphs+1] = item[3]
+        if not original then
+          local x, y, w = (ox+item[5])/pt, (oy+item[6])/pt, item[7]/pt
+          assert(x >= 140 and x+w <= 486 and y < 690, 'escaped text area')
+          if page == 3 then
+            assert(y < 156 or y > 164, 'did not clear full-width obstacle')
+          elseif y < 350 then
+            local a = page == 1 and 260+(y-120)*0.4 or 268
+            local b = page == 1 and a or math.max(340,348-(y-120)*48/230)
+            assert(x+w <= a or x >= b, 'glyph on obstacle')
+            left, right = left or x+w <= a, right or x >= b
+          end
+        end
+      end
+    end
+    assert(not math_on, 'inline math split across rows')
+    if left and right then shared = shared+1 end
+  end
+  assert(formulas > 0)
+  if not original and page < 3 then assert(shared >= 2, 'not using both sides') end
+  return table.concat(glyphs, ',')
+end
+function test_wrap(box)
+  page = page+1
+  local before, bytes = capture(box)
+  local glyphs = check(box,true)
+  rtd_wrap(box,{{0,0,pt,pt,true}})
+  assert(select(2,capture(box)) == bytes, 'unrelated obstacle changed output')
+  local shapes = {
+    {352*pt,350*pt,260*pt,120*pt,false},
+    {340*pt,350*pt,268*pt,120*pt,true},
+    {0,160*pt,600*pt,160*pt,false},
+  }
+  if page == 4 then
+    rtd_wrap(box,{{0,0,600*pt,760*pt,true}})
+    assert(select(2,capture(box)) == bytes, 'no-room fallback lost page content')
+    return
+  end
+  local obstacles = {shapes[page]}
+  if page == 2 then obstacles[2] = {300*pt,350*pt,348*pt,120*pt,false} end
+  rtd_wrap(box,obstacles)
+  local after = capture(box)
+  assert(check(box,false) == glyphs, 'lost, duplicated or reordered glyphs')
+  if page == 2 then assert(after > before, 'missing tagged overflow rows') end
+  texio.write_nl('term and log',string.format('wrap page %d: %d -> %d tagged rows',page,before,after))
+end
+\end{luacode*}
+\AddToHook{shipout/before}{\directlua{test_wrap(tex.box[\number\ShipoutBox])}}
+\newcommand{\sample}{%
+  \noindent One two three four five six seven eight nine ten $x^2 + \frac{y}{z}$
+  alpha bravo charlie delta epsilon foxtrot. One two three four five six seven
+  eight nine ten. More text here to fill several lines, with \textbf{bold}
+  words, nonbreaking~spaces and $3+4$. Some final words to make the image
+  require more lines.\par
+  \[x+y=z\]
+  \begin{equation}x^2+y^2=z^2\end{equation}
+  \begin{align*}x&=y+25 \\ y&=z\end{align*}
+  More text to flow naturally after the display.\par}
+\begin{document}
+\sample\newpage\sample\newpage\sample\newpage\sample
+\end{document}

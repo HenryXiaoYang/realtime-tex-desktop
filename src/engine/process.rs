@@ -169,15 +169,19 @@ impl Rtex {
         build: &Path,
         inputs: Option<&Path>,
     ) -> Result<(Child, ChildStdin), String> {
-        let bin = find_binary().ok_or("rtex isn’t downloaded yet: the app gets it when it starts and is online. Or choose an rtex binary in Settings › Typesetting")?;
-        let mut cmd = Command::new(&bin);
         let project = inputs.unwrap_or(root);
         let settings = super::project::Profile::load(project);
         let deps = super::project::directory(project).join("packages");
-        if inputs.is_some() || deps.is_dir() {
-            // A chapter wrapper lives outside the user's project. Keep the original
-            // search path for packages, graphics and nested inputs.
-            let mut paths = vec![PathBuf::from("."), project.to_owned()];
+        let search = {
+            // Background runs may start from a build directory rather than beside
+            // the main file. Existing relative resources still need their original base.
+            let mut paths = vec![PathBuf::from(".")];
+            if inputs.is_none()
+                && let Some(main_dir) = root.join(main).parent()
+            {
+                paths.push(main_dir.to_owned());
+            }
+            paths.push(project.to_owned());
             if deps.is_dir() {
                 paths.push(deps)
             }
@@ -185,11 +189,13 @@ impl Rtex {
                 &std::env::var_os("TEXINPUTS").unwrap_or_default(),
             ));
             paths.push(PathBuf::new());
-            cmd.env(
-                "TEXINPUTS",
-                std::env::join_paths(paths).map_err(|e| e.to_string())?,
-            );
-        }
+            std::env::join_paths(paths).map_err(|e| {
+                format!("Cannot set TEXINPUTS for {}: {e}. Rename the folder to remove the path-list separator.", project.display())
+            })?
+        };
+        let bin = find_binary().ok_or("rtex isn’t downloaded yet: the app gets it when it starts and is online. Or choose an rtex binary in Settings › Typesetting")?;
+        let mut cmd = Command::new(&bin);
+        cmd.env("TEXINPUTS", search);
         // its own process group, so that rtex and its LaTeX runs end together
         #[cfg(unix)]
         cmd.process_group(0);
@@ -822,6 +828,17 @@ pub fn tex_path() -> std::ffi::OsString {
 mod tests {
     use super::{Os, TexCandidate, TexSource, candidates, clear_builds, try_lock, usual_bins};
     use std::path::{Path, PathBuf};
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unrepresentable_project_path_is_not_silently_dropped() {
+        let root = scratch("texinputs:project");
+        let (tx, _) = futures::channel::mpsc::unbounded();
+        let err = super::Rtex::spawn(&root, "nested/main.tex", tx, &root.join("build"), None)
+            .unwrap_err();
+        assert!(err.contains("TEXINPUTS"), "{err}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// A TeX's bin folder under `root`: lualatex, and kpsewhich unless `half`.
     fn tex_at(root: &Path, dir: &str, half: bool) -> PathBuf {

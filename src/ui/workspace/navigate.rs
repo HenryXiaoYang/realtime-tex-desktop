@@ -168,7 +168,7 @@ impl Workspace {
         let root = self.root.clone();
         let settings = settings::AppSettings::get(cx).clone();
         let items = move || {
-            let (files, stopped) = search::project_files(&root, &settings, files::can_open);
+            let (files, stopped) = search::project_files(&root, &settings, |_| true);
             let group = if stopped {
                 "Files · search limit reached"
             } else {

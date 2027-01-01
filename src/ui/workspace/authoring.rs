@@ -2,7 +2,6 @@
 // ruler over the pages, and sections put in another order.
 use super::*;
 use crate::document::{
-    self,
     element::{self, Kind},
     preamble,
 };
@@ -36,63 +35,7 @@ impl Render for DragLabel {
     }
 }
 
-// Move the complete subtree before an earlier sibling or after a later one.
-// Never cross a parent boundary, the appendix or the document terminator.
-pub(super) fn reorder(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
-    let hs = document::outline(src);
-    let a = hs.iter().position(|h| h.offset == from)?;
-    let b = hs.iter().position(|h| h.offset == to)?;
-    let level = hs[a].level;
-    if a == b || hs[b].level != level || hs[a.min(b)..a.max(b)].iter().any(|h| h.level < level) {
-        return None;
-    }
-    let verbatim = document::scan::verbatim_regions(src);
-    let end = |i: usize| {
-        let next = hs[i + 1..]
-            .iter()
-            .find(|h| h.level <= level)
-            .map_or(src.len(), |h| h.offset);
-        let mut stop = next;
-        for token in [
-            "\\end{document}",
-            "\\appendix",
-            "\\backmatter",
-            "\\bibliography{",
-            "\\printbibliography",
-        ] {
-            if let Some(at) =
-                document::scan::find_live_token(src, hs[i].offset..stop, token, &verbatim)
-            {
-                stop = stop.min(at);
-            }
-        }
-        stop
-    };
-    let cut = end(a);
-    let place = if a < b { end(b) } else { to };
-    let region_range = from.min(place)..cut.max(place);
-    if ["\\appendix", "\\backmatter", "\\end{document}"]
-        .iter()
-        .any(|tok| {
-            document::scan::find_live_token(src, region_range.clone(), tok, &verbatim).is_some()
-        })
-    {
-        return None;
-    }
-    let mut part = src[from..cut].to_owned();
-    if !part.ends_with('\n') {
-        part.push('\n');
-    }
-    let mut new = src.to_string();
-    new.replace_range(from..cut, "");
-    let mut at = if a < b { place - (cut - from) } else { place };
-    if at > 0 && !new[..at].ends_with('\n') {
-        new.insert(at, '\n');
-        at += 1;
-    }
-    new.insert_str(at, &part);
-    document::scan::balanced(&new).then_some((new, at))
-}
+pub(super) use crate::document::reorder_section as reorder;
 
 /// What a form goes on to once it has closed, or which of its fields is wrong and why.
 pub(super) type Answer = Result<Next, (usize, String)>;

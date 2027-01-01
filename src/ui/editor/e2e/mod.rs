@@ -4,6 +4,7 @@
 // --nocapture`, with RTD_TYPE=/abs/copy.tex for those that take a document (use a copy: rtex
 // writes beside it).
 mod blocks;
+mod clipboard;
 mod comment;
 mod disk;
 mod elsewhere;
@@ -14,8 +15,11 @@ mod front;
 mod image;
 mod image_move;
 mod insert;
+mod latency;
 mod menu;
 mod outline;
+mod page_cpu;
+mod page_objects;
 mod page_setup;
 mod perf;
 mod quit;

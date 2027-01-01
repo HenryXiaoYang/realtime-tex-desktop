@@ -604,6 +604,7 @@ impl Workspace {
                             .debug_selector(|| "design-tikz".into())
                             .on_click(cx.listener(|s, _, w, c| s.designer(false, w, c))),
                         )
+                        .child(self.lines_menu(inline))
                         .into_any_element(),
                 ],
                 cx,
@@ -656,6 +657,49 @@ impl Workspace {
                     .into()
             });
             rows.collect()
+        })
+        .into_any_element()
+    }
+
+    /// Lines are drawn on the page, so unlike a block they need no text caret.
+    fn lines_menu(&self, enabled: bool) -> AnyElement {
+        use beui::prelude::lucide;
+
+        let face = widgets::big_button(
+            "design-lines",
+            "icons/arrow-up-right.svg",
+            "Lines/Vector",
+            true,
+            self.insert_compact(),
+            enabled,
+        )
+        .debug_selector(|| "design-lines".into())
+        .tooltip("Lines and vectors: draw a line or arrow on the page");
+        let Some(doc) = self.doc().cloned() else {
+            return face.disabled(true).into_any_element();
+        };
+        menu(face, move |_, _| {
+            [
+                ("Line", lucide::MINUS, 0),
+                ("Arrow", lucide::ARROW_RIGHT, 1),
+                ("Double arrow", lucide::MOVE_HORIZONTAL, 2),
+            ]
+            .into_iter()
+            .map(|(name, icon, tips)| {
+                let doc = doc.clone();
+                MenuItem::new(name)
+                    .icon(icon)
+                    .label(name)
+                    .on_select(move |window, cx| {
+                        // Let the menu restore focus before the page takes the keys.
+                        let doc = doc.clone();
+                        window.defer(cx, move |window, cx| {
+                            doc.update(cx, |d, cx| d.arm_page_line(tips, window, cx));
+                        });
+                    })
+                    .into()
+            })
+            .collect()
         })
         .into_any_element()
     }

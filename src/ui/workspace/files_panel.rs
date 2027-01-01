@@ -37,6 +37,8 @@ pub(super) type Dirs = HashMap<String, Vec<Item>>;
 /// A name being typed in a row's place, and why it cannot be (said under the field).
 pub(super) struct Rename {
     pub rel: String,
+    /// The initial contents of a file being named for the first time, not a rename or copy.
+    pub new_file: Option<&'static str>,
     pub field: Entity<TextField>,
     pub error: Option<String>,
     /// Tab left the field although the name cannot be: it stays, with why, but keeps no one in.

@@ -69,6 +69,16 @@ impl Doc {
         }
         let there = self.line_elsewhere(page, x, y);
         let bi = bi.filter(|_| there.is_none());
+        if clicks == 2
+            && !shift
+            && self.active.is_none()
+            && there.is_none()
+            && self.pick_block(page, x, y, bi, cx)
+        {
+            self.focus.focus(window, cx);
+            return;
+        }
+        self.picked_block = None;
         if clicks < 2 {
             self.first_click = Some((page, x, y, bi));
         }
@@ -118,12 +128,18 @@ impl Doc {
                 self.dragging = false;
                 return self.at_spot(spot, window, cx, |_, _, _| {});
             }
+            if bi.is_some_and(|i| matches!(self.movable_kind(i), Some("diagram" | "graph"))) {
+                self.dragging = false;
+                self.focus.focus(window, cx);
+                return cx.notify();
+            }
             let placed = bi.is_some_and(|i| self.caret_click(i, page, x, y, cx));
             // a drag from here selects
             self.dragging = placed;
             if !placed {
-                self.selected =
-                    bi.map(|i| (self.blocks[i].range.start, self.blocks[i].range.start));
+                self.selected = bi
+                    .filter(|&i| self.movable_kind(i).is_none())
+                    .map(|i| (self.blocks[i].range.start, self.blocks[i].range.start));
             }
             self.focus.focus(window, cx);
             cx.notify();
@@ -579,7 +595,7 @@ impl Doc {
 
     /// The keys go to this file again.
     pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tex || self.source_mode {
+        if self.source_mode || !self.has_modes() {
             self.code.update(cx, |s, cx| s.focus(window, cx));
         } else {
             self.focus.focus(window, cx);

@@ -4,16 +4,8 @@ use super::*;
 use crate::ui::unsaved;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-pub(super) fn can_open(path: &str) -> bool {
-    const BINARY: &[&str] = &["gif", "eps", "svg", "zip", "gz", "synctex"];
-    let binary = Path::new(path)
-        .extension()
-        .is_some_and(|e| BINARY.iter().any(|b| e.eq_ignore_ascii_case(b)));
-    viewer::can_view(path) || !binary
-}
-
 impl Workspace {
-    /// Show `path` in a tab, opening it if needed. Binary files (images, PDFs) do not open.
+    /// Show `path` in a tab, opening it if needed.
     pub(crate) fn open(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.open_tab(path, false, window, cx)
     }
@@ -28,27 +20,21 @@ impl Workspace {
             self.activate(ix, cx);
             return;
         }
-        // PDFs and images open in a viewer; other binary files do not open
-        let why = if viewer::can_view(&path) {
-            None
-        } else if !can_open(&path) {
-            Some(NOT_TEXT.to_string())
-        } else {
-            unreadable(&self.root.join(&path))
-        };
-        if let Some(why) = why {
-            self.status = format!("Can’t open {path}: {why}");
-            cx.notify();
-            return;
-        }
-        let (root, resources) = (self.root.clone(), self.resources.clone());
-        let doc = cx.new(|cx| {
-            if deferred {
-                Doc::load(root, path, resources, true, window, cx)
-            } else {
-                Doc::new(root, path, resources, window, cx)
+        let doc = match Doc::open(
+            self.root.clone(),
+            path.clone(),
+            self.resources.clone(),
+            deferred,
+            window,
+            cx,
+        ) {
+            Ok(doc) => doc,
+            Err(e) => {
+                self.status = format!("Can’t open {path}: {}", crate::ui::plain_error(&e));
+                cx.notify();
+                return;
             }
-        });
+        };
         // the tour's files are what it explains: pages, whatever new files open in
         if self.root == tour::dir() {
             doc.update(cx, |d, cx| d.set_source_mode(false, window, cx));
@@ -253,6 +239,7 @@ impl Workspace {
         self.files.pick(&rel);
         self.files.rename = Some(Rename {
             rel,
+            new_file: None,
             field: state,
             error: None,
             left: false,
@@ -297,14 +284,31 @@ impl Workspace {
             cx.notify();
             return;
         }
+        let initial = rename.new_file;
+        let show = initial.is_some() && enter && rename.field.focus_handle(cx).is_focused(window);
         self.files.rename = None;
         if enter {
             window.focus(&self.files.list.focus, cx);
         }
         if !name.is_empty() && !same && invalid.is_none() {
-            self.rename_to(rel, &name, window, cx);
+            self.finish_name(rel, &name, initial, show, window, cx);
+        } else if show {
+            self.open_new_file(rel, window, cx);
         }
         cx.notify();
+    }
+
+    /// Finish naming a new file with the keys in the new tab, not on the tree.
+    pub(super) fn open_new_file(
+        &mut self,
+        rel: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(rel.clone(), window, cx);
+        if self.shown_file(cx).as_ref() == Some(&rel) {
+            self.take_keys(window, cx);
+        }
     }
 
     /// Close the tabs of `rel` and everything under it, their edits saved.
@@ -317,22 +321,6 @@ impl Workspace {
             }
         }
     }
-}
-
-const NOT_TEXT: &str = "it isn’t a text file";
-
-/// Why the file cannot open as text, if it cannot: a document in another encoding is text all
-/// the same, and says what to do about it.
-fn unreadable(path: &Path) -> Option<String> {
-    let e = std::fs::read_to_string(path).err()?;
-    let binary = e.kind() == std::io::ErrorKind::InvalidData
-        && path.extension().is_none_or(|e| e != "tex")
-        && std::fs::read(path).is_ok_and(|b| b.contains(&0));
-    Some(if binary {
-        NOT_TEXT.into()
-    } else {
-        crate::ui::plain_error(&e)
-    })
 }
 
 /// Whether the file tree leaves `name` out: a dot file (unless they show), or a name matching
@@ -360,7 +348,7 @@ fn glob(pat: &[char], name: &[char]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{NOT_TEXT, hidden, unreadable};
+    use super::hidden;
     use crate::ui::workspace::Workspace;
     use gpui_kit::component::Root;
     use gpui_kit::test::TestWindowExt as _;
@@ -655,18 +643,42 @@ mod tests {
     }
     use crate::ui::settings::AppSettings;
 
-    #[test]
-    fn a_document_in_another_encoding_says_what_to_do() {
-        let dir = std::env::temp_dir().join(format!("rtd-encoding-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let why = |name: &str, bytes: &[u8]| {
-            std::fs::write(dir.join(name), bytes).unwrap();
-            unreadable(&dir.join(name))
-        };
-        assert!(why("gbk.tex", b"\xc4\xe3").unwrap().contains("not UTF-8"));
-        assert!(why("notes.txt", b"caf\xe9").unwrap().contains("not UTF-8"));
-        assert_eq!(why("data.bin", b"\0\xff\x01").as_deref(), Some(NOT_TEXT));
-        assert_eq!(why("fine.tex", "é".as_bytes()), None);
+    #[gpui_kit::test]
+    fn html_and_unsupported_files_have_separate_tabs(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = window_on("html", "index.html", "<h1>Title</h1>", asking(), cx);
+        let file = dir.join("report.docx");
+        let bytes = b"PK\x03\x04\0\xff";
+        std::fs::write(&file, bytes).unwrap();
+        let html = cx.read(|c| ws.read(c).doc().unwrap().clone());
+        assert!(cx.read(|c| html.read(c).has_modes() && !html.read(c).source_mode));
+        #[cfg(debug_assertions)]
+        {
+            super::super::insets::assert_inset(cx, "mode-switch", "title-tools", 4.);
+            assert!(cx.debug_bounds("html-preview").is_some());
+            assert!(cx.debug_bounds("recompile").is_none());
+        }
+        ws.update_in(cx, |ws, w, c| {
+            html.update(c, |d, c| d.set_source_mode(true, w, c));
+            ws.open("report.docx".into(), w, c);
+        });
+        cx.run_until_parked();
+        cx.read(|c| {
+            let doc = ws.read(c).doc().unwrap().read(c);
+            assert_eq!(doc.name(), "report.docx");
+            assert!(!doc.has_text() && !doc.has_modes() && doc.open_text().is_none());
+        });
+        #[cfg(debug_assertions)]
+        {
+            assert!(cx.debug_bounds("unsupported-file").is_some());
+            assert!(cx.debug_bounds("mode-switch").is_none());
+        }
+        ws.update_in(cx, |ws, w, c| {
+            ws.save_all(c);
+            ws.open("index.html".into(), w, c);
+            assert_eq!(ws.tabs.len(), 2);
+            assert!(ws.doc().unwrap().read(c).source_mode);
+        });
+        assert_eq!(std::fs::read(file).unwrap(), bytes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -204,7 +204,8 @@ impl Doc {
     /// blocks (a new paragraph not typeset yet), under the block before.
     pub(super) fn caret_at(&self) -> Option<(u32, f64, f64, f64)> {
         if let Some(r) = self.blank_room() {
-            return Some((r.page, r.x, r.cut, r.size));
+            let y = if self.in_blank() { r.cut } else { r.base };
+            return Some((r.page, r.x, y, r.size));
         }
         let off = self.caret.as_ref()?.off;
         if let Some(spot) = self.spot_at(off) {
@@ -989,6 +990,9 @@ impl Doc {
         if self.in_empty_cell(off) {
             return;
         }
+        if back && self.remove_empty_line(off, cx) {
+            return;
+        }
         // an empty heading goes whole, with the blank line after it
         if let Some(bi) = self.block_of(off)
             && let Some(range) =
@@ -1241,9 +1245,11 @@ impl Doc {
     /// Enter: a new list item, or a paragraph break (two line breaks, `\\\\`, by the settings);
     /// Shift-Enter (`line`): a line break. Not in a table's cells (rows come with table editing).
     pub(super) fn enter(&mut self, line: bool, cx: &mut Context<Self>) {
-        // (an empty block stays one, a list left without an item goes)
         if self.in_blank() {
-            self.plain_blank(cx);
+            // Enter first turns an unfilled heading or list back into a paragraph.
+            if !self.plain_blank(cx) && !line {
+                self.add_empty_line(cx);
+            }
             return;
         }
         // one undo step with the selection it replaces (as typing over it is)
@@ -1265,7 +1271,7 @@ impl Doc {
         let e = match (&item, line) {
             (Some(it), false) => caret::enter_in_item(&self.source, it, off),
             (Some(it), true) => caret::line_break(&self.source, it.text.clone(), off),
-            // an empty paragraph stays one: TeX has no blank paragraphs
+            (None, false) if self.add_empty_line(cx) => return,
             (None, _) => self.block_of(off).and_then(|bi| {
                 let b = self.blocks[bi].range.clone();
                 if line {
@@ -2377,8 +2383,15 @@ mod tests {
             typeset(d, &[("Hello new", &[("Hello ne", 100.0)])]);
             let key = (0, (0, None));
             let img = crate::ui::editor::to_image(1, 1, vec![0; 4]);
-            d.images
-                .insert(1, crate::ui::editor::PageImage { img, key });
+            d.images.insert(
+                1,
+                crate::ui::editor::PageImage {
+                    img,
+                    key,
+                    pictures: vec![],
+                    wrap: Default::default(),
+                },
+            );
             d.versions.insert(1, 0);
             d.compiling = true;
             let end = d.source.find("new").unwrap() + 3;

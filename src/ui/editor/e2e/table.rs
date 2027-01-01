@@ -119,12 +119,10 @@ fn the_table_lines(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| doc.read(cx).source.steps().len()), steps);
 }
 
-/// A double-click on a cell's text selects the word; one in the cell beside its text leaves the
-/// caret there, as one click does, through real mouse events. `cargo test --release double_click_beside_a_cells_text
-/// -- --ignored --nocapture`.
+/// A double-click anywhere inside a table selects the entire block, including a blank cell area.
 #[gpui_kit::test]
 #[ignore]
-fn double_click_beside_a_cells_text(cx: &mut TestAppContext) {
+fn double_click_selects_the_whole_table(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
     let wide = DOC.replace("{|l|l|}", "{|p{4cm}|p{4cm}|}");
     let (doc, cx) = open(cx, scratch("table-dclick", &wide), "main.tex", 2);
@@ -173,26 +171,25 @@ fn double_click_beside_a_cells_text(cx: &mut TestAppContext) {
         }
         cx.run_until_parked();
     };
-    dclick(cx, on);
-    cx.read(|cx| {
-        let d = doc.read(cx);
-        let sel = d.selection_range().map(|r| d.source[r].to_string());
-        assert_eq!(sel.as_deref(), Some("a"), "on the text: the word");
-        assert!(d.active.is_none(), "on the text: no editor");
-    });
-    dclick(cx, beside);
-    cx.read(|cx| {
-        let d = doc.read(cx);
-        assert!(d.active.is_none(), "beside the text: no editor");
-        let s = &d.source;
-        let t = table::find(s, 0..s.len()).unwrap();
-        let a = t.rows[0].cells[0].clone();
-        let off = d.caret.as_ref().map(|c| c.off);
-        assert!(
-            off.is_some_and(|o| a.contains(&o) || o == a.end),
-            "beside the text: the caret in its cell, at {off:?}"
-        );
-    });
+    for at in [on, beside] {
+        dclick(cx, at);
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            let i = d.picked().expect("whole table selected");
+            assert_eq!(d.selection(), Some((i, i)));
+            assert!(d.active.is_none() && d.caret.is_none());
+            assert!(d.source[d.blocks[i].range.clone()].contains("tabular"));
+        });
+        cx.simulate_click(on, Default::default());
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            assert!(
+                d.picked().is_none() && d.caret.is_some(),
+                "single click returns to cell editing"
+            );
+        });
+    }
 }
 
 /// `tex` opened, a click (a real mouse event) at the spot `at` picks on its table's page from the
@@ -1147,11 +1144,9 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Henry's demo at 150%, with real clicks (each with the move at the same spot a real one
-/// carries): with the table selected, a click on the line between two empty cells, then a
-/// double-click into the first empty row's left cell, select nothing and leave the source
-/// alone; "Rainfall" typed then goes into that cell, and a double-click on the caption selects
-/// its word. `cargo test --release clicks_into_an_empty_cell -- --ignored --nocapture`.
+/// At 150% zoom a click on a column line leaves the source alone. Double-clicking an
+/// empty cell or the caption selects the whole table. A single click returns to editing
+/// the cell, so typing "Rainfall" fills it.
 #[gpui_kit::test]
 #[ignore]
 fn clicks_into_an_empty_cell(cx: &mut TestAppContext) {
@@ -1251,10 +1246,12 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
     let cell = tex.find("\\hline\n & ").unwrap() + "\\hline\n ".len();
     let at = from(cx, Some('C'), 10.0 * PT, row);
     click(cx, at, 2);
+    assert!(cx.read(|c| doc.read(c).picked().is_some()));
+    click(cx, at, 1);
     assert_eq!(
         caret(cx),
         Some((cell, None)),
-        "a double-click in an empty cell"
+        "single click in an empty cell"
     );
     cx.simulate_input("Rainfall");
     calm(cx, &doc);
@@ -1264,14 +1261,9 @@ Physical and human factors, side by side.\n\n\\begin{table}[h]\n\\centering\n\
     );
     let at = from(cx, Some('T'), PT, -2.0 * PT);
     click(cx, at, 2);
-    let sel = cx.read(|cx| {
-        let d = doc.read(cx);
-        d.selection_range().map(|r| d.source[r].to_string())
-    });
-    assert_eq!(
-        sel.as_deref(),
-        Some("Table"),
-        "a double-click on the caption"
+    assert!(
+        cx.read(|c| doc.read(c).picked().is_some()),
+        "a double-click on the caption selects the table"
     );
 }
 

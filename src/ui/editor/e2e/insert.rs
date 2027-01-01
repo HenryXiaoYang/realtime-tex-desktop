@@ -35,8 +35,17 @@ fn insert_on_pages(cx: &mut TestAppContext) {
         d.insert_pictures(std::slice::from_ref(&pic), cx);
     });
     let s = src(cx, &doc);
+    let picture = super::super::inserting::absolute_picture_path(
+        &root
+            .join("figures/rtd-test-pic.png")
+            .canonicalize()
+            .unwrap(),
+    )
+    .unwrap();
     assert!(
-        s.contains("\\includegraphics[width=0.8\\linewidth]{figures/rtd-test-pic.png}"),
+        s.contains(&format!(
+            "\\includegraphics[width=0.8\\linewidth]{{{picture}}}"
+        )),
         "{s}"
     );
     assert!(s.contains("\\label{fig:rtd-test-pic}"));

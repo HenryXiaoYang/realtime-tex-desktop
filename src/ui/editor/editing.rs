@@ -283,7 +283,7 @@ impl Doc {
     /// scrolled to it if it is out of view. A click does so even where the cursor already was
     /// (the pages may have been scrolled away since), and flashes what its line shows.
     pub(super) fn follow_code(&mut self, clicked: bool, cx: &mut Context<Self>) {
-        if !self.source_mode {
+        if !self.tex || !self.source_mode {
             return;
         }
         let code = self.code.read(cx);
@@ -465,12 +465,20 @@ impl Doc {
             .map(|b| b.range.start)
     }
 
-    /// Switch a .tex file between its typeset pages and its source in the code editor.
+    /// Switch between the rendered document and the code editor.
     pub fn set_source_mode(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if on == self.source_mode || !self.tex {
+        if on == self.source_mode || !self.has_modes() {
+            return;
+        }
+        if !self.tex {
+            self.source_mode = on;
+            self.take_focus(window, cx);
+            cx.notify();
             return;
         }
         if on {
+            self.cancel_hold(cx);
+            self.cancel_objects(cx);
             self.checkpoint();
             self.drop_blank(cx);
             self.room = None;

@@ -18,7 +18,9 @@ pub(super) struct Disk {
     pub(super) text: String,
     /// It has Windows line endings, which it keeps when it is saved.
     crlf: bool,
-    stamp: Option<Stamp>,
+    pub(super) stamp: Option<Stamp>,
+    /// Notify once for a missing file, including a clean tab.
+    missing: bool,
     /// A change seen once: taken in when the next look finds it as it was, so a write still going
     /// on (a file emptied and filled again) is not taken half done.
     pending: Option<Stamp>,
@@ -30,22 +32,77 @@ impl Disk {
             text: text.to_string(),
             crlf,
             stamp: stamp(&root.join(path)),
+            missing: false,
             pending: None,
         }
     }
+}
+
+/// Stage beside the destination so publication is a single rename. Never
+/// truncate an existing document, replace a symlink, or overwrite a file
+/// created by someone else while a new document was being prepared.
+pub(crate) fn write_document(path: &Path, bytes: &[u8], new: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = if !new && path.is_symlink() {
+        path.canonicalize()?
+    } else {
+        path.to_owned()
+    };
+    let parent = target.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".rtd-save-");
+    #[cfg(unix)]
+    if new {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let permissions = if new {
+        None
+    } else {
+        // Check write access without truncating a read-only destination.
+        let file = std::fs::OpenOptions::new().write(true).open(&target)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        Some(meta.permissions())
+    };
+    let mut staged = builder.tempfile_in(parent)?;
+    staged.write_all(bytes)?;
+    if let Some(permissions) = permissions {
+        staged.as_file().set_permissions(permissions)?;
+    }
+    staged.as_file().sync_all()?;
+    if new {
+        staged.persist_noclobber(&target)?;
+    } else {
+        staged.persist(&target)?;
+    }
+    Ok(())
 }
 
 /// A TeX file's text with Unix line endings, and whether most of the file's are Windows ones: the
 /// editor looks for blank lines as `\n\n`, and a `\r\n` file would have no paragraphs to
 /// it. The file itself is left as it is. Other files are read as they are.
 pub(crate) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
-    let text = std::fs::read_to_string(path)?;
-    if !tex || !text.contains("\r\n") {
-        return Ok((text, false));
+    Ok(normalize(std::fs::read_to_string(path)?, tex))
+}
+
+pub(super) fn normalize(text: String, tex: bool) -> (String, bool) {
+    if !tex {
+        return (text, false);
     }
     let windows = text.matches("\r\n").count();
-    let crlf = windows > text.matches('\n').count() - windows;
-    Ok((text.replace("\r\n", "\n"), crlf))
+    let crlf = windows > 0 && windows > text.matches('\n').count() - windows;
+    let text = if windows > 0 {
+        text.replace("\r\n", "\n")
+    } else {
+        text
+    };
+    (
+        document::page_object::upgrade_section(&text).unwrap_or(text),
+        crlf,
+    )
 }
 
 /// Edits put aside when their file could not be saved: what to say of them, and where they are.
@@ -167,15 +224,39 @@ impl Doc {
     pub fn check_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.root.join(&self.path);
         let now = stamp(&path);
-        if now.is_none() || now == self.disk.stamp {
+        if now.is_none() {
+            if !self.disk.missing
+                && self.disk.stamp.is_some()
+                && std::fs::symlink_metadata(&path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                self.disk.missing = true;
+                self.status = format!(
+                    "{} was deleted on disk. The open copy is still here.",
+                    self.path
+                );
+                self.save_failed = true;
+                self.notices.push(Notice::Missing);
+                cx.notify();
+            }
             return;
         }
-        // gone or half written: the next look sees it whole
+        if now == self.disk.stamp && !self.disk.missing {
+            return;
+        }
+        // Gone or half written: the next look sees it whole.
         let Ok((text, crlf)) = read(&path, self.tex) else {
             return;
         };
         self.disk.stamp = now;
         self.disk.crlf = crlf;
+        if std::mem::take(&mut self.disk.missing) {
+            self.status = format!("{} is back on disk", self.path);
+            if std::mem::take(&mut self.save_failed) {
+                self.notices.push(Notice::Saved);
+            }
+            cx.notify();
+        }
         if text == self.disk.text {
             return;
         }
@@ -278,10 +359,9 @@ impl Doc {
     /// becomes a conflict instead of being written over. True when it did.
     pub(super) fn disk_moved_on(&mut self) -> bool {
         let path = self.root.join(&self.path);
+        // A writer can preserve both the length and the modification time.
+        // The stamp is a polling hint, not permission to overwrite the file.
         let now = stamp(&path);
-        if now.is_some() && now == self.disk.stamp {
-            return false;
-        }
         let (text, crlf) = match read(&path, self.tex) {
             Ok(data) => data,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
@@ -306,7 +386,7 @@ impl Doc {
         self.disk.stamp = now;
         self.disk.crlf = crlf;
         // only touched, or already what is here: nothing to lose
-        if text == self.disk.text || self.source == text {
+        if text == self.disk.text || self.committed_source() == text {
             self.disk.text = text;
             return false;
         }
@@ -328,6 +408,13 @@ impl Doc {
             self.disk.stamp = None;
             // (a folder that cannot be made fails the save, which says so)
             let _ = path.parent().map(std::fs::create_dir_all);
+            if self.disk.missing {
+                self.dirty = true;
+            }
+        }
+        // The file may already have returned since the warning was shown.
+        if !self.dirty {
+            return;
         }
         self.save(cx);
         if !self.dirty {
@@ -355,8 +442,8 @@ impl Doc {
         let kept = file
             .parent()
             .ok_or(std::io::ErrorKind::NotFound.into())
-            .and_then(|dir| keep_copy(dir, self.name(), &self.source))
-            .or_else(|_| keep_copy(&kept_dir().join("Unsaved"), &apart, &self.source));
+            .and_then(|dir| keep_copy(dir, self.name(), self.committed_source()))
+            .or_else(|_| keep_copy(&kept_dir().join("Unsaved"), &apart, self.committed_source()));
         Some(match kept {
             Ok(path) => Kept {
                 message: format!(
@@ -380,15 +467,24 @@ impl Doc {
     /// The text as it is saved: with the line endings the file has.
     pub(super) fn to_write(&self) -> std::borrow::Cow<'_, str> {
         if self.disk.crlf {
-            (self.source.replace("\r\n", "\n").replace('\n', "\r\n")).into()
+            (self
+                .committed_source()
+                .replace("\r\n", "\n")
+                .replace('\n', "\r\n"))
+            .into()
         } else {
-            self.source.as_str().into()
+            self.committed_source().into()
         }
     }
 
     /// The text just written is what the disk has.
     pub(super) fn written(&mut self) {
-        self.disk = Disk::of(&self.source, self.disk.crlf, &self.root, &self.path);
+        self.disk = Disk::of(
+            self.committed_source(),
+            self.disk.crlf,
+            &self.root,
+            &self.path,
+        );
     }
 }
 
@@ -474,6 +570,52 @@ mod tests {
             assert!(!d.dirty);
         });
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn creating_a_document_never_replaces_a_concurrent_creation() {
+        let root = dir("no-clobber");
+        let path = root.join("untitled.tex");
+        super::write_document(&path, b"someone else's file", true).unwrap();
+        assert!(super::write_document(&path, b"starter", true).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"someone else's file");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_clean_tab_reports_deletion_once_and_saving_checks_the_content(cx: &mut TestAppContext) {
+        let root = dir("same-stamp");
+        let path = root.join("notes.txt");
+        std::fs::write(&path, "original").unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|w, cx| {
+            Doc::new(root.clone(), "notes.txt".into(), Default::default(), w, cx)
+        });
+        doc.update_in(cx, |d, w, cx| {
+            std::fs::remove_file(&path).unwrap();
+            d.check_disk(w, cx);
+            d.check_disk(w, cx);
+            assert_eq!(d.notices, [super::Notice::Missing]);
+            assert!(!d.dirty && !path.exists());
+            d.write_again(cx);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+            d.type_at_start("mine ", cx);
+            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            std::fs::write(&path, "external").unwrap();
+            std::fs::File::open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            assert_eq!(super::stamp(&path), d.disk.stamp);
+            d.save(cx);
+            assert!(d.dirty && d.conflict.as_deref() == Some("external"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "external");
+        });
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[gpui_kit::test]

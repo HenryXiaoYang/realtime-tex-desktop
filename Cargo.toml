@@ -17,6 +17,13 @@ lsp-types = { version = "0.97", features = ["proposed"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "webp"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# HTML preview: reuse the parsers and color/URL helpers already in GPUI's dependency tree.
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+simplecss = "0.2"
+color = "0.3"
+data-url = "0.3"
+percent-encoding = "2"
 # (already in the build, under `url`)
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 skrifa = "0.49"
@@ -24,6 +31,7 @@ tiny-skia = "0.12.0"
 unicode-segmentation = "1"
 sha2 = "0.11"
 similar = "2.7"
+tempfile = "3"
 alacritty_terminal = "0.26"
 
 [target.'cfg(unix)'.dependencies]

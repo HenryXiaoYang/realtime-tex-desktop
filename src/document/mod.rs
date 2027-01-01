@@ -18,6 +18,7 @@ pub mod insert;
 mod main_file;
 pub mod math;
 mod outline;
+pub mod page_object;
 pub mod pagelayout;
 pub mod preamble;
 mod preview;

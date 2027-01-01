@@ -25,7 +25,48 @@ fn push_log(log: &mut String, line: &str, max: usize) {
 }
 
 impl Doc {
+    /// An engine that exited or never started cannot answer outstanding work.
+    pub(super) fn engine_ended(&mut self) {
+        self.compiling = false;
+        self.full_since = None;
+        self.awaited = None;
+        self.quit_runs = 0;
+        self.quit_export = QuitExport::No;
+        self.export_ended(false);
+        self.image_pending = None;
+        self.wait_layout = None;
+        self.reordered = None;
+        self.spans_pending = 0;
+        self.unanswered = 0;
+        self.held = None;
+        self.refresh_task = None;
+    }
+
     pub(super) fn on_msg(&mut self, msg: engine::Msg, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(need) = self.wait_layout {
+            match &msg {
+                // Moves and structured pastes may retire paragraph IDs before
+                // the replacement units have a page. Keep the prior complete frame.
+                engine::Msg::Paragraph {
+                    source_revision, ..
+                } if *source_revision <= need => return,
+                engine::Msg::Layout {
+                    source_revision,
+                    stale_since,
+                    ..
+                } if stale_since.map_or(*source_revision, |s| s.saturating_sub(1)) >= need => {
+                    self.wait_layout = None;
+                    if let Some(r) = &self.reordered {
+                        *self.versions.entry(r.page).or_default() += 1;
+                    }
+                }
+                engine::Msg::Failed | engine::Msg::Exited(_) | engine::Msg::Refused(_) => {
+                    self.wait_layout = None;
+                    self.reordered = None;
+                }
+                _ => {}
+            }
+        }
         let updates_text = matches!(
             &msg,
             engine::Msg::Spans(_) | engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
@@ -71,6 +112,8 @@ impl Doc {
                     source_revision,
                 );
                 self.layout_version = layout_version;
+                self.picture_layout
+                    .layout(stale_since.map_or(source_revision, |s| s.saturating_sub(1)));
                 let first = self.preview.pages.is_empty();
                 let dirty = self
                     .preview
@@ -288,13 +331,7 @@ impl Doc {
                 self.engine_failed = true;
                 self.notices.push(Notice::EngineStopped(tail));
                 engine::Rtex::shutdown_async(self.rtex.take());
-                self.compiling = false;
-                self.quit_runs = 0;
-                self.quit_export = QuitExport::No;
-                self.export_ended(false);
-                self.full_since = None;
-                // no typeset is coming: the handles come back
-                self.image_pending = None;
+                self.engine_ended();
             }
         }
         if rebuild {

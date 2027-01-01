@@ -38,14 +38,26 @@ const RULES: &[&str] = &[
 
 /// The first `\begin{tabular}{…}` in `block` (a range of `src`), parsed.
 pub fn find(src: &str, block: Range<usize>) -> Option<Table> {
-    let text = src.get(block.clone())?;
-    let begin = block.start + text.find("\\begin{tabular}")? + "\\begin{tabular}".len();
-    let open = begin + src[begin..].find(|c: char| !c.is_whitespace())?;
-    if !src[open..].starts_with('{') {
+    use super::scan::{find_live_token, is_cmd};
+    const BEGIN: &str = r"\begin{tabular}";
+    const END: &str = r"\end{tabular}";
+    src.get(block.clone())?;
+    // A block may start in the middle of a comment (e.g. the escaped
+    // source of a positioned table). Check the whole line, not just the span.
+    let live = |mut start, token| loop {
+        let at = find_live_token(src, start..block.end, token, &[])?;
+        if is_cmd(src.as_bytes(), at) {
+            break Some(at);
+        }
+        start = at + 1;
+    };
+    let begin = live(block.start, BEGIN)? + BEGIN.len();
+    let open = begin + src[begin..block.end].find(|c: char| !c.is_whitespace())?;
+    if !src[open..block.end].starts_with('{') {
         return None;
     }
-    let close = group_end(src, open)?;
-    let end = close + 1 + src.get(close + 1..block.end)?.find("\\end{tabular}")?;
+    let close = group_end(&src[..block.end], open)?;
+    let end = live(close + 1, END)?;
     parse(src, open + 1..close, close + 1..end)
 }
 
@@ -82,6 +94,7 @@ fn rules_len(s: &str) -> usize {
 }
 
 fn parse(src: &str, spec: Range<usize>, body: Range<usize>) -> Option<Table> {
+    let src = src.get(..body.end)?;
     let b = src.as_bytes();
     let (mut i, mut depth, mut envs) = (body.start, 0i32, 0i32);
     let (mut amps, mut breaks): (Vec<usize>, Vec<Range<usize>>) = (vec![], vec![]);
@@ -140,8 +153,8 @@ fn parse(src: &str, spec: Range<usize>, body: Range<usize>) -> Option<Table> {
     let mut from = body.start;
     for k in 0..=breaks.len() {
         let to = breaks.get(k).map_or(body.end, |r| r.start);
-        let after_rules = from + rules_len(&src[from..to]);
-        let rest = &src[after_rules..to];
+        let after_rules = from + rules_len(src.get(from..to)?);
+        let rest = src.get(after_rules..to)?;
         let start = after_rules + rest.len() - rest.trim_start().len();
         // what follows the last `\\` is only the rules under the table
         if k == breaks.len() && src[start..to].trim().is_empty() {
@@ -1052,6 +1065,27 @@ pub fn apply(src: &str, mut changes: Vec<Change>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn positioned_table_records_and_commented_ends_are_not_live_tables() {
+        let original = r"\begin{tabular}{cc} A & B \\ 1 & 2 \end{tabular}";
+        let record = format!("% rtd-object {}", serde_json::json!({"picture":original}));
+        assert!(find(&record, 0..record.len()).is_none());
+        assert!(find(&record, record.find("tabular").unwrap() - 7..record.len()).is_none());
+        let escaped = original.replace('\\', r"\\");
+        assert!(find(&escaped, 0..escaped.len()).is_none());
+        let text = format!(
+            "{record}\n\\begin{{tabular}}{{cc}} 甲 & 乙 % \\end{{tabular}}\n\\\\ 1 & 2 \\end{{tabular}}"
+        );
+        let table = find(&text, 0..text.len()).unwrap();
+        assert_eq!(table.rows.len(), 2);
+        assert_eq!(&text[table.rows[0].cells[0].clone()], "甲");
+        assert_eq!(&text[table.rows[1].cells[1].clone()], "2");
+        for end in 0..text.len() {
+            let _ = find(&text, 0..end);
+        }
+    }
+
     use crate::document::classes::BOOKTABS;
 
     #[test]

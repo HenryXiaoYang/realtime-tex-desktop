@@ -5,7 +5,7 @@ use super::files_panel::{base, join, parent};
 use super::*;
 use crate::document::academic::Revision;
 use crate::document::file_refs;
-use crate::ui::editor::read_text;
+use crate::ui::editor::{read_text, write_document};
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 
@@ -106,6 +106,20 @@ fn fs_new(path: &Path) -> io::Result<()> {
         .map(drop)
 }
 
+/// The initial contents of a new file, taking unsaved inputs in the open tabs into account.
+fn initial_text(root: &Path, rel: &str, open: &BTreeMap<String, String>) -> &'static str {
+    if !rel.ends_with(".tex") {
+        return "";
+    }
+    crate::document::new_tex_source(root, rel, &|path| {
+        path.strip_prefix(root)
+            .ok()
+            .and_then(|p| open.get(p.to_str()?))
+            .cloned()
+            .or_else(|| std::fs::read_to_string(path).ok())
+    })
+}
+
 /// Each file moved to a path that is free; when one cannot be, all are back where they were.
 fn move_all(root: &Path, moves: &[(String, String)]) -> Result<(), String> {
     let mut done: Vec<&(String, String)> = vec![];
@@ -158,7 +172,7 @@ fn names_after(
         .collect();
     let main_for = |file: &str| crate::document::main_for(root, file);
     let is_file = |p: &str| root.join(p).is_file();
-    let plan = file_refs::follow(&files, moves, &main_for, &is_file);
+    let plan = file_refs::follow(root, &files, moves, &main_for, &is_file);
     let mains = tabs.into_iter().map(|t| {
         let main = main_for(&t);
         (t, main)
@@ -177,7 +191,7 @@ fn write_after(path: &Path, tex: bool, before: &str, text: &str) -> Result<(), S
     } else {
         text.to_string()
     };
-    std::fs::write(path, text).map_err(|e| crate::ui::plain_error(&e))
+    write_document(path, text.as_bytes(), false).map_err(|e| crate::ui::plain_error(&e))
 }
 
 /// “a.tex”, or “3 items”.
@@ -295,6 +309,11 @@ impl Workspace {
             self.reveal(&join(dir, "in it"), cx);
         }
         let (root, dir) = (self.root.clone(), dir.to_string());
+        let open = self
+            .tabs
+            .iter()
+            .filter_map(|d| d.read(cx).open_text())
+            .collect();
         let made = cx.background_executor().spawn(async move {
             let path = writable(&root, &dir)?;
             let (stem, ext) = if folder {
@@ -307,20 +326,24 @@ impl Workspace {
                 .find(|n| !taken(&path.join(n)))
                 .expect("a name that is free");
             let path = path.join(&name);
-            let made = if folder {
-                std::fs::create_dir(&path)
-            } else {
-                fs_new(&path)
-            };
-            made.map(|_| join(&dir, &name))
-                .map_err(|e| crate::ui::plain_error(&e))
+            let rel = join(&dir, &name);
+            if folder {
+                std::fs::create_dir(&path).map_err(|e| crate::ui::plain_error(&e))?;
+                return Ok((rel, None));
+            }
+            let text = initial_text(&root, &rel, &open);
+            write_document(&path, text.as_bytes(), true).map_err(|e| crate::ui::plain_error(&e))?;
+            Ok((rel, Some(text)))
         });
         cx.spawn_in(window, async move |this, cx| match made.await {
-            Ok(rel) => {
+            Ok((rel, initial)) => {
                 if let Ok(look) = this.update(cx, |this, cx| this.look_at_disk(cx)) {
                     look.await;
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.start_rename(rel, window, cx);
+                        if let Some(rename) = &mut this.files.rename {
+                            rename.new_file = initial;
+                        }
                     });
                 }
             }
@@ -368,7 +391,7 @@ impl Workspace {
                 }
             };
             if keep_both((&this, cx), &moves, &dir).await {
-                Self::relocate((&this, cx), "Move", moves, vec![]).await;
+                Self::relocate((&this, cx), "Move", moves, vec![], None).await;
             }
         })
         .detach();
@@ -382,6 +405,7 @@ impl Workspace {
         what: &'static str,
         moves: Vec<(String, String)>,
         known: Vec<Revision>,
+        new_file: Option<&'static str>,
     ) -> Option<bool> {
         let undoing = what == "Undo";
         let old: Vec<String> = moves.iter().map(|m| m.0.clone()).collect();
@@ -396,9 +420,9 @@ impl Workspace {
             .ok()?;
         let plan = cx.background_executor().spawn({
             let (root, moves) = (root.clone(), moves.clone());
-            async move { names_after(&root, &open, &moves, tabs) }
+            async move { (names_after(&root, &open, &moves, tabs), open) }
         });
-        let (mut plan, mains) = plan.await;
+        let ((mut plan, mains), open) = plan.await;
         for r in &mut plan.revisions {
             let known = known
                 .iter()
@@ -406,6 +430,15 @@ impl Workspace {
             if let Some(known) = known {
                 r.after = known.before.clone();
             }
+        }
+        for r in known.iter().filter(|r| r.count == 0) {
+            // Undo the initial contents change along with the name, if still untouched.
+            plan.revisions.push(Revision {
+                path: r.path.clone(),
+                before: r.after.clone(),
+                after: r.before.clone(),
+                count: 0,
+            });
         }
         if !plan.revisions.is_empty() && !undoing {
             let (title, detail) = names_question(&plan.revisions, &moves);
@@ -441,10 +474,26 @@ impl Workspace {
             .revisions
             .into_iter()
             .partition(|r| still_open.contains(&r.path));
+        // A first name can turn an untitled document into a non-TeX file or a chapter.
+        // Only adjust the generated contents, never something typed or saved meanwhile.
+        let initial = new_file.filter(|_| closed.is_empty());
         let done = cx.background_executor().spawn({
             let moves = moves.clone();
             async move {
                 move_all(&root, &moves)?;
+                let mut on_disk = on_disk;
+                if let Some(before) = initial {
+                    let path = &moves[0].1;
+                    let after = initial_text(&root, path, &open);
+                    if before != after {
+                        on_disk.push(Revision {
+                            path: path.clone(),
+                            before: before.into(),
+                            after: after.into(),
+                            count: 0,
+                        });
+                    }
+                }
                 let write = |r: &Revision| {
                     let (path, tex) = (root.join(&r.path), r.path.ends_with(".tex"));
                     writable(&root, parent(&r.path))
@@ -859,7 +908,7 @@ impl Workspace {
         let back: Vec<_> = moves.map(|(a, b)| (b.clone(), a.clone())).collect();
         cx.spawn_in(window, async move |this, cx| {
             let edits = done.edits.clone();
-            if Self::relocate((&this, cx), "Undo", back, edits).await != Some(true) {
+            if Self::relocate((&this, cx), "Undo", back, edits, None).await != Some(true) {
                 let _ = this.update(cx, |this, _| this.files.undo.push(done));
             }
         })
@@ -874,9 +923,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.finish_name(rel, name, None, false, window, cx);
+    }
+
+    pub(super) fn finish_name(
+        &mut self,
+        rel: String,
+        name: &str,
+        initial: Option<&'static str>,
+        show: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let to = join(parent(&rel), name);
         cx.spawn_in(window, async move |this, cx| {
-            Self::relocate((&this, cx), "Rename", vec![(rel, to)], vec![]).await;
+            let moves = vec![(rel, to.clone())];
+            let went = Self::relocate((&this, cx), "Rename", moves, vec![], initial).await;
+            if show && went == Some(true) {
+                let _ = this.update_in(cx, |this, window, cx| this.open_new_file(to, window, cx));
+            }
         })
         .detach();
     }
@@ -1113,6 +1178,85 @@ mod tests {
 
     fn undo(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
         run(ws, cx, |ws, window, cx| ws.undo_files(window, cx));
+    }
+
+    #[gpui_kit::test]
+    fn new_file_is_a_blank_document_unless_already_included(cx: &mut TestAppContext) {
+        let (dir, ws, cx) = thesis("ops-new", cx);
+        let make = |name: &str, cx: &mut VisualTestContext| {
+            run(&ws, cx, |ws, w, c| ws.new_entry("chapters", false, w, c));
+            run(&ws, cx, |ws, w, c| {
+                let field = ws.files.rename.as_ref().unwrap().field.clone();
+                field.update(c, |f, c| f.set_text(name, c));
+                ws.commit_rename(true, w, c);
+            });
+            assert_eq!(
+                cx.read(|c| ws.read(c).shown_file(c)).unwrap(),
+                format!("chapters/{name}")
+            );
+        };
+        make("untitled.tex", cx);
+        let blank = read(&dir, "chapters/untitled.tex");
+        assert!(crate::document::insert::Place::none_yet(&blank));
+        assert_eq!(
+            crate::document::main_for(&dir, "chapters/untitled.tex"),
+            "chapters/untitled.tex"
+        );
+        assert_eq!(read(&dir, "main.tex"), MAIN);
+        make("notes.txt", cx);
+        assert_eq!(read(&dir, "chapters/notes.txt"), "");
+        make("next.tex", cx);
+        assert_eq!(read(&dir, "chapters/next.tex"), blank);
+        assert_eq!(read(&dir, "chapters/untitled.tex"), blank);
+
+        // A chapter already named by a live input, even an unsaved one, is a fragment.
+        run(&ws, cx, |ws, _, c| {
+            ws.tabs[0].update(c, |d, c| {
+                d.swap("\\include{intro}", "\\input{chapters/more}", c)
+            });
+        });
+        make("more.tex", cx);
+        assert_eq!(read(&dir, "chapters/more.tex"), "");
+        assert_eq!(
+            crate::document::main_for(&dir, "chapters/more.tex"),
+            "main.tex"
+        );
+        undo(&ws, cx);
+        assert_eq!(read(&dir, "chapters/untitled 2.tex"), blank);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn renaming_an_imported_picture_updates_the_absolute_reference_and_undo(
+        cx: &mut TestAppContext,
+    ) {
+        let (dir, ws, cx) = thesis("ops-image", cx);
+        let path = |name: &str| {
+            crate::document::file_refs::absolute_picture_path(
+                &dir.canonicalize().unwrap().join(name),
+            )
+            .unwrap()
+        };
+        let before = MAIN.replace("{rod}", &format!("{{{}}}", path("rod.png")));
+        run(&ws, cx, |ws, _, c| {
+            ws.tabs[0].update(c, |d, c| {
+                d.swap(MAIN, &before, c);
+                d.save(c);
+            });
+        });
+        run(&ws, cx, |ws, w, c| {
+            ws.rename_to("rod.png".into(), "图 1.png", w, c)
+        });
+        answer("enter", cx);
+        assert!(dir.join("图 1.png").is_file());
+        assert_eq!(
+            read(&dir, "main.tex"),
+            before.replace(&path("rod.png"), &path("图 1.png"))
+        );
+        undo(&ws, cx);
+        assert_eq!(read(&dir, "main.tex"), before);
+        assert!(dir.join("rod.png").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[gpui_kit::test]

@@ -1,7 +1,167 @@
-// Files that are not TeX source: a PDF or an image, shown page by page.
+// Files shown outside the TeX page editor.
+mod css;
+mod html;
 use super::*;
+use gpui_kit::component::text::{TextView, TextViewState};
+
+pub(super) enum Preview {
+    // Keep the selectable, virtualized rich-text view for plain documents.
+    Plain(Entity<TextViewState>),
+    Styled(Entity<html::Page>),
+}
+
+pub(super) enum Contents {
+    Text(String),
+    Viewer,
+    Unsupported,
+}
+
+impl Contents {
+    /// Read text once, keeping binary files out of the editor, its disk watcher and recovery.
+    pub(super) fn read(root: &Path, path: &str) -> std::io::Result<Self> {
+        if viewer::can_view(path) {
+            return Ok(Self::Viewer);
+        }
+        let file = root.join(path);
+        const BINARY: &[&str] = &[
+            "gif", "eps", "svg", "zip", "gz", "synctex", "doc", "docx", "xls", "xlsx", "ppt",
+            "pptx", "odt", "ods", "odp", "bin",
+        ];
+        if file
+            .extension()
+            .is_some_and(|ext| BINARY.iter().any(|b| ext.eq_ignore_ascii_case(b)))
+        {
+            std::fs::metadata(&file)?;
+            return Ok(Self::Unsupported);
+        }
+        let bytes = std::fs::read(file)?;
+        if !path.ends_with(".tex") && bytes.contains(&0) {
+            return Ok(Self::Unsupported);
+        }
+        String::from_utf8(bytes)
+            .map(Self::Text)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+}
+
+pub(super) fn is_html(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+
+/// A preview must not fetch remote resources or follow links out of the project,
+/// including through symlinks. Use the toolkit's decoder for embedded images.
+fn html_image(root: &Path, folder: &Path, uri: &SharedUri) -> ImageSource {
+    if uri.starts_with("data:image/") {
+        return uri.clone().into();
+    }
+    if let Some(file) = html::local_file(root, folder, uri.as_str()) {
+        return file.into();
+    }
+    ImageSource::Custom(Arc::new(|_, _| None))
+}
 
 impl Doc {
+    pub(super) fn is_html(&self) -> bool {
+        is_html(&self.path) && self.has_text()
+    }
+
+    pub fn has_modes(&self) -> bool {
+        self.tex || self.is_html()
+    }
+
+    pub(super) fn render_html(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let preview = self.html_preview.get_or_insert_with(|| {
+            if html::needs_layout(&self.source) {
+                let root = self.root.clone();
+                let path = root.join(&self.path);
+                let source = self.source.clone();
+                Preview::Styled(cx.new(|cx| html::Page::new(source, root, path, cx)))
+            } else {
+                Preview::Plain(cx.new(|cx| TextViewState::html(&self.source, cx)))
+            }
+        });
+        let content = match preview {
+            Preview::Styled(page) => page
+                .clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
+            Preview::Plain(state) => {
+                let root = self
+                    .root
+                    .canonicalize()
+                    .unwrap_or_else(|_| self.root.clone());
+                let folder = self
+                    .root
+                    .join(&self.path)
+                    .parent()
+                    .unwrap_or(&self.root)
+                    .to_owned();
+                div()
+                    .p_6()
+                    .child(
+                        TextView::new(state)
+                            .stream_fade(false)
+                            .link(|_, _| None)
+                            .image_source(move |uri| html_image(&root, &folder, uri)),
+                    )
+                    .into_any_element()
+            }
+        };
+        let theme = cx.theme();
+        div()
+            .id("html-preview")
+            .debug_selector(|| "html-preview".into())
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .when(matches!(preview, Preview::Plain(_)), |d| {
+                d.overflow_scroll()
+            })
+            .child(content)
+            .into_any_element()
+    }
+
+    pub(super) fn render_unsupported(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        div()
+            .debug_selector(|| "unsupported-file".into())
+            .size_full()
+            .bg(theme.background)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .gap_2()
+            .text_center()
+            .text_color(theme.foreground)
+            .child(
+                Icon::default()
+                    .path("icons/file.svg")
+                    .size(px(48.))
+                    .text_color(theme.muted_foreground),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.name().to_owned()),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(self.root.join(&self.path).display().to_string()),
+            )
+            .child(div().mt_2().text_sm().child("File Not Supported"))
+            .into_any_element()
+    }
+
     /// A PDF's pages or an image, one under the other, at the zoom; each page near the view is
     /// rasterized in the background at the screen's resolution, the old image stretched
     /// meanwhile.
@@ -119,10 +279,119 @@ impl Doc {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Doc, PAGE_GAP, PAGES_TOP};
+    use super::{Contents, Doc, PAGE_GAP, PAGES_TOP, html_image, is_html};
     use crate::ui::settings::AppSettings;
-    use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
+    use gpui_kit::{
+        Entity, ImageSource, Resource, TestAppContext, VisualTestContext, point, px, size,
+    };
     use std::time::Duration;
+
+    #[test]
+    fn file_view_distinguishes_binary_files_from_text_in_another_encoding() {
+        let dir = std::env::temp_dir().join(format!("rtd-encoding-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            Contents::read(&dir, name)
+        };
+        for (name, bytes) in [
+            ("gbk.tex", &b"\xc4\xe3"[..]),
+            ("notes.txt", &b"caf\xe9"[..]),
+        ] {
+            let Err(e) = read(name, bytes) else {
+                panic!("expected encoding error")
+            };
+            assert!(crate::ui::plain_error(&e).contains("not UTF-8"));
+        }
+        assert!(matches!(
+            read("data.unknown", b"\0\xff\x01"),
+            Ok(Contents::Unsupported)
+        ));
+        assert!(matches!(read("notes.DOCX", b""), Ok(Contents::Unsupported)));
+        assert!(matches!(
+            read("fine.tex", "é".as_bytes()),
+            Ok(Contents::Text(_))
+        ));
+        assert!(matches!(read("figure.PNG", b"\0"), Ok(Contents::Viewer)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn html_images_are_relative_to_the_page_and_stay_in_the_project() {
+        let root = std::env::temp_dir().join(format!("rtd-html-images-{}", std::process::id()));
+        let folder = root.join("pages");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(root.join("logo.png"), b"").unwrap();
+        let root = root.canonicalize().unwrap();
+        let resolve = |url: &str| html_image(&root, &folder, &url.into());
+        assert!(matches!(
+            resolve("../logo.png"),
+            ImageSource::Resource(Resource::Path(_))
+        ));
+        assert!(matches!(
+            resolve("/logo.png"),
+            ImageSource::Resource(Resource::Path(_))
+        ));
+        for url in [
+            "https://example.org/logo.png",
+            "file:///logo.png",
+            "../../outside.png",
+            "//example.org/logo.png",
+            "%2e%2e/%2e%2e/outside.png",
+        ] {
+            assert!(matches!(resolve(url), ImageSource::Custom(_)));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[gpui_kit::test]
+    fn html_view_renders_the_current_source_without_saving(cx: &mut TestAppContext) {
+        assert!(is_html("page.HTML") && is_html("index.htm") && !is_html("page.html.txt"));
+        let dir = std::env::temp_dir().join(format!("rtd-html-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = "<h1>First &amp; second</h1><script>hidden()</script>";
+        std::fs::write(dir.join("page.HTML"), original).unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(
+                dir.clone(),
+                "page.HTML".into(),
+                Default::default(),
+                window,
+                cx,
+            )
+        });
+        let rendered = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let Some(super::Preview::Plain(state)) = &doc.read(cx).html_preview else {
+                    panic!("expected the rich-text preview")
+                };
+                state.read(cx).rendered_text().as_str().to_owned()
+            })
+        };
+        assert_eq!(rendered(cx).trim(), "First & second");
+        doc.update_in(cx, |d, w, c| {
+            d.set_source_mode(true, w, c);
+            assert!(d.source_mode);
+            d.code
+                .update(c, |s, c| s.replace_all("<p>Edited</p>", w, c));
+        });
+        cx.run_until_parked();
+        doc.update_in(cx, |d, w, c| {
+            assert!(d.dirty);
+            d.set_source_mode(false, w, c);
+        });
+        assert_eq!(rendered(cx).trim(), "Edited");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("page.HTML")).unwrap(),
+            original
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn validates_export_structure() {

@@ -237,6 +237,15 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
             }
         }
     }
+    // A PDF-backed page omits ordinary rows from the job. If its PDF was
+    // replaced mid-read, draw the display list rather than just the live rows.
+    let fallback = job
+        .other
+        .as_ref()
+        .filter(|_| job.pdf.is_some() && from_pdf.is_none());
+    if let Some(dl) = fallback {
+        fonts.prepare(dl.fonts.values());
+    }
     let mut p = Painter {
         fonts,
         pix: &mut pix,
@@ -252,6 +261,23 @@ pub fn render(fonts: &mut Resources, job: &Job) -> (u32, u32, Vec<u8>) {
         // included graphics keep their colours on dark paper: the inversion flipped them
         Some(dl) if job.dark.is_some() => p.draw_items(dl, &pictures(dl), 0.0, 0.0, &[]),
         _ => {}
+    }
+    if let Some(dl) = fallback {
+        for l in &dl.lines {
+            if !job
+                .clear
+                .iter()
+                .any(|b| b[0] == l.x && b[1] == l.y - l.h && b[2] == l.x + l.w && b[3] == l.y + l.d)
+            {
+                p.draw_items(
+                    dl,
+                    &l.items,
+                    0.,
+                    reflow_dy(&job.other_reflow, l.x, l.x + l.w, l.y),
+                    &[],
+                );
+            }
+        }
     }
     for r in &job.rows {
         p.draw_items(&r.dl, &r.dl.lines[r.line].items, r.dx, r.dy, &[]);

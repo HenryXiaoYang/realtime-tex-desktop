@@ -353,12 +353,16 @@ fn a_paste_beside_a_block_is_text_and_tex_from_here_stays_tex(cx: &mut TestAppCo
             PNG.to_vec(),
         )))
     });
-    right_click(cx, &doc, formula);
+    // Undo must also close the gap from the pasted display above the table.
+    let rows = right_click(cx, &doc, formula);
+    assert!(rows.starts_with("Edit Formula | "), "{rows}");
     choose(cx, &doc, &["Paste"]);
     let s = src(cx, &doc);
     let after = s.split_once("\\end{equation}").unwrap().1;
     assert!(after.starts_with("\n\n\\begin{figure}"), "{s}");
-    assert!(after.contains("{figures/pasted.png}"), "{s}");
+    let picture = dir.join("figures/pasted.png").canonicalize().unwrap();
+    let picture = super::super::inserting::absolute_picture_path(&picture).unwrap();
+    assert!(after.contains(&format!("{{{picture}}}")), "{s}");
     doc.update_in(cx, |d, window, cx| d.undo(window, cx));
     assert_eq!(src(cx, &doc), TEX);
     let _ = std::fs::remove_dir_all(dir);
@@ -386,8 +390,12 @@ fn a_picture_is_replaced_with_its_caption_and_size_kept(cx: &mut TestAppContext)
         .split_once('}')
         .unwrap()
         .0;
-    assert!(name.starts_with("figures/steel"), "{name}");
-    assert!(dir.join(name).exists());
+    let expected = super::super::inserting::absolute_picture_path(
+        &dir.join("figures/steel-bar.png").canonicalize().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(name, expected);
+    assert!(std::path::Path::new(name).is_file());
     wrote(cx, &doc, &TEX.replace("pic.png", name));
     let _ = std::fs::remove_dir_all(dir);
 }

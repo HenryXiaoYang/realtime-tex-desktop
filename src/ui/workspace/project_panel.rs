@@ -352,6 +352,53 @@ mod tests {
         VisualTestContext, point, px, size,
     };
 
+    #[gpui_kit::test]
+    #[ignore]
+    fn new_file_button_opens_an_editable_sheet_of_its_own(app: &mut TestAppContext) {
+        let main = "\\documentclass{article}\n\\begin{document}\nOriginal.\n\\end{document}\n";
+        let dir = project("new-sheet", &[("main.tex", main.as_bytes())]);
+        crate::engine::configure("", "/Library/TeX/texbin");
+        let (ws, cx) = untouched(&dir, Some("main.tex"), app);
+        cx.update(|window, _| window.activate_window());
+        settle(cx);
+        let button = cx.debug_bounds("new-file").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        settle(cx);
+        cx.simulate_input("second");
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        let doc = cx.read(|c| ws.read(c).active_doc().unwrap());
+        assert_eq!(cx.read(|c| doc.read(c).path.clone()), "second.tex");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            cx.run_until_parked();
+            if cx.read(|c| doc.read(c).in_blank() && doc.read(c).page_position().1 == 1) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "no blank page: {}",
+                cx.read(|c| doc.read(c).status.clone())
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        cx.simulate_input("New words");
+        cx.read(|c| {
+            let d = doc.read(c);
+            assert!(d.source.contains("New words") && !d.source.contains("Original."));
+            assert_eq!(ws.read(c).tabs[0].read(c).source.as_str(), main);
+        });
+        doc.update(cx, |d, c| d.save(c));
+        cx.run_until_parked();
+        assert!(
+            std::fs::read_to_string(dir.join("second.tex"))
+                .unwrap()
+                .contains("New words")
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("main.tex")).unwrap(), main);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A right-click on a file opens the menu about that file.
     #[gpui_kit::test]
     fn a_right_click_is_about_its_file(cx: &mut TestAppContext) {

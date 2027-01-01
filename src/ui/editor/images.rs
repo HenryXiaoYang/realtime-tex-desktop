@@ -8,12 +8,72 @@ use std::{
     io::Read,
 };
 
+#[derive(Clone)]
 pub(super) struct PageImage {
     pub(super) img: Arc<RenderImage>,
+    pub(super) pictures: Vec<page_objects::Placement>,
+    pub(super) wrap: page_objects::wrap_preview::Map,
     pub(super) key: (u64, (u32, Option<render::DarkPaper>)),
 }
 
+// A deleted graphic can be embedded only in the previous PDF. Retain the
+// immutable pixels and their matching geometry, never a PDF path that TeX reuses.
+#[derive(Default)]
+pub(super) struct PictureHistory(std::collections::VecDeque<(String, u32, PageImage)>);
+
 impl Doc {
+    pub(super) fn remember_picture_page(&mut self, page: u32) {
+        let Some(im) = self.images.get(&page) else {
+            return;
+        };
+        if self.wait_layout.is_some()
+            || self.versions.get(&page).copied().unwrap_or_default() != im.key.0
+        {
+            return;
+        }
+        let frames = &mut self.picture_history.0;
+        frames.retain(|(src, n, _)| *n != page || src != self.source.as_str());
+        frames.push_front((self.source.clone(), page, im.clone()));
+        // Always keep the last deletion even at a high zoom.
+        let mut bytes = 0;
+        for (i, (src, _, frame)) in frames.iter().enumerate() {
+            bytes += src.len() + frame.img.as_bytes(0).map_or(0, |b| b.len());
+            if i > 0 && (bytes > 32 * 1024 * 1024 || i >= 4) {
+                frames.truncate(i);
+                break;
+            }
+        }
+    }
+
+    pub(super) fn restore_picture_pages(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut restored = false;
+        let dark = self.dark_pages(cx).then_some(crate::render::DARK);
+        for (src, n, im) in &self.picture_history.0 {
+            if src != self.source.as_str() || im.key.1.1 != dark {
+                continue;
+            }
+            if let Some(old) = self.images.insert(*n, im.clone())
+                && old.img.id != im.img.id
+            {
+                old.wrap.release(window);
+                let _ = window.drop_image(old.img);
+            }
+            *self.versions.entry(*n).or_default() += 1;
+            restored = true;
+        }
+        restored
+    }
+
+    pub(super) fn present_together(&mut self) {
+        if self.rtex.is_some() {
+            self.wait_layout = Some(self.expected_revision());
+        }
+    }
+
     pub(super) fn bump(&mut self, pages: BTreeSet<u32>) {
         for p in pages {
             *self.versions.entry(p).or_default() += 1;
@@ -42,6 +102,8 @@ impl Doc {
         let generation = self.performance.generation;
         let scale_factor = window.scale_factor();
         let mut wanted = BTreeSet::new();
+        let mut ready = BTreeSet::new();
+        let mut batch = false;
         for (n, height) in self.page_heights() {
             let h = page_px(height, self.zoom);
             let page_width = self
@@ -69,19 +131,38 @@ impl Doc {
                 && !kept
                 && let Some(old) = self.images.remove(&n)
             {
+                old.wrap.release(window);
                 let _ = window.drop_image(old.img);
             }
+            if self.wait_layout.is_some() && self.images.contains_key(&n) {
+                continue;
+            }
             let v = self.versions.get(&n).copied().unwrap_or(0);
-            if (!near && !pin)
-                || self.images.get(&n).is_some_and(|im| im.key == (v, zkey))
-                || !self.inflight.insert((n, v, zkey))
+            if (!near && !pin) || self.images.get(&n).is_some_and(|im| im.key == (v, zkey)) {
+                continue;
+            }
+            if let Some(im) = self.images.get(&n) {
+                batch |= im.pictures != self.picture_layout.page(n);
+            } else {
+                batch |= self.picture_layout.has_page(n);
+            }
+            if self
+                .staged_images
+                .get(&n)
+                .is_some_and(|im| im.key == (v, zkey))
             {
+                ready.insert(n);
+                continue;
+            }
+            if !self.inflight.insert((n, v, zkey)) {
+                ready.insert(n);
                 continue;
             }
             // Cap raster jobs waiting for the shared renderer. Retire stale jobs
             // before admitting more, including during rapid scrolling.
             if self.inflight.len() > 4 {
                 self.inflight.remove(&(n, v, zkey));
+                ready.insert(n);
                 continue;
             }
             let job = match &saved {
@@ -92,22 +173,61 @@ impl Doc {
                 self.inflight.remove(&(n, v, zkey));
                 continue;
             };
+            ready.insert(n);
             let key = saved
                 .as_ref()
                 .and_then(|path| self.saved_up().map(|s| (path.clone(), s.fingerprint)));
+            let pictures = self.picture_layout.page(n);
+            let baked = self.picture_layout.wraps(n);
+            let covered = pictures.clone();
+            let mut last = None;
+            let protected: Vec<_> = self
+                .blocks
+                .rows_on(n)
+                .iter()
+                .filter_map(|&(i, _)| {
+                    if last == Some(i) {
+                        return None;
+                    }
+                    last = Some(i);
+                    let b = &self.blocks[i];
+                    if self.movable_kind(i).is_none()
+                        && !self
+                            .source
+                            .get(b.range.clone())?
+                            .contains("\\includegraphics")
+                    {
+                        return None;
+                    }
+                    union(b.rows.iter().filter(|r| r.page == n).map(|r| r.bbox))
+                })
+                .collect();
             let fonts = self.resources.clone();
             let task = cx.background_executor().spawn(async move {
-                raster(key, n, &job, || {
+                let raster = raster(key, n, &job, || {
                     render::render(&mut fonts.lock().unwrap_or_else(|e| e.into_inner()), &job)
-                })
+                });
+                let mut map =
+                    page_objects::wrap_preview::Map::build(&job, baked, &protected, &raster.0);
+                if !covered.is_empty() {
+                    map.prepare_underlay(
+                        &job,
+                        &covered,
+                        &mut fonts.lock().unwrap_or_else(|e| e.into_inner()),
+                    );
+                }
+                (raster, map)
             });
             cx.spawn_in(window, async move |this, cx| {
-                let ((w, h, data), hit) = task.await;
-                let _ = this.update_in(cx, |this, window, cx| {
+                let (((w, h, data), hit), wrap) = task.await;
+                let _ = this.update_in(cx, |this, _, cx| {
                     if generation != this.performance.generation {
                         return;
                     }
                     this.inflight.remove(&(n, v, zkey));
+                    if this.wait_layout.is_some() && this.images.contains_key(&n) {
+                        return;
+                    }
                     if !this.performance.wanted.contains(&n)
                         || this.performance.raster_key != Some(zkey)
                     {
@@ -123,21 +243,39 @@ impl Doc {
                         return;
                     }
                     let img = to_image(w, h, data);
-                    if let Some(old) = this.images.insert(
+                    this.staged_images.insert(
                         n,
                         PageImage {
                             img,
                             key: (v, zkey),
+                            pictures,
+                            wrap,
                         },
-                    ) {
-                        let _ = window.drop_image(old.img);
-                    }
+                    );
                     cx.notify();
                 });
             })
             .detach();
         }
         self.performance.wanted = wanted;
+        self.staged_images.retain(|n, im| {
+            ready.contains(n) && im.key == (self.versions.get(n).copied().unwrap_or(0), zkey)
+        });
+        // An incoming page may contain the continuation of the preceding one.
+        // Keep the old set (and its live drag layers) until every requested
+        // raster is ready. Do not wait on off-screen pages or stale workers.
+        if batch && ready.iter().any(|n| !self.staged_images.contains_key(n)) {
+            return;
+        }
+        for (n, image) in self.staged_images.drain() {
+            if self.reordered.as_ref().is_some_and(|r| r.page == n) {
+                self.reordered = None;
+            }
+            if let Some(old) = self.images.insert(n, image) {
+                old.wrap.release(window);
+                let _ = window.drop_image(old.img);
+            }
+        }
     }
 
     /// Like `near_view`, further bounded by the page-raster memory budget at high zoom/DPI
@@ -182,10 +320,9 @@ impl Doc {
         let dl = self.preview.pages.get(&n)?;
         let (mut rows, live, clear) = self.preview.page_parts(n);
         // a degraded page (TikZ…) comes from the layout's PDF, with live rows drawn over it
-        let pdf = self
-            .preview
-            .inexact
-            .contains(&n)
+        // Shipout pictures can reference a TeX staging path unavailable to
+        // the display-list renderer. The layout PDF embeds the graphic.
+        let pdf = (self.preview.inexact.contains(&n) || self.picture_layout.has_page(n))
             .then(|| self.layout_pdf())
             .flatten();
         let from_pdf = pdf.is_some();
@@ -262,7 +399,11 @@ impl Doc {
 
     /// Free the page images in the window's texture atlas (when the tab closes).
     pub fn release_images(&mut self, window: &mut Window) {
+        self.reordered = None;
+        self.picture_history = Default::default();
+        self.staged_images.clear();
         for (_, im) in self.images.drain() {
+            im.wrap.release(window);
             let _ = window.drop_image(im.img);
         }
         for (_, (_, img)) in self.view_images.drain() {

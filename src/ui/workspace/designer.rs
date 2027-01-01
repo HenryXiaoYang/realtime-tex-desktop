@@ -190,6 +190,7 @@ struct Designer {
     selected: Option<usize>,
     drag: Option<usize>,
     drag_saved: bool,
+    deselect_on_click: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The label of the shape, on the canvas.
     entry: Entity<TextField>,
@@ -340,6 +341,7 @@ impl Designer {
             selected: None,
             drag: None,
             drag_saved: false,
+            deselect_on_click: false,
             bounds: Default::default(),
             past: vec![],
             error: String::new(),
@@ -459,17 +461,19 @@ impl Designer {
             }
         });
         self.error.clear();
+        self.deselect_on_click = false;
         if self.model.tool == Arrow {
-            if let (Some(a), Some(b)) = (self.selected, hit)
-                && a != b
-                && !self.model.edges.contains(&(a, b))
-            {
-                self.checkpoint();
-                self.model.edges.push((a, b));
+            match (self.selected.take(), hit) {
+                (None, start) => self.selected = start,
+                (Some(a), Some(b)) if a != b && !self.model.edges.contains(&(a, b)) => {
+                    self.checkpoint();
+                    self.model.edges.push((a, b));
+                }
+                _ => {}
             }
-            self.selected = hit;
         } else if let Some(i) = hit {
             // Defer checkpoint until the node actually moves so plain selection clicks don't pollute Undo.
+            self.deselect_on_click = !self.model.plot && self.selected == Some(i);
             self.selected = Some(i);
             self.drag = Some(i);
             self.drag_saved = false;
@@ -798,6 +802,9 @@ impl Render for Designer {
                 MouseButton::Left,
                 c.listener(|s, _, w, c| {
                     if s.drag.take().is_some() {
+                        if s.deselect_on_click && !s.drag_saved {
+                            s.selected = None;
+                        }
                         s.sync(w, c);
                         c.notify()
                     }
@@ -907,13 +914,17 @@ impl Render for Designer {
             String::new()
         } else if let Some((row, _)) = self.points.wrong(c).filter(|_| d.plot) {
             format!("Row {} needs a number between −10000 and 10000", row + 1)
+        } else if d.tool == Arrow {
+            if self.selected.is_some() {
+                "Click a destination. Click the start again or empty space to cancel.".into()
+            } else {
+                "Click two shapes for each arrow. Each pair starts a new arrow.".into()
+            }
         } else if let Some(i) = self.selected {
             let (x, y) = d.nodes[i].pos;
             format!("Selected {}   ·   ({x}, {y})", i + 1)
         } else if d.plot {
             "Drag a point, click to add one, or paste two columns into the table.".into()
-        } else if d.tool == Arrow {
-            "Click the start shape, then its destination. Click empty space to finish.".into()
         } else {
             "Click to place a shape. Drag to move it. Choose Connect to draw arrows.".into()
         };
@@ -937,6 +948,18 @@ impl Render for Designer {
                         .border_color(theme.border)
                         .rounded(px(14.))
                         .overflow_hidden()
+                        .when(!d.plot, |v| {
+                            v.on_mouse_down(
+                                MouseButton::Left,
+                                c.listener(|s, e: &MouseDownEvent, _, c| {
+                                    if !s.bounds.get().contains(&e.position) {
+                                        s.selected = None;
+                                        s.drag = None;
+                                        c.notify();
+                                    }
+                                }),
+                            )
+                        })
                         .child(sheet),
                 ),
             )
@@ -1001,6 +1024,82 @@ mod tests {
         }
         m.edges = vec![(0, 1), (1, 2), (0, 2)];
         m
+    }
+    #[gpui_kit::test]
+    fn diagram_connect_uses_independent_pairs(cx: &mut gpui_kit::TestAppContext) {
+        use super::super::search::tests::{project, untouched};
+        use crate::ui::dialog::WindowExt;
+        use gpui_kit::prelude::*;
+        use gpui_kit::{point, px};
+        let dir = project("diagram-pairs", &[("notes.txt", b"words")]);
+        let (ws, cx) = untouched(&dir, Some("notes.txt"), cx);
+        let design = ws.update_in(cx, |ws, w, c| {
+            let doc = ws.doc().unwrap();
+            let mut model = Drawing::new(false);
+            model.tool = Tool::Arrow;
+            for (i, label) in ["A", "B", "C", "D"].into_iter().enumerate() {
+                model.nodes.push(Shape {
+                    kind: Tool::Box,
+                    pos: (1. + i as f32 * 2.5, 2.),
+                    label: label.into(),
+                });
+            }
+            let design = c.new(|c| super::Designer::new(doc.clone(), model, None, w, c));
+            let view = design.clone();
+            w.open_dialog(c, move |dialog, _, _| {
+                dialog.title("Diagram").w(px(694.)).child(view.clone())
+            });
+            design
+        });
+        cx.run_until_parked();
+        let (nodes, empty) = cx.read(|c| {
+            let d = design.read(c);
+            let origin = d.bounds.get().origin;
+            let nodes = d
+                .model
+                .nodes
+                .iter()
+                .map(|node| {
+                    let (x, y) = screen(d.limits, d.model.width(), node.pos);
+                    origin + point(px(x), px(y))
+                })
+                .collect::<Vec<_>>();
+            (nodes, origin + point(px(12.), px(12.)))
+        });
+        let click = |cx: &mut gpui_kit::VisualTestContext, pos| {
+            cx.simulate_click(pos, Default::default());
+            cx.run_until_parked();
+            cx.read(|c| design.read(c).selected)
+        };
+        assert_eq!(click(cx, nodes[0]), Some(0));
+        assert_eq!(click(cx, nodes[1]), None);
+        assert_eq!(click(cx, nodes[2]), Some(2));
+        assert_eq!(click(cx, nodes[3]), None);
+        for end in [nodes[1], empty] {
+            assert_eq!(click(cx, nodes[1]), Some(1));
+            assert_eq!(click(cx, end), None);
+        }
+        click(cx, nodes[0]);
+        assert_eq!(click(cx, nodes[1]), None);
+        cx.read(|c| {
+            let d = design.read(c);
+            assert_eq!(d.past.len(), 2);
+            let text = stored(&d.model);
+            assert_eq!(existing(&text, 0, false).unwrap().0.edges, [(0, 1), (2, 3)]);
+            assert!(!text.contains("(v1) -- (v2)"));
+        });
+        design.update_in(cx, |d, w, c| {
+            d.undo(w, c);
+            d.model.tool = Tool::Box;
+        });
+        assert_eq!(click(cx, nodes[2]), Some(2));
+        assert_eq!(click(cx, nodes[2]), None);
+        cx.read(|c| {
+            let d = design.read(c);
+            assert_eq!(d.model.nodes.len(), 4);
+            assert_eq!(d.model.edges, [(0, 1)]);
+            assert_eq!(d.past.len(), 1);
+        });
     }
     #[test]
     fn editing_keeps_edges_and_preserves_handwritten_changes() {

@@ -230,7 +230,7 @@ impl Workspace {
             .flex()
             .gap_3()
             .px_3()
-            .when(tab == Insert && self.insert_compact(), |d| d.gap_1().px_1())
+            .when(tab == Insert && self.insert_compact(), |d| d.gap_0().px_1())
             .pb_2()
             .overflow_x_scroll()
             .track_scroll(&self.fit.ribbon_scroll)

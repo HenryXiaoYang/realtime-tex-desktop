@@ -20,8 +20,9 @@ window around it. The first comment of a file says more.
 | adds a block (+, `/`, the Insert tab) | `insert.rs` | `blank.rs`, `insert_menu.rs`, `inserting.rs` | `insert_tab.rs`, `library.rs` |
 | changes the element selected, in the sidebar | `element/mod.rs`, `element/value.rs` | `element_edit.rs` | `inspector.rs`, `figure_fields.rs` |
 | tables | `table.rs`, `table_lines.rs`, `element/table.rs` | `table_handles.rs` | `cells.rs` |
-| pictures | `element/picture.rs`, `element/wrap.rs` | `image_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
+| pictures | `element/picture.rs`, `element/wrap.rs` | `image_move.rs`, `hold_move.rs`, `image_resize.rs`, `autoscroll.rs` | `figure_fields.rs` |
 | captions, labels and where a figure or table goes | `element/caption.rs`, `element/float.rs` | `element_edit.rs` | `figure_fields.rs` |
+| page-fixed lines, arrows and pictures | `page_object.rs` (embeds page_wrap.lua, page_pictures.lua and page_pictures.tex) | `page_objects.rs`, `page_objects/` | `insert_tab.rs` |
 | diagrams and graphs | `tikz.rs` | `tikz_points.rs` | `designer.rs`, `designer/` |
 | formulas | `math.rs`, `element/equation.rs` | `formula.rs` | `insert_tab.rs` |
 | cites and refers | `refer.rs`, `academic.rs` | `references.rs`, `numbers.rs` | `insert_tab/`, `academic.rs` |
@@ -34,7 +35,7 @@ window around it. The first comment of a file says more.
 | reviews, comments, goes back to a version | `review.rs` | `authoring.rs`, `history.rs` | `review.rs`, `discussions.rs`, `git_review.rs` |
 | checks spelling | `spell.rs` | `spell.rs` | |
 | right-clicks | | `menu.rs` | |
-| opens, renames and saves files | `file_refs.rs` | `disk.rs`, `file_view.rs` | `files.rs`, `files_panel.rs`, `file_ops.rs`, `marks.rs` |
+| opens, renames and saves files | `file_refs.rs` | `disk.rs`, `file_view.rs`, `file_view/` | `files.rs`, `files_panel.rs`, `file_ops.rs`, `marks.rs` |
 | exports a PDF | | `export_progress.rs` | `chrome.rs` |
 | moves about, zooms, reads | | `navigation.rs`, `pages.rs` | `navigate.rs`, `reader.rs`, `thumbnails.rs` |
 
@@ -109,6 +110,13 @@ when launching the app logs what macOS and input methods send to the pages' text
 
 Set `RTD_LOG=1` to print the rtex protocol traffic to stderr.
 
+For paste and undo regressions, put LuaLaTeX on PATH, set `RTEX_BIN` and run
+`cargo test --release --locked -- --ignored --test-threads=1 clipboard_frames_keep_structured_text a_paste_beside_a_block --nocapture`.
+The clipboard test checks surrounding text and the cached page image while rtex typesets a
+replacement. It also injects an early paragraph removal so the check does not depend on a slow
+machine. The menu test clicks the original formula position after undo, since comparing source
+alone cannot detect leftover space from a removed block.
+
 ## Retake the screenshots
 
 The README screenshot and GIF in `docs/images/` show the sample document in
@@ -145,6 +153,23 @@ the window.
 The window is 1460 × 900 points.
 
 ## Measuring edits in a large document
+
+`cargo test --release --locked portable_drag_latency -- --ignored --nocapture`
+uses GPUI's portable headless test platform. Put LuaLaTeX on PATH and set RTEX_BIN
+for your OS. The test measures synthetic input through scene construction and CPU
+composition of page images, masks and word crops at 2×. It reports event/scene and
+CPU replay costs separately; the 50 ms limit applies to their sum on every drag
+sample, the table drop and the Wrap click. It checks that text and pictures stay
+visible through layout replacement. The normal test suite also checks cropping at
+1× and 2× and wrap geometry without TeX. Neither test times platform GPU work,
+window presentation, monitor refresh or the final TeX pass. The saved frames show
+only the software-composited layers, not font rendering for the UI or vector strokes.
+
+For wide tables, run `cargo test --release --locked wide_table -- --ignored --test-threads=1 --nocapture`.
+The drag fixture uses a 2× CPU replay and checks the colored body text, headings and
+lifted table on each sampled frame, including the switch to the new page rasters.
+The layout fixture needs `pdftotext`: it checks words underneath the graphic and
+counts them across the preview and export, including a tall minipage and a footnote.
 
 Run `cargo test --release --locked large_edit_costs -- --ignored --nocapture`.
 This creates 500 synthetic pages, inserts 30 characters near the end in each of three
