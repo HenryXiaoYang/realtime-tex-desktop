@@ -653,6 +653,43 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Nothing is asked with Auto-save on: what was typed since its last save goes to the file, or
+    /// beside it, as the app quits.
+    #[gpui_kit::test]
+    fn quitting_with_auto_save_on_saves_what_was_just_typed(cx: &mut TestAppContext) {
+        use crate::ui::projects;
+        let (dir, ws, cx) = window_on("quit-auto", "a.txt", "words\n", AppSettings::default(), cx);
+        let text = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+        cx.update(|window, cx| {
+            cx.set_global(projects::Projects::default());
+            projects::track(dir.clone(), window.window_handle(), ws.downgrade(), cx);
+        });
+        type_in(&ws, "more ", cx);
+        cx.update(|_, cx| projects::quit(cx));
+        assert!(!asked(cx));
+        cx.update(|_, cx| projects::at_quit(cx));
+        assert_eq!(text("a.txt"), "more words\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let read_only = std::fs::Permissions::from_mode(0o444);
+            std::fs::set_permissions(dir.join("a.txt"), read_only).unwrap();
+            type_in(&ws, "last ", cx);
+            crate::ui::editor::take_told();
+            cx.update(|_, cx| projects::at_quit(cx));
+            assert_eq!(text("a.txt"), "more words\n");
+            assert_eq!(text("a.txt.mine"), "last more words\n");
+            let told = crate::ui::editor::take_told();
+            let paths: Vec<_> = told.into_iter().map(|k| k.path.unwrap()).collect();
+            assert_eq!(
+                paths,
+                [dir.join("a.txt.mine")],
+                "the next window says where"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::ui::settings::AppSettings;
 
     #[test]
