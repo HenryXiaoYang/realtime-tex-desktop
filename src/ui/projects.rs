@@ -92,37 +92,41 @@ pub fn init(cx: &mut App) {
             });
         }
     });
-    // what each window shows is remembered, and nothing typed is lost; they stay open
     cx.on_app_quit(|cx| {
-        let windows = cx.global::<Projects>().windows.clone();
-        // the tour is not reopened: its copy goes with it, and what its step unfolded or opened
-        // (saved settings) is put back
-        for (_, _, ws) in windows.iter().filter(|w| w.0 == tour::dir()) {
-            let _ = ws.update(cx, |ws, cx| ws.tour_end(cx));
-        }
-        for (root, _, ws) in windows.into_iter().filter(|w| w.0 != tour::dir()) {
-            let shown = ws
-                .update(cx, |ws, cx| {
-                    ws.save_closing(cx);
-                    ws.shown_file(cx)
-                })
-                .ok()
-                .flatten();
-            let keep = AppSettings::get(cx).recent_kept;
-            record(
-                &mut cx.global_mut::<Projects>().list,
-                &root,
-                shown,
-                true,
-                keep,
-            );
-        }
-        cx.global::<Projects>().save();
+        at_quit(cx);
         // an install half done is removed rather than left to look finished
         crate::engine::cancel_tex_install();
         async {}
     })
     .detach();
+}
+
+/// What each window shows is remembered, and nothing typed is lost; they stay open.
+pub(crate) fn at_quit(cx: &mut App) {
+    let windows = cx.global::<Projects>().windows.clone();
+    // the tour is not reopened: its copy goes with it, and what its step unfolded or opened
+    // (saved settings) is put back
+    for (_, _, ws) in windows.iter().filter(|w| w.0 == tour::dir()) {
+        let _ = ws.update(cx, |ws, cx| ws.tour_end(cx));
+    }
+    for (root, _, ws) in windows.into_iter().filter(|w| w.0 != tour::dir()) {
+        let shown = ws
+            .update(cx, |ws, cx| {
+                ws.save_closing(cx);
+                ws.shown_file(cx)
+            })
+            .ok()
+            .flatten();
+        let keep = AppSettings::get(cx).recent_kept;
+        record(
+            &mut cx.global_mut::<Projects>().list,
+            &root,
+            shown,
+            true,
+            keep,
+        );
+    }
+    cx.global::<Projects>().save();
 }
 
 /// How long quitting waits for each of the compile runs, at most.
