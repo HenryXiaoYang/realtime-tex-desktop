@@ -22,6 +22,7 @@ mod formatting;
 mod formula;
 mod gutter;
 pub(crate) mod history;
+mod hold_move;
 mod image_move;
 mod image_resize;
 mod images;
@@ -33,6 +34,7 @@ mod numbers;
 mod references;
 pub(crate) use complete::PACKAGES;
 pub use references::Follow;
+mod page_objects;
 mod pages;
 mod performance;
 mod preamble_panel;
@@ -56,8 +58,8 @@ use crate::ui::settings::{AppSettings, TexView, Zoom};
 use crate::ui::{MONO, palette};
 use blank::{Blank, Hover, Room};
 use blocks::Blocks;
-pub(crate) use disk::read as read_text;
 pub use disk::{Kept, take_told, tell_later};
+pub(crate) use disk::{read as read_text, write_document};
 pub use formatting::{FormatOp, RibbonState};
 use futures::StreamExt;
 use gpui_kit::component::input::{
@@ -97,6 +99,8 @@ pub enum Notice {
     Recovery,
     /// Saving failed (why): the edits are only in the window; later, a save that worked again.
     SaveFailed(String),
+    /// The watcher saw a deletion, before any attempt to save.
+    Missing,
     /// Not saved: the file was deleted on disk, and is written again only if the author says so.
     Deleted,
     Saved,
@@ -455,6 +459,8 @@ enum QuitExport {
 pub struct Doc {
     /// A PDF or image shown in the viewer instead of text.
     pub view: Option<viewer::View>,
+    /// A tab with file details only, never an editable buffer.
+    unsupported: bool,
     /// The viewer's rendered pages: page to (zoom key, image).
     view_images: HashMap<usize, (u64, Arc<RenderImage>)>,
     root: PathBuf,
@@ -537,6 +543,13 @@ pub struct Doc {
     /// The full layout asked for once typing pauses, to keep the copy up to date.
     refresh_task: Option<Task<()>>,
     images: HashMap<u32, PageImage>,
+    // A picture move can push text from one page to the next. Publish both
+    // replacements together, not in raster worker completion order.
+    staged_images: HashMap<u32, PageImage>,
+    picture_history: images::PictureHistory,
+    // Structural edits cannot be presented one paragraph at a time.
+    wait_layout: Option<u64>,
+    reordered: Option<image_move::Reordered>,
     versions: HashMap<u32, u64>,
     inflight: HashSet<(u32, u64, (u32, Option<render::DarkPaper>))>,
     /// With the region it shows and the paper it is on.
@@ -586,9 +599,11 @@ pub struct Doc {
     preamble_seen: Option<String>,
     /// The whole file as source in a code editor: a .tex file's Source mode, any other text file.
     code: Entity<EditorState>,
-    /// A .tex file shown as its source instead of its pages.
     pub reading: Option<std::ops::Range<usize>>,
+    /// Show the source instead of typeset pages or rendered HTML.
     pub source_mode: bool,
+    /// Parse only when viewed; edits and disk reloads invalidate the preview.
+    html_preview: Option<file_view::Preview>,
     flash: Option<editing::Flash>,
     /// A press reached the code editor's text: the scrollbar and fold chevrons keep theirs.
     code_pressed: bool,
@@ -633,6 +648,11 @@ pub struct Doc {
     resizing: Option<image_resize::Resizing>,
     /// The selected figure's picture held, being moved among the blocks.
     moving: Option<image_move::Moving>,
+    hold: Option<hold_move::Pending>,
+    /// Only a double-click arms a whole drawing or table for a long press.
+    picked_block: Option<usize>,
+    objects: page_objects::State,
+    picture_layout: page_objects::PictureLayout,
     /// The round handle of the selected figure's picture held, turning it.
     turning: Option<image_resize::Turning>,
     /// The size last written to a picture, until the page is typeset with it.
@@ -694,6 +714,7 @@ fn recompile_restarts_a_run_that_is_stuck_not_a_cold_start() {
 }
 
 impl Doc {
+    #[cfg(test)]
     pub fn new(
         root: PathBuf,
         path: String,
@@ -703,7 +724,9 @@ impl Doc {
     ) -> Self {
         Self::load(root, path, resources, false, window, cx)
     }
-    pub(super) fn load(
+
+    #[cfg(test)]
+    fn load(
         root: PathBuf,
         path: String,
         resources: Arc<Mutex<render::Resources>>,
@@ -711,17 +734,45 @@ impl Doc {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let contents = file_view::Contents::read(&root, &path).unwrap();
+        Self::from_file(root, path, contents, resources, deferred, window, cx)
+    }
+
+    pub(super) fn open(
+        root: PathBuf,
+        path: String,
+        resources: Arc<Mutex<render::Resources>>,
+        deferred: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> std::io::Result<Entity<Self>> {
+        let contents = file_view::Contents::read(&root, &path)?;
+        Ok(cx.new(|cx| Self::from_file(root, path, contents, resources, deferred, window, cx)))
+    }
+
+    fn from_file(
+        root: PathBuf,
+        path: String,
+        contents: file_view::Contents,
+        resources: Arc<Mutex<render::Resources>>,
+        deferred: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let tex = path.ends_with(".tex");
         let file = root.join(&path);
-        let source = disk::read(&file, tex);
         let file = file.canonicalize().unwrap_or(file);
         // an editor (not a textarea) for its completion menu; it never scrolls: the box grows to
         // its text and the page below moves
         let input = cx.new(|cx| box_state(tex, window, cx));
         // syntect names LaTeX "tex" and BibTeX "bib"
-        let language = Path::new(&path)
-            .extension()
-            .map_or("text".into(), |e| e.to_string_lossy().to_string());
+        let language = if file_view::is_html(&path) {
+            "html".into()
+        } else {
+            Path::new(&path)
+                .extension()
+                .map_or("text".into(), |e| e.to_string_lossy().to_string())
+        };
         let code = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language)
@@ -793,6 +844,7 @@ impl Doc {
         });
         let mut this = Self {
             view: None,
+            unsupported: matches!(contents, file_view::Contents::Unsupported),
             view_images: HashMap::new(),
             root,
             path,
@@ -846,6 +898,10 @@ impl Doc {
             kept_revision: None,
             refresh_task: None,
             images: HashMap::new(),
+            staged_images: HashMap::new(),
+            picture_history: Default::default(),
+            wait_layout: None,
+            reordered: None,
             versions: HashMap::new(),
             inflight: HashSet::new(),
             live: None,
@@ -880,6 +936,7 @@ impl Doc {
             preamble_step: false,
             preamble_seen: None,
             code,
+            html_preview: None,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
             flash: None,
             code_pressed: false,
@@ -906,6 +963,10 @@ impl Doc {
             scroll_task: None,
             resizing: None,
             moving: None,
+            hold: None,
+            picked_block: None,
+            objects: Default::default(),
+            picture_layout: Default::default(),
             turning: None,
             image_pending: None,
             line_drag: None,
@@ -927,33 +988,25 @@ impl Doc {
                 code_focused,
             ],
         };
-        if viewer::can_view(&this.path) {
-            match viewer::open(&this.root.join(&this.path)) {
-                Ok(v) => this.view = Some(v),
-                Err(e) => {
-                    this.status = format!("Couldn’t show {}: {e}", this.path);
-                    this.notices.push(Notice::Failed {
-                        what: format!("Couldn’t show {}", this.path),
-                        why: e,
-                    });
+        let text = match contents {
+            file_view::Contents::Text(text) => text,
+            file_view::Contents::Unsupported => return this,
+            file_view::Contents::Viewer => {
+                match viewer::open(&this.root.join(&this.path)) {
+                    Ok(v) => this.view = Some(v),
+                    Err(e) => {
+                        this.status = format!("Couldn’t show {}: {e}", this.path);
+                        this.notices.push(Notice::Failed {
+                            what: format!("Couldn’t show {}", this.path),
+                            why: e,
+                        });
+                    }
                 }
-            }
-            return this;
-        }
-        let crlf = match source {
-            Ok((s, crlf)) => {
-                this.source = Source::opened(s);
-                crlf
-            }
-            Err(e) => {
-                this.status = format!("Couldn’t open {}: {e}", this.path);
-                this.notices.push(Notice::Failed {
-                    what: format!("Couldn’t open {}", this.path),
-                    why: crate::ui::plain_error(&e),
-                });
                 return this;
             }
         };
+        let (text, crlf) = disk::normalize(text, tex);
+        this.source = Source::opened(text);
         this.now_open(cx);
         this.refresh_outline();
         this.disk = disk::Disk::of(&this.source, crlf, &this.root, &this.path);
@@ -1000,6 +1053,11 @@ impl Doc {
                 self.rtex = Some(r);
                 // (its count starts at 1)
                 (self.edits_sent, self.revision, self.unanswered) = (0, 1, 1);
+                self.wait_layout = None;
+                self.reordered = None;
+                self.picture_layout = Default::default();
+                self.picture_history = Default::default();
+                self.picture_layout.record(0, self.source.objects());
                 self.give_files(cx);
                 self.spans_pending = 0;
                 self.ask_spans();
@@ -1015,6 +1073,7 @@ impl Doc {
                 }
             }
             Err(e) => {
+                self.engine_ended();
                 self.status = e.clone();
                 self.engine_failed = true;
                 self.notices.push(Notice::EngineMissing(e));
@@ -1065,7 +1124,11 @@ impl Doc {
             return;
         }
         self.keep_previous();
-        match std::fs::write(self.root.join(&self.path), self.to_write().as_bytes()) {
+        match disk::write_document(
+            &self.root.join(&self.path),
+            self.to_write().as_bytes(),
+            self.disk.stamp.is_none(),
+        ) {
             Ok(()) => {
                 self.dirty = false;
                 self.clear_draft();
@@ -1301,8 +1364,14 @@ impl Render for Doc {
         if self.deferred || self.performance.suspended {
             self.start_if_stopped(window, cx);
         }
+        if self.unsupported {
+            return self.render_unsupported(cx);
+        }
         if self.view.is_some() {
             return self.render_view(window, cx);
+        }
+        if !self.source_mode && self.is_html() {
+            return self.render_html(cx);
         }
         let theme = cx.theme().clone();
         let st = AppSettings::get(cx).clone();
@@ -1434,6 +1503,7 @@ impl Doc {
                     );
                 }
             };
+            let bands = self.band_preview();
             for (&n, dl) in &self.preview.pages {
                 let h = page_px(dl.page_height.unwrap_or(52099153.0), self.zoom);
                 let visible =
@@ -1443,12 +1513,13 @@ impl Doc {
                     push_spacer(&mut out, spacer);
                     spacer = 0.0;
                     let here = at.as_ref().filter(|_| box_page == Some(n));
-                    out.push(self.render_page(n, dl, here, spot.as_ref(), window, cx));
+                    out.push(self.render_page(n, dl, here, spot.as_ref(), &bands, window, cx));
                 } else {
                     spacer += h + PAGE_GAP;
                 }
             }
             push_spacer(&mut out, spacer);
+            out.extend(bands.extra(self.preview.pages_total, self.zoom, self.dark_pages(cx)));
             out
         };
         let width = |dl: Option<&Arc<engine::DisplayList>>| {
@@ -1569,7 +1640,8 @@ impl Doc {
             })
             .track_focus(&self.focus)
             // ⌥ held on the +: its line goes over the block
-            .on_modifiers_changed(cx.listener(|this, _, _, cx| {
+            .on_modifiers_changed(cx.listener(|this, _, window, cx| {
+                this.object_shift(window.modifiers().shift, cx);
                 if this.hover.is_some() {
                     cx.notify();
                 }
@@ -1584,7 +1656,11 @@ impl Doc {
             }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, w, cx| d.delete_blocks(lo, hi, w, cx));
-                move |this, _: &DeleteBlock, w, cx| f(this, w, cx)
+                move |this, _: &DeleteBlock, w, cx| {
+                    if !this.remove_object(false, cx) {
+                        f(this, w, cx)
+                    }
+                }
             }))
             .on_action(cx.listener({
                 let f = on_sel(|d, lo, hi, _, cx| d.duplicate_blocks(lo, hi, cx));
@@ -1621,7 +1697,10 @@ impl Doc {
             .on_action(cx.listener({
                 let f = on_sel(|d, _, _, _, cx| d.clear_selection(cx));
                 move |this, _: &ClearSelection, w, cx| {
-                    if !this.close_note(cx) {
+                    if this.cancel_hold(cx) {
+                        return;
+                    }
+                    if !this.cancel_objects(cx) && !this.close_note(cx) {
                         f(this, w, cx)
                     }
                 }
@@ -1799,6 +1878,41 @@ mod tests {
     use crate::engine;
     use crate::ui::settings::AppSettings;
     use gpui_kit::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+
+    #[gpui_kit::test]
+    fn a_failed_restart_clears_the_previous_engines_progress(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("main.tex"),
+            "\\documentclass{article}\n\\begin{document}\nOne.\n\\end{document}",
+        )
+        .unwrap();
+        engine::configure("/nonexistent/rtex", "");
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let (doc, cx) = cx.add_window_view(|w, cx| {
+            Doc::new(
+                dir.path().into(),
+                "main.tex".into(),
+                Default::default(),
+                w,
+                cx,
+            )
+        });
+        doc.update_in(cx, |d, w, cx| {
+            d.compiling = true;
+            d.full_run_started();
+            d.spans_pending = 1;
+            d.wait_layout = Some(1);
+            d.quit_runs = 1;
+            d.restart_engine(w, cx);
+            assert!(d.engine_failed && !d.compiling && !d.quit_compiling());
+            assert!(d.full_since.is_none() && d.wait_layout.is_none());
+            assert_eq!(d.spans_pending, 0);
+        });
+    }
 
     #[gpui_kit::test]
     fn the_last_log_lines_of_a_burst_are_redrawn(cx: &mut TestAppContext) {

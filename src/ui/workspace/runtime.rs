@@ -51,7 +51,7 @@ impl Workspace {
             self.open_tab(file.clone(), true, w, c);
             if let Some(d) = self
                 .doc()
-                .filter(|d| d.read(c).path == *file && d.read(c).tex)
+                .filter(|d| d.read(c).path == *file && d.read(c).has_modes())
             {
                 d.update(c, |d, c| d.set_source_mode(*source, w, c));
             }

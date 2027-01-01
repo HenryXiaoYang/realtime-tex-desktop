@@ -9,6 +9,11 @@ use document::classes::Class;
 use document::front::{self, Opening, Part, There};
 use document::{caret, insert::Place};
 
+/// TeX collapses empty paragraphs. A strut gives one a real line, even at the top of a page.
+/// After the no-indent setting's two line breaks, stay in that paragraph instead.
+const EMPTY_LINE: &str = "\\noindent\\strut\n\n";
+const SOFT_LINE: &str = "\\strut\\\\\n";
+
 /// An empty block at the caret, not in the source yet.
 #[derive(Clone)]
 pub(super) struct Blank {
@@ -450,6 +455,56 @@ impl Doc {
         true
     }
 
+    /// Enter in a plain placeholder or on the empty line left by Enter. Leave the caret in
+    /// the source (not a new placeholder), so Undo acts on this edit immediately.
+    pub(super) fn add_empty_line(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(c) = self.caret.as_ref() else {
+            return false;
+        };
+        let off = c.off;
+        let edit = if let Some(blank) = &c.blank {
+            if blank.front.is_some() || !blank.item.is(&TEXT) {
+                return false;
+            }
+            blank.place.edit(EMPTY_LINE)
+        } else {
+            if Place::empty(&self.source, off).is_none() {
+                return false;
+            }
+            let text = if self.source[..off].ends_with("\\\\\n") {
+                SOFT_LINE
+            } else {
+                EMPTY_LINE
+            };
+            caret::Edit::marked(off..off, text)
+        };
+        self.room = None;
+        self.apply(edit, cx);
+        true
+    }
+
+    /// Backspace takes only a whole spacer immediately before the caret. In particular,
+    /// never extend a deletion across the paragraph break into the preceding text.
+    pub(super) fn remove_empty_line(&mut self, off: usize, cx: &mut Context<Self>) -> bool {
+        let head = &self.source[..off];
+        let Some(before) = head
+            .strip_suffix(EMPTY_LINE)
+            .or_else(|| head.strip_suffix(SOFT_LINE))
+        else {
+            return false;
+        };
+        let line = before.trim_end_matches([' ', '\t']);
+        if !(line.is_empty() || line.ends_with('\n'))
+            || caret::in_table(&self.source, off)
+            || caret::item_at(&self.source, off).is_some()
+        {
+            return false;
+        }
+        self.room = None;
+        self.apply(caret::Edit::marked(before.len()..off, ""), cx);
+        true
+    }
+
     /// Backspace in an empty block: a paragraph again, then gone. False when the caret is in none.
     pub(super) fn clear_blank(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.in_blank() {
@@ -507,10 +562,25 @@ impl Doc {
     /// The room for the empty block at the caret, by the lines around its place.
     pub(super) fn blank_room(&self) -> Option<Room> {
         let c = self.caret.as_ref()?;
-        let blank = c.blank.as_ref()?;
-        let front = blank.front.as_ref().map(|f| f.shown..f.shown);
-        let at = &front.unwrap_or(blank.place.range.clone());
-        let (font, size) = self.blank_font(blank.item, at.start);
+        let (head, tail) = self.source.split_at_checked(c.off)?;
+        let (item, above_block, front, at) = if let Some(b) = &c.blank {
+            let shown = b.front.as_ref().map(|f| f.shown..f.shown);
+            (
+                b.item,
+                b.above,
+                b.front.is_some(),
+                shown.unwrap_or_else(|| b.place.range.clone()),
+            )
+        } else {
+            // After a spacer the next line is ready to type on, but has no glyphs yet.
+            if !(head.ends_with(EMPTY_LINE) || head.ends_with(SOFT_LINE))
+                || !tail.lines().next().unwrap_or("").trim().is_empty()
+            {
+                return None;
+            }
+            (&TEXT, false, false, c.off..c.off)
+        };
+        let (font, size) = self.blank_font(item, at.start);
         let shown = |b: &&document::Block| !b.rows.is_empty();
         let mut before = self.blocks.iter().rev().filter(shown);
         let prev = before.find(|b| b.range.end <= at.start);
@@ -523,11 +593,37 @@ impl Doc {
             let text = self.source.get(b.range.clone()).unwrap_or_default();
             caret::heading_title(text, 0).is_some()
         };
-        let above = blank.above || prev.is_some_and(heading);
+        // Count only spacers that rtex hasn't placed yet, even on a completely empty sheet.
+        // Soft breaks share a single paragraph, whose final empty row is the typing line.
+        let mut pending = 0;
+        let mut on_row = false;
+        if c.blank.is_none() {
+            let mut rest = head;
+            if head.ends_with(SOFT_LINE) {
+                let placed = prev
+                    .into_iter()
+                    .flat_map(|b| b.rows.iter().rev())
+                    .take_while(|r| r.row.dl.lines[r.row.line].items.is_empty())
+                    .count();
+                let start = rest.trim_end_matches(SOFT_LINE);
+                let breaks = 2 + (rest.len() - start.len()) / SOFT_LINE.len();
+                on_row = placed > 0;
+                pending = breaks.saturating_sub(placed.max(1));
+            } else {
+                while let Some(before) = rest.strip_suffix(EMPTY_LINE) {
+                    if prev.is_some_and(|b| b.range.start == before.len()) {
+                        break;
+                    }
+                    pending += 1;
+                    rest = before;
+                }
+            }
+        }
+        let above = above_block || prev.is_some_and(heading);
         let (prev, next) = (prev.and_then(under), next.and_then(over));
         // where LaTeX's own classes begin a page
         let start = [134.0, 116.0, 478.0, 124.0].map(|bp| bp * SP_PER_BP);
-        let (prev, next) = match self.blocks.is_empty() {
+        let (prev, next) = match self.blocks.is_empty() || (prev.is_none() && next.is_none()) {
             true => (
                 None,
                 Some((*self.preview.pages.keys().next()?, start, false)),
@@ -535,7 +631,7 @@ impl Doc {
             false => (prev, next),
         };
         let (page, of, under) = match (above, prev, next) {
-            (true, Some(p), Some(n)) if !blank.above && p.0 != n.0 => p,
+            (true, Some(p), Some(n)) if !above_block && p.0 != n.0 => p,
             (true, prev, next) => next.or(prev)?,
             (false, prev, next) => prev.or(next)?,
         };
@@ -546,10 +642,7 @@ impl Doc {
         let middle = (of[1] + of[3]) / 2.0;
         // a line as high as LaTeX would make it, in the space around such a block; under the last
         // one nothing has to move
-        let (air, under_it) = match blank.front {
-            Some(_) => (0.8, 0.8),
-            None => blank.item.air(),
-        };
+        let (air, under_it) = if front { (0.8, 0.8) } else { item.air() };
         let line = (LINE + air + under_it) * size;
         let (cut, gap, top) = if under {
             let next = rows.map(|r| r[1]).filter(|t| *t > middle);
@@ -566,25 +659,23 @@ impl Doc {
                 of[1] - (LINE - BASE) * size,
             )
         };
-        let base = top + (air + BASE) * size;
+        let base = top + if on_row { 0.0 } else { (air + BASE) * size };
         Some(Room {
             page,
             cut,
-            gap,
+            gap: gap * (pending + usize::from(!on_row)) as f64,
             cover,
-            x: text.0 + blank.item.indent() * size,
+            x: text.0 + item.indent() * size,
             right: text.1,
-            base,
+            base: base + pending as f64 * line,
             size,
             font,
-            mark: blank.item.hint().0,
+            mark: item.hint().0,
             need: 0,
             seen: false,
-            was: (blank.front.is_some()
-                || !blank.item.around().0.is_empty()
-                || self.preview.inexact.contains(&page))
-            .then(|| self.images.get(&page).map(|im| im.img.clone()))
-            .flatten(),
+            was: (front || !item.around().0.is_empty() || self.preview.inexact.contains(&page))
+                .then(|| self.images.get(&page).map(|im| im.img.clone()))
+                .flatten(),
         })
     }
 
@@ -651,7 +742,7 @@ impl Doc {
     }
 
     /// `pos` from the corner of `page`.
-    fn on_page(&self, page: u32, pos: Point<Pixels>) -> Option<Point<Pixels>> {
+    pub(super) fn on_page(&self, page: u32, pos: Point<Pixels>) -> Option<Point<Pixels>> {
         let bounds = self.page_bounds.take();
         let at = bounds
             .iter()

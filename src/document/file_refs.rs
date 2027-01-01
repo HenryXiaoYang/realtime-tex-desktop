@@ -6,6 +6,7 @@ use super::main_file::has_documentclass;
 use super::scan;
 use std::collections::HashSet;
 use std::ops::Range;
+use std::path::Path;
 
 /// How a command looks for the file it names.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -79,6 +80,59 @@ fn names(src: &str) -> Vec<(Kind, Range<usize>)> {
         }
     }
     out
+}
+
+/// A filesystem path written as an absolute graphicx filename on this platform.
+pub(crate) fn absolute_picture_path(path: &Path) -> Result<String, String> {
+    if !path.is_absolute() {
+        return Err("The picture path is not absolute".into());
+    }
+    let path = path
+        .to_str()
+        .ok_or("The picture path is not valid Unicode")?;
+    #[cfg(windows)]
+    let path = {
+        let path = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+        };
+        path.replace('\\', "/")
+    };
+    #[cfg(not(windows))]
+    let path = path.to_owned();
+    if path.contains(['%', '#', '{', '}', '\\', '\n', '\r', '"']) || path.contains("^^") {
+        return Err("LaTeX cannot use this absolute picture path. Avoid % # { } \\, quotes, line breaks and ^^ in the folder name".into());
+    }
+    Ok(path)
+}
+
+/// Resolve only absolute filenames within this project. Never rewrite a path
+/// into a neighbouring project or one containing a traversal component.
+fn absolute_picture_move(
+    root: &Path,
+    name: &str,
+    moves: &[(String, String)],
+    is_file: &dyn Fn(&str) -> bool,
+) -> Outcome {
+    let Ok(base) = absolute_picture_path(root) else {
+        return Outcome::Unsure;
+    };
+    let Some(rel) = within(name, base.trim_end_matches('/')).and_then(|r| r.strip_prefix('/'))
+    else {
+        return Outcome::Same;
+    };
+    if rel.split('/').any(|p| matches!(p, "" | "." | "..")) {
+        return Outcome::Unsure;
+    }
+    let to = moved(moves, rel);
+    if to == rel {
+        return Outcome::Same;
+    }
+    if !is_file(rel) || !plain(&to) {
+        return Outcome::Unsure;
+    }
+    absolute_picture_path(&root.join(to)).map_or(Outcome::Unsure, Outcome::To)
 }
 
 /// Whether TeX reads `name` as it stands.
@@ -269,6 +323,7 @@ pub struct Plan {
 /// The changes that keep `files` (their paths and text) naming the same files after `moves`.
 /// `main_for` tells the document of a file that none brings in.
 pub fn follow(
+    root: &Path,
     files: &[(String, String)],
     moves: &[(String, String)],
     main_for: &dyn Fn(&str) -> String,
@@ -332,6 +387,7 @@ pub fn follow(
     let mains = files.iter().filter(|(_, text)| has_documentclass(text));
     let documents: Vec<_> = mains.map(|(path, _)| document(path)).collect();
 
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     let mut plan = Plan::default();
     for (i, (path, text)) in files.iter().enumerate() {
         let mut settings: Vec<_> = documents
@@ -348,31 +404,69 @@ pub fn follow(
             };
             settings.push(document(main).1);
         }
-        let mut edits: Vec<(Range<usize>, String)> = vec![];
-        for (kind, range) in &named[i] {
-            let name = &text[range.clone()];
-            if !plain(name) {
-                plan.unsure += usize::from(moves.iter().any(|(from, _)| mentions(name, from)));
-                continue;
-            }
-            // the same in every document the file is part of, but where it means no file at all
-            let mut outcomes: Vec<Outcome> = settings
-                .iter()
-                .filter_map(|(before, after)| {
-                    if *kind == Kind::Folder {
-                        return Some(folder(name, &before.dir, &after.dir, moves));
+        let mut changes = |text: &str, refs: &[(Kind, Range<usize>)]| {
+            let mut edits: Vec<(Range<usize>, String)> = vec![];
+            for (kind, range) in refs {
+                let name = &text[range.clone()];
+                if *kind == Kind::Picture && Path::new(name).is_absolute() {
+                    match absolute_picture_move(&root, name, moves, is_file) {
+                        Outcome::Same => (),
+                        Outcome::To(new) => edits.push((range.clone(), new)),
+                        Outcome::Unsure => plan.unsure += 1,
                     }
-                    let (file, through) = find(*kind, name, before, is_file)?;
-                    let to = moved(moves, &file);
-                    Some(renamed(*kind, name, &to, through, after, &is_file_after))
-                })
-                .collect();
-            outcomes.dedup();
-            match &outcomes[..] {
-                [] | [Outcome::Same] => {}
-                [Outcome::To(new)] => edits.push((range.clone(), new.clone())),
-                _ => plan.unsure += 1,
+                    continue;
+                }
+                if !plain(name) {
+                    plan.unsure += usize::from(moves.iter().any(|(from, _)| mentions(name, from)));
+                    continue;
+                }
+                // the same in every document the file is part of, but where it means no file at all
+                let mut outcomes: Vec<Outcome> = settings
+                    .iter()
+                    .filter_map(|(before, after)| {
+                        if *kind == Kind::Folder {
+                            return Some(folder(name, &before.dir, &after.dir, moves));
+                        }
+                        let (file, through) = find(*kind, name, before, is_file)?;
+                        let to = moved(moves, &file);
+                        Some(renamed(*kind, name, &to, through, after, &is_file_after))
+                    })
+                    .collect();
+                outcomes.dedup();
+                match &outcomes[..] {
+                    [] | [Outcome::Same] => {}
+                    [Outcome::To(new)] => edits.push((range.clone(), new.clone())),
+                    _ => plan.unsure += 1,
+                }
             }
+            edits
+        };
+        let mut edits = changes(text, &named[i]);
+        let mut count = edits.len();
+        if let Some((region, replacement, pictures)) =
+            super::page_object::rename_pictures(text, |picture| {
+                let updates = changes(picture, &names(picture));
+                let mut next = picture.to_owned();
+                for (range, value) in updates.iter().rev() {
+                    next.replace_range(range.clone(), value);
+                }
+                (next, updates.len())
+            })
+        {
+            let before = edits.len();
+            edits.retain(|(r, _)| !region.contains(&r.start));
+            count -= before - edits.len();
+            count += pictures;
+            edits.push((region, replacement));
+            edits.sort_by_key(|(r, _)| r.start);
+        } else if let Some(start) = text.find("% <rtd-page-objects v1>") {
+            // An edited hook cannot safely be regenerated. Leave it untouched and warn.
+            let end = text[start..]
+                .find("% </rtd-page-objects>")
+                .map_or(text.len(), |n| start + n);
+            edits.retain(|(r, _)| !(start..end).contains(&r.start));
+            plan.unsure += count - edits.len();
+            count = edits.len();
         }
         if edits.is_empty() {
             continue;
@@ -385,7 +479,7 @@ pub fn follow(
             path: path.clone(),
             before: text.clone(),
             after,
-            count: edits.len(),
+            count,
         });
     }
     plan
@@ -406,7 +500,13 @@ mod tests {
             .map(own)
             .collect();
         let moves: Vec<_> = moves.iter().map(own).collect();
-        follow(&tex, &moves, &|_| "main.tex".into(), &|p| all.contains(p))
+        follow(
+            &std::env::temp_dir(),
+            &tex,
+            &moves,
+            &|_| "main.tex".into(),
+            &|p| all.contains(p),
+        )
     }
 
     /// Each changed file with its new text.
@@ -420,6 +520,45 @@ mod tests {
     }
 
     const DOC: &str = "\\documentclass{report}\n";
+
+    #[test]
+    fn a_moved_picture_keeps_the_flow_original_and_the_hook_in_step() {
+        use super::super::page_object::{Object, change};
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let path = |name: &str| super::absolute_picture_path(&root.join(name)).unwrap();
+        let picture = format!(r"\includegraphics[width=2cm]{{{}}}", path("pic.png"));
+        let src = format!("{DOC}\\begin{{document}}\n{picture}\n\\end{{document}}\n");
+        let pos = src.find(&picture).unwrap();
+        let o = Object {
+            id: 1,
+            page: 1,
+            points: [0, 0, 1000000, 1000000],
+            tips: 0,
+            style: Default::default(),
+            wrap: true,
+            picture: Some(picture.clone()),
+        };
+        let placed = change(&src, 1, Some(o), Some(pos..pos + picture.len()), false).unwrap();
+        let rename = |text: String| {
+            follow(
+                &root,
+                &[("main.tex".into(), text)],
+                &[("pic.png".into(), "new photo.png".into())],
+                &|_| "main.tex".into(),
+                &|p| p == "pic.png",
+            )
+        };
+        let updated = rename(placed.clone());
+        assert_eq!(updated.revisions[0].count, 1);
+        let after = &updated.revisions[0].after;
+        assert!(after.contains(&path("new photo.png")));
+        assert_eq!(
+            change(after, 1, None, None, true).unwrap(),
+            src.replace(&path("pic.png"), &path("new photo.png"))
+        );
+        let edited = rename(placed.replace("\\centering", "\\raggedright"));
+        assert!(edited.revisions.is_empty() && edited.unsure > 0);
+    }
 
     #[test]
     fn a_moved_chapter_is_named_where_it_went() {

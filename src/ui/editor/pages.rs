@@ -35,6 +35,7 @@ impl Doc {
         dl: &engine::DisplayList,
         at: Option<&BoxPlace>,
         spot: Option<&CaretSpot>,
+        bands: &page_objects::bands::Bands,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -57,6 +58,7 @@ impl Doc {
                     .text_color(muted),
             )
         });
+        let dark = self.dark_pages(cx);
         let slice = |top: f32, height: f32| {
             div()
                 .relative()
@@ -68,6 +70,19 @@ impl Doc {
                         .clone()
                         .map(|i| img(i).absolute().top(px(-top)).left_0().w(px(w)).h(px(h))),
                 )
+                .when(height == h, |d| {
+                    d.children(self.reordered_page(n, w, h))
+                        .children(self.moving_pictures(n, w, h, dark, bands))
+                })
+                .children(self.object_ink(n, dark).map(|ink| {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(-top))
+                        .w(px(w))
+                        .h(px(h))
+                        .child(ink)
+                }))
         };
         let bounds = self.page_bounds.clone();
         // the page is a picture: its text, for VoiceOver, in a layer over it
@@ -138,6 +153,7 @@ impl Doc {
             .bg(palette::paper(self.dark_pages(cx)))
             .shadow_md()
             .cursor_text()
+            .when(self.drawing_object(), |d| d.cursor_crosshair())
             .child(spoken)
             .child(
                 canvas(
@@ -155,6 +171,11 @@ impl Doc {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.hold = None;
+                    if this.object_down(n, ev.position, window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     let modifier = if cfg!(target_os = "macos") {
                         ev.modifiers.platform
                     } else {
@@ -164,13 +185,20 @@ impl Doc {
                         cx.stop_propagation();
                         return;
                     }
-                    // a double-click edits on its release, so the new box gets no half a click
-                    // (which it would take as selecting a word)
+                    if this.grab_selected(n, ev, cx) {
+                        this.focus.focus(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    // Other double-clicks act on release: no half click in a new editor.
                     if ev.click_count < 2 {
                         this.drag_from = Some(ev.position);
+                        this.schedule_heading(n, ev, cx);
                         this.on_page_click(n, ev.position, 1, ev.modifiers.shift, window, cx);
                         // a press on a figure's picture selects it and can carry on as a drag
-                        if !ev.modifiers.shift {
+                        if !ev.modifiers.shift
+                            && (ev.modifiers.alt || !this.grab_free_picture(n, ev.position))
+                        {
                             this.grab_picture_at(n, ev.position);
                         }
                     }
@@ -180,6 +208,33 @@ impl Doc {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
+                    if this.dragging_object() {
+                        this.object_to(n, ev.position, ev.modifiers.shift, cx);
+                        let cell_click = ev.click_count == 1 && this.clicked_selected_table();
+                        this.object_end(true, cx);
+                        if cell_click {
+                            this.on_page_click(n, ev.position, 1, false, window, cx);
+                            this.dragging = false;
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
+                    this.hold = None;
+                    if this.moving.as_ref().is_some_and(|m| m.held.is_some()) {
+                        this.move_to(n, ev.position, cx);
+                        let cell_click = ev.click_count == 1
+                            && this.moving.as_ref().is_some_and(|m| {
+                                !m.began()
+                                    && matches!(m.held, Some(hold_move::Held::Block("table")))
+                            });
+                        this.move_end(cx);
+                        if cell_click {
+                            this.on_page_click(n, ev.position, 1, false, window, cx);
+                            this.dragging = false;
+                        }
+                        cx.stop_propagation();
+                        return;
+                    }
                     this.move_end(cx);
                     this.resize_end(cx);
                     this.turn_end(cx);
@@ -198,6 +253,29 @@ impl Doc {
                 }),
             )
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                if let Some(pending) = &this.hold {
+                    let dx = (ev.position.x - pending.from.x).abs();
+                    let dy = (ev.position.y - pending.from.y).abs();
+                    if ev.pressed_button == Some(MouseButton::Left) && dy >= px(8.) && dy > dx {
+                        this.take_heading(cx);
+                    } else if ev.pressed_button == Some(MouseButton::Left) && dx.max(dy) < px(10.) {
+                        return;
+                    } else {
+                        this.hold = None;
+                    }
+                }
+                if this.dragging_object() {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        this.object_to(n, ev.position, ev.modifiers.shift, cx);
+                        this.drag_pointer(ev.position, cx);
+                    } else {
+                        this.object_end(false, cx);
+                    }
+                    return;
+                }
+                if this.drawing_object() {
+                    return;
+                }
                 if this.line_drag.is_some() {
                     match ev.pressed_button {
                         Some(MouseButton::Left) => this.line_drag_to(n, ev.position, cx),
@@ -271,13 +349,16 @@ impl Doc {
         let pad = 3.0 * self.zoom;
         let accent = palette::marks(self.dark_pages(cx), cx).accent;
         let bounds_of = |(lo, hi): (usize, usize)| {
+            if lo == hi && self.picked() == Some(lo) {
+                return self.block_bounds(lo, n);
+            }
             let rows = self.blocks[lo..=hi].iter().flat_map(|b| &b.rows);
             union(rows.filter(|r| r.page == n).map(|r| r.bbox))
         };
         let outline = self
             .selection()
             .or_else(|| self.outlined_by_menu())
-            .filter(|_| self.active.is_none())
+            .filter(|_| self.active.is_none() && self.reordered.is_none())
             .and_then(bounds_of)
             .map(|r| {
                 let (x, y) = (
@@ -292,6 +373,9 @@ impl Doc {
                     .h(px(page_px(r[3], self.zoom) + pad - y))
                     .border_2()
                     .border_color(accent)
+                    .when(self.picked().is_some(), |d| {
+                        d.cursor_grab().bg(accent.opacity(0.055))
+                    })
             });
         // text being edited that went on over a page break: its source is all in the box on the
         // first page, so its typeset rest is blanked here
@@ -326,6 +410,7 @@ impl Doc {
                 .children(self.render_image_handle(n, cx))
                 .children(self.render_image_move(n, cx))
                 .children(self.render_block_grip(n, cx))
+                .children(self.section_grips(n, cx))
                 .children(self.render_table_handles(n, cx))
                 .children(self.render_table_insert(n, cx))
                 .children(self.render_plus(n, window, cx))
@@ -339,6 +424,7 @@ impl Doc {
                 .children(self.render_caret(n, spot, window, cx))
                 .children(self.render_formula(n, dl, cx))
                 .children(self.render_insert_menu(n))
+                .children(self.render_objects(n, w, h, cx))
                 .children(spinner)
                 .into_any_element();
         };
@@ -348,21 +434,7 @@ impl Doc {
         let rest = (h - bottom).max(0.0);
         page.child(slice(0.0, top))
             .child(editor)
-            .child(
-                div()
-                    .relative()
-                    .w(px(w))
-                    .h(px(rest))
-                    .overflow_hidden()
-                    .children(image.map(|i| {
-                        img(i)
-                            .absolute()
-                            .top(px(-bottom))
-                            .left_0()
-                            .w(px(w))
-                            .h(px(h))
-                    })),
-            )
+            .child(slice(bottom, rest))
             .children(spinner)
             .into_any_element()
     }

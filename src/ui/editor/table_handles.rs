@@ -120,6 +120,11 @@ impl Doc {
         n: u32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // Once picked, the entire table (even an invisible divider) is the
+        // drag target. Clicking into a cell restores the sizing handles.
+        if self.picked().is_some() || self.moving.is_some() {
+            return None;
+        }
         let (page, lines, held) = match &self.line_drag {
             Some(d) => (d.page, d.lines.clone(), Some(d)),
             None => {
@@ -183,6 +188,9 @@ impl Doc {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            if ev.click_count == 2 {
+                                return;
+                            }
                             cx.stop_propagation();
                             let Some((from, _, _)) = this.hit(page, ev.position) else {
                                 return;
@@ -235,6 +243,9 @@ impl Doc {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            if ev.click_count == 2 {
+                                return;
+                            }
                             cx.stop_propagation();
                             let Some((_, from, _)) = this.hit(page, ev.position) else {
                                 return;
@@ -502,9 +513,9 @@ impl Doc {
 
     /// The ⊕ and the accent along its line on page `n`, while the pointer is at one.
     pub(super) fn render_table_insert(&self, n: u32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (bi, page, at) = self
-            .table_insert
-            .filter(|t| t.1 == n && self.active.is_none() && self.line_drag.is_none())?;
+        let (bi, page, at) = self.table_insert.filter(|t| {
+            t.1 == n && self.active.is_none() && self.line_drag.is_none() && self.picked().is_none()
+        })?;
         let lines = self.lines_of(bi, page)?;
         let (x, y) = insert_spot(&lines, at, self.zoom)?;
         let marks = palette::marks(self.dark_pages(cx), cx);

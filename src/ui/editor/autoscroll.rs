@@ -28,7 +28,7 @@ pub(super) fn edge_speed(y: f32, height: f32) -> f32 {
 impl Doc {
     /// Something is being dragged on the pages.
     fn drag_goes_on(&self) -> bool {
-        self.dragging || self.moving.as_ref().is_some_and(|m| m.began())
+        self.dragging_object() || self.dragging || self.moving.as_ref().is_some_and(|m| m.began())
     }
 
     /// The page the pointer at `pos` is over (or the nearest above it).
@@ -47,6 +47,8 @@ impl Doc {
     /// The button was let go off the pages (or where it was not seen): whatever is dragged is
     /// over. A figure or block goes back where it was; a size shown is taken.
     pub(super) fn drag_over(&mut self, cx: &mut Context<Self>) {
+        self.hold = None;
+        self.object_end(false, cx);
         self.dragging = false;
         self.drag_pos = None;
         self.scroll_task = None;
@@ -110,7 +112,9 @@ impl Doc {
         }
         self.scroll.set_offset(point(off.x, px(y)));
         if let Some(page) = self.page_under(pos) {
-            if self.moving.is_some() {
+            if self.dragging_object() {
+                self.object_scrolled(page, pos, cx);
+            } else if self.moving.is_some() {
                 self.move_to(page, pos, cx);
             } else {
                 self.drag_to(page, pos, cx);

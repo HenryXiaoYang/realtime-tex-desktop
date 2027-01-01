@@ -932,6 +932,127 @@ fn space_keeps_the_line(cx: &mut TestAppContext) {
     }
 }
 
+/// Repeated Enter reserves real lines, including before rtex answers the first press.
+#[gpui_kit::test]
+#[ignore]
+fn blank_lines_in_a_row(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\nTwo.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("blank-lines", tex), "main.tex", 1);
+    let y = |d: &Doc| d.caret_spot().unwrap().2 / 65536.0;
+    let below = |d: &Doc| {
+        let i = d.block_of(d.source.find("Two.").unwrap()).unwrap();
+        d.blocks[i].rows[0].bbox[1] / 65536.0
+    };
+    let original = cx.read(|cx| below(doc.read(cx)));
+    let (split, one, two) = doc.update(cx, |d, cx| {
+        d.set_caret(d.source.find("One.").unwrap() + 4, cx);
+        d.enter(false, cx);
+        let split = d.source.clone();
+        let first = y(d);
+        d.enter(false, cx);
+        let one = d.source.clone();
+        let second = y(d);
+        d.enter(false, cx);
+        assert!(
+            first < second && second < y(d),
+            "{first}, {second}, {}",
+            y(d)
+        );
+        (split, one, d.source.clone())
+    });
+    calm(cx, &doc);
+    doc.update(cx, |d, cx| {
+        assert!(!d.typeset_failed, "{}", d.status);
+        assert!(below(d) > original + 20.0, "{} -> {}", original, below(d));
+        let two_lines = y(d);
+        d.delete(true, cx);
+        assert_eq!(d.source, one);
+        assert!(y(d) < two_lines);
+        d.delete(true, cx);
+        assert_eq!(d.source, split);
+    });
+    doc.update_in(cx, |d, w, cx| {
+        d.undo(w, cx);
+        assert_eq!(d.source, one);
+        d.undo(w, cx);
+        assert_eq!(d.source, two);
+        d.type_text("Middle.", false, cx);
+    });
+    calm(cx, &doc);
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        assert!(d.source.contains("Middle.\n\nTwo."), "{}", d.source);
+        assert!(y(d) > original + 20.0 && below(d) > y(d));
+    });
+}
+
+#[gpui_kit::test]
+#[ignore]
+fn blank_lines_on_an_empty_sheet(cx: &mut TestAppContext) {
+    let tex = "\\documentclass{article}\n\\begin{document}\n\n\\end{document}\n";
+    let (doc, cx) = super::start(cx, scratch("blank-sheet", tex), "main.tex");
+    wait(cx, &doc, "the sheet", Doc::in_blank);
+    cx.update(|window, _| window.activate_window());
+    doc.update_in(cx, |d, window, cx| d.focus.focus(window, cx));
+    let one = doc.update(cx, |d, cx| {
+        d.caret_bounds.set(None);
+        let first = d.caret_spot().unwrap().2;
+        d.enter(false, cx);
+        assert!(d.caret_spot().unwrap().2 > first);
+        d.source.clone()
+    });
+    calm(cx, &doc);
+    doc.update_in(cx, |d, w, cx| {
+        assert!(d.caret_bounds.get().is_some(), "the typing caret was drawn");
+        let y = d.caret_spot().unwrap().2;
+        d.enter(false, cx);
+        assert!(d.caret_spot().unwrap().2 > y);
+        d.undo(w, cx);
+        assert_eq!(d.source, one);
+        d.type_text("First.", false, cx);
+    });
+    calm(cx, &doc);
+    doc.update_in(cx, |d, w, cx| {
+        assert!(d.text_of_page(1).contains("First."));
+        assert!(d.caret_stop().is_some());
+        d.undo(w, cx);
+        assert_eq!(d.source, one);
+        d.delete(true, cx);
+        assert_eq!(d.source, tex);
+    });
+}
+
+#[gpui_kit::test]
+#[ignore]
+fn blank_lines_without_indent(cx: &mut TestAppContext) {
+    use crate::ui::settings::AppSettings;
+    let tex = "\\documentclass{article}\n\\begin{document}\nOne.\n\nTwo.\n\\end{document}\n";
+    let (doc, cx) = open(cx, scratch("blank-soft", tex), "main.tex", 1);
+    cx.update(|_, cx| AppSettings::set(cx, |s| s.enter_no_indent = true));
+    let first = doc.update(cx, |d, cx| {
+        d.set_caret(d.source.find("One.").unwrap() + 4, cx);
+        let y = d.caret_spot().unwrap().2;
+        d.enter(false, cx);
+        let split = d.source.clone();
+        d.enter(false, cx);
+        d.delete(true, cx);
+        assert_eq!(d.source, split);
+        d.enter(false, cx);
+        let one = d.caret_spot().unwrap().2;
+        d.enter(false, cx);
+        assert!(d.caret_spot().unwrap().2 > one);
+        d.type_text("After.", false, cx);
+        y
+    });
+    calm(cx, &doc);
+    cx.read(|cx| {
+        let d = doc.read(cx);
+        assert!(!d.typeset_failed, "{}", d.status);
+        let (_, _, map, i) = d.caret_stop().unwrap();
+        assert!(map.stops[i].y - first > 42.0 * 65536.0);
+    });
+}
+
 /// Spaces typed one after another each print (ties after the first), and Backspace takes them
 /// back one by one.
 #[gpui_kit::test]

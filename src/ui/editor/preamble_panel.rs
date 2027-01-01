@@ -21,6 +21,16 @@ impl Doc {
         if let Some(body) = self.source.get(r.clone())?.strip_suffix(BEGIN) {
             r.end = r.start + body.trim_end().len();
         }
+        // Loading tens of KB of generated Lua into the syntax editor on every
+        // pointer edit blocks the UI. Keep the managed suffix in Source only;
+        // the panel reads and replaces precisely the same user-owned prefix.
+        if self.source.contains("% rtd-object ")
+            && let Some(begin) = document::preamble::begin_document(&self.source)
+            && let Some(start) = document::page_object::managed_suffix(&self.source[..begin])
+            && start >= r.start
+        {
+            r.end = self.source[..start].trim_end().len().max(r.start);
+        }
         Some(r)
     }
 

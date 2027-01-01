@@ -109,7 +109,13 @@ fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAp
     });
     assert_eq!(keys, ["knuth84"]);
     let src = cx.read(|cx| doc.read(cx).source.clone());
-    assert!(src.contains("{figures/rtd-chapter-pic.png}"), "{src}");
+    let picture = super::super::inserting::absolute_picture_path(
+        &dir.join("figures/rtd-chapter-pic.png")
+            .canonicalize()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(src.contains(&format!("{{{picture}}}")), "{src}");
     // the main file has that label already: the figure's is another, and the cross-reference
     // list is of both files
     assert!(src.contains("\\label{fig:rtd-chapter-pic-2}"), "{src}");
@@ -125,6 +131,97 @@ fn a_picture_and_a_citation_in_a_chapter_go_by_the_main_document(cx: &mut TestAp
     let problems = cx.read(|cx| format!("{:?}", doc.read(cx).problems));
     assert!(!problems.contains("not found"), "{problems}");
     let _ = std::fs::remove_file(pic);
+}
+
+/// Imported images use absolute paths, including in a nested, Unicode project folder.
+#[gpui_kit::test]
+#[ignore]
+fn imported_picture_uses_an_absolute_path_and_typesets(cx: &mut TestAppContext) {
+    let dir = scratch(
+        "absolute-picture",
+        "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nBefore.\n\\end{document}\n",
+    );
+    let project = dir.join("资料 4.5");
+    let photos = project.join("4.5照片");
+    std::fs::create_dir_all(&photos).unwrap();
+    std::fs::rename(dir.join("main.tex"), project.join("main.tex")).unwrap();
+    let file = photos.join("20250405212319.png");
+    std::fs::write(&file, PNG).unwrap();
+    let (doc, cx) = open(cx, project, "main.tex", 0);
+    doc.update(cx, |d, cx| {
+        let at = d.source.find("Before.").unwrap();
+        d.set_caret(at, cx);
+        d.insert_pictures(std::slice::from_ref(&file), cx);
+    });
+    let expected =
+        super::super::inserting::absolute_picture_path(&file.canonicalize().unwrap()).unwrap();
+    let source = cx.read(|c| doc.read(c).source.clone());
+    assert!(source.contains(&format!("{{{expected}}}")), "{source}");
+    calm(cx, &doc);
+    cx.read(|c| {
+        let d = doc.read(c);
+        assert!(!d.status.contains("LaTeX"), "{}", d.status);
+        assert!(!d.log.contains("not found"), "{}", d.log);
+        assert!(!format!("{:?}", d.problems).contains("not found"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// TeX converts ^^ escapes before it looks up a filename. Import a safe copy instead.
+#[gpui_kit::test]
+#[ignore]
+fn imported_picture_with_tex_escape_uses_a_safe_copy(cx: &mut TestAppContext) {
+    let dir = scratch(
+        "escaped-picture",
+        "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nBefore.\n\\end{document}\n",
+    );
+    let file = dir.join("pic^^61a.png");
+    std::fs::write(&file, PNG).unwrap();
+    let (doc, cx) = open(cx, dir.clone(), "main.tex", 0);
+    doc.update(cx, |d, cx| {
+        d.set_caret(d.source.find("Before.").unwrap(), cx);
+        d.insert_pictures(std::slice::from_ref(&file), cx);
+        assert!(d.source.contains("/figures/pic--61a.png}"), "{}", d.source);
+        assert!(!d.source.contains("^^"));
+    });
+    calm(cx, &doc);
+    cx.read(|c| {
+        let d = doc.read(c);
+        assert!(!d.status.contains("LaTeX"), "{}", d.status);
+        assert!(!d.log.contains("not found"), "{}", d.log);
+    });
+    assert_eq!(std::fs::read(&file).unwrap(), PNG);
+    assert_eq!(
+        std::fs::read(dir.join("figures/pic--61a.png")).unwrap(),
+        PNG
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Existing relative image references resolve from a nested main document's folder.
+#[gpui_kit::test]
+#[ignore]
+fn relative_picture_by_nested_main_typesets(cx: &mut TestAppContext) {
+    let root = scratch("relative-picture", "unused");
+    let nested = root.join("书稿 4.5");
+    let images = nested.join("4.5照片");
+    std::fs::create_dir_all(&images).unwrap();
+    std::fs::write(images.join("20250405212319.png"), PNG).unwrap();
+    std::fs::write(
+        nested.join("main.tex"),
+        "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\nBefore.\n\\includegraphics{4.5照片/20250405212319.png}\n\\end{document}\n",
+    )
+    .unwrap();
+    let (doc, cx) = open(cx, root.clone(), "书稿 4.5/main.tex", 0);
+    doc.update_in(cx, |d, w, c| d.recompile(w, c));
+    calm(cx, &doc);
+    cx.read(|c| {
+        let d = doc.read(c);
+        assert!(!d.status.contains("LaTeX"), "{}", d.status);
+        assert!(!d.log.contains("not found"), "{}", d.log);
+        assert!(!format!("{:?}", d.problems).contains("not found"));
+    });
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// Typing Chinese, an accent and an emoji, then moving over and deleting them: the caret always

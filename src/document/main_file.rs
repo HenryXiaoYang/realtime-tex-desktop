@@ -60,6 +60,11 @@ pub fn main_for(root: &Path, file: &str) -> String {
     if let Some(m) = tex_root(root, file) {
         return m;
     }
+    fragment_main(root, file)
+}
+
+/// The document a fragment would run through, ignoring any standalone setup of its own.
+fn fragment_main(root: &Path, file: &str) -> String {
     let dir = file.rfind('/').map_or("", |i| &file[..=i]);
     let name = &file[dir.len()..];
     let stem = name.strip_suffix(".tex").unwrap_or(name);
@@ -78,6 +83,32 @@ pub fn main_for(root: &Path, file: &str) -> String {
         .filter(|m| top.is_none() || brings_in(m))
         .or(top)
         .unwrap_or_else(|| file.to_string())
+}
+
+/// A new .tex file needs a document of its own unless it is already part of one. The
+/// fallback in `main_for` alone is not evidence of an inclusion. Check the actual input
+/// tree, including nested inputs, against the file just created or renamed.
+pub fn new_tex_source(
+    root: &Path,
+    file: &str,
+    read: &dyn Fn(&Path) -> Option<String>,
+) -> &'static str {
+    const BLANK: &str = "\\documentclass{article}\n\\begin{document}\n\n\\end{document}\n";
+    let main = fragment_main(root, file);
+    if main == file {
+        return BLANK;
+    }
+    let path = root.join(main);
+    let (Some(dir), Some(text)) = (path.parent(), read(&path)) else {
+        return "";
+    };
+    let target = root.join(file);
+    let (tree, complete) = super::insert::checked_tex_tree(&path, &text, dir, read, Some(&target));
+    let target = target.canonicalize().unwrap_or(target);
+    if !complete || tree.iter().any(|(p, _)| *p == target) {
+        return "";
+    }
+    BLANK
 }
 
 /// The folder LaTeX runs `file`'s document in: the main file's, which the document's paths
@@ -136,6 +167,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn incomplete_input_trees_never_add_a_document_inside_a_chapter() {
+        let dir = scratch("uncertain-inputs");
+        let main = dir.join("main.tex");
+        std::fs::write(dir.join("new.tex"), "").unwrap();
+        let starter =
+            || super::new_tex_source(&dir, "new.tex", &|p| std::fs::read_to_string(p).ok());
+        for input in [
+            r"\input{\chapterfile}",
+            r"\input \chapterfile",
+            r"\input{unfinished",
+            r"\include{new}",
+        ] {
+            std::fs::write(&main, format!("\\documentclass{{article}}\n{input}")).unwrap();
+            assert_eq!(starter(), "", "{input}");
+        }
+        std::fs::write(&main, r"\include{missing}").unwrap();
+        assert!(starter().contains("\\documentclass"));
+        assert_eq!(
+            super::new_tex_source(&dir, "missing.tex", &|p| std::fs::read_to_string(p).ok()),
+            ""
+        );
+        let mut inputs = String::new();
+        for i in 0..199 {
+            std::fs::write(dir.join(format!("p{i}.tex")), "").unwrap();
+            inputs.push_str(&format!("\\input{{p{i}}}\n"));
+        }
+        std::fs::write(&main, &inputs).unwrap();
+        assert!(starter().contains("\\documentclass"));
+        inputs.push_str("\\input{new}\n");
+        std::fs::write(&main, &inputs).unwrap();
+        assert_eq!(starter(), "");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

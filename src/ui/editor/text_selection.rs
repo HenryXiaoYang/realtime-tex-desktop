@@ -350,6 +350,12 @@ impl Doc {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
+        let before = self.expected_revision();
+        let finish = |doc: &mut Self| {
+            if doc.expected_revision() != before {
+                doc.present_full_edit();
+            }
+        };
         // pictures: files copied in the Finder, or an image with no text beside it
         if !plain {
             let files: Vec<PathBuf> = item
@@ -364,7 +370,7 @@ impl Doc {
                 .collect();
             if !files.is_empty() {
                 self.insert_pictures(&files, cx);
-                return;
+                return finish(self);
             }
             // a browser's Copy Image may put an empty string beside the picture
             let text = item
@@ -378,7 +384,7 @@ impl Doc {
                 })
             {
                 self.insert_picture_bytes(&img.bytes, img.format.extension(), cx);
-                return;
+                return finish(self);
             }
         }
         let Some(text) = item.text() else { return };
@@ -403,15 +409,34 @@ impl Doc {
                 })
         };
         let ins = tex.unwrap_or_else(|| scan::escape(&text));
-        if !apart && blocks.is_none() {
-            return self.insert_inline(&ins, &packages, cx);
+        if ins.is_empty() {
+            return;
         }
-        // one undo step with the selection it replaces
-        self.one_step(|d| {
-            if d.delete_selection_checked(cx).is_some() {
-                d.insert_block(&ins, &packages, cx);
-            }
-        });
+        let block = apart || blocks.is_some();
+        // A paste can replace a whole unit or split it into new IDs. A removal
+        // reply has no replacement pixels, even if the edit is one undo step.
+        let structural = block
+            || !packages.is_empty()
+            || ins.contains(['\n', '\r', '\\'])
+            || self.selection_range().is_some()
+            || self.in_blank()
+            || self.caret.as_ref().is_some_and(|c| {
+                self.block_of(c.off)
+                    .and_then(|i| self.source.get(self.blocks[i].range.clone()))
+                    .is_none_or(|s| !caret::is_prose(s.trim_start()) || s.contains("\\item"))
+            });
+        if block {
+            self.one_step(|d| {
+                if d.delete_selection_checked(cx).is_some() {
+                    d.insert_block(&ins, &packages, cx);
+                }
+            });
+        } else {
+            self.insert_inline(&ins, &packages, cx);
+        }
+        if structural || self.wait_layout.is_some() {
+            finish(self);
+        }
     }
 }
 

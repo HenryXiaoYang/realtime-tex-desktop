@@ -307,7 +307,11 @@ impl Doc {
                                 MouseButton::Left,
                                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
-                                    this.move_start(moved.clone(), ev.position);
+                                    if ev.modifiers.alt
+                                        || !this.grab_free_picture(moved.page, ev.position)
+                                    {
+                                        this.move_start(moved.clone(), ev.position);
+                                    }
                                     cx.notify();
                                 }),
                             ),

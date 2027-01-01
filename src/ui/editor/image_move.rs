@@ -8,6 +8,67 @@ use super::*;
 use crate::document::element::{self, Kind};
 use image_resize::ImageBox;
 
+/// On release, rotate two adjacent strips of the *same* frame. No blanking,
+/// no new texture. Only used while the full layout for this move is pending.
+pub(super) struct Reordered {
+    pub(super) page: u32,
+    image: usize,
+    bands: [(f64, f64, f64); 2],
+}
+impl Reordered {
+    fn new(page: u32, rect: [f64; 4], y: f64, im: &PageImage) -> Option<Self> {
+        let [_, top, _, bottom] = rect;
+        let a = im.wrap.gap(top - SP_PER_BP)?;
+        let b = im.wrap.gap(bottom + SP_PER_BP)?;
+        let y = im.wrap.gap(y)?;
+        if a >= b {
+            return None;
+        }
+        let (start, split, end) = if y < a {
+            (y, a, b)
+        } else if y > b {
+            (a, b, y)
+        } else {
+            return None;
+        };
+        Some(Self {
+            page,
+            image: im.img.id.0,
+            bands: [(split, end, start), (start, split, start + end - split)],
+        })
+    }
+}
+impl Doc {
+    pub(super) fn reordered_page(&self, n: u32, w: f32, h: f32) -> Option<AnyElement> {
+        let r = self.reordered.as_ref().filter(|r| r.page == n)?;
+        let im = self.images.get(&n).filter(|im| im.img.id.0 == r.image)?;
+        let pos = |v| px(page_px(v, self.zoom));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .children(r.bands.map(|(a, b, to)| {
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(pos(to))
+                        .w(px(w))
+                        .h(pos(b - a))
+                        .overflow_hidden()
+                        .child(
+                            img(im.img.clone())
+                                .absolute()
+                                .left_0()
+                                .top(-pos(a))
+                                .w(px(w))
+                                .h(px(h)),
+                        )
+                }))
+                .into_any_element(),
+        )
+    }
+}
+
 /// A drag of a picture under way.
 pub(super) struct Moving {
     /// Where the block is now: its page, box (sp), the line it sits in and where it starts in the
@@ -25,8 +86,13 @@ pub(super) struct Moving {
     /// Where the button went down (window px): the drag begins once the pointer is a few px away.
     from: Point<Pixels>,
     began: bool,
+    // Geometry is frozen at pickup. No document walk or allocation per mouse event.
+    rows: Vec<Vec<(u32, f64, f64)>>,
+    grab: Point<Pixels>,
+    pub(super) ghost: Option<(u32, Point<Pixels>)>,
     /// What the pointer asks for now.
     pub(super) drop: Option<Drop>,
+    pub(super) held: Option<hold_move::Held>,
 }
 
 /// Where a drop would put the figure.
@@ -54,8 +120,10 @@ pub(super) fn far(from: Point<Pixels>, pos: Point<Pixels>) -> bool {
 /// rows as (page, top, bottom).
 pub(super) fn drop_slot(rows: &[Vec<(u32, f64, f64)>], ix: usize, page: u32, y: f64) -> usize {
     for (i, r) in rows.iter().enumerate().filter(|(i, _)| *i != ix) {
-        let on: Vec<_> = r.iter().filter(|r| r.0 == page).collect();
-        let below = match (on.first(), on.last()) {
+        let below = match (
+            r.iter().find(|r| r.0 == page),
+            r.iter().rfind(|r| r.0 == page),
+        ) {
             (Some(first), Some(last)) => (first.1 + last.2) / 2.0 > y,
             // a block that is wholly on a page after this one is below it; before, above
             _ => r.first().is_some_and(|r| r.0 > page),
@@ -195,17 +263,14 @@ impl Doc {
             return;
         };
         let page = first.page;
-        let rect = self.blocks[ix].rows.iter().filter(|r| r.page == page).fold(
-            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
-            |a, r| {
-                [
-                    a[0].min(r.bbox[0]),
-                    a[1].min(r.bbox[1]),
-                    a[2].max(r.bbox[2]),
-                    a[3].max(r.bbox[3]),
-                ]
-            },
+        let Some(rect) = self.block_bounds(ix, page) else {
+            return;
+        };
+        let origin = point(
+            px(page_px(rect[0], self.zoom)),
+            px(page_px(rect[1], self.zoom)),
         );
+        let grab = self.on_page(page, from).unwrap_or(origin) - origin;
         // the line is as wide as any block on the page
         let (lo, hi) = self
             .blocks
@@ -217,6 +282,7 @@ impl Doc {
         self.moving = Some(Moving {
             page,
             rect,
+            grab,
             line: (lo, hi - lo),
             start: self.blocks[ix].range.start,
             figure: false,
@@ -224,7 +290,10 @@ impl Doc {
             ix,
             from,
             began: false,
+            rows: self.block_rows(),
+            ghost: None,
             drop: None,
+            held: None,
         });
     }
 
@@ -245,6 +314,7 @@ impl Doc {
             _ => "center",
         };
         self.moving = Some(Moving {
+            grab: Point::default(),
             page: img.page,
             rect: img.rect,
             line: img.line(),
@@ -254,7 +324,10 @@ impl Doc {
             ix,
             from,
             began: false,
+            rows: self.block_rows(),
+            ghost: None,
             drop: None,
+            held: None,
         });
     }
 
@@ -292,19 +365,27 @@ impl Doc {
         let (ix, line) = (m.ix, m.line);
         let dx = f32::from(pos.x - m.from.x) as f64 / self.zoom as f64 * SP_PER_BP;
         let align = align_after(m.align, line.1, dx);
-        let Some((_, y, _)) = self.hit(page, pos) else {
+        let Some(local) = self.on_page(page, pos) else {
             return;
         };
-        let rows = self.block_rows();
-        let slot = drop_slot(&rows, ix, page, y);
-        let drop = Drop {
-            slot,
-            align,
-            line: slot_line(&rows, ix, slot),
+        let y = f32::from(local.y) as f64 / self.zoom as f64 * SP_PER_BP;
+        let ghost =
+            matches!(m.held, Some(hold_move::Held::Block(_))).then_some((page, local - m.grab));
+        let drop = if let Some(hold_move::Held::Section(section)) = &m.held {
+            section.destination(page, y)
+        } else {
+            let rows = &m.rows;
+            let slot = drop_slot(rows, ix, page, y);
+            Drop {
+                slot,
+                align,
+                line: slot_line(rows, ix, slot),
+            }
         };
         if let Some(m) = self.moving.as_mut() {
             m.began = true;
-            if m.drop.as_ref() != Some(&drop) {
+            if m.ghost != ghost || m.drop.as_ref() != Some(&drop) {
+                m.ghost = ghost;
                 m.drop = Some(drop);
                 cx.notify();
             }
@@ -320,10 +401,16 @@ impl Doc {
         let Some(drop) = m.drop.filter(|_| m.began) else {
             return;
         };
+        if let Some(hold_move::Held::Section(section)) = m.held {
+            self.drop_section(section, drop.slot, cx);
+            return;
+        }
         if self.spans_pending > 0 || self.blocks.get(m.ix).map(|b| b.range.start) != Some(m.start) {
             return;
         }
-        let range = self.blocks[m.ix].range.clone();
+        let picked = matches!(m.held, Some(hold_move::Held::Block(_)));
+        let mut range = self.blocks[m.ix].range.clone();
+        range.end = hold_move::with_drawing_record(&self.source, range.end);
         let mut text = self.source[range.clone()].to_string();
         // the alignment first, on the figure's own text
         let el = element::element_at(&text, Some(0..text.len()), 0);
@@ -344,7 +431,10 @@ impl Doc {
         let last = self.blocks.len() - 1;
         let (before, at_end) = match self.blocks.get(drop.slot) {
             Some(b) => (b.range.start, false),
-            None => (self.blocks[last].range.end, true),
+            None => (
+                hold_move::with_drawing_record(&self.source, self.blocks[last].range.end),
+                true,
+            ),
         };
         let slot_is_here = drop.slot == m.ix || drop.slot == m.ix + 1;
         let moving = if slot_is_here {
@@ -363,11 +453,23 @@ impl Doc {
         if moving.is_none() && text == self.source[range.clone()] {
             return;
         }
-        self.checkpoint();
+        self.new_step();
         match moving {
             Some((region, new, start)) => {
                 if self.replace(region, &new, cx) {
                     self.selected = Some((start, start));
+                    self.picked_block = picked.then_some(start);
+                    if picked {
+                        self.present_together();
+                        if let Some((page, y)) = drop.line.filter(|(page, _)| *page == m.page)
+                            && let Some(im) = self.images.get(&page)
+                            && im.pictures.is_empty()
+                            && self.wait_layout.is_some()
+                        {
+                            self.reordered = Reordered::new(page, m.rect, y, im);
+                        }
+                    }
+                    self.run_after_edits(cx);
                 }
             }
             // in the same place: only the alignment may have changed
@@ -386,6 +488,14 @@ impl Doc {
             return None;
         }
         let (lo, hi) = self.selection()?;
+        if self.movable_kind(lo).is_some()
+            || self
+                .outline
+                .iter()
+                .any(|h| self.blocks[lo].range.contains(&h.offset))
+        {
+            return None;
+        }
         let row = self
             .blocks
             .get(lo)
@@ -428,12 +538,19 @@ impl Doc {
 
     /// The line showing where the figure would go, and the outline of what is dragged, on page `n`.
     pub(super) fn render_image_move(&self, n: u32, cx: &App) -> Vec<AnyElement> {
-        let Some(m) = self.moving.as_ref().filter(|m| m.began) else {
+        let Some(m) = self
+            .moving
+            .as_ref()
+            .filter(|m| m.began || matches!(m.held, Some(hold_move::Held::Section(_))))
+        else {
             return vec![];
         };
-        let Some(d) = m.drop.as_ref() else {
-            return vec![];
+        let initial = Drop {
+            slot: m.ix,
+            align: m.align,
+            line: None,
         };
+        let d = m.drop.as_ref().unwrap_or(&initial);
         let accent = palette::marks(self.dark_pages(cx), cx).accent;
         let mut out = vec![];
         let (line_left, line_w) = m.line;
@@ -451,6 +568,40 @@ impl Doc {
             );
             let _ = page;
         }
+        // Follow every pointer sample, even inside one drop slot. Clip the
+        // existing GPU page texture, never re-render TikZ or read pixels here.
+        if let Some((page, at)) = m.ghost {
+            if page == n {
+                let [l, t, r, b] = m.rect.map(|v| px(page_px(v, self.zoom)));
+                let mut crop = div()
+                    .absolute()
+                    .left(at.x)
+                    .top(at.y)
+                    .w(r - l)
+                    .h(b - t)
+                    .overflow_hidden()
+                    .shadow_md()
+                    .opacity(0.86)
+                    .cursor(CursorStyle::ClosedHand);
+                if let (Some(im), Some(dl)) =
+                    (self.images.get(&m.page), self.preview.pages.get(&m.page))
+                {
+                    crop = crop.child(
+                        img(im.img.clone())
+                            .absolute()
+                            .left(-l)
+                            .top(-t)
+                            .w(px(page_px(dl.page_width.unwrap_or(40258437.), self.zoom)))
+                            .h(px(page_px(dl.page_height.unwrap_or(52099153.), self.zoom))),
+                    );
+                }
+                out.push(
+                    crop.child(div().absolute().inset_0().border_2().border_color(accent))
+                        .into_any_element(),
+                );
+            }
+            return out;
+        }
         // the picture's outline where it would sit
         let (page, top) = match d.line {
             Some((page, y)) => (page, y),
@@ -459,6 +610,22 @@ impl Doc {
         if page == n {
             let [l, t, r, b] = m.rect;
             let (w, h) = (r - l, b - t);
+            if let Some(held) = &m.held {
+                out.push(
+                    div()
+                        .absolute()
+                        .left(px(page_px(line_left, self.zoom)))
+                        .top(px((page_px(top, self.zoom) - 25.).max(0.)))
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(accent)
+                        .text_color(palette::paper(self.dark_pages(cx)))
+                        .text_xs()
+                        .child(held.label(m.drop.as_ref().map(|d| d.slot)))
+                        .into_any_element(),
+                );
+            }
             let left = match d.align {
                 _ if !m.figure => l,
                 "left" => line_left,

@@ -9,6 +9,7 @@ const STEPS: usize = 200;
 #[derive(Debug, Default)]
 pub struct Source {
     text: String,
+    objects: std::cell::OnceCell<Vec<document::page_object::Object>>,
     /// The text before each edit made on the pages (a source box, a menu action), for ⌘Z
     /// outside the box; the box and Source mode have their own undo while focused.
     undo: Vec<String>,
@@ -40,6 +41,10 @@ where
 }
 
 impl Source {
+    pub(super) fn objects(&self) -> &[document::page_object::Object] {
+        self.objects
+            .get_or_init(|| document::page_object::read(&self.text))
+    }
     /// The text of a file just read.
     pub(super) fn opened(text: String) -> Self {
         Self {
@@ -93,7 +98,44 @@ impl Source {
     }
 }
 
+/// During an object drag, give the renderer a temporary revision but do not
+/// publish it to autosave, history or the recovery log. No original offsets
+/// are restored across an unrelated source edit.
+pub(super) struct PreviewEdit {
+    pub(super) original: String,
+    last: String,
+    range: Range<usize>,
+}
+
 impl Doc {
+    pub(super) fn begin_preview_edit(&self) -> PreviewEdit {
+        PreviewEdit {
+            original: self.source.text.clone(),
+            last: self.source.text.clone(),
+            range: self.source.last_edit.clone(),
+        }
+    }
+    pub(super) fn preview_edit(
+        &mut self,
+        edit: &mut PreviewEdit,
+        next: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.source.text == edit.last && self.replace_inner(0..edit.last.len(), next, true, cx) {
+            edit.last = next.to_owned();
+            self.present_together();
+            self.run_now();
+        }
+    }
+    pub(super) fn revert_preview(&mut self, edit: PreviewEdit, cx: &mut Context<Self>) {
+        if self.source.text == edit.last {
+            self.replace_inner(0..edit.last.len(), &edit.original, true, cx);
+            self.source.last_edit = edit.range;
+            self.present_together();
+            self.run_after_edits(cx);
+        }
+    }
+
     /// Remember the source as it is before an edit.
     pub(super) fn checkpoint(&mut self) {
         self.source.step_to(self.source.text.clone());
@@ -147,6 +189,19 @@ impl Doc {
         new: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.replace_inner(region, new, false, cx)
+    }
+
+    fn replace_inner(
+        &mut self,
+        region: Range<usize>,
+        new: &str,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_text() {
+            return false;
+        }
         // a range from an out-of-date layout: never cut the source at a wrong place
         let Some(old) = self.source.text.get(region.clone()) else {
             return false;
@@ -155,7 +210,11 @@ impl Doc {
             return false;
         }
         // a new edit ends the redo history (undo and redo put theirs back)
-        self.source.redo.clear();
+        if !preview {
+            self.source.redo.clear();
+            self.objects = Default::default();
+            self.picked_block = None;
+        }
         // what is held over the pages was about the blocks as they were
         self.hover = None;
         self.insert_menu = None;
@@ -191,13 +250,19 @@ impl Doc {
         }
         let (start, end) = (region.start + p, region.end - s);
         let text = &new[p..new.len() - s];
+        if !preview {
+            self.reordered = None;
+            self.cancel_hold(cx);
+        }
         if let Some(r) = self.rtex.as_mut() {
             r.edit(start, end, text);
             self.edits_sent += 1;
             self.unanswered += 1;
             self.edited_at = Instant::now();
             self.ask_spans();
-            self.refresh_saved_later(cx);
+            if !preview {
+                self.refresh_saved_later(cx);
+            }
         }
         let shifted = self.blocks.follow(&self.source, start..end, text);
         let defer_outline = self.source.len() >= 128 * 1024
@@ -220,7 +285,13 @@ impl Doc {
         }
         self.source.last_edit = start..start + text.len();
         self.source.text.replace_range(start..end, text);
-        if numbers::brings_numbers(&self.source, self.source.last_edit.clone()) {
+        self.html_preview = None;
+        self.source.objects.take();
+        if !self.picture_layout.is_empty() || self.source.contains("% rtd-object ") {
+            self.picture_layout
+                .record(self.expected_revision(), self.source.objects());
+        }
+        if !preview && numbers::brings_numbers(&self.source, self.source.last_edit.clone()) {
             self.run_after_edits(cx);
         }
         if !shifted {
@@ -251,6 +322,30 @@ impl Doc {
         } else {
             self.refresh_outline();
         }
+        if preview {
+            cx.notify();
+            return true;
+        }
+        self.mark_edited(cx);
+        true
+    }
+
+    pub(super) fn commit_preview(&mut self, edit: PreviewEdit, next: &str, cx: &mut Context<Self>) {
+        if self.source.text != edit.last {
+            return;
+        }
+        self.source.step_to(edit.original);
+        self.burst.end();
+        self.source.redo.clear();
+        if self.replace_inner(0..edit.last.len(), next, true, cx) {
+            self.present_together();
+            self.run_now();
+        }
+        self.refresh_saved_later(cx);
+        self.mark_edited(cx);
+    }
+
+    fn mark_edited(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         self.recovery_due.get_or_insert_with(Instant::now);
         let s = AppSettings::get(cx);
@@ -263,11 +358,57 @@ impl Doc {
             }));
         }
         cx.notify();
-        true
+    }
+
+    fn history_replace(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let before = self.source.clone();
+        let next = document::page_object::read(text);
+        let objects_changed = self.source.objects() != next;
+        let changed = self
+            .source
+            .objects()
+            .iter()
+            .filter(|o| o.picture.is_some() && !next.contains(o))
+            .map(|o| o.page)
+            .collect::<BTreeSet<_>>();
+        for n in changed {
+            self.remember_picture_page(n);
+        }
+        if self.replace(0..before.len(), text, cx) {
+            // A paragraph deletion alone cannot close the space left by a display
+            // or a float. Inspect both sides of the edit, excluding the common suffix.
+            let new = self.source.last_edit();
+            let old = new.start..before.len() - (text.len() - new.end);
+            if self.restore_picture_pages(window, cx)
+                || objects_changed
+                || self.wait_layout.is_some()
+                || before[old].contains(['\n', '\r'])
+                || text[new].contains(['\n', '\r'])
+            {
+                self.present_full_edit();
+            }
+        }
+        before
+    }
+
+    pub(super) fn present_full_edit(&mut self) {
+        self.present_together();
+        // Even inside a citation key, the page must not wait for the caret to leave.
+        self.numbers_due = false;
+        self.run_now();
     }
 
     /// Back to the source before the last edit (⌘Z with no editor focused).
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dragging_object() {
+            self.cancel_objects(cx);
+            return;
+        }
         if self.in_blank() {
             return self.drop_blank(cx);
         }
@@ -280,8 +421,7 @@ impl Doc {
         };
         self.leave(window, cx);
         let mut redo = std::mem::take(&mut self.source.redo);
-        redo.push(self.source.clone());
-        self.replace(0..self.source.len(), &prev, cx);
+        redo.push(self.history_replace(&prev, window, cx));
         self.source.redo = redo;
         self.room = None;
         self.after_history();
@@ -292,9 +432,9 @@ impl Doc {
             return;
         };
         self.leave(window, cx);
-        self.source.undo.push(self.source.clone());
         let redo = std::mem::take(&mut self.source.redo);
-        self.replace(0..self.source.len(), &next, cx);
+        let before = self.history_replace(&next, window, cx);
+        self.source.undo.push(before);
         self.source.redo = redo;
         self.after_history();
     }

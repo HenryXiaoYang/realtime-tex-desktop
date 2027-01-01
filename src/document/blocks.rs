@@ -444,6 +444,12 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         if whole.is_empty() || sp.kind == super::wrapped::EDGE {
             continue;
         }
+        if sp.kind == "Env"
+            && let Some(parts) = split_environments(src, whole.clone(), sp.id, &rows)
+        {
+            out.extend(parts);
+            continue;
+        }
         let segs = if can_split_display_math(&sp.kind, src, whole.clone()) {
             split_display_math(src, whole.clone())
         } else {
@@ -492,6 +498,144 @@ pub fn blocks(spans: &[Span], src: &str, preview: &Preview) -> Vec<Block> {
         }
     }
     out
+}
+
+/// rtex can group adjacent custom environments into one unit, or return a
+/// whole appendices environment as a unit. Split only on complete source
+/// boundaries with distinct, matching printed rows. A generated heading or
+/// a theorem number may precede the text on its first row.
+fn split_environments(
+    src: &str,
+    whole: Range<usize>,
+    span: u64,
+    rows: &[PlacedRow],
+) -> Option<Vec<Block>> {
+    use super::scan::{self, Tok};
+    let text = &src[whole.clone()];
+    if !text.starts_with("\\begin{") || rows.len() < 2 {
+        return None;
+    }
+    let mut pieces = Vec::new();
+    let mut prefix = None;
+    let mut suffix = None;
+    if let Some(inner) = text.strip_prefix("\\begin{appendices}") {
+        let body = inner.strip_suffix("\\end{appendices}")?;
+        let begin = text.len() - inner.len();
+        let end = begin + body.len();
+        let mut at = begin;
+        while at < end {
+            let rest = &text[at..end];
+            let first = at + rest.len() - rest.trim_start().len();
+            if first == end {
+                break;
+            }
+            let rest = &text[first..end];
+            let next = if let Some(title) = super::caret::heading_title(rest, 0) {
+                first + title.end + 1
+            } else {
+                first + rest.find("\n\n").unwrap_or(rest.len())
+            };
+            let range = trim(text, first..next);
+            if range.is_empty() || !scan::balanced(&text[range.clone()]) {
+                return None;
+            }
+            pieces.push(range);
+            at = next;
+        }
+        prefix = Some(0..begin);
+        suffix = Some(end..text.len());
+    } else {
+        // These must be siblings, not a theorem nested inside a proof or
+        // the individual rows of one table. Leave mixed macro blocks alone.
+        if !text.contains("\\end{") || !scan::balanced(text) {
+            return None;
+        }
+        let mut depth = 0;
+        let mut start = 0;
+        let mut last = 0;
+        for (at, end, token) in scan::tokens(text) {
+            match token {
+                Tok::Begin(_) => {
+                    if depth == 0 {
+                        if !text[last..at].trim().is_empty() {
+                            return None;
+                        }
+                        start = at;
+                    }
+                    depth += 1;
+                }
+                Tok::End(_) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        pieces.push(start..end);
+                        last = end;
+                    }
+                }
+                Tok::Item => (),
+            }
+        }
+        if last != text.len() {
+            return None;
+        }
+    }
+    if pieces.len() < 2 || pieces.len() > rows.len() {
+        return None;
+    }
+    let letters = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let printed: Vec<_> = rows
+        .iter()
+        .map(|r| letters(&super::glyphmap::plain_text_of(&[&r.row])))
+        .collect();
+    let block = |range: Range<usize>, lines: &[PlacedRow]| Block {
+        span,
+        range: whole.start + range.start..whole.start + range.end,
+        rows: lines.to_vec(),
+    };
+    let mut out = Vec::new();
+    let mut first = 0;
+    for range in pieces {
+        let source = &text[range.clone()];
+        let wanted = letters(&super::glyphmap::plain_text(source));
+        if wanted.is_empty() {
+            return None;
+        }
+        // A separate 'Appendices' title belongs to the opening delimiter.
+        if let Some(open) = prefix.take() {
+            let title = printed
+                .iter()
+                .position(|line| line.ends_with(&wanted) || wanted.starts_with(line))?;
+            out.push(block(open, &rows[..title]));
+            first = title;
+        }
+        let mut said = String::new();
+        let mut last = first;
+        while last < rows.len() {
+            said.push_str(&printed[last]);
+            last += 1;
+            if said.ends_with(&wanted) {
+                break;
+            }
+            if said.len() > wanted.len() + 64 {
+                return None;
+            }
+        }
+        if !said.ends_with(&wanted) {
+            return None;
+        }
+        out.push(block(range, &rows[first..last]));
+        first = last;
+    }
+    if first != rows.len() {
+        return None;
+    }
+    if let Some(close) = suffix {
+        out.push(block(close, &[]));
+    }
+    Some(out)
 }
 
 /// Whether `text` is only `\input`/`\include` commands, bare or in `\IfFileExists`, and comments:
@@ -1287,6 +1431,30 @@ mod tests {
         let mut preview = Preview::default();
         preview.apply_layout(vec![page], 1, placed.collect(), None);
         preview
+    }
+
+    #[test]
+    fn grouped_environments_split_only_when_their_rows_match() {
+        use crate::engine::ByteRange;
+        let src = "\\begin{Theorem}One.\\end{Theorem}\n\\begin{Lemma}Two.\\end{Lemma}";
+        let span = Span {
+            id: 1,
+            kind: "Env".into(),
+            range: ByteRange {
+                start: 0,
+                end: src.len(),
+            },
+        };
+        let lines = [
+            ("Theorem 1. One.".into(), Some(1)),
+            ("Lemma 2. Two.".into(), Some(1)),
+        ];
+        let b = blocks(std::slice::from_ref(&span), src, &printed(&lines));
+        assert_eq!(b.len(), 2);
+        assert_eq!(&src[b[1].range.clone()], "\\begin{Lemma}Two.\\end{Lemma}");
+        assert_eq!(b[1].rows[0].row.line, 1);
+        let mixed = [("One. Two.".into(), Some(1)), ("More.".into(), Some(1))];
+        assert_eq!(blocks(&[span], src, &printed(&mixed)).len(), 1);
     }
 
     /// A class that prints the abstract and the keywords with its title: their lines are theirs,

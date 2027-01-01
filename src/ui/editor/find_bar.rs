@@ -26,10 +26,9 @@ impl Doc {
             .filter(|t| !t.contains('\n'))
     }
 
-    /// This file and its text as open here, unless it is a picture or a PDF.
+    /// This file and its text as open here, only for text files.
     pub fn open_text(&self) -> Option<(String, String)> {
-        self.view
-            .is_none()
+        self.has_text()
             .then(|| (self.path.clone(), self.source.clone()))
     }
 
@@ -39,14 +38,20 @@ impl Doc {
         self.find.is_some()
     }
 
-    /// Is this a file read as text, with somewhere for the keys to go (not a picture or a PDF)?
+    /// Is this a file read as text, with somewhere for the keys to go?
     pub fn has_text(&self) -> bool {
-        self.view.is_none()
+        self.view.is_none() && !self.unsupported
     }
 
     /// Select `r` of the source and show it: in the source editor, or on the pages, where the
     /// view moves to it once its page is there.
     pub fn show_match(&mut self, r: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_text() {
+            return;
+        }
+        if self.is_html() {
+            self.set_source_mode(true, window, cx);
+        }
         if !self.tex || self.source_mode {
             self.code.update(cx, |s, cx| s.set_selected_range(r, cx));
             return self.take_focus(window, cx);

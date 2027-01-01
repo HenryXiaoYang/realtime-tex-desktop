@@ -131,7 +131,7 @@ impl Doc {
         match snapshot(
             &self.history_dir(),
             &format!("Checkpoint — {name}"),
-            &self.source,
+            self.committed_source(),
         ) {
             Ok(()) => self.status = format!("Saved checkpoint “{name}”"),
             Err(e) => self.history_error(e),
@@ -154,7 +154,7 @@ impl Doc {
         let dir = self.history_dir();
         let tmp = dir.join("draft.tmp");
         if let Err(e) = fs::create_dir_all(&dir)
-            .and_then(|_| fs::write(&tmp, self.source.as_str()))
+            .and_then(|_| fs::write(&tmp, self.committed_source()))
             .and_then(|_| fs::rename(tmp, dir.join("draft")))
         {
             self.history_error(e);

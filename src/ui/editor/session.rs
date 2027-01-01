@@ -25,6 +25,23 @@ fn push_log(log: &mut String, line: &str, max: usize) {
 }
 
 impl Doc {
+    /// An engine that exited or never started cannot answer outstanding work.
+    pub(super) fn engine_ended(&mut self) {
+        self.compiling = false;
+        self.full_since = None;
+        self.awaited = None;
+        self.quit_runs = 0;
+        self.quit_export = QuitExport::No;
+        self.export_ended(false);
+        self.image_pending = None;
+        self.wait_layout = None;
+        self.reordered = None;
+        self.spans_pending = 0;
+        self.unanswered = 0;
+        self.held = None;
+        self.refresh_task = None;
+    }
+
     /// What rtex has sent since the last time. A large edit answers with a paragraph for each one
     /// it changed (Replace All in a long paper: thousands), and making the blocks takes the whole
     /// document, so a run of paragraphs has them made once.
@@ -38,8 +55,7 @@ impl Doc {
         for msg in msgs {
             match msg {
                 engine::Msg::Paragraph { .. } => {
-                    self.on_paragraph(msg);
-                    due = true;
+                    due |= self.on_paragraph(msg);
                 }
                 engine::Msg::Log(_) => self.on_msg(msg, window, cx),
                 // the others find the pages as the paragraphs before them left them
@@ -57,7 +73,7 @@ impl Doc {
     }
 
     /// One changed paragraph typeset: onto the pages, whose blocks `after_msg` then makes.
-    fn on_paragraph(&mut self, msg: engine::Msg) {
+    fn on_paragraph(&mut self, msg: engine::Msg) -> bool {
         let engine::Msg::Paragraph {
             par_id,
             removed,
@@ -66,8 +82,12 @@ impl Doc {
             source_revision,
         } = msg
         else {
-            return;
+            return false;
         };
+        // Moves and structured pastes may retire paragraph IDs before the replacement has a page.
+        if self.wait_layout.is_some_and(|need| source_revision <= need) {
+            return false;
+        }
         self.performance.answer(
             self.edited_at,
             self.edits_sent,
@@ -85,9 +105,29 @@ impl Doc {
         self.overlay_seen(source_revision);
         // the fast path typesets a resized picture's paragraph with no full run after it
         self.image_typeset(source_revision);
+        true
     }
 
     pub(super) fn on_msg(&mut self, msg: engine::Msg, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(need) = self.wait_layout {
+            match &msg {
+                engine::Msg::Layout {
+                    source_revision,
+                    stale_since,
+                    ..
+                } if stale_since.map_or(*source_revision, |s| s.saturating_sub(1)) >= need => {
+                    self.wait_layout = None;
+                    if let Some(r) = &self.reordered {
+                        *self.versions.entry(r.page).or_default() += 1;
+                    }
+                }
+                engine::Msg::Failed | engine::Msg::Exited(_) | engine::Msg::Refused(_) => {
+                    self.wait_layout = None;
+                    self.reordered = None;
+                }
+                _ => {}
+            }
+        }
         let updates_text = matches!(
             &msg,
             engine::Msg::Spans(_) | engine::Msg::Layout { .. } | engine::Msg::Paragraph { .. }
@@ -133,6 +173,8 @@ impl Doc {
                     source_revision,
                 );
                 self.layout_version = layout_version;
+                self.picture_layout
+                    .layout(stale_since.map_or(source_revision, |s| s.saturating_sub(1)));
                 let first = self.preview.pages.is_empty();
                 let dirty = self
                     .preview
@@ -175,7 +217,11 @@ impl Doc {
                 self.room_seen(has, true);
                 self.overlay_seen(has);
             }
-            engine::Msg::Paragraph { .. } => self.on_paragraph(msg),
+            engine::Msg::Paragraph { .. } => {
+                if !self.on_paragraph(msg) {
+                    return;
+                }
+            }
             engine::Msg::Spans(spans) => {
                 if std::mem::take(&mut self.performance.spans_again)
                     && let Some(r) = self.rtex.as_mut()
@@ -327,13 +373,7 @@ impl Doc {
                 self.engine_failed = true;
                 self.notices.push(Notice::EngineStopped(tail));
                 engine::Rtex::shutdown_async(self.rtex.take());
-                self.compiling = false;
-                self.quit_runs = 0;
-                self.quit_export = QuitExport::No;
-                self.export_ended(false);
-                self.full_since = None;
-                // no typeset is coming: the handles come back
-                self.image_pending = None;
+                self.engine_ended();
             }
         }
         self.after_msg(rebuild, updates_text, window, cx);

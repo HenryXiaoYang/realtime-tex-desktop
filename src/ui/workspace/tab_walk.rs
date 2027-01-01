@@ -485,6 +485,21 @@ fn f6_goes_from_part_to_part(cx: &mut TestAppContext) {
                     }
                     press("right", cx);
                     assert_eq!(at(cx), second);
+                    if group == "Graph" {
+                        press("right", cx);
+                        assert_eq!(at(cx), "Lines/Vector");
+                        press("enter", cx);
+                        let json = cx.update(|w, _| w.debug_a11y_tree_json().unwrap());
+                        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+                        let nodes = tree["nodes"].as_object().unwrap();
+                        for name in ["Line", "Arrow", "Double arrow"] {
+                            assert!(nodes.values().any(|n| n["aria"]["label"] == name), "{name}");
+                        }
+                        press("escape", cx);
+                        assert_eq!(at(cx), "Lines/Vector");
+                        press("left", cx);
+                        assert_eq!(at(cx), "Diagram");
+                    }
                     press("left", cx);
                 }
             }

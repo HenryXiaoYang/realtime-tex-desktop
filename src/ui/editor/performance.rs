@@ -11,8 +11,6 @@ pub(crate) struct Performance {
     pub(super) coalesced: u64,
     pub(super) spans_again: bool,
     pub(super) hits: u64,
-    /// The figures each page was last drawn with, and their files as they were then.
-    pub(super) figures: HashMap<u32, Vec<(PathBuf, Option<render::Stamp>)>>,
     pub budget_mb: usize,
     pub(super) raster_key: Option<(u32, Option<render::DarkPaper>)>,
     pub(super) samples: std::collections::VecDeque<u64>,

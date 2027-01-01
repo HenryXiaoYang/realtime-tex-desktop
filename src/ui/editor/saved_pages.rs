@@ -19,14 +19,15 @@ const PDF: &str = "pages.pdf";
 const NOTE: &str = "pages.json";
 /// The most of a project that is looked through: past it a copy counts as not matching.
 const MOST_FILES: usize = 5000;
-/// What LaTeX reads: a change to one of these changes the pages.
-const INPUTS: [&str; 13] = [
-    "tex", "sty", "cls", "bib", "bst", "def", "png", "jpg", "jpeg", "gif", "tif", "tiff", "pdf",
-];
+// Older records used an extension allowlist. They cannot prove that a data
+// file, an extensionless input or a custom package has not changed.
+const RECORD_VERSION: u8 = 1;
 
 /// What a layout was typeset from.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(super) struct Record {
+    #[serde(default)]
+    version: u8,
     /// The edited file's text.
     source: u64,
     /// The project's other input files; None when there are too many to look at.
@@ -54,6 +55,7 @@ pub(super) fn record(root: &Path, file: &str, source: &str) -> Record {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });
     Record {
+        version: RECORD_VERSION,
         source: hash,
         inputs: inputs(root, file),
     }
@@ -68,34 +70,40 @@ fn inputs(root: &Path, file: &str) -> Option<Vec<Input>> {
         .with_extension("pdf");
     let (mut found, mut folders, mut seen) = (vec![], vec![root.to_path_buf()], 0);
     while let Some(folder) = folders.pop() {
-        for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        for e in std::fs::read_dir(folder).ok()? {
+            let e = e.ok()?;
             seen += 1;
             if seen > MOST_FILES {
                 return None;
             }
-            if e.file_name().to_string_lossy().starts_with('.') {
+            let name = e.file_name();
+            if name == ".git"
+                || name == ".DS_Store"
+                || name.to_string_lossy().starts_with(".rtd-save-")
+            {
                 continue;
             }
             let path = e.path();
-            // (a link to a folder is not gone into: it could lead round)
-            if e.file_type().is_ok_and(|t| t.is_dir()) {
+            if path == edited || path == export {
+                continue;
+            }
+            let kind = e.file_type().ok()?;
+            if kind.is_dir() {
                 folders.push(path);
                 continue;
             }
-            let read = path
-                .extension()
-                .is_some_and(|x| INPUTS.iter().any(|i| x.eq_ignore_ascii_case(i)));
-            if !read || path == edited || path == export {
-                continue;
+            // A linked directory may itself contain inputs. Don't follow it
+            // or claim a match when its contents could not be checked.
+            let m = e.metadata().ok()?;
+            if kind.is_symlink() || !m.is_file() {
+                return None;
             }
-            let Ok(m) = std::fs::metadata(&path) else {
-                continue;
-            };
             let written = m
                 .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_nanos();
             found.push(Input {
                 path,
                 len: m.len(),
@@ -426,7 +434,12 @@ impl Doc {
                     .shadow_md()
                     .role(Role::Document)
                     .aria_label(format!("Page {n}, saved"))
+                    .relative()
                     .children(image.map(|i| img(i).size_full()))
+                    .when(
+                        saved.matched.as_deref() == Some(self.source.as_str()),
+                        |d| d.children(self.object_ink(n, self.dark_pages(cx))),
+                    )
                     .into_any_element()
             })
             .collect()
@@ -563,8 +576,23 @@ mod tests {
         std::fs::write(root.join(".DS_Store"), "x").unwrap();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::write(root.join(".git/x.tex"), "x").unwrap();
-        std::fs::write(root.join("notes.txt"), "x").unwrap();
         assert!(then.matches(&now("One.")));
+        for file in ["notes.txt", "data.csv", "custom-input", ".data"] {
+            let before = now("One.");
+            std::fs::write(root.join(file), "x").unwrap();
+            assert!(!before.matches(&now("One.")), "an input appeared: {file}");
+            let before = now("One.");
+            std::fs::write(root.join(file), "changed").unwrap();
+            assert!(!before.matches(&now("One.")), "an input changed: {file}");
+        }
+        let then = now("One.");
+        assert!(
+            !Record {
+                version: 0,
+                ..then.clone()
+            }
+            .matches(&then)
+        );
         std::fs::write(root.join("fig.png"), "another picture").unwrap();
         assert!(!then.matches(&now("One.")), "a picture changed");
         let then = now("One.");

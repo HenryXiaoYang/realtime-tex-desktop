@@ -1,0 +1,23 @@
+\newdimen\rtd@reserve
+\def\rtd@left{\number\dimexpr1in+\hoffset+\if@twoside\ifodd\c@page\oddsidemargin\else\evensidemargin\fi\else\oddsidemargin\fi\relax}
+\def\rtd@top{\number\dimexpr1in+\voffset+\topmargin+\headheight+\headsep\relax}
+\def\rtd@prepare{%
+  \UseHook{rtd/prepare}%
+  \global\rtd@reserve=0pt\relax
+  \if@twocolumn\else
+    \global\rtd@reserve=\directlua{tex.sprint(rtd_room(\rtd@objects,\rtd@left,\rtd@top,\number\textwidth,\number\textheight))}sp\relax
+    \global\advance\@colht-\rtd@reserve
+  \fi}
+\AddToHook{begindocument/end}{%
+  \edef\rtd@normal{\number\dimexpr\f@size pt\relax}%
+  \rtd@prepare
+  \global\advance\@colroom-\rtd@reserve
+  \global\advance\vsize-\rtd@reserve}
+\AddToHook{cmd/@outputpage/after}{\rtd@prepare}
+\AddToHook{cmd/@outputpage/before}{%
+  \ifdim\rtd@reserve>0pt
+    \ht\@outputbox=\dimexpr\ht\@outputbox+\rtd@reserve\relax
+    \directlua{rtd_column(tex.box[\number\@outputbox],\rtd@objects,\rtd@left,\rtd@top,\rtd@normal)}%
+  \fi}
+\AddToHook{shipout/before}{\ifdim\rtd@reserve=0pt
+  \directlua{rtd_wrap(tex.box[\number\ShipoutBox],\rtd@objects)}\fi}

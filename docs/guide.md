@@ -66,7 +66,18 @@ take until the next full compile to appear.
 - Use **Layout** on the main file to change margins, orientation, paper size, columns,
   page numbers or line spacing. Turn on **Ruler** and drag a margin or the paragraph
   indent to a tick. Ticks are 5 mm apart. These settings affect the whole document.
-- In the outline, drag a heading to move its section: see [The outline](#the-outline).
+- Drag the **⋮⋮** beside a heading, drag vertically from its title, or hold the title for
+  a quarter second before dragging. Drop on a sibling heading or at the insertion line.
+  The section moves with its text, labels and subsections among siblings in the same file.
+  The drag label previews the destination number; LaTeX renumbers the headings on release.
+  For a project split into chapter files, see [The outline](#the-outline).
+- Double-click a diagram, graph or table to select it, then drag immediately. You can also
+  drag on the second click. In a main document a single-page TikZ drawing, plot or standard
+  table stays where you release it, with **Wrap** on. Drag again to reposition it or use
+  **Flow** to put the original LaTeX back and edit cells or the drawing. While in flow,
+  click a cell to edit text or restore resize handles. **Option** (Alt) + drag reorders the
+  selected block instead. Multi-page tables and unsupported wrappers stay in flow.
+  Escape cancels a move; ⌘Z undoes a completed move.
 - On **Home**, use **Copy Format**, select destination text and choose **Apply Format**.
   This copies common inline styles and explicit size, font and color settings.
   Select a table, a picture or a formula to show its own tab.
@@ -132,9 +143,10 @@ TeX has the formula itself, for pgfplots to draw.
 
 **Insert → Diagram** opens a canvas with rectangles, rounded boxes and circles. Type a label,
 choose a shape and click to place it. Drag to move it or select it and use **Apply**
-to relabel it. Choose **Connect** and click two shapes in order for an arrow.
-Continue to another shape or click empty space to end the chain. Removing a node
-also removes its connectors. **Undo** reverses canvas edits.
+to relabel it. Click a selected shape again to deselect it. In **Connect**, each pair of
+clicks draws one arrow: click A, B, C, D for **A → B** and **C → D**. For a chain,
+click A, B, B, C. Click the starting shape again or empty canvas to cancel a pending
+arrow. Removing a node also removes its connectors. **Undo** reverses canvas edits.
 
 **Insert** writes ordinary TeX plus a `% RTD drawing` comment for reopening.
 Place the caret inside an unchanged generated picture and open the same designer
@@ -162,6 +174,9 @@ fonts and ticks. Check the typeset pages for the final result.
   Backspace removes it. Enter at the start of a paragraph or heading
   opens a new paragraph above it; in a heading's middle it splits it in two; in a table it does
   nothing yet.
+- On an empty text line, press Enter again to leave a visible blank line and keep typing
+  below it. Repeat for more space. Backspace immediately after a blank line removes one.
+  These lines are saved as LaTeX struts so the space survives reopening and PDF export.
 - Selecting text: drag over it, Shift-click, Shift with any caret move (⇧←/→/↑/↓, ⌥⇧ by word,
   ⌘⇧ to the line's or document's ends), double-click a word, triple-click a paragraph, ⌘A for
   all. Typing replaces the selection, Backspace/Delete removes it (markup it only partly holds,
@@ -242,8 +257,12 @@ fonts and ticks. Check the typeset pages for the final result.
   the place of an empty one. To put one inside a paragraph, press Enter there first. In a list item
   it is a paragraph of that item, but a picture or a table with a caption goes after the list; from
   a heading, a caption or a table's cell it goes after them. A picture
-  (chosen, pasted with ⌘V, or dragged from the Finder onto the pages) is copied into figures/
-  beside the main document (from a chapter too: LaTeX names files from the main document's folder) (GIF, TIFF, BMP, WebP and, on a Mac, HEIC converted to PNG) and goes in as a figure with
+  (chosen, pasted with ⌘V, or dragged from the file manager onto the pages) is copied into figures/
+  beside the main document when needed (GIF, TIFF, BMP, WebP and, on a Mac, HEIC convert to PNG).
+  The figure uses an absolute path to that picture. Moving or sharing the project can therefore
+  break the reference; update the picture path on the other machine. Existing relative references
+  are not rewritten. Folder names containing `%`, `#`, braces, a backslash or a quote cannot be
+  used for new absolute picture paths. It goes in as a figure with
   its caption and label, graphicx added. A new table is set as journals want it, with its caption
   above, a line over it, one under its header and one under it: `booktabs`, or `\hline` in IEEE and
   MNRAS papers and `ruledtabular` in REVTeX. Tables you have stay as they are. Right-click a picture or a table for its settings, which the sidebar shows
@@ -304,6 +323,29 @@ Images and linked files still need to be available in the destination project.
   load `pdflscape` in the main preamble.
 - In the formula editor, choose **Templates** to insert a fraction, nested fraction,
   matrix, vector or integral. Type at the insertion point and replace the example entries.
+- **Insert → Design → Lines/Vector** in the main file's Visual view: choose Line, Arrow or
+  Double arrow, then drag from the start to the end on the page. Select a line and drag either
+  endpoint to change its length and direction, or its middle to move it. Choose **Style** to change
+  weight, color, solid/dashed/dotted/dash-dot patterns, tips at either or both ends, or reverse
+  direction. Escape cancels a drag; Delete removes a selected object.
+- Drag a single standard picture directly for free placement, or select **Free + wrap**. Drag it
+  again to reposition it, or use the lower-right handle to scale. **Option** (Alt) + drag on a
+  normal figure moves it among blocks instead. **Flow** restores the original figure and its
+  settings at the source anchor. Use normal controls for composite or rotated figures.
+- New drawings and freely dragged pictures wrap by default. **Wrap: on** lets text in
+  consecutive paragraphs use both sides. Switch it off for a picture, table, graph or
+  diagram to snap it to a nearby paragraph boundary and reserve the full width above and
+  below the object instead. This keeps the object selected and resizable. **Flow** puts
+  the original source back at its anchor. Lines and arrows with wrapping off can still
+  cross text. Hold **Shift** while dragging to invert wrapping. Text moves provisionally as you drag; pause for
+  exact typesetting. Release to commit the move as one undo step. Drawing hooks live in a marked preamble section; leave it intact.
+  Coordinates stay on a physical page, not a paragraph. Export uses the same LuaLaTeX layout.
+  In standard single-column documents, wrapped pictures reserve space for the picture and
+  caption before LaTeX breaks the page. If neither side is wide enough, the drag preview
+  moves whole lines and headings below the object and can show the overflow on the next
+  sheet. The final typesetting can change the exact line breaks. Reopen and save older files to update intact
+  generated hooks. Two-column layouts and lines alone still wrap within the existing column.
+  Check unusually tall objects, custom page layouts, captions and figure numbering before export.
 - Select a picture and choose **Picture → Wrap Left** or **Wrap Right**. Drag its
   picture between paragraphs or to the other side of the page. **No Wrap** returns
   it to normal figure placement. LaTeX determines the final page position.
@@ -314,8 +356,8 @@ Images and linked files still need to be available in the destination project.
   the grid. **Merge →** combines it with its right neighbor and **Split** undoes
   that span. **Wider** and **Narrower** affect the column. **Taller** and **Shorter**
   adjust spacing under the row. Choose **Apply** to write the changes.
-- A selected table has a handle on each column's right line and each row's bottom line, on the
-  page. Dragging a column's line sets that column's width (`p{…}`); dragging a row's sets the room
+- Click into a table to use the handles on each column's right line and each row's bottom
+  line. Dragging a column's line sets that column's width (`p{…}`); dragging a row's sets the room
   under it (`\\[…pt]`). The table is typeset as it is dragged, and one drag is one undo step.
 - A selected figure's picture has eight handles and a round one above it. A corner scales the
   picture with its shape kept; a side stretches it, the width alone (left, right) or the height
@@ -325,13 +367,12 @@ Images and linked files still need to be available in the destination project.
   itself moves the figure: a blue line shows which two blocks it will go between (up or down the
   pointer decides), and the left, middle or right third of the line sets its alignment (for a
   figure the text wraps around, the side it is on). Releasing writes the new order and alignment
-  as one undo step. LaTeX places a figure in the flow of the text, so there is no free position;
-  a figure moves only between blocks. A press on a figure's picture selects it and drags it in one go. Any selected block
+  as one undo step. In Flow mode LaTeX places figures between blocks. A press on a figure's picture selects it and drags it in one go. Any selected block
   has a grip (⋮⋮) in the left margin by its first line: drag it to move that block among the others (no alignment
   change). While you drag a figure, a block or a text selection, the pages scroll by themselves when the pointer
   is near the top or bottom edge of the view.
 - TikZ pictures: Insert → TikZ Templates puts in ready-made code to change (shapes, axes and a curve,
-  a flowchart, a graph, a grid; `tikz` is added to the preamble). Double-click a picture and its code opens in
+  a flowchart, a graph, a grid; `tikz` is added to the preamble). Double-click a TikZ picture to select it, then choose **Edit LaTeX** to open its code in
   a panel under it, the picture staying typeset above; it redraws when rtex has run the code
   (TikZ is not on the millisecond path, so after a moment). Escape closes it. Under the code, a
   canvas shows each point as a draggable dot. Choose a line, rectangle, circle, text label,
@@ -412,6 +453,9 @@ Images and linked files still need to be available in the destination project.
 
 ### The files
 
+- Click **New File**, type a name and press Enter to open a blank, editable document. A new `.tex`
+  file starts with its own `article` setup unless the project already includes it with `\input` or
+  `\include`. In that case it starts as an empty chapter. Use ⌘D to duplicate an existing file.
 - Click a file to open it, double-click to go on typing in it. ⇧-click and ⌘-click (Ctrl-click on
   Windows and Linux) select several, and the commands below act on all of them.
 - Drag files into a folder, which opens when you hold them over it. Files dropped from Finder or
@@ -446,6 +490,8 @@ Images and linked files still need to be available in the destination project.
 
 ### Tabs and typesetting
 
+- For `.html` and `.htm`, choose **View** or **Source** at the top right (⌘⇧E). View uses the current text, including unsaved edits. Plain documents have selectable text. Styled pages use a static preview with inline styles, `<style>` blocks and linked `.css` files in the project. It supports common colors, typography, spacing, borders, flex layouts, equal-width grids, local images, inline SVG and form previews. It doesn’t run scripts, submit forms, fetch remote resources or implement all browser CSS (e.g. media queries).
+- Unsupported files such as `.docx` open in a read-only tab with an icon, the file name, its path and **File Not Supported**.
 - Files open in tabs from the project panel: `.tex` files typeset, other text files (`.bib`…)
   open as source, PDFs and PNG/JPEG images open in a viewer (zoom, Fit Width and pinch work there too). Auto-save is on by default, so closing a tab or the window, or quitting, saves the edits without asking. Only with auto-save turned off in Settings → Saving does closing or quitting with edits not saved ask first: Save, Don’t Save (the files stay as they are on disk) or Cancel. With Settings → Saving → Compile when quitting on, ⌘Q first saves and runs the full LaTeX compile on every open TeX file (1–5 runs, 2 by default, enough for references and the contents to settle; a failed run ends them) and quits when they are done, or after 45 s a run; ⌘Q again quits at once.
 - A `.tex` file typeset before shows its last pages as soon as it opens, to read and scroll only, until the new ones are ready (which takes minutes for a long document). A label at the top says which they are: **Last typeset pages · updating…**, **Saved pages that don’t match the file · updating…** when the files have changed since, or hold unsaved changes you didn’t keep, (small edits are typeset a paragraph at a time, so about 20 seconds after you stop typing the app has the whole document typeset once more to bring the saved pages up to date; changes made just before closing may not be in them), or **Saved pages · couldn’t be updated** when LaTeX or rtex failed. Clearing the build cache (Settings) removes them.

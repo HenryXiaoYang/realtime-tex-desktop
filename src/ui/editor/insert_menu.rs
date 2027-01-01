@@ -931,8 +931,17 @@ mod tests {
     /// byte for byte, in one undo step; and nothing before there is something in it.
     #[gpui_kit::test]
     fn each_item_writes_clean_latex(cx: &mut TestAppContext) {
+        let (doc, cx) = doc("each", "One.\n\nTwo.", cx);
+        let picture = cx.read(|c| {
+            super::super::inserting::absolute_picture_path(
+                &doc.read(c).root.join("my pic.png").canonicalize().unwrap(),
+            )
+            .unwrap()
+        });
+        let figure = format!(
+            "\\begin{{figure}}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{{{picture}}}\n  \\caption{{my pic}}\n  \\label{{fig:my-pic}}\n\\end{{figure}}"
+        );
         let table = "\\begin{table}[htbp]\n  \\centering\n  \\caption{Table}\n  \\label{tab:1}\n  \\medskip\n  \\begin{tabular}{l}\n    \\toprule\n    Column 1 \\\\\n    \\midrule\n     \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}";
-        let figure = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
         let written: &[(&str, &str)] = &[
             ("Paragraph", "50\\% \\& more"),
             ("Section", "\\section{50\\% \\& more}"),
@@ -951,13 +960,12 @@ mod tests {
             ("Code", "\\begin{verbatim}\na % b\n\\end{verbatim}"),
             ("Page Break", "\\newpage"),
             ("Table", table),
-            ("Picture", figure),
+            ("Picture", &figure),
             ("Graph", "\\begin{tikzpicture}\\end{tikzpicture}"),
             ("Diagram", "\\begin{tikzpicture}\\end{tikzpicture}"),
         ];
         // (the abstract and the keywords have places of their own: workspace/paper.rs)
         assert_eq!(written.len() + 2, ITEMS.len());
-        let (doc, cx) = doc("each", "One.\n\nTwo.", cx);
         let base = cx.read(|cx| doc.read(cx).source.clone());
         for (name, tex) in written {
             let packages = match *name {
@@ -1043,6 +1051,14 @@ mod tests {
         const GRAPH: &str = "\\begin{tikzpicture}\\end{tikzpicture}";
         const FIGURE: &str = "\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{my pic.png}\n  \\caption{my pic}\n  \\label{fig:my-pic}\n\\end{figure}";
         const TABLE: &str = "\\begin{table}[htbp]\n  \\centering\n  \\caption{Table}\n  \\label{tab:1}\n  \\medskip\n  \\begin{tabular}{l}\n    \\toprule\n    Column 1 \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}";
+        let (doc, cx) = doc("beside", "Copper cools faster.\n\nThree.", cx);
+        let picture = cx.read(|c| {
+            super::super::inserting::absolute_picture_path(
+                &doc.read(c).root.join("my pic.png").canonicalize().unwrap(),
+            )
+            .unwrap()
+        });
+        let figure = FIGURE.replace("{my pic.png}", &format!("{{{picture}}}"));
         let ways: &[(&str, Add, &str)] = &[
             (
                 "break",
@@ -1058,7 +1074,7 @@ mod tests {
             (
                 "picture",
                 |d, _, cx| d.insert_pictures(&[d.root.join("my pic.png")], cx),
-                FIGURE,
+                &figure,
             ),
             (
                 "equation",
@@ -1070,7 +1086,6 @@ mod tests {
                 "\\begin{equation}\n  x\n\\end{equation}",
             ),
         ];
-        let (doc, cx) = doc("beside", "Copper cools faster.\n\nThree.", cx);
         let base = cx.read(|cx| doc.read(cx).source.clone());
         let body = |d: &Doc| {
             let at = d.source.find("\\begin{document}\n").unwrap() + "\\begin{document}\n".len();
@@ -1144,7 +1159,14 @@ mod tests {
             std::fs::copy(d.root.join("my pic.png"), d.root.join("b.png")).unwrap();
             d.set_caret(HEAD.len(), cx);
             d.insert_pictures(&["my pic.png", "b.png"].map(|f| d.root.join(f)), cx);
-            let at = ["{my pic.png}", "{b.png}", "Copper"].map(|t| d.source.find(t).unwrap());
+            let paths = ["my pic.png", "b.png"].map(|file| {
+                super::super::inserting::absolute_picture_path(
+                    &d.root.join(file).canonicalize().unwrap(),
+                )
+                .unwrap()
+            });
+            let at =
+                [paths[0].as_str(), paths[1].as_str(), "Copper"].map(|t| d.source.find(t).unwrap());
             assert!(at.is_sorted(), "{}", d.source);
         });
     }

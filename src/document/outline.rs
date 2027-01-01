@@ -426,6 +426,66 @@ fn under(hs: &[Heading], i: usize) -> usize {
     next.map_or(hs.len(), |n| i + 1 + n)
 }
 
+// Move the complete subtree before an earlier sibling or after a later one.
+// Never cross a parent boundary, the appendix or the document terminator.
+pub fn reorder_section(src: &str, from: usize, to: usize) -> Option<(String, usize)> {
+    let hs = outline(src);
+    let a = hs.iter().position(|h| h.offset == from)?;
+    let b = hs.iter().position(|h| h.offset == to)?;
+    let level = hs[a].level;
+    if a == b || hs[b].level != level || hs[a.min(b)..a.max(b)].iter().any(|h| h.level < level) {
+        return None;
+    }
+    let verbatim = scan::verbatim_regions(src);
+    // The appendix package uses an environment, not just the \appendix switch.
+    // Neither delimiter belongs to the adjacent section's movable text.
+    let boundaries = [
+        "\\end{document}",
+        "\\appendix",
+        "\\backmatter",
+        "\\begin{appendices}",
+        "\\end{appendices}",
+    ];
+    let end = |i: usize| {
+        let next = hs[i + 1..]
+            .iter()
+            .find(|h| h.level <= level)
+            .map_or(src.len(), |h| h.offset);
+        let mut stop = next;
+        for token in boundaries
+            .into_iter()
+            .chain(["\\bibliography{", "\\printbibliography"])
+        {
+            if let Some(at) = scan::find_live_token(src, hs[i].offset..stop, token, &verbatim) {
+                stop = stop.min(at);
+            }
+        }
+        stop
+    };
+    let cut = end(a);
+    let place = if a < b { end(b) } else { to };
+    let region_range = from.min(place)..cut.max(place);
+    if boundaries
+        .iter()
+        .any(|tok| scan::find_live_token(src, region_range.clone(), tok, &verbatim).is_some())
+    {
+        return None;
+    }
+    let mut part = src[from..cut].to_owned();
+    if !part.ends_with('\n') {
+        part.push('\n');
+    }
+    let mut new = src.to_string();
+    new.replace_range(from..cut, "");
+    let mut at = if a < b { place - (cut - from) } else { place };
+    if at > 0 && !new[..at].ends_with('\n') {
+        new.insert(at, '\n');
+        at += 1;
+    }
+    new.insert_str(at, &part);
+    scan::balanced(&new).then_some((new, at))
+}
+
 /// `src` with the heading at `offset`, and every one under it, a level up or `deeper`: only their
 /// commands change. `chapters`: the document has them.
 pub fn shift(
@@ -697,6 +757,35 @@ impl Joined {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reordering_keeps_appendices_delimiters_in_place() {
+        let src = r"\begin{document}
+\section{Main}
+\begin{appendices}
+\section{Alpha}
+Alpha text.
+\section{Beta}
+Beta text.
+\end{appendices}
+\end{document}";
+        let [main, alpha, beta] = outline(src).try_into().unwrap();
+        assert!(reorder_section(src, main.offset, alpha.offset).is_none());
+        assert!(reorder_section(src, beta.offset, main.offset).is_none());
+        let (moved, _) = reorder_section(src, alpha.offset, beta.offset).unwrap();
+        assert_eq!(
+            moved,
+            r"\begin{document}
+\section{Main}
+\begin{appendices}
+\section{Beta}
+Beta text.
+\section{Alpha}
+Alpha text.
+\end{appendices}
+\end{document}"
+        );
+    }
 
     #[test]
     fn numbers_sections() {

@@ -5,6 +5,7 @@
 use super::*;
 use document::caret::{self, Edit, MARK};
 use document::classes::{self, Class};
+pub(super) use document::file_refs::absolute_picture_path;
 use document::front;
 use document::insert::{self, IMAGE_TYPES, Place};
 use document::scan;
@@ -481,8 +482,8 @@ impl Doc {
         cx.notify();
     }
 
-    /// How the document names picture `file` (called `name`): where it is when it is in the
-    /// document's folder already, else its copy in figures/ (as PNG when LaTeX cannot read it).
+    /// How the document names picture `file`: an absolute path inside the main document's
+    /// folder, or to its copy in figures/ (as PNG when LaTeX cannot read it).
     pub(super) fn picture_path(&self, file: &Path, name: &str) -> Result<String, String> {
         let dir = self.dir();
         let ext = file
@@ -490,16 +491,19 @@ impl Doc {
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
         let readable = IMAGE_TYPES.contains(&ext.as_str());
+        let dir = dir.canonicalize().map_err(|e| e.to_string())?;
         if readable
-            && let (Ok(f), Ok(d)) = (file.canonicalize(), dir.canonicalize())
-            && let Ok(rel) = f.strip_prefix(&d)
-            && let rel = crate::ui::slashed(rel)
-            // a name \includegraphics cannot take as it is gets a copy that it can
-            && !rel.contains(['%', '#', '{', '}', '~', '$', '&', '^', '\\'])
-            && Path::new(&rel).file_stem().is_some_and(|s| !s.to_string_lossy().contains('.'))
+            && let Ok(file) = file.canonicalize()
+            && file.starts_with(&dir)
+            && let Ok(path) = absolute_picture_path(&file)
+            && file
+                .file_stem()
+                .is_some_and(|s| !s.to_string_lossy().contains('.'))
         {
-            return Ok(rel);
+            return Ok(path);
         }
+        // Refuse before copying when the document folder itself cannot be written as TeX.
+        absolute_picture_path(&dir)?;
         let (bytes, name) = if readable {
             (
                 std::fs::read(file).map_err(|e| e.to_string())?,
@@ -509,7 +513,8 @@ impl Doc {
             let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
             (to_png(file)?, format!("{stem}.png"))
         };
-        insert::save_into_figures(&dir, &name, &bytes).map_err(|e| e.to_string())
+        let rel = insert::save_into_figures(&dir, &name, &bytes).map_err(|e| e.to_string())?;
+        absolute_picture_path(&dir.join(rel))
     }
 
     /// A figure of picture `rel`, its caption from the file's name, the caret in the caption.
@@ -583,8 +588,21 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::to_png;
+    use super::{absolute_picture_path, to_png};
     use image::{ImageFormat, RgbaImage};
+
+    #[test]
+    fn picture_paths_are_absolute_and_safe_for_latex() {
+        let base = std::env::temp_dir().join("照片 4.5").join("image.png");
+        let path = absolute_picture_path(&base).unwrap();
+        assert!(std::path::Path::new(&path).is_absolute());
+        assert!(path.contains("照片 4.5/image.png"));
+        assert!(absolute_picture_path(std::path::Path::new("relative/image.png")).is_err());
+        assert!(absolute_picture_path(&base.with_file_name("a#b.png")).is_err());
+        assert!(absolute_picture_path(&base.with_file_name("a%b.png")).is_err());
+        assert!(absolute_picture_path(&base.with_file_name("pic^^61a.png")).is_err());
+        assert!(absolute_picture_path(&base.with_file_name("a^b.png")).is_ok());
+    }
 
     #[test]
     fn pictures_latex_cannot_read_become_png_without_a_helper_program() {

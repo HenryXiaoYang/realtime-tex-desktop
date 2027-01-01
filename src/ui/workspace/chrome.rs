@@ -79,14 +79,18 @@ impl Workspace {
                     .text_color(theme.muted_foreground)
                     .child(div().min_w_0().truncate().child(project))
             });
-        let tex = self.doc().filter(|d| d.read(cx).tex);
+        let mode = self
+            .doc()
+            .map(|d| d.read(cx))
+            .filter(|d| d.has_modes())
+            .map(|d| (d.tex, d.source_mode));
         let tools = div()
             .flex()
             .flex_none()
             .h_full()
             .items_center()
             .gap_2()
-            .pr(px(CARD_GAP))
+            .px(px(CARD_GAP))
             .debug_selector(|| "title-tools".into())
             // a press on a tool is the tool's: it neither moves the window nor keeps the box open
             .on_mouse_down(
@@ -96,8 +100,7 @@ impl Workspace {
                     this.with_doc(cx, |d, cx| d.leave(window, cx));
                 }),
             )
-            .when_some(tex, |d, doc| {
-                let source = doc.read(cx).source_mode;
+            .when(can_export, |d| {
                 d.child(
                     div()
                         .relative()
@@ -113,7 +116,9 @@ impl Workspace {
                         )
                         .children(self.tour_mark("recompile")),
                 )
-                .child(self.render_mode_switch(source, cx))
+            })
+            .when_some(mode, |d, (tex, source)| {
+                d.child(self.render_mode_switch(tex, source, cx))
             })
             .child(
                 div()
@@ -365,12 +370,21 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Visual (the typeset pages, edited in place) or Source (the file in a code editor).
-    pub(super) fn render_mode_switch(
+    /// Visual for TeX, View for HTML; both share the source editor and shortcut.
+    fn render_mode_switch(
         &self,
+        tex: bool,
         source: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let (label, tip) = if tex {
+            (
+                "Visual",
+                "Edit on the typeset pages, or the LaTeX file (⌘⇧E)",
+            )
+        } else {
+            ("View", "Preview the HTML, or edit its source (⌘⇧E)")
+        };
         let option = |id: &'static str, label: &'static str, icon: &'static str| {
             Tab::new(id, label)
                 .icon(move || Icon::default().path(icon).size(px(12.0)))
@@ -383,7 +397,7 @@ impl Workspace {
             .variant(TabsVariant::Segment)
             .aria_label("View")
             .value(if source { "mode-source" } else { "mode-visual" })
-            .tab(option("mode-visual", "Visual", "icons/eye.svg"))
+            .tab(option("mode-visual", label, "icons/eye.svg"))
             .tab(option("mode-source", "Source", "icons/code.svg"))
             .on_change(cx.listener(|this, to: &SharedString, window, cx| {
                 let source = to.as_ref() == "mode-source";
@@ -395,7 +409,7 @@ impl Workspace {
             }));
         tooltip(
             "mode-switch-tip",
-            crate::ui::keys_in("Edit on the typeset pages, or the LaTeX file (⌘⇧E)"),
+            crate::ui::keys_in(tip),
             // (its track has the backdrop's colour: a border shows it)
             controls::keep_focus(div())
                 .debug_selector(|| "mode-switch".into())

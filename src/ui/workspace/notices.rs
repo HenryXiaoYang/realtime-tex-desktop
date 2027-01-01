@@ -119,6 +119,15 @@ impl Workspace {
             )
             .title(format!("Recovered edits for {file}"))
             .id(key("recovery")),
+            Notice::Missing => with_action(
+                note(ToastStatus::Warning, "The open copy is still here.")
+                    .title(format!("{file} was deleted on disk"))
+                    .id(key("save")),
+                "Write File Again",
+                move |_, cx| {
+                    let _ = doc.update(cx, Doc::write_again);
+                },
+            ),
             Notice::SaveFailed(_) | Notice::Deleted => {
                 type Run = fn(&mut Doc, &mut Context<Doc>);
                 let (why, label, run) = match n {
