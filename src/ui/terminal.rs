@@ -966,17 +966,16 @@ impl Focusable for Terminal {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT, Event, Flags, Msg, Proxy, SHELL_KEYS, Scroll, Session, Size, Terminal, encode,
-        hsla, palette,
+        DEFAULT, Event, Flags, Msg, Proxy, SHELL_KEYS, Session, Size, Terminal, encode, hsla,
+        palette,
     };
     use alacritty_terminal::grid::Dimensions;
     use alacritty_terminal::index::{Column, Line};
     use alacritty_terminal::sync::FairMutex;
     use alacritty_terminal::term::{Config, Term, TermMode};
-    use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, Rgb, StdSyncHandler};
+    use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
     use gpui_kit::{
-        Bounds, Entity, EntityInputHandler, Keystroke, Modifiers, Pixels, Task, TestAppContext,
-        VisualTestContext, point, px, size,
+        Entity, EntityInputHandler, Keystroke, Modifiers, Task, TestAppContext, VisualTestContext,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -1155,7 +1154,9 @@ mod tests {
         compose(&term, "ni", cx);
         compose(&term, "ni hao", cx);
         assert_eq!(marked(cx), Some(0..6));
-        assert!(cx.debug_bounds("terminal-composing").is_some());
+        // (gpui records selectors only with debug assertions on)
+        let drawn = cx.debug_bounds("terminal-composing").is_some();
+        assert_eq!(drawn, cfg!(debug_assertions));
         assert_eq!(sent.take(), b"");
         from_input_method("你好", cx);
         assert_eq!(sent.take(), "你好".as_bytes());
@@ -1204,8 +1205,12 @@ mod tests {
         assert!(input_method(cx));
     }
 
+    #[cfg(debug_assertions)]
     #[gpui_kit::test]
     fn composing_text_is_at_the_cursor(cx: &mut TestAppContext) {
+        use super::Scroll;
+        use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+        use gpui_kit::{Bounds, Pixels, point, px, size};
         let (term, _, cx) = no_shell(cx);
         // a program's output, after which `text` is composed: the cursor's cell, the composing
         // text and the area for text, from the area's corner
