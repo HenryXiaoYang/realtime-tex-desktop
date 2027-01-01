@@ -635,6 +635,35 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A paper kept elsewhere, linked to here: what the link leads to is saved, and stays as
+    /// private as it was.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn saving_keeps_a_link_and_who_may_read_the_file(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("link");
+        let (link, file) = (d.join("notes.txt"), d.join("theirs.txt"));
+        std::fs::write(&file, "notes\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let root = d.clone();
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(root, "notes.txt".into(), Default::default(), window, cx)
+        });
+        doc.update(cx, |d, cx| {
+            d.type_at_start("more ", cx);
+            d.save(cx);
+        });
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "more notes\n");
+        assert!(link.is_symlink());
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     // unix: the test takes write permission away with a Unix mode
     #[cfg(unix)]
     #[gpui_kit::test]
