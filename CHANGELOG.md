@@ -20,6 +20,8 @@
 - The terminal has a font and size of its own in Settings → Editor, and no longer follows the source
   font. It starts out in Maple Mono at 13, which comes with the app and has the Nerd Font icons.
 - The terminal goes on after an accent key or an empty paste.
+- Type Chinese, Japanese and Korean in the terminal: the text shows at the cursor as you compose it,
+  and goes to the shell once you choose it.
 - Replace All, its undo, paste and reload keep each paragraph of a long paper in place on the
   pages, and no longer freeze the window.
 - A picture's Width refuses a percentage typed with `\linewidth` after it, blue text such as
