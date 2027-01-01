@@ -47,17 +47,6 @@ impl Rng {
 /// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
 /// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
 const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
-    (
-        "A35",
-        "line break: a paragraph ends in a command's argument",
-        at_a_line_end,
-    ),
-    ("A35", "line break: one paragraph became two", at_a_line_end),
-    (
-        "A35",
-        "soft enter: a paragraph ends in a command's argument",
-        at_a_line_end,
-    ),
     ("A17", "set numbered: an alignat loses its columns", any),
     ("A34", "set label: an alignat loses its columns", any),
     (
@@ -92,12 +81,6 @@ fn a_note(src: &str) -> bool {
 
 fn a_note_in_the_last_row(src: &str) -> bool {
     a_note(src.rsplit("\\\\").next().unwrap())
-}
-
-fn at_a_line_end(src: &str) -> bool {
-    let after = src.split(OPEN).next_back().unwrap();
-    let line = after.split_once('\n');
-    line.is_some_and(|(rest, _)| letters(&read(rest)).is_empty())
 }
 
 /// Something is opened that formats words, and a block or a break comes after it.
@@ -1363,7 +1346,6 @@ fn fuzz_leaving_a_list_keeps_what_stands_before_its_items() {
 }
 
 #[test]
-#[ignore = "bug A35: `\\\\` and a line end, before the line end, are a blank line"]
 fn fuzz_a_line_break_at_the_end_of_a_line() {
     formatting(1000, "A35");
 }

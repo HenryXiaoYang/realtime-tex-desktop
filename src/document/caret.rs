@@ -1618,7 +1618,11 @@ pub fn enter_in_paragraph(src: &str, block: Range<usize>, off: usize, soft: bool
     let split = split_at(src, block.clone(), off)?;
     if soft && is_prose(&src[block.clone()]) {
         match split {
-            Split::End => return Some(break_edit(block.end, 2)),
+            // (not in a comment it ends with)
+            Split::End => {
+                let at = printed_end(src, block.end);
+                return Some(break_edit(at..at, 2));
+            }
             Split::Mid(..) => {
                 if let Some(e) = breaks(src, block.clone(), off, 2) {
                     return Some(e);
@@ -1853,8 +1857,8 @@ pub fn line_break(src: &str, block: Range<usize>, off: usize) -> Option<Edit> {
 pub(super) const GAP: &str = "\\\\\\\\\n";
 
 /// `n` line breaks at `at`, the caret on the line after them.
-fn break_edit(at: usize, n: usize) -> Edit {
-    Edit::marked(at..at, &format!("{}\n{MARK}", "\\\\".repeat(n)))
+fn break_edit(at: Range<usize>, n: usize) -> Edit {
+    Edit::marked(at, &format!("{}\n{MARK}", "\\\\".repeat(n)))
 }
 
 fn breaks(src: &str, block: Range<usize>, off: usize, n: usize) -> Option<Edit> {
@@ -1867,10 +1871,12 @@ fn breaks(src: &str, block: Range<usize>, off: usize, n: usize) -> Option<Edit> 
         Split::Mid(at, _, _) if title.is_some_and(|t| at < t.start || at >= t.end) => None,
         Split::Mid(at, _, _) => {
             let groups = open_groups(&src[block.clone()], block.start, at);
+            // (at a line's end that end is the break's: a second would be a blank line)
+            let end = at + usize::from(src[at..].starts_with('\n'));
             groups
                 .iter()
                 .all(|(name, ..)| FORMAT.contains(&name.as_str()))
-                .then(|| break_edit(at, n))
+                .then(|| break_edit(at..end, n))
         }
         _ => None,
     }
@@ -2387,6 +2393,8 @@ mod tests {
             line_break(&s, 0..s.len(), off).map(|e| apply(&s, &e))
         };
         assert_eq!(lb("one |two").unwrap(), "one \\\\\n|two");
+        assert_eq!(lb("one|\ntwo").unwrap(), "one\\\\\n|two");
+        assert_eq!(lb("one| \n  two").unwrap(), "one \\\\\n|  two");
         assert_eq!(lb("|two"), None);
         assert_eq!(lb("\\section{A |B}"), None);
         // nor behind its closing brace, where TeX has no line to end
@@ -2477,6 +2485,8 @@ mod tests {
             soft("Text \\emph{end|}").unwrap(),
             "Text \\emph{end}\\\\\\\\\n|"
         );
+        assert_eq!(soft("one|\ntwo").unwrap(), "one\\\\\\\\\n|two");
+        assert_eq!(soft("one| % a").unwrap(), "one\\\\\\\\\n| % a");
         // before the text, in a heading, in a command's argument: as without it
         assert_eq!(soft("|Plain text.").unwrap(), "|\n\nPlain text.");
         assert_eq!(soft("\\section{Intro|}").unwrap(), "\\section{Intro}\n\n|");
