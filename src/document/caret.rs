@@ -362,12 +362,8 @@ pub fn joined(src: &str, gap: Range<usize>, more: bool) -> Edit {
 /// character beside the caret, or the `$…$` formula there. None where that is not plain
 /// (a command, a brace): nothing is removed rather than guessed at.
 pub fn source_deletion(src: &str, off: usize, back: bool) -> Option<Range<usize>> {
-    let plain = |c: char| {
-        !matches!(
-            c,
-            '\\' | '{' | '}' | '$' | '%' | '&' | '#' | '_' | '^' | '~'
-        )
-    };
+    let plain = |c: char| !matches!(c, '\\' | '{' | '}' | '$' | '%' | '&' | '#' | '_' | '^');
+    let space = |c: char| c.is_whitespace() || c == '~';
     // a letter of a command's name (`\alp|ha`) is not a char of the text: cutting it leaves
     // `\alpa`, a command nobody wrote
     let in_name = |at: usize| {
@@ -400,7 +396,7 @@ pub fn source_deletion(src: &str, off: usize, back: bool) -> Option<Range<usize>
             return (!src[open..start].contains('\n')).then_some(open..off);
         }
         // (nor the space that ends a command's name: `\alpha y` would read `\alphay`)
-        let glues = c.is_whitespace()
+        let glues = space(c)
             && control_word_before(src, start).is_some()
             && src[off..].starts_with(|n: char| n.is_alphabetic());
         (plain(c) && c != '\n' && !glues && !(c.is_ascii_alphabetic() && in_name(off)))
@@ -414,7 +410,7 @@ pub fn source_deletion(src: &str, off: usize, back: bool) -> Option<Range<usize>
             let end = src[off + 1..].find('$').map(|i| off + 1 + i + 1)?;
             return (!src[off..end].contains('\n')).then_some(off..end);
         }
-        let glues = c.is_whitespace()
+        let glues = space(c)
             && control_word_before(src, off).is_some()
             && src[off + c.len_utf8()..].starts_with(|n: char| n.is_alphabetic());
         (plain(c) && c != '\n' && !glues && !(c.is_ascii_alphabetic() && in_name(off + 1)))
@@ -2829,6 +2825,10 @@ mod tests {
         assert_eq!(source_deletion("x \\alpha y", 8, false), None);
         assert_eq!(source_deletion("x \\alpha  y", 10, true), Some(9..10));
         assert_eq!(source_deletion("x \\alpha 5", 9, true), Some(8..9));
+        // a tie goes as a space does; an accent is part of its letter
+        assert_eq!(source_deletion("~a", 1, true), Some(0..1));
+        assert_eq!(source_deletion("x \\alpha~y", 9, true), None);
+        assert_eq!(source_deletion("\\~n", 2, true), None);
         // never one char of a control symbol, nor one sign of a `$$`
         assert_eq!(source_deletion("Mr.\\ Smith", 5, true), None);
         assert_eq!(source_deletion("10\\,km", 4, true), None);

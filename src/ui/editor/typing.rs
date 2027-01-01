@@ -3810,7 +3810,6 @@ pub(super) mod tests {
 
     /// Backspace takes the sign before the caret also where the page has little else to go by.
     #[gpui_kit::test]
-    #[ignore = "bug A30: Backspace does nothing after a list's only letter or a leading tie"]
     fn backspace_takes_a_lone_sign(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-lone-sign-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);

@@ -745,8 +745,8 @@ fn fold(c: char) -> char {
 const MAX_CELLS: usize = 1 << 20;
 
 /// For each char of `a`, the index of the char of `b` it matches (LCS, breaking
-/// ties in favour of contiguous runs so macro-generated paragraphs like `\lipsum` do not scatter
-/// characters of nearby prose across unrelated words), or -1.
+/// ties in favour of letters, as a space tells nothing, and of contiguous runs so macro-generated
+/// paragraphs like `\lipsum` do not scatter characters of nearby prose across unrelated words), or -1.
 fn align(a: &[char], b: &[char]) -> Vec<i64> {
     let (n, m) = (a.len(), b.len());
     let mut out = vec![-1; n];
@@ -757,7 +757,7 @@ fn align(a: &[char], b: &[char]) -> Vec<i64> {
     let step = |i: usize, j: usize| -> u32 {
         let same_word =
             i > 1 && j > 1 && a[i - 1] != ' ' && a[i - 2] != ' ' && fold(a[i - 2]) == b[j - 2];
-        BASE + u32::from(same_word)
+        BASE + u32::from(a[i - 1] != ' ') + u32::from(same_word)
     };
     let w = m + 1;
     let mut dp = vec![0u32; (n + 1) * w];
