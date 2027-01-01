@@ -1306,7 +1306,6 @@ fn fuzz_headings_made_of_text_with_a_comment() {
 }
 
 #[test]
-#[ignore = "bug A19: a list taken off prints its commented-out items"]
 fn fuzz_lists_with_a_commented_item() {
     formatting(1000, "A19");
 }

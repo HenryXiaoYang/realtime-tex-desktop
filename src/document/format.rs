@@ -6,7 +6,7 @@
 // which packages it needs.
 use super::caret::{self, item_at, open_groups};
 use super::glyphmap::has_visible;
-use super::scan::group_close;
+use super::scan::{Tok, group_close, opts_close};
 use std::ops::Range;
 
 /// A formatting edit: `range` becomes `text`; the selection after it, and the packages it needs.
@@ -1187,34 +1187,21 @@ pub fn toggle_list(src: &str, blocks: Range<usize>, at: usize, env: &str) -> Opt
     })
 }
 
-/// A list's body split at its own `\item`s (not those of lists nested in it): what stands before
-/// the first, then each item.
+/// A list's body split at its own `\item`s (not those of lists nested in it, nor in a comment):
+/// what stands before the first, then each item.
 fn split_items(body: &str) -> Vec<&str> {
-    let mut out = vec![];
-    let mut depth = 0;
-    let mut start = 0;
-    let mut i = 0;
-    let b = body.as_bytes();
-    while i < body.len() {
-        let rest = &body[i..];
-        if rest.starts_with("\\begin{") {
-            depth += 1;
-        } else if rest.starts_with("\\end{") {
-            depth -= 1;
-        } else if depth == 0
-            && rest.starts_with("\\item")
-            && !rest[5..].starts_with(|c: char| c.is_ascii_alphabetic())
-        {
-            out.push(&body[start..i]);
-            let mut j = i + 5;
-            if b.get(j) == Some(&b'[') {
-                j = body[j..].find(']').map_or(j, |k| j + k + 1);
+    let (mut out, mut depth, mut start) = (vec![], 0, 0);
+    for (at, end, tok) in super::scan::tokens(body) {
+        match tok {
+            Tok::Begin(_) => depth += 1,
+            Tok::End(_) => depth -= 1,
+            Tok::Item if depth == 0 => {
+                out.push(&body[start..at]);
+                let label = body[end..].starts_with('[').then(|| opts_close(body, end));
+                start = label.flatten().map_or(end, |close| close + 1);
             }
-            start = j;
-            i = j;
-            continue;
+            Tok::Item => {}
         }
-        i += rest.chars().next().map_or(1, char::len_utf8);
     }
     out.push(&body[start..]);
     out
@@ -2465,7 +2452,6 @@ c &=& d
     }
 
     #[test]
-    #[ignore = "bug A19: a commented-out item is printed when its list is turned off"]
     fn a_commented_item_stays_out() {
         for note in ["% Old", "% \\item Old"] {
             let src =
