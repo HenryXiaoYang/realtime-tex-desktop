@@ -903,6 +903,70 @@ mod tests {
         assert_eq!(order, [0, 1, 2]);
     }
 
+    /// A stand-in for rtex that will not quit, with a run of its own going.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_engine_waits_for_the_old_one_and_its_runs() {
+        use super::{CLOSED, CLOSING, Proc, Rtex, commands, group_alive, kill_group};
+        use std::io::BufRead;
+        use std::os::unix::process::CommandExt;
+        use std::time::{Duration, Instant};
+        /// Nothing started here outlives the test, however it ends.
+        struct Group(u32);
+        impl Drop for Group {
+            fn drop(&mut self) {
+                kill_group(self.0);
+            }
+        }
+        const LONG: Duration = Duration::from_secs(20);
+        let build = scratch("closing");
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "sleep 60 & echo started; wait"])
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let group = Group(child.id());
+        let mut started = String::new();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        out.read_line(&mut started).unwrap();
+        assert_eq!(started, "started\n");
+
+        let to = commands(child.stdin.take().unwrap());
+        let old = Rtex {
+            proc: std::sync::Arc::new(std::sync::Mutex::new(Proc::Running(child, to))),
+            build: build.clone(),
+            file: "main.tex".into(),
+            main_dir: PathBuf::new(),
+            given: Default::default(),
+        };
+        // held, the old engine cannot end before the new one is asked for
+        let proc = old.proc.clone();
+        let held = proc.lock().unwrap();
+        Rtex::shutdown_async(Some(old));
+        let (tx, _rx) = futures::channel::mpsc::unbounded();
+        let waits = Rtex::launch(&build, "main.tex", "main.tex", tx, &build, None)
+            .is_ok_and(|new| new.waiting());
+        drop(held);
+        assert!(waits, "two engines in one build folder");
+
+        let closing = CLOSING.lock().unwrap();
+        let (closing, limit) = CLOSED
+            .wait_timeout_while(closing, LONG, |c| c.contains(&build))
+            .unwrap();
+        drop(closing);
+        assert!(!limit.timed_out(), "no engine can start here any more");
+        let ended = unsafe { libc::kill(group.0 as i32, 0) } != 0;
+        assert!(ended, "a new engine could start beside the old one");
+        let until = Instant::now() + LONG;
+        while group_alive(group.0) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!group_alive(group.0), "its run is still going");
+        let _ = std::fs::remove_dir_all(&build);
+    }
+
     /// A TeX's bin folder under `root`: lualatex, and kpsewhich unless `half`.
     fn tex_at(root: &Path, dir: &str, half: bool) -> PathBuf {
         let d = root.join(dir);

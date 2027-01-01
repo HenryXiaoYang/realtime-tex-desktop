@@ -609,6 +609,153 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Recompile, or Restart once rtex has died, is how the writer gets the pages moving again.
+    #[gpui_kit::test]
+    fn recompile_replaces_a_stuck_or_dead_engine_and_keeps_the_edits(cx: &mut TestAppContext) {
+        let (root, cx) = project("recompile", &[("main.tex", MAIN)], cx);
+        let main = open(&root, "main.tex", cx);
+        let run = [json!({"cmd": "request_layout"})];
+        main.update_in(cx, |d, window, cx| {
+            let started_on = |d: &mut Doc, text: &str| {
+                assert_eq!(d.sent(), [set("main.tex", text)]);
+                let disk = std::fs::read_to_string(root.join("main.tex")).unwrap();
+                assert_eq!((disk.as_str(), d.source.as_str()), (text, text));
+            };
+            d.sent();
+            // the first run of the text as it is may only be slow
+            d.recompile_by_hand(window, cx);
+            assert_eq!(d.sent(), run);
+            d.swap("One", "Two", cx);
+            d.sent();
+            // (another engine would never answer the quit)
+            d.quit_runs = 1;
+            d.recompile_by_hand(window, cx);
+            assert_eq!(d.sent(), run);
+            d.quit_runs = 0;
+            d.recompile_by_hand(window, cx);
+            started_on(d, &MAIN.replace("One", "Two"));
+
+            d.run_now();
+            d.export_started(&root.join("main.pdf"), cx);
+            d.on_msg(Msg::Exited("gone".into()), window, cx);
+            assert!(!d.engine_live() && !d.compiling && d.export_progress().is_none());
+            d.swap("Two", "Three", cx);
+            d.recompile(window, cx);
+            started_on(d, &MAIN.replace("One", "Three"));
+
+            d.undo(window, cx);
+            d.undo(window, cx);
+            assert_eq!(*d.source, MAIN);
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// rtex knows each file by its place in the project, and LaTeX writes the `.aux` of one that is
+    /// \include'd by its place beside the main file.
+    #[gpui_kit::test]
+    fn a_main_file_in_a_folder_has_its_chapters(cx: &mut TestAppContext) {
+        let text = MAIN.replace("\\input{ch}", "\\input{ch/one}\n\\include{ch/two}");
+        let one = "% !TEX root = ../main.tex\nFirst.\n";
+        let files = [
+            ("paper/main.tex", text.as_str()),
+            ("paper/ch/one.tex", one),
+            ("paper/ch/two.tex", "Second.\n"),
+        ];
+        let (root, cx) = project("folder", &files, cx);
+        let main = open(&root, "paper/main.tex", cx);
+        assert_eq!(
+            main.update(cx, |d, _| d.sent()),
+            files.map(|(file, text)| set(file, text))
+        );
+        let build = engine::build_dir(&root, "paper/main.tex");
+        for out in ["bg/pass-0", "bg/pass-1", "export"] {
+            assert!(build.join(out).join("ch").is_dir(), "{out}");
+        }
+
+        let tab = open(&root, "paper/ch/one.tex", cx);
+        tab.update(cx, |d, cx| d.swap("First", "Only", cx));
+        let given = |cx: &mut VisualTestContext| {
+            main.update(cx, |d, cx| {
+                d.give_files(cx);
+                d.sent()
+            })
+        };
+        let only = one.replace("First", "Only");
+        assert_eq!(given(cx), [set("paper/ch/one.tex", &only)]);
+        assert!(given(cx).is_empty(), "nothing changed");
+        std::fs::write(root.join("paper/ch/two.tex"), "Changed.\n").unwrap();
+        assert_eq!(given(cx), [set("paper/ch/two.tex", "Changed.\n")]);
+
+        // the numbers and pages need a run with it, which rtex does not start by itself
+        main.update_in(cx, |d, window, cx| {
+            for given in [false, true] {
+                let (revision, background) = (2, false);
+                let answer = Msg::Taken {
+                    revision,
+                    background,
+                    given,
+                };
+                d.on_msg(answer, window, cx);
+                let runs = d.sent().len();
+                assert_eq!(runs, usize::from(given));
+            }
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_chapter_alone_has_the_main_preamble(cx: &mut TestAppContext) {
+        let preamble =
+            "\\documentclass{article}\n% \\begin{document}\n\\newcommand{\\model}{Alpha}\n";
+        let text = format!(
+            "{preamble}\\begin{{document}}\nOpening.\n\\input{{ch/one}}\n\\end{{document}}\n"
+        );
+        let files = [
+            ("paper/main.tex", text.as_str()),
+            (
+                "paper/ch/one.tex",
+                "% !TEX root = ../main.tex\nOld \\model{}.\n\\input{ch/deep}\n",
+            ),
+            ("paper/ch/deep.tex", "Deep.\n"),
+        ];
+        let (root, cx) = project("alone", &files, cx);
+        let main = open(&root, "paper/main.tex", cx);
+        main.update_in(cx, |d, window, cx| {
+            d.toggle_chapter(window, cx);
+            assert!(!d.chapter_only() && d.engine_live(), "not a chapter");
+        });
+        let one = open(&root, "paper/ch/one.tex", cx);
+        one.update_in(cx, |d, window, cx| {
+            d.swap("Old", "New", cx);
+            d.toggle_chapter(window, cx);
+            let dir = d.performance.chapter.clone().unwrap();
+            let on_disk = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+            let wrapper = on_disk("preview.tex");
+            let body = wrapper.strip_prefix(preamble).expect(&wrapper);
+            let lines = [
+                "\\begin{document}",
+                "\\input{chapter.tex}",
+                "\\end{document}",
+            ];
+            assert!(body.lines().eq(lines), "{body}");
+            assert_eq!(on_disk("chapter.tex"), *d.source);
+
+            d.start_held(window, cx);
+            let sent = [
+                set("chapter.tex", &d.source),
+                set("preview.tex", &wrapper),
+                set("ch/deep.tex", "Deep.\n"),
+            ];
+            assert_eq!(d.sent(), sent);
+            // a command changed in the main file's tab, not saved
+            main.update(cx, |d, cx| d.swap("Alpha", "Beta", cx));
+            d.give_files(cx);
+            let wrapper = wrapper.replace("Alpha", "Beta");
+            assert_eq!(d.sent(), [set("preview.tex", &wrapper)]);
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn the_files_have_their_text_in_a_tab_and_one_not_read_is_left_alone() {
         let dir = std::env::temp_dir().join(format!("rtd-files-now-{}", std::process::id()));

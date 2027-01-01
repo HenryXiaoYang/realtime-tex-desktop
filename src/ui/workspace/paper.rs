@@ -579,6 +579,35 @@ fn a_number_due_waits_out_a_half_typed_command(cx: &mut TestAppContext) {
     p.settle();
 }
 
+/// A `\label` half typed has all up to the next `}` for its key: LaTeX writes that in the `.aux`,
+/// and no run after it works.
+#[gpui_kit::test]
+fn a_label_being_typed_starts_no_run(cx: &mut TestAppContext) {
+    let src = "\\documentclass{article}\n\\begin{document}\n\\begin{figure}\n\\caption{Rod}\n\\end{figure}\n\\end{document}\n";
+    let mut p = Paper::new("label-typed", &[("main.tex", src)], "Rod", cx);
+    let doc = p.cx.read(|cx| p.ws.read(cx).doc().unwrap().clone());
+    doc.update_in(p.cx, |d, w, c| {
+        d.start_held(w, c);
+        d.type_in(src.find("\n\\end{figure}").unwrap(), true, w, c);
+    });
+    p.settle();
+    let mut runs = |typed: &str| {
+        p.type_text(typed);
+        p.cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        p.settle();
+        let sent = doc.update(p.cx, |d, _| d.sent());
+        let runs = sent.iter().filter(|v| v["cmd"] == "request_layout");
+        runs.count()
+    };
+    for letter in "\\label{fig:rod".chars() {
+        assert_eq!(runs(&letter.to_string()), 0, "{letter}");
+    }
+    assert_eq!(runs("}"), 1);
+    let now = src.replace("{Rod}", "{Rod}\\label{fig:rod}");
+    assert_eq!(p.source(), now);
+}
+
 const FLOATS: &str = r"\begin{figure}[htbp]
   \centering
   \includegraphics[width=0.5\linewidth]{rod.png}

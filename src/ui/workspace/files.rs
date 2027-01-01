@@ -712,6 +712,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&first.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A second after typing stops, and again after the next words.
+    #[gpui_kit::test]
+    fn auto_save_writes_at_each_pause(cx: &mut TestAppContext) {
+        let settings = AppSettings {
+            autosave: true,
+            autosave_delay: 1.0,
+            ..AppSettings::default()
+        };
+        let (dir, ws, cx) = window_on("pauses", "a.txt", "words\n", settings, cx);
+        for (typed, then, saved) in [
+            ("more ", 900, "words\n"),
+            ("and ", 900, "words\n"),
+            ("", 200, "and more words\n"),
+            ("one ", 1100, "one and more words\n"),
+        ] {
+            if !typed.is_empty() {
+                type_in(&ws, typed, cx);
+            }
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(then));
+            cx.run_until_parked();
+            let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+            assert_eq!(text, saved, "{typed:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::ui::settings::AppSettings;
 
     #[test]

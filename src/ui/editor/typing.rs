@@ -2097,7 +2097,7 @@ pub(super) mod tests {
     const PT: f64 = 65536.0;
 
     /// A document with `body`, the file alone: no rtex.
-    fn doc_of<'a>(
+    pub(crate) fn doc_of<'a>(
         dir: &Path,
         body: &str,
         cx: &'a mut TestAppContext,
@@ -3022,6 +3022,41 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
+    fn what_is_typed_during_a_run_stays_when_the_run_ends(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-typed-in-run-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Hello", cx);
+        doc.update_in(cx, |d, window, cx| {
+            typeset(d, &[("Hello", &[("Hello", 100.0)])]);
+            // the run is of revision 1, the edit typed meanwhile is 2
+            (d.revision, d.unanswered) = (1, 1);
+            d.set_caret(d.source.find("Hello").unwrap() + 5, cx);
+            d.type_text("s", false, cx);
+            let mut drawn_after = |stale_since, source_revision| {
+                let run_ended = crate::engine::Msg::Layout {
+                    pages: vec![],
+                    pages_total: 1,
+                    placements: vec![],
+                    layout_version: 1,
+                    stale_since,
+                    again: false,
+                    source_revision,
+                };
+                d.on_msg(run_ended, window, cx);
+                let img = crate::ui::editor::to_image(1, 1, vec![0; 4]);
+                let key = (d.versions.get(&1).copied().unwrap_or(0), (0, None));
+                d.images
+                    .insert(1, crate::ui::editor::PageImage { img, key });
+                d.settle_overlay();
+                let typed = d.burst.overlay.iter().flat_map(|o| &o.units);
+                typed.map(|u| u.0.as_str()).collect::<String>()
+            };
+            assert_eq!(drawn_after(Some(2), 1), "s");
+            assert_eq!(drawn_after(None, 2), "", "the pages have it");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
     fn typed_text_wraps_in_its_own_column(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-column-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "Title\n\nfirst second\n\nother", cx);
@@ -3650,6 +3685,30 @@ pub(super) mod tests {
                 }
                 assert_eq!(with_caret(d), text, "three Backspaces");
             }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Backspace takes the sign before the caret also where the page has little else to go by.
+    #[gpui_kit::test]
+    #[ignore = "bug A30: Backspace does nothing after a list's only letter or a leading tie"]
+    fn backspace_takes_a_lone_sign(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-lone-sign-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, _, cx| {
+            let list = |item| format!("\\begin{{itemize}}\n\\item {item}\n\\end{{itemize}}");
+            let cases = [
+                // (what goes well today)
+                (list("ab|"), list("a|")),
+                (list("d|"), list("|")),
+                ("~|ab".into(), "|ab".into()),
+            ];
+            let left = cases.clone().map(|(text, _)| {
+                write(d, &text, cx);
+                d.delete(true, cx);
+                with_caret(d)
+            });
+            assert_eq!(left, cases.map(|c| c.1));
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

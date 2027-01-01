@@ -1014,6 +1014,33 @@ mod tests {
         assert_eq!(drawn(&p.page_parts(1).0), [84.0, 588.0]);
     }
 
+    /// rtex says a run's layout lacks the edits from `stale_since` on: the first one made during
+    /// the run is that very revision.
+    #[test]
+    fn the_first_edit_during_a_run_stays_over_its_layout() {
+        let drawn_after = |stale_since| {
+            let mut p = Preview::default();
+            let one = Placement {
+                par_id: 1,
+                fragments: vec![fragment(1, 72.0, &[100.0])],
+            };
+            let page = page_of(&[(Some(1), 72.0, 100.0, 200.0)], serde_json::json!([]));
+            p.apply_layout(vec![page], 1, vec![one.clone()], None);
+            p.apply_paragraph(
+                1,
+                live_lines(2),
+                vec![fragment(1, 72.0, &[100.0, 112.0])],
+                2,
+            );
+            p.apply_layout(vec![], 1, vec![one], Some(stale_since));
+            let (own, live, _) = p.page_parts(1);
+            (drawn(&own), drawn(&live))
+        };
+        assert_eq!(drawn_after(2), (vec![], vec![100.0, 112.0]));
+        // a layout that has the edit draws it itself
+        assert_eq!(drawn_after(3), (vec![100.0], vec![]));
+    }
+
     #[test]
     fn shifted_lines_are_not_drawn_over_a_footnote() {
         let pt = 65536.0;
