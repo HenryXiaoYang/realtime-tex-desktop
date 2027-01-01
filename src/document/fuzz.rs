@@ -1915,7 +1915,13 @@ fn fields(n: usize, bug: &'static str) {
                 let plain =
                     !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
                 if plain && !matches!(fld.input, element::Input::Text) {
-                    let mut at2 = at.min(out.len());
+                    // (where the caret is after the change)
+                    let end = ch.range.start + ch.text.len();
+                    let mut at2 = match at {
+                        _ if at <= ch.range.start => at,
+                        _ if at <= ch.range.end => at.min(end),
+                        _ => at - ch.range.end + end,
+                    };
                     while !out.is_char_boundary(at2) {
                         at2 -= 1;
                     }
