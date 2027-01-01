@@ -1065,7 +1065,7 @@ impl Doc {
             });
             // the page's map lags the source while TeX catches up: then it is not trusted, and
             // what it gives is checked to be what lies beside the caret either way
-            let stale = self.spans_pending > 0 || self.compiling;
+            let stale = self.spans_pending > 0 || self.text_behind();
             let mapped = spaces
                 .or_else(|| {
                     if stale {
@@ -1406,7 +1406,7 @@ impl Doc {
         };
         // rtex that has not said in a while that it has the text is not going to, unless LaTeX is
         // still at it
-        let late = !self.compiling && self.edited_at.elapsed() > Duration::from_secs(2);
+        let late = !self.text_behind() && self.edited_at.elapsed() > Duration::from_secs(2);
         // the room made for a new block closes once the page has the block, and what is typed on
         // since goes on where the page put it
         if let Some(r) = self.room.as_ref()

@@ -159,6 +159,7 @@ impl Doc {
                 self.compiling = !done;
                 if self.compiling {
                     self.full_run_started();
+                    self.numbers_left = stale_since.is_none();
                 }
                 // a full run that caught up with the source
                 if done {
@@ -639,10 +640,15 @@ mod tests {
         };
         doc.update_in(cx, |d, window, cx| {
             d.on_msg(engine::Msg::Compiling, window, cx);
+            assert!(d.text_behind());
             d.on_msg(layout(1, true), window, cx);
+            assert!(!d.text_behind(), "what waits for the text alone goes on");
             assert!(d.compiling && d.full_since.is_some() && d.kept_revision.is_none());
             d.on_msg(layout(2, false), window, cx);
             assert!(!d.compiling && d.full_since.is_none() && d.kept_revision.is_some());
+            d.on_msg(layout(3, true), window, cx);
+            d.on_msg(engine::Msg::Compiling, window, cx);
+            assert!(d.text_behind(), "a run for a later edit");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

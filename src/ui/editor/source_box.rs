@@ -81,7 +81,7 @@ impl Doc {
             .as_ref()
             .filter(|_| {
                 AppSettings::get(cx).live_preview
-                    && !self.compiling
+                    && !self.text_behind()
                     && at.lines
                     && !at.multi
                     && self

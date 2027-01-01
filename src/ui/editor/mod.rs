@@ -488,6 +488,8 @@ pub struct Doc {
     /// When the full LaTeX run under way started, and how long the last one took: an
     /// export's estimate when there is none of its own.
     full_since: Option<Instant>,
+    /// The pages have all the text, and the run goes on for the numbers on them alone.
+    numbers_left: bool,
     last_full: Option<Duration>,
     /// rtex's events and stderr, oldest first.
     pub log: String,
@@ -817,6 +819,7 @@ impl Doc {
             export_generation: 0,
             exporting: None,
             full_since: None,
+            numbers_left: false,
             last_full: None,
             log: String::new(),
             log_redraw: None,
@@ -1115,7 +1118,7 @@ impl Doc {
     pub fn recompile_by_hand(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let under_way = run_under_way(
             !self.preview.pages.is_empty(),
-            self.compiling,
+            self.text_behind(),
             self.edits_sent > 0,
             self.full_since.map(|t| t.elapsed()),
         );
