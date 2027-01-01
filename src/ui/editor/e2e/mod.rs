@@ -318,8 +318,8 @@ Last paragraph.
 const TIKZ: &str = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nOne.\n\n\
     \\begin{tikzpicture}\\draw (0,0) circle (1);\\end{tikzpicture}\n\nSome more words.\n\\end{document}\n";
 
-/// A page drawn from the layout's PDF keeps its text while a new rtex, which deletes that PDF,
-/// makes its first layout. `cargo test --release a_restart_keeps_the_text -- --ignored`.
+/// A page drawn from the layout's PDF keeps its text while a new rtex, whose PDF it is not, has no
+/// layout yet. `cargo test --release a_restart_keeps_the_text -- --ignored`.
 #[gpui_kit::test]
 #[ignore]
 fn a_restart_keeps_the_text_of_tikz_pages(cx: &mut TestAppContext) {
@@ -334,18 +334,23 @@ fn a_restart_keeps_the_text_of_tikz_pages(cx: &mut TestAppContext) {
         px.chunks(4).filter(|p| p[1] < 128).count()
     };
     let before = cx.read(|cx| dark(doc.read(cx)));
-    let old = cx.read(|cx| doc.read(cx).layout_pdf()).unwrap();
     doc.update_in(cx, |d, window, cx| d.restart_engine(window, cx));
-    let until = Instant::now() + Duration::from_secs(30);
-    while old.exists() {
-        assert!(Instant::now() < until, "rtex left the old PDF");
-        cx.read(|cx| assert!(doc.read(cx).layout_pdf().is_none()));
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let gap = cx.read(|cx| dark(doc.read(cx)));
+    let gap = cx.read(|cx| {
+        let d = doc.read(cx);
+        assert!(d.layout_pdf().is_none());
+        dark(d)
+    });
     println!("dark pixels: {before}, then {gap} until the new layout");
     assert!(gap * 4 > before, "the text went: {before} → {gap}");
+    wait(cx, &doc, "the new layout's PDF", |d| {
+        d.layout_pdf().is_some()
+    });
     calm(cx, &doc);
+    let after = cx.read(|cx| dark(doc.read(cx)));
+    assert!(
+        after * 10 > before * 9,
+        "not drawn again: {before} → {after}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

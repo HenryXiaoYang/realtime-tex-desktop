@@ -123,6 +123,7 @@ impl Doc {
                 pages_total,
                 placements,
                 stale_since,
+                again,
                 layout_version,
                 source_revision,
             } => {
@@ -149,21 +150,24 @@ impl Doc {
                 self.check_figures(cx);
                 self.find_fonts(cx);
                 // a layout with the latest edit in it: kept for the next time the file is opened
-                if stale_since.is_none() && source_revision >= self.expected_revision() {
+                let done = stale_since.is_none() && !again;
+                if done && source_revision >= self.expected_revision() {
                     self.keep_pages(cx);
                     self.kept_revision = Some(source_revision);
                 }
                 self.status.clear();
-                self.compiling = stale_since.is_some();
+                self.compiling = !done;
                 if self.compiling {
                     self.full_run_started();
                 }
                 // a full run that caught up with the source
-                if stale_since.is_none() {
+                if done {
                     self.full_run_done();
                     self.numbers_came(source_revision);
                     self.read_toc(cx);
                     self.quit_run_done(cx);
+                }
+                if stale_since.is_none() {
                     self.image_pending = None;
                 }
                 if std::mem::take(&mut self.typeset_failed) {
@@ -600,7 +604,48 @@ impl Doc {
 
 #[cfg(test)]
 mod tests {
-    use super::push_log;
+    use super::{Doc, push_log};
+    use crate::{engine, ui::settings::AppSettings};
+    use gpui_kit::TestAppContext;
+
+    /// A layout that LaTeX runs again for (the numbers in it are not right yet) has the text, and
+    /// is not the end of the run.
+    #[gpui_kit::test]
+    fn a_layout_to_be_run_again_is_not_the_last(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tex = "\\begin{document}\nSee \\ref{a}.\n\\end{document}\n";
+        std::fs::write(dir.join("main.tex"), tex).unwrap();
+        engine::configure("/nonexistent/rtex", "");
+        // that it is not there is told from another thread
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+        });
+        let root = dir.clone();
+        let (doc, cx) = cx.add_window_view(|window, cx| {
+            Doc::new(root, "main.tex".into(), Default::default(), window, cx)
+        });
+        cx.run_until_parked();
+        let layout = |layout_version, again| engine::Msg::Layout {
+            pages: serde_json::from_str(r#"[{"page": 1, "dl": {}}]"#).unwrap(),
+            pages_total: 1,
+            placements: vec![],
+            layout_version,
+            stale_since: None,
+            again,
+            source_revision: 1,
+        };
+        doc.update_in(cx, |d, window, cx| {
+            d.on_msg(engine::Msg::Compiling, window, cx);
+            d.on_msg(layout(1, true), window, cx);
+            assert!(d.compiling && d.full_since.is_some() && d.kept_revision.is_none());
+            d.on_msg(layout(2, false), window, cx);
+            assert!(!d.compiling && d.full_since.is_none() && d.kept_revision.is_some());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_log_drops_its_older_half_at_whole_lines() {

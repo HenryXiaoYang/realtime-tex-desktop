@@ -420,6 +420,7 @@ mod tests {
                 placements: vec![],
                 layout_version: version,
                 stale_since: None,
+                again: false,
                 source_revision: version,
             };
             doc.update_in(cx, |d, window, cx| d.on_msg(msg, window, cx));

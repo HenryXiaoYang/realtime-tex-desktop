@@ -479,6 +479,7 @@ mod tests {
                 placements: vec![],
                 layout_version: 1,
                 stale_since: None,
+                again: false,
                 source_revision: 1,
             };
             d.on_msg(msg, window, cx);
