@@ -36,6 +36,8 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
+    #[cfg(target_os = "macos")]
+    let was = fs::File::open(path);
     let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_file_name(format!(".rtd-{}-{seq}.tmp", std::process::id()));
     let made = match &old {
@@ -68,6 +70,13 @@ pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }),
     };
     let _ = fs::remove_file(&tmp);
+    // its access rules are in no copy, and go on last: one may forbid that the file is moved
+    #[cfg(target_os = "macos")]
+    if let (Ok(()), Ok(was), Ok(now)) = (&res, was, fs::File::open(path)) {
+        use std::os::fd::AsRawFd;
+        let (was, now, state) = (was.as_raw_fd(), now.as_raw_fd(), std::ptr::null_mut());
+        unsafe { libc::fcopyfile(was, now, state, libc::COPYFILE_ACL) };
+    }
     res
 }
 /// All of `f` sent to the disk: a full one on the network may tell of it only then. A network share
@@ -225,6 +234,34 @@ mod tests {
         mode(&dir, 0o700);
         written.unwrap();
         assert_eq!(state(), ("new".into(), 0o640));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Who may read and write a file goes by its access rules (ACL) too.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_written_keeps_its_access_rules() {
+        let dir = std::env::temp_dir().join(format!("rtd-rules-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.tex");
+        fs::write(&file, "old").unwrap();
+        let run = |program: &str, args: &[&str]| {
+            let mut c = std::process::Command::new(program);
+            let out = c.args(args).arg(&file).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        // (one rule keeps the file from being moved over: it is written in place then)
+        for rule in ["everyone allow read,write", "everyone deny delete"] {
+            run("/bin/chmod", &["+a", rule]);
+            write_whole(&file, rule.as_bytes()).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), rule);
+            let listed = run("/bin/ls", &["-le"]);
+            assert!(listed.contains(&format!("group:{rule}\n")), "{listed}");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        run("/bin/chmod", &["-N"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
