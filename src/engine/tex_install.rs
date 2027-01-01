@@ -566,22 +566,7 @@ fn fetch_installer(
         "download the installer’s checksum",
     )?;
     let published = std::fs::read_to_string(&sum).map_err(|e| e.to_string())?;
-    check_sha512(&archive, &published)?;
-    run(
-        command("tar").arg("-xf").arg(&archive).arg("-C").arg(work),
-        "unpack TeX Live’s installer",
-    )?;
-    // the archive's one folder: install-tl-<date>
-    let installer = std::fs::read_dir(work)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("install-tl"))
-        })
-        .ok_or("TeX Live’s installer was not in its download")?;
+    let installer = unpack(&archive, &published, work)?;
     let profile = work.join("realtime-tex.profile");
     std::fs::write(&profile, profile_text(dir, scheme, Os::THIS)).map_err(|e| e.to_string())?;
     let mut cmd = if cfg!(windows) {
@@ -600,6 +585,27 @@ fn fetch_installer(
         .arg(format!("{mirror}/{TLNET}"))
         .current_dir(work);
     Ok(cmd)
+}
+
+/// The installer in `archive`, checked and unpacked in `work`: its folder.
+fn unpack(archive: &Path, published: &str, work: &Path) -> Result<PathBuf, Stop> {
+    check_sha512(archive, published)?;
+    run(
+        command("tar").arg("-xf").arg(archive).arg("-C").arg(work),
+        "unpack TeX Live’s installer",
+    )?;
+    // the archive's one folder: install-tl-<date>
+    let installer = std::fs::read_dir(work)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("install-tl"))
+        })
+        .ok_or("TeX Live’s installer was not in its download")?;
+    Ok(installer)
 }
 
 /// `file` is what CTAN's .sha512 for it ("<hex>  install-tl-unx.tar.gz") says.
@@ -899,6 +905,21 @@ mod tests {
     }
 
     #[test]
+    fn an_installer_that_does_not_match_is_not_unpacked() {
+        let _one = one_at_a_time();
+        let work = scratch("tampered");
+        let archive = work.join("install-tl-unx.tar.gz");
+        crate::engine::download::tests::pack(&archive, "install-tl-20270101", "install-tl");
+        let unpack = |published: &str| super::unpack(&archive, published, &work).ok();
+        assert_eq!(unpack(&"0".repeat(128)), None);
+        assert_eq!(std::fs::read_dir(&work).unwrap().count(), 1, "unpacked");
+        let published = super::sha_hex::<sha2::Sha512>(&archive).unwrap();
+        let installer = unpack(&published).expect("the published one");
+        assert!(installer.join("install-tl").is_file());
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
     fn mirrors_are_probed_over_https_only() {
         crate::engine::download::tests::has_args(
             &super::probe("https://m"),
@@ -959,25 +980,25 @@ mod tests {
         d
     }
 
+    /// One install per process at a time, as in the app.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The turn to install; one test failing does not fail the others waiting for it.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The whole install with a stand-in for install-tl: a shell script, given the folder.
     #[cfg(unix)]
     mod lifecycle {
         use super::super::{
             JOB, Stage, Stop, TexInstall, TexProgress, cancel_tex_install, install_into, installed,
         };
-        use super::scratch;
+        use super::{one_at_a_time, scratch};
         use std::path::{Path, PathBuf};
         use std::process::Command;
         use std::sync::Mutex;
         use std::time::{Duration, Instant};
-
-        /// One install per process at a time, as in the app.
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-        /// The turn to install; one test failing does not fail the others waiting for it.
-        fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-            ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
-        }
 
         /// A TeX put in $1 whose lualatex runs and whose kpsewhich finds LuaLaTeX's format.
         const TEX: &str = r#"b="$1/bin/fake"; mkdir -p "$b"

@@ -792,6 +792,33 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// New Project puts its main.tex in the folder picked itself.
+    #[gpui_kit::test]
+    fn a_new_project_is_made_in_the_folder_picked(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-picked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::engine::configure("/nonexistent/rtex", "");
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::ui::init(cx);
+            cx.set_global(AppSettings::default());
+            cx.set_global(Projects::default());
+            super::new_project(cx);
+        });
+        let picked = dir.clone();
+        cx.simulate_path_prompt_response(|asked| {
+            assert!(asked.directories && !asked.files);
+            Some(vec![picked])
+        });
+        cx.run_until_parked();
+        let made = std::fs::read_dir(&dir).unwrap().flatten();
+        let made: Vec<_> = made.map(|e| e.file_name()).collect();
+        assert_eq!(made, ["main.tex"]);
+        cx.update(|cx| assert_eq!(cx.global::<Projects>().windows[0].0, dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn r(root: &str, open: bool) -> Recent {
         Recent {
             root: root.into(),

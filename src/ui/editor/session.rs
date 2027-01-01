@@ -625,7 +625,7 @@ impl Doc {
 mod tests {
     use super::{Doc, push_log};
     use crate::engine::{Diagnostic, Msg};
-    use crate::ui::editor::typing::tests::doc_of;
+    use crate::ui::editor::{QuitExport, typing::tests::doc_of};
     use crate::{engine, ui::settings::AppSettings};
     use gpui_kit::TestAppContext;
 
@@ -760,6 +760,21 @@ mod tests {
             d.performance.chapter = Some(dir.join("another"));
             assert_eq!(d.layout_pdf(), None, "another chapter's pages");
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_run_ends_the_quit(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-quit-failed-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Words.", cx);
+        for msg in [Msg::Failed, Msg::Exited("gone".into())] {
+            doc.update_in(cx, |d, window, cx| {
+                (d.quit_runs, d.quit_export) = (2, QuitExport::Wanted);
+                let after = format!("{msg:?}");
+                d.on_msg(msg, window, cx);
+                assert!(!d.quit_compiling(), "still waiting after {after}");
+            });
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

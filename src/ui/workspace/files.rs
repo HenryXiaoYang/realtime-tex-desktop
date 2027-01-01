@@ -484,6 +484,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// “Edit There” opens the file with the caret at the place; a tab that is not in view does not
+    /// take the view.
+    #[gpui_kit::test]
+    fn following_opens_the_file_at_the_place(cx: &mut TestAppContext) {
+        use crate::ui::editor::Follow;
+        use crate::ui::workspace::search::tests::{project, untouched};
+        let chapter = "One line.\n\nThe place is here.\n";
+        let files = [
+            (
+                "main.tex",
+                &b"\\documentclass{book}\\begin{document}\\input{ch/two}\\end{document}"[..],
+            ),
+            ("ch/two.tex", chapter.as_bytes()),
+        ];
+        let dir = project("follow", &files);
+        crate::engine::configure(dir.join("no-rtex").to_str().unwrap(), "");
+        let (ws, cx) = untouched(&dir, Some("main.tex"), cx);
+        let main = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
+        let at = chapter.find("place").unwrap();
+        for (file, to) in [("ch/two.tex", at), ("main.tex", 0)] {
+            main.update(cx, |_, cx| {
+                let file = file.into();
+                cx.emit(Follow {
+                    file,
+                    at: to,
+                    down: None,
+                })
+            });
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let d = ws.read(cx).doc().unwrap().read(cx);
+                assert_eq!(
+                    (d.path.as_str(), d.caret_offset()),
+                    ("ch/two.tex", Some(at))
+                );
+            });
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A window gone with its question open answers it: quitting does not wait for ever.
     #[gpui_kit::test]
     fn a_question_goes_with_its_window(cx: &mut TestAppContext) {

@@ -228,12 +228,10 @@ mod e2e {
     use gpui_kit::{TestAppContext, Window, px, size};
 
     /// The workspace at three widths: the panels step aside, a toggle brings a
-    /// hidden panel back until the window widens. `cargo test --release layout_follows_the_width
-    /// -- --ignored --nocapture` (opens a document with rtex).
+    /// hidden panel back until the window widens.
     #[gpui_kit::test]
-    #[ignore]
     fn layout_follows_the_width(cx: &mut TestAppContext) {
-        let dir = std::env::temp_dir().join(format!("rtd-layout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("rtd-layout-width-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -246,7 +244,7 @@ mod e2e {
             crate::ui::init(cx);
             cx.set_global(AppSettings::default());
         });
-        engine::configure("", "/Library/TeX/texbin");
+        engine::configure("/nonexistent/rtex", "");
         let (ws, cx) = cx.add_window_view(|window: &mut Window, cx| {
             Workspace::new(dir.clone(), Some("main.tex".into()), window, cx)
         });
@@ -265,13 +263,13 @@ mod e2e {
         let middle = at(1000.0, cx);
         let narrow = at(800.0, cx);
         let least = at(MIN_WINDOW.0, cx);
-        println!("1460: {wide:?}\n1000: {middle:?}\n 800: {narrow:?}\n 720: {least:?}");
         assert!(wide.0 && wide.1, "both panels at 1460");
         assert!(
             !middle.0 && middle.1,
             "the project panel steps aside at 1000"
         );
         assert!(!narrow.0 && !narrow.1, "both at 800");
+        assert!(!least.0 && !least.1, "both in the smallest window");
         assert!(narrow.2 > middle.2 - 400.0, "the pages get the room");
         // a toggle while narrow brings the panel back; widening forgets that
         ws.update(cx, |ws, cx| ws.toggle_left(cx));

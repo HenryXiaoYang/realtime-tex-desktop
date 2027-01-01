@@ -222,12 +222,17 @@ fn fetch(asset: &str, sha256: &str, work: &Path) -> Result<PathBuf, String> {
             .arg(format!("{RELEASES}/{RTEX_TAG}/{asset}")),
         "download it",
     )?;
-    if sha_hex::<Sha256>(&archive).map_err(|e| e.to_string())? != sha256 {
+    unpack(&archive, sha256, work, &dir())
+}
+
+/// The rtex in `archive`, checked and unpacked through `work` into `into`; its binary.
+fn unpack(archive: &Path, sha256: &str, work: &Path, into: &Path) -> Result<PathBuf, String> {
+    if sha_hex::<Sha256>(archive).map_err(|e| e.to_string())? != sha256 {
         return Err("the download didn’t match rtex’s published checksum".into());
     }
     // tar reads zip files too (bsdtar, on macOS and Windows)
     run(
-        command("tar").arg("-xf").arg(&archive).arg("-C").arg(work),
+        command("tar").arg("-xf").arg(archive).arg("-C").arg(work),
         "unpack it",
     )?;
     let top = std::fs::read_dir(work)
@@ -238,7 +243,7 @@ fn fetch(asset: &str, sha256: &str, work: &Path) -> Result<PathBuf, String> {
             p.is_dir() && version(&p.file_name().unwrap_or_default().to_string_lossy()).is_some()
         })
         .ok_or("the download had no rtex in it")?;
-    let dest = dir().join(top.file_name().unwrap_or_default());
+    let dest = into.join(top.file_name().unwrap_or_default());
     if !dest.join("bin").join(exe("rtex")).is_file() {
         let _ = std::fs::remove_dir_all(&dest);
         std::fs::rename(&top, &dest).map_err(|e| e.to_string())?;
@@ -262,6 +267,8 @@ fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::path::Path;
+
     /// A downloads folder with rtex binaries for `versions` (and a partial download).
     fn downloads(name: &str, versions: &[&str]) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("rtd-dl-{name}-{}", std::process::id()));
@@ -341,6 +348,44 @@ pub(super) mod tests {
                 ["--speed-time", "60"],
             ],
         );
+    }
+
+    /// `archive` made, a tar.gz of the folder `top` with an empty `file` in it.
+    pub(crate) fn pack(archive: &Path, top: &str, file: &str) {
+        let from = archive.with_extension("from");
+        let file = from.join(top).join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "").unwrap();
+        let mut tar = super::command("tar");
+        tar.arg("-czf").arg(archive).arg("-C").arg(&from).arg(top);
+        assert!(tar.status().unwrap().success());
+        std::fs::remove_dir_all(&from).unwrap();
+    }
+
+    #[test]
+    fn a_download_that_does_not_match_is_not_unpacked() {
+        let d = downloads("tampered", &[]);
+        let (work, into) = (d.join(".download"), d.join("rtex"));
+        std::fs::create_dir_all(&into).unwrap();
+        let archive = work.join("rtex.tar.gz");
+        let sum = || super::sha_hex::<sha2::Sha256>(&archive).unwrap();
+        let in_dir = |d: &Path| std::fs::read_dir(d).unwrap().count();
+
+        let bin = Path::new("bin").join(super::exe("rtex"));
+        pack(&archive, "rtex-0.0.11-x", bin.to_str().unwrap());
+        assert!(super::unpack(&archive, &"0".repeat(64), &work, &into).is_err());
+        assert_eq!((in_dir(&work), in_dir(&into)), (1, 0), "unpacked");
+
+        let got = super::unpack(&archive, &sum(), &work, &into).unwrap();
+        assert_eq!(got, into.join("rtex-0.0.11-x").join(bin));
+        assert!(got.is_file());
+
+        pack(&archive, "rtex-0.0.12-x", "README");
+        assert!(
+            super::unpack(&archive, &sum(), &work, &into).is_err(),
+            "no rtex in it"
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

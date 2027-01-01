@@ -1097,6 +1097,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&r);
     }
 
+    /// As the copy of it that a program being started has for a moment.
+    #[test]
+    fn a_lock_let_go_a_moment_later_is_waited_for() {
+        let r = scratch("lock-wait");
+        let path = r.join("texlive.lock");
+        let waited_for = || {
+            let held = try_lock(&path).unwrap();
+            let holder = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                drop(held);
+            });
+            let got = try_lock(&path).is_some();
+            holder.join().unwrap();
+            got
+        };
+        // (again should the holder's thread stall for longer than a lock is waited for)
+        assert!((0..5).any(|_| waited_for()), "taken for held");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
     #[test]
     fn clearing_keeps_the_open_documents_builds_and_what_is_not_a_build() {
         let dir = std::env::temp_dir().join(format!("rtd-cache-{}", std::process::id()));

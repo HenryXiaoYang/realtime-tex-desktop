@@ -37,8 +37,16 @@ pub struct Index {
     entries: std::collections::HashMap<String, Printed>,
     bytes: usize,
 }
+// How many paragraphs this test had read through, which is what the index saves.
+#[cfg(test)]
+thread_local! {
+    pub static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Index {
     fn print(text: &str) -> Printed {
+        #[cfg(test)]
+        READ.set(READ.get() + 1);
         let atoms = unsearched(text);
         visible_chars(text)
             .into_iter()
