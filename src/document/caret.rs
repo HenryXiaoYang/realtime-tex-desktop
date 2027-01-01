@@ -1007,6 +1007,21 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
     }
 }
 
+/// Whether `at` is in a listing, where line ends print: one of LaTeX's own, or of a name that the
+/// document gives it.
+fn in_listing(src: &str, at: usize) -> bool {
+    const NAMES: [&str; 3] = [
+        "\\lstnewenvironment",
+        "\\DefineVerbatimEnvironment",
+        "\\newtcblisting",
+    ];
+    envs_at(src, at).iter().any(|env| {
+        let name = env.trim_end_matches('*');
+        let named = |n: &&str| src.contains(&format!("{n}{{{env}}}"));
+        is_verbatim(name) || name == "alltt" || NAMES.iter().any(named)
+    })
+}
+
 /// `r` taken out of `src`. A line of a paragraph that has nothing left goes too, a space in its
 /// place: blank, it would end the paragraph.
 pub fn cut(src: &str, r: Range<usize>) -> Edit {
@@ -1021,21 +1036,23 @@ pub fn cut(src: &str, r: Range<usize>) -> Edit {
     let (range, text, caret) = match (above, below) {
         (Some(a), Some(b))
             if goes_on(a.rsplit('\n').next().unwrap(), "\\begin{")
-                && goes_on(b.split('\n').next().unwrap(), "\\end{") =>
+                && goes_on(b.split('\n').next().unwrap(), "\\end{")
+                && !in_listing(src, r.start) =>
         {
-            // (a comment keeps its line end)
-            match preamble::commented(src, a.len()) {
-                true => (r.start..src.len() - b.len(), " ", r.start),
-                false => (a.len()..r.end, " ", a.len() + 1),
-            }
+            let glue = apart(&src[..=a.len()], b.trim_start());
+            // (a comment keeps its line end, and so does an `\end`: packages drop what is after it)
+            let keeps = preamble::commented(src, a.len())
+                || a.rsplit('\n').next().unwrap().contains("\\end{");
+            let range = match keeps {
+                true => r.start..src.len() - b.len(),
+                false => a.len()..r.end,
+            };
+            let caret = range.start + glue.len() + usize::from(!keeps);
+            (range, format!("{glue} "), caret)
         }
-        _ => (r.clone(), "", r.start),
+        _ => (r.clone(), String::new(), r.start),
     };
-    Edit {
-        range,
-        text: text.into(),
-        caret,
-    }
+    Edit { range, text, caret }
 }
 
 /// The markup in `lo..hi` of `src` whose other half is outside, in order: the `}` of a group opened
@@ -1392,7 +1409,12 @@ pub fn apart_from(before: &str, start: usize, next: &str) -> &'static str {
             return "{}";
         }
     }
-    if !next.trim_start_matches(blank).starts_with(['[', '*']) {
+    let mut after = next.trim_start_matches(blank);
+    while after.starts_with('%') {
+        after = after.split_once('\n').map_or("", |(_, l)| l);
+        after = after.trim_start_matches(blank);
+    }
+    if !after.starts_with(['[', '*']) {
         return "";
     }
     let Some(end) = looked_past(before) else {
@@ -2679,6 +2701,42 @@ mod tests {
                 "\\begin{center}\n|Gone.|\n\\end{center}",
                 "\\begin{center}\n|\n\\end{center}",
             ),
+        ] {
+            assert_eq!(del(src), want, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_left_with_nothing_keeps_a_line_end_that_counts() {
+        // in a listing each is printed, also in one the paper has its own name for
+        for env in ["lstlisting", "Verbatim*", "comment", "alltt", "python"] {
+            let doc = |code: &str| {
+                format!(
+                    "\\lstnewenvironment{{python}}{{}}{{}}\n\\begin{{{env}}}\n{code}\n\\end{{{env}}}"
+                )
+            };
+            assert_eq!(del(&doc("a();\n|b();|\nc();")), doc("a();\n|\nc();"));
+        }
+        for (src, want) in [
+            // some packages drop what comes after an `\end` on its line, or stop
+            (
+                "\\end{verbatim}\n|Gone.|\nTwo words.",
+                "\\end{verbatim}\n| Two words.",
+            ),
+            (
+                "One \\end{center}\n|Gone.|\nTwo.",
+                "One \\end{center}\n| Two.",
+            ),
+            // an option of a line break or an item is what comes after the empty line too
+            ("One.\\\\\n|Gone.|\n[x] two.", "One.\\\\{} |\n[x] two."),
+            ("One.\\\\\n|Gone.|\n *x two.", "One.\\\\{} |\n *x two."),
+            ("\\item\n|Gone.|\n[x] two", "\\item{} |\n[x] two"),
+            ("\\\\ % a\n|Gone.|\n[x] two.", "\\\\ % a\n{}| [x] two."),
+            (
+                "One.\\\\\n|Gone.|\n% a\n[x] two.",
+                "One.\\\\{} |\n% a\n[x] two.",
+            ),
+            ("One.\\\\\n|Gone.|\nTwo.", "One.\\\\ |\nTwo."),
         ] {
             assert_eq!(del(src), want, "{src:?}");
         }

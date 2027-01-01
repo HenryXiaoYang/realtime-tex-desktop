@@ -3607,6 +3607,66 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A line emptied and written again stands where its line end counts: in a listing, after an
+    /// `\end`, and before a bracket.
+    #[gpui_kit::test]
+    fn a_line_written_again_stays_where_it_was(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-again-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (text, left, again) in [
+                (
+                    "\\begin{lstlisting}\na();\n#\nb();\n\\end{lstlisting}",
+                    "\\begin{lstlisting}\na();\n\nb();\n\\end{lstlisting}",
+                    "\\begin{lstlisting}\na();\nz|\nb();\n\\end{lstlisting}",
+                ),
+                (
+                    "\\begin{verbatim}\na\n\\end{verbatim}\n#\nTwo words.",
+                    "\\begin{verbatim}\na\n\\end{verbatim}\n Two words.",
+                    "\\begin{verbatim}\na\n\\end{verbatim}\nz| Two words.",
+                ),
+                (
+                    "One.\\\\\n#\n[x] two.",
+                    "One.\\\\{} \n[x] two.",
+                    "One.\\\\{} z|\n[x] two.",
+                ),
+                (
+                    "One.\\\\ % a\n#\n[x] two.",
+                    "One.\\\\ % a\n{} [x] two.",
+                    "One.\\\\ % a\n{}z| [x] two.",
+                ),
+            ] {
+                // its last letter, a selection, and Replace All with nothing
+                for gone in ["G", "Gone", ""] {
+                    // (this page maps no letter of a listing)
+                    if gone == "G" && text.contains("{lstlisting}") {
+                        continue;
+                    }
+                    let line = if gone.is_empty() { "Gone" } else { gone };
+                    write(d, &text.replace('#', &format!("{line}|")), cx);
+                    if gone.is_empty() {
+                        d.open_find(true, window, cx);
+                        let all = [body_of(d)];
+                        let matches = crate::document::find::find(&d.source, &all, line, true);
+                        d.find.as_mut().unwrap().matches = matches;
+                        d.replace_all(cx);
+                        assert_eq!(&d.source[body_of(d)], left, "{text}");
+                        continue;
+                    }
+                    if gone.len() > 1 {
+                        let c = d.caret.as_mut().unwrap();
+                        c.anchor = Some(c.off - gone.len());
+                    }
+                    d.delete(true, cx);
+                    assert_eq!(&d.source[body_of(d)], left, "{text}");
+                    d.type_text("z", false, cx);
+                    assert_eq!(with_caret(d), again, "{text}");
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The menu of accents (a key held down) gives the letter it replaces in UTF-16 units of the
     /// whole text: no other letter changes, whatever is written before it.
     #[gpui_kit::test]
