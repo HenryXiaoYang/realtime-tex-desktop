@@ -3689,6 +3689,30 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Backspace takes the sign before the caret also where the page has little else to go by.
+    #[gpui_kit::test]
+    #[ignore = "bug A30: Backspace does nothing after a list's only letter or a leading tie"]
+    fn backspace_takes_a_lone_sign(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-lone-sign-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, _, cx| {
+            let list = |item| format!("\\begin{{itemize}}\n\\item {item}\n\\end{{itemize}}");
+            let cases = [
+                // (what goes well today)
+                (list("ab|"), list("a|")),
+                (list("d|"), list("|")),
+                ("~|ab".into(), "|ab".into()),
+            ];
+            let left = cases.clone().map(|(text, _)| {
+                write(d, &text, cx);
+                d.delete(true, cx);
+                with_caret(d)
+            });
+            assert_eq!(left, cases.map(|c| c.1));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A colour picked at the caret is that of the words typed next, and of no others.
     #[gpui_kit::test]
     fn a_colour_at_the_caret_takes_the_next_words(cx: &mut TestAppContext) {
