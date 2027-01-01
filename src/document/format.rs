@@ -1415,9 +1415,9 @@ fn bare_text(src: &str, block: Range<usize>, unalign: bool) -> [&str; 3] {
 /// becomes `\maketitle` (or goes, when the document already makes its title).
 pub fn set_style(src: &str, block: Range<usize>, style: Style) -> Option<Fmt> {
     let [head, title, after] = bare_text(src, block.clone(), style != Style::Normal);
-    // (a word right after the heading stays apart from its title)
+    // (a word right after the heading stays apart from its title, a full stop does not)
     let joined = after.is_empty()
-        || after.starts_with(|c: char| c.is_whitespace() || "%~".contains(c))
+        || after.starts_with(|c: char| c.is_whitespace() || "%~.,;:!?)]’”…".contains(c))
         || after.starts_with("\\label");
     let text = [title, if joined { "" } else { " " }, after].concat();
     // a heading, a quote or a title holds running text: an environment (a list, a figure, a
@@ -2375,6 +2375,20 @@ c &=& d
         let at = src.find(run_in).unwrap();
         let title = set_style(&src, at..at + run_in.len(), Style::Title);
         assert!(title.is_none_or(|t| t.text.contains(text)));
+    }
+
+    #[test]
+    fn a_heading_made_text_has_no_space_before_a_sign() {
+        for (after, want) in [
+            (". We ran it.", "Setup. We ran it."),
+            (": we ran it.", "Setup: we ran it."),
+            ("We ran it.", "Setup We ran it."),
+            ("(we ran it)", "Setup (we ran it)"),
+        ] {
+            let src = format!("\\paragraph{{Setup}}{after}");
+            let f = set_style(&src, 0..src.len(), Style::Normal).unwrap();
+            assert_eq!(f.text, want);
+        }
     }
 
     #[test]
