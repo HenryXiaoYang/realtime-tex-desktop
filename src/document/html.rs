@@ -2,15 +2,71 @@
 // bold, italic, underline, links, headings, paragraphs, line breaks, lists, code, super- and
 // subscripts, and the inline styles editors write them with — and everything else becomes
 // plain text. No HTML library: the clipboard's HTML is small and only these tags matter.
+use super::caret::apart;
 use super::scan::escape;
+
+/// An open tag.
+struct Tag {
+    name: String,
+    /// What ends its block in the TeX, when it is one.
+    close: Option<&'static str>,
+    /// What begins each command its text is in.
+    formats: Vec<String>,
+}
+
+/// Text in commands that each take one paragraph only: they begin where there is text, and where a
+/// block begins or ends within them they end, and begin again after it.
+#[derive(Default)]
+struct Out {
+    tex: String,
+    /// How many of the open formats, from the outermost, have begun.
+    begun: usize,
+}
+
+impl Out {
+    /// The formats begun end, but for the first `keep`.
+    fn end_formats(&mut self, keep: usize) {
+        let ends = self.begun.saturating_sub(keep);
+        self.tex.push_str(&"}".repeat(ends));
+        self.begun -= ends;
+    }
+
+    /// The edge of a block.
+    fn edge(&mut self, tex: &str) {
+        self.end_formats(0);
+        self.tex.push_str(tex);
+    }
+
+    fn text(&mut self, tex: &str, open: &[Tag]) {
+        if !tex.trim().is_empty() {
+            let formats: Vec<_> = open.iter().flat_map(|t| &t.formats).collect();
+            for f in &formats[self.begun..] {
+                self.tex.push_str(f);
+            }
+            self.begun = formats.len();
+            // (`\\` and `\item` take a `[` for theirs)
+            self.tex.push_str(apart(&self.tex, tex));
+        }
+        self.tex.push_str(tex);
+    }
+
+    /// A line break, where there is a line to end.
+    fn line_break(&mut self) {
+        let text = self.tex.trim_end();
+        let starts =
+            text.is_empty() || self.tex[text.len()..].contains("\n\n") || text.ends_with("\\item");
+        if !starts {
+            self.tex.push_str("\\\\\n");
+        }
+    }
+}
 
 /// `html` as TeX, with the packages it needs (hyperref for links).
 pub fn html_to_tex(html: &str) -> (String, Vec<&'static str>) {
-    let mut out = String::new();
+    let mut out = Out::default();
     let mut packages = vec![];
-    // open tags: their name and what closes them in the TeX
-    let mut open: Vec<(String, String)> = vec![];
-    let mut pre = 0;
+    let mut open: Vec<Tag> = vec![];
+    let mut pre = false;
     let mut i = 0;
     let b = html.as_bytes();
     while i < html.len() {
@@ -30,9 +86,9 @@ pub fn html_to_tex(html: &str) -> (String, Vec<&'static str>) {
             let name = name.to_ascii_lowercase();
             // preformatted text is shown as it is: a tag in it is not markup (`<pre><code>`), but
             // a line break, and `</pre>` ends it
-            if pre > 0 && !(closing && name == "pre") {
+            if pre && !(closing && name == "pre") {
                 if name == "br" && !closing {
-                    out.push('\n');
+                    out.tex.push('\n');
                 }
                 continue;
             }
@@ -49,70 +105,15 @@ pub fn html_to_tex(html: &str) -> (String, Vec<&'static str>) {
                 continue;
             }
             if closing {
-                if let Some(k) = open.iter().rposition(|(n, _)| *n == name) {
-                    while open.len() > k {
-                        let (n, close) = open.pop().unwrap();
-                        if n == "pre" && close.contains("verbatim") {
-                            pre -= 1;
-                        }
-                        out.push_str(&close);
-                    }
+                if let Some(k) = open.iter().rposition(|t| t.name == name) {
+                    close_tags(&mut out, &mut open, k);
+                    pre &= name != "pre";
                 }
                 continue;
             }
             let style = attr(attrs, "style")
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            let (opener, closer) = match name.as_str() {
-                "b" | "strong" => ("\\textbf{".to_string(), "}".to_string()),
-                "i" | "em" | "cite" => ("\\textit{".into(), "}".into()),
-                "u" | "ins" => ("\\underline{".into(), "}".into()),
-                "code" | "tt" | "kbd" | "samp" => ("\\texttt{".into(), "}".into()),
-                // (verbatim cannot stand in another command's argument: there, plain monospace)
-                "pre" if open.iter().any(|(_, c)| c.contains('}')) => {
-                    ("\\texttt{".into(), "}".into())
-                }
-                "pre" => {
-                    pre += 1;
-                    (
-                        "\n\n\\begin{verbatim}\n".into(),
-                        "\n\\end{verbatim}\n\n".into(),
-                    )
-                }
-                "sup" => ("\\textsuperscript{".into(), "}".into()),
-                "sub" => ("\\textsubscript{".into(), "}".into()),
-                "a" => match attr(attrs, "href").filter(|h| !h.starts_with('#')) {
-                    Some(h) => {
-                        if !packages.contains(&"hyperref") {
-                            packages.push("hyperref");
-                        }
-                        (
-                            format!("\\href{{{}}}{{", h.replace('%', "\\%").replace('#', "\\#")),
-                            "}".into(),
-                        )
-                    }
-                    None => (String::new(), String::new()),
-                },
-                "h1" => ("\n\n\\section{".into(), "}\n\n".into()),
-                "h2" => ("\n\n\\subsection{".into(), "}\n\n".into()),
-                "h3" => ("\n\n\\subsubsection{".into(), "}\n\n".into()),
-                "h4" | "h5" | "h6" => ("\n\n\\paragraph{".into(), "}\n\n".into()),
-                "p" | "div" | "blockquote" | "tr" => ("\n\n".into(), "\n\n".into()),
-                "ul" => ("\n\n\\begin{itemize}".into(), "\n\\end{itemize}\n\n".into()),
-                "ol" => (
-                    "\n\n\\begin{enumerate}".into(),
-                    "\n\\end{enumerate}\n\n".into(),
-                ),
-                "li" => ("\n  \\item ".into(), String::new()),
-                "td" | "th" => (" ".into(), " ".into()),
-                "br" => {
-                    out.push_str("\\\\\n");
-                    continue;
-                }
-                _ => (String::new(), String::new()),
-            };
-            // bold, italic and underline written as styles (Word, Google Docs, browsers)
-            let (mut o, mut c) = (opener, closer);
             let has = |k: &str, vs: &[&str]| {
                 style.split(';').any(|d| {
                     d.split_once(':').is_some_and(|(p, v)| {
@@ -120,50 +121,119 @@ pub fn html_to_tex(html: &str) -> (String, Vec<&'static str>) {
                     })
                 })
             };
+            // what a heading is in takes one paragraph: a block in it is none of its own
+            let in_heading = open.iter().any(|t| t.close == Some(HEADING_END));
+            let mut formats: Vec<String> = vec![];
+            let mut block = None;
+            let mut format = |f: &str| formats.push(f.into());
+            match name.as_str() {
+                // (Google Docs has all that it copies in a `<b>` of normal weight)
+                "b" | "strong" if has("font-weight", LIGHT) => {}
+                "b" | "strong" => format("\\textbf{"),
+                "i" | "em" | "cite" if has("font-style", &["normal"]) => {}
+                "i" | "em" | "cite" => format("\\textit{"),
+                "u" | "ins" => format("\\underline{"),
+                "code" | "tt" | "kbd" | "samp" => format("\\texttt{"),
+                // (verbatim cannot stand in another command's argument: there, plain monospace)
+                "pre" if in_heading || open.iter().any(|t| !t.formats.is_empty()) => {
+                    format("\\texttt{")
+                }
+                "pre" => {
+                    pre = true;
+                    block = Some(("\n\n\\begin{verbatim}\n", "\n\\end{verbatim}\n\n"));
+                }
+                "sup" => format("\\textsuperscript{"),
+                "sub" => format("\\textsubscript{"),
+                "a" => {
+                    if let Some(h) = attr(attrs, "href").filter(|h| !h.starts_with('#')) {
+                        if !packages.contains(&"hyperref") {
+                            packages.push("hyperref");
+                        }
+                        let h = h.replace('%', "\\%").replace('#', "\\#");
+                        format(&format!("\\href{{{h}}}{{"));
+                    }
+                }
+                "h1" => block = Some(("\n\n\\section{", HEADING_END)),
+                "h2" => block = Some(("\n\n\\subsection{", HEADING_END)),
+                "h3" => block = Some(("\n\n\\subsubsection{", HEADING_END)),
+                "h4" | "h5" | "h6" => block = Some(("\n\n\\paragraph{", HEADING_END)),
+                "p" | "div" | "blockquote" | "tr" => block = Some(("\n\n", "\n\n")),
+                "ul" => block = Some(("\n\n\\begin{itemize}", "\n\\end{itemize}\n\n")),
+                "ol" => block = Some(("\n\n\\begin{enumerate}", "\n\\end{enumerate}\n\n")),
+                "li" => block = Some(("\n  \\item ", "")),
+                "td" | "th" => out.tex.push(' '),
+                "br" => {
+                    out.line_break();
+                    continue;
+                }
+                _ => {}
+            };
+            // bold, italic and underline written as styles (Word, Google Docs, browsers)
             if !matches!(
                 name.as_str(),
                 "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
             ) && has("font-weight", &["bold", "600", "700", "800", "900"])
             {
-                o.push_str("\\textbf{");
-                c.insert(0, '}');
+                format("\\textbf{");
             }
             if !matches!(name.as_str(), "i" | "em") && has("font-style", &["italic"]) {
-                o.push_str("\\textit{");
-                c.insert(0, '}');
+                format("\\textit{");
             }
             if name != "u" && has("text-decoration", &["underline"]) {
-                o.push_str("\\underline{");
-                c.insert(0, '}');
+                format("\\underline{");
             }
-            out.push_str(&o);
-            // void elements close at once
-            if ["img", "hr", "meta", "link", "input", "col", "wbr"].contains(&name.as_str()) {
-                out.push_str(&c);
-            } else {
-                open.push((name, c));
+            if in_heading && block.is_some() {
+                block = Some((" ", " "));
+            }
+            if let Some((begin, _)) = block {
+                out.edge(begin);
+            }
+            // (void elements close at once, with no text)
+            if !["img", "hr", "meta", "link", "input", "col", "wbr"].contains(&name.as_str()) {
+                let close = block.map(|b| b.1);
+                open.push(Tag {
+                    name,
+                    close,
+                    formats,
+                });
             }
             continue;
         }
         // text up to the next tag
         let next = html[i..].find('<').map_or(html.len(), |j| i + j);
         let text = decode(&html[i..next]);
-        if pre > 0 {
+        if pre {
             // (the one line verbatim cannot hold)
-            out.push_str(&text.replace("\\end{verbatim}", "\\end{verbatim }"));
+            out.tex
+                .push_str(&text.replace("\\end{verbatim}", "\\end{verbatim }"));
         } else {
             let squashed: String = text
                 .split(|c: char| c.is_whitespace() && c != '\u{a0}')
                 .collect::<Vec<_>>()
                 .join(" ");
-            out.push_str(&escape(&squashed));
+            out.text(&escape(&squashed), &open);
         }
         i = next;
     }
-    while let Some((_, close)) = open.pop() {
-        out.push_str(&close);
+    close_tags(&mut out, &mut open, 0);
+    (tidy(&out.tex), packages)
+}
+
+const HEADING_END: &str = "}\n\n";
+
+/// Weights that are not bold.
+const LIGHT: &[&str] = &["normal", "lighter", "1", "2", "3", "4", "5"];
+
+/// The tags from the `from`th on closed.
+fn close_tags(out: &mut Out, open: &mut Vec<Tag>, from: usize) {
+    while open.len() > from
+        && let Some(tag) = open.pop()
+    {
+        out.end_formats(open.iter().map(|t| t.formats.len()).sum());
+        if let Some(close) = tag.close {
+            out.edge(close);
+        }
     }
-    (tidy(&out), packages)
 }
 
 /// The value of attribute `name` in a tag's attributes.
@@ -240,15 +310,9 @@ fn decode(s: &str) -> String {
     out
 }
 
-/// Blank lines at most one in a row, no empty formatting, no spaces at line ends.
+/// Blank lines at most one in a row, no spaces at line ends.
 fn tidy(tex: &str) -> String {
-    let mut t = tex.to_string();
-    for empty in ["\\textbf{}", "\\textit{}", "\\underline{}", "\\texttt{}"] {
-        while t.contains(empty) {
-            t = t.replace(empty, "");
-        }
-    }
-    let lines: Vec<&str> = t.lines().map(str::trim_end).collect();
+    let lines: Vec<&str> = tex.lines().map(str::trim_end).collect();
     let mut out = String::new();
     let mut blank = 0;
     for l in lines {
@@ -336,9 +400,34 @@ mod tests {
         assert_eq!(tex("<meta charset='utf-8'><span>plain</span>"), "plain");
     }
 
+    #[test]
+    fn a_format_over_blocks_is_on_the_text_of_each() {
+        for (html, want) in [
+            (
+                "<b><p>One</p>\n<p>Two</p></b> three",
+                "\\textbf{One}\n\n\\textbf{Two}\n\nthree",
+            ),
+            (
+                "<i>a <b>b</b><ul><li>c</li><li><br>d</li></ul></i>",
+                "\\textit{a \\textbf{b}}\n\n\\begin{itemize}\n\\item \\textit{c}\n\\item \\textit{d}\n\\end{itemize}",
+            ),
+            (
+                "<p style='font-weight:bold'>A</p><p>B</p>",
+                "\\textbf{A}\n\nB",
+            ),
+            ("<h1><p>One</p><p>two</p></h1>", "\\section{ One  two }"),
+            ("<p>a<br>[1] b</p><p><br>c</p>", "a\\\\\n{}[1] b\n\nc"),
+            (
+                "<ul><li>[1] b</li></ul>",
+                "\\begin{itemize}\n\\item {}[1] b\n\\end{itemize}",
+            ),
+        ] {
+            assert_eq!(tex(html), want, "{html}");
+        }
+    }
+
     /// Google Docs wraps what it copies in a `<b>` that is not bold.
     #[test]
-    #[ignore = "bug A18: a paste from Google Docs is one \\textbf{} over its paragraphs"]
     fn a_paste_from_docs_is_not_all_bold() {
         let docs = |inner: &str| {
             format!(

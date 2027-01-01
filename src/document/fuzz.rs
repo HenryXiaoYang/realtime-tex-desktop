@@ -46,39 +46,7 @@ impl Rng {
 /// The live bugs found here: how the failures they make start, and what must be in the input for it
 /// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
 /// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
-const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
-    (
-        "A18",
-        "html_to_tex: a paragraph ends in a command's argument",
-        a_block_in_a_format,
-    ),
-    (
-        "A18",
-        "html_to_tex: a paragraph starts with a line break",
-        |h| h.contains("<br"),
-    ),
-];
-
-fn any(_: &str) -> bool {
-    true
-}
-
-fn a_note(src: &str) -> bool {
-    src.lines().any(|l| comment_start(l).is_some())
-}
-
-/// Something is opened that formats words, and a block or a break comes after it.
-fn a_block_in_a_format(html: &str) -> bool {
-    let formats = [
-        "<h", "<pre", "<b>", "<strong", "<i>", "<em", "<u>", "<code", "<span", "<font",
-    ];
-    let blocks = [
-        "<p", "</p", "<br", "<h", "</h", "<ul", "</ul", "<ol", "</ol", "<li", "</li", "<pre",
-        "</pre", "<table", "<td", "</t", "<div", "</div", "<block", "</block",
-    ];
-    let first = formats.iter().filter_map(|t| html.find(t)).min();
-    first.is_some_and(|i| blocks.iter().any(|t| html[i + 2..].contains(t)))
-}
+const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[];
 
 /// What went wrong, by kind: the shortest input that did it.
 struct Failures {
@@ -2019,7 +1987,6 @@ fn fuzz_parsers() {
 }
 
 #[test]
-#[ignore = "bug A18: `\\textbf{}` over paragraphs, and a paragraph of only `\\\\`"]
 fn fuzz_pasted_blocks_in_bold() {
     parsers(6000, "A18");
 }
