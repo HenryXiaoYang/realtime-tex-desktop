@@ -600,16 +600,25 @@ fn word_at(src: &str, off: usize) -> Option<Range<usize>> {
     Some(start..off + after)
 }
 
-/// `src[r]` without `cuts`, which are in order and apart.
-fn without(src: &str, r: Range<usize>, cuts: &[Range<usize>]) -> String {
+/// `src[r]` without `cuts`, which are in order and apart, and with `gap` for each.
+fn without(src: &str, r: Range<usize>, cuts: &[Range<usize>], gap: &str) -> String {
     let (mut out, mut at) = (String::new(), r.start);
     let from = cuts.partition_point(|c| c.end <= r.start);
     for c in cuts[from..].iter().take_while(|c| c.start < r.end) {
         out.push_str(&src[at..c.start.max(at)]);
+        out.push_str(gap);
         at = c.end;
     }
     out.push_str(&src[at.min(r.end)..r.end]);
     out
+}
+
+/// `text` taken out of its command, which `before` and `after` are beside: still apart from a
+/// command's name there, or from the one it ends in (`\LaTeX\textbf{s}` is not `\LaTeXs`).
+fn bared(before: &str, text: &str, after: &str) -> String {
+    let start = caret::apart(before, text);
+    let last = if text.is_empty() { before } else { text };
+    [start, text, caret::apart(last, after)].concat()
 }
 
 /// Take commands `names` off `sel` when all of its text is in their groups: what of those is outside
@@ -670,7 +679,10 @@ fn take_off(src: &str, block: Range<usize>, sel: Range<usize>, names: &[&str]) -
     }
     markup.sort_by_key(|m| m.start);
     let (first, last) = (groups.first()?, groups.last()?);
-    let plain = |r: Range<usize>| without(src, r, &markup);
+    // where markup went, and the ends of the selection
+    const GONE: char = caret::MARK;
+    const EDGE: char = '\u{E002}';
+    let plain = |r: Range<usize>| without(src, r, &markup, &GONE.to_string());
     let sel = match first.start < sel.start {
         true => sel.start.max(first.open + 1)..sel.end,
         false => sel,
@@ -679,7 +691,7 @@ fn take_off(src: &str, block: Range<usize>, sel: Range<usize>, names: &[&str]) -
     if !(first.open < sel.start && sel.end <= first.close) {
         let runs = segments(src, sel.clone(), command(first));
         let whole: Vec<_> = groups.iter().map(|g| g.start..g.close + 1).collect();
-        let bare = |r: &Range<usize>| has_visible(&without(src, r.clone(), &whole));
+        let bare = |r: &Range<usize>| has_visible(&without(src, r.clone(), &whole, ""));
         if runs.is_empty() || runs.iter().any(bare) {
             return None;
         }
@@ -704,19 +716,43 @@ fn take_off(src: &str, block: Range<usize>, sel: Range<usize>, names: &[&str]) -
     let (mut range, mut text) = (sel.clone(), String::new());
     if first.start < sel.start {
         range.start = first.start;
-        text = again(first, first.open + 1..sel.start);
+        text = format!("{GONE}{}", again(first, first.open + 1..sel.start));
     }
-    let from = range.start + text.len();
-    text += &plain(sel.clone());
-    let to = range.start + text.len();
+    text += &format!("{EDGE}{}{EDGE}", plain(sel.clone()));
     if last.close >= sel.end {
         range.end = last.close + 1;
-        text += &again(last, sel.end..last.close);
+        text += &format!("{}{GONE}", again(last, sel.end..last.close));
+    }
+    // what stood beside the markup is not to be read as one command
+    let (mut out, mut edges) = (String::new(), vec![]);
+    for (i, c) in text.char_indices() {
+        let at = range.start + out.len();
+        match c {
+            EDGE => edges.push(at),
+            GONE => {
+                let next = text[i..].trim_start_matches([GONE, EDGE]);
+                let next = if next.is_empty() {
+                    &src[range.end..]
+                } else {
+                    next
+                };
+                let before = if out.is_empty() {
+                    &src[..range.start]
+                } else {
+                    &out
+                };
+                out += caret::apart(before, next);
+                if edges == [at] {
+                    edges = vec![range.start + out.len()];
+                }
+            }
+            c => out.push(c),
+        }
     }
     Some(Fmt {
         range,
-        text,
-        select: from..to,
+        text: out,
+        select: edges[0]..edges[1],
         packages: vec![],
     })
 }
@@ -956,7 +992,9 @@ fn unwrap_commands(text: &str, names: &[&str]) -> String {
             if rest.starts_with(&head) {
                 let open = i + head.len() - 1;
                 if let Some(close) = group_close(text, open) {
-                    out.push_str(&unwrap_commands(&text[open + 1..close], names));
+                    let inner = unwrap_commands(&text[open + 1..close], names);
+                    let inner = bared(&out, &inner, &text[close + 1..]);
+                    out.push_str(&inner);
                     i = close + 1;
                     continue 'scan;
                 }
@@ -977,12 +1015,13 @@ fn clear_color(src: &str, block: Range<usize>, sel: Range<usize>) -> Option<Fmt>
         sel
     };
     let (start, open, close) = enclosing(src, block, sel, |n| n == "textcolor")?;
-    let text = src[open + 1..close].to_string();
-    let select = start..start + text.len();
+    let inner = &src[open + 1..close];
+    let text = bared(&src[..start], inner, &src[close + 1..]);
+    let from = start + caret::apart(&src[..start], inner).len();
     Some(Fmt {
         range: start..close + 1,
         text,
-        select,
+        select: from..from + inner.len(),
         packages: vec![],
     })
 }
@@ -2368,6 +2407,34 @@ c &=& d
                 )
             );
         }
+    }
+
+    #[test]
+    fn a_format_taken_off_beside_a_command_leaves_its_name() {
+        for cmd in ["textbf", "textit", "uline", "sout", "added", "keyterm"] {
+            let off = |marked: &str| {
+                let marked = marked.replace("CMD", cmd);
+                run(&marked, |s, b, r| toggle_inline(s, b, r, cmd)).replace(['[', ']'], "")
+            };
+            for (marked, want) in [
+                ("\\item\\CMD{[heat]}", "\\item heat"),
+                ("\\LaTeX\\CMD{[s]}", "\\LaTeX s"),
+                ("\\CMD{[\\LaTeX]}s", "\\LaTeX s"),
+                ("\\CMD{[\\LaTeX]} is", "\\LaTeX{} is"),
+                ("\\LaTeX\\CMD{\\LARGE [s]}", "\\LaTeX\\LARGE s"),
+                ("a\\CMD{[b]}c", "abc"),
+                ("[\\CMD{\\LaTeX}\\CMD{s}]", "\\LaTeX s"),
+            ] {
+                assert_eq!(off(marked), want, "{marked} with {cmd}");
+            }
+        }
+        // (nor does a colour, or a family in another)
+        let marked = "\\LaTeX\\textcolor{red}{[s]}";
+        assert_eq!(run(marked, |s, b, r| set_color(s, b, r, "")), "\\LaTeX [s]");
+        assert_eq!(
+            unwrap_commands("\\LaTeX\\textsf{s}", &["textsf"]),
+            "\\LaTeX s"
+        );
     }
 
     #[test]
