@@ -279,8 +279,12 @@ impl AppSettings {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        // tests change settings too: never the real file
-        if !cfg!(test) {
+        // tests change settings too: never the real file, and their own only where one asks
+        #[cfg(not(test))]
+        let writes = true;
+        #[cfg(test)]
+        let writes = cx.has_global::<tests::Writes>();
+        if writes {
             let _ = crate::engine::project::write(&path, s);
         }
         Self::apply(cx);
@@ -505,39 +509,51 @@ pub(super) mod tests {
         assert_eq!(s, want);
     }
 
-    /// A slip in a settings file edited by hand, or a choice of a newer version: what the file had
-    /// is still somewhere after the next change is saved.
+    /// There: `AppSettings::set` writes the file in this test.
+    pub(super) struct Writes;
+    impl gpui_kit::Global for Writes {}
+
+    /// A slip in a settings file edited by hand, or a choice of a newer version: what is right in
+    /// the file is still in it, or in one beside it, after the next change is saved.
     #[gpui_kit::test]
     #[ignore = "bug A22: one bad value resets all settings, and the next change writes over the file"]
     fn a_damaged_settings_file_is_kept_aside(cx: &mut TestAppContext) {
         let path = super::file();
+        assert!(path.starts_with(std::env::temp_dir()), "the real settings");
         let folder = path.parent().unwrap();
         std::fs::create_dir_all(folder).unwrap();
-        let start = |text: &str, cx: &mut TestAppContext| {
-            std::fs::write(&path, text).unwrap();
+        cx.set_global(Writes);
+        // (a name of its own each time: the files kept of those before stay)
+        for (i, damage) in [
+            r#""of_a_newer_version": 1, "theme": "dark""#,
+            r#""recent_kept": -1, "theme": "dark""#,
+            r#""on_launch": "of-a-newer-version", "theme": "dark""#,
+            r#""theme": "dark","#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let good = [
+                format!(r#""hide_files": "*.{i}""#),
+                format!(r#""ui_font_size": 1{i}.5"#),
+            ];
+            let text = format!("{{{}, {damage}}}", good.join(", "));
+            std::fs::write(&path, &text).unwrap();
             cx.update(|cx| {
                 crate::ui::init(cx);
                 AppSettings::init(cx);
+                AppSettings::set(cx, |s| s.show_hidden_files = true);
             });
-        };
-        start(r#"{"of_a_newer_version": 1, "hide_files": "*.aux"}"#, cx);
-        assert_eq!(
-            cx.read(|cx| AppSettings::get(cx).hide_files.clone()),
-            "*.aux"
-        );
-        for damaged in [
-            r#"{"recent_kept": -1, "hide_files": "*.aux"}"#,
-            r#"{"on_launch": "of-a-newer-version", "hide_files": "*.aux"}"#,
-            r#"{"hide_files": "*.aux",}"#,
-        ] {
-            start(damaged, cx);
-            // (as `set` does, which writes nothing in tests)
-            cx.read(|cx| crate::engine::project::write(&path, AppSettings::get(cx)).unwrap());
-            let kept = std::fs::read_dir(folder)
-                .unwrap()
-                .flatten()
-                .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t == damaged));
-            assert!(kept, "no file has {damaged}");
+            cx.run_until_parked();
+            for good in good {
+                let kept = std::fs::read_dir(folder)
+                    .unwrap()
+                    .flatten()
+                    .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains(&good)));
+                assert!(kept, "{good} of {text} is in no file");
+            }
+            let now = std::fs::read_to_string(&path).unwrap();
+            assert!(now.contains(r#""show_hidden_files": true"#), "{now}");
         }
         std::fs::remove_file(path).unwrap();
     }

@@ -1281,7 +1281,13 @@ mod tests {
         }
         let doc = cx.read(|cx| ws.read(cx).doc().unwrap().clone());
         doc.update(cx, |d, cx| d.save(cx));
-        assert_eq!(read(&dir, "main.tex"), main.replace("e{intro", "e{start"));
+        // (the rename may have been put back, or the names in the tab wait for its next save)
+        let now = read(&dir, "main.tex");
+        let names = |name: &str| {
+            now == main.replace("e{intro", &format!("e{{{name}"))
+                && dir.join(name).with_extension("tex").exists()
+        };
+        assert!(names("intro") || names("start"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

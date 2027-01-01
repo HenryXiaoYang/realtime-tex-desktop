@@ -415,18 +415,28 @@ mod tests {
             cx.simulate_new_path_selection(|_| Some(out.clone()));
             cx.run_until_parked();
         };
-        let to = |out: &Path| json!({"cmd": "export_pdf", "out": out});
+        // (rtex may be told another place than the one the PDF ends up in)
+        let exported = |ch: &str, to: &Path, cx: &mut VisualTestContext| {
+            let sent = sent(cx);
+            assert_eq!(sent[0], set("ch.tex", ch));
+            assert_eq!((sent.len(), &sent[1]["cmd"]), (2, &json!("export_pdf")));
+            let path = sent[1]["out"].as_str().map(str::to_string);
+            std::fs::write(path.as_ref().unwrap(), crate::ui::editor::blank_pdf(1)).unwrap();
+            let done = Msg::Exported { path, ok: true };
+            main.update_in(cx, |d, window, cx| d.on_msg(done, window, cx));
+            cx.run_until_parked();
+            assert!(to.exists());
+        };
         sent(cx);
 
         ch.update(cx, |d, cx| d.swap("Old", "New", cx));
         export(cx);
         choose(cx);
-        assert_eq!(sent(cx), [set("ch.tex", "New.\n"), to(&out)]);
+        exported("New.\n", &out, cx);
 
         ch.update(cx, |d, cx| d.swap("New", "Last", cx));
         assert!(main.update_in(cx, |d, window, cx| d.export_for_quit(window, cx)));
-        let pdf = root.join("main.pdf");
-        assert_eq!(sent(cx), [set("ch.tex", "Last.\n"), to(&pdf)]);
+        exported("Last.\n", &root.join("main.pdf"), cx);
 
         // Chapter Only switched on while the dialog is up, and before
         export(cx);

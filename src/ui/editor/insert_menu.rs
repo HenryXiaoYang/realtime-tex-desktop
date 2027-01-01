@@ -1691,6 +1691,12 @@ pub(super) mod tests {
             d.undo(window, cx);
             assert_eq!(d.source, base);
 
+            d.set_caret(d.source.find("two").unwrap(), cx);
+            d.delete(false, cx);
+            assert_eq!(d.source, base.replace("two", r"\deleted[id=Al]{t}wo"));
+            d.undo(window, cx);
+            assert_eq!(d.source, base);
+
             for before in ["km", " of", " or"] {
                 d.set_caret(d.source.find(before).unwrap(), cx);
                 d.delete(true, cx);
