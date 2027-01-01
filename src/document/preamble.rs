@@ -277,6 +277,23 @@ mod tests {
     }
 
     #[test]
+    fn a_package_goes_without_what_shares_its_line() {
+        let line = "\\usepackage{amsmath}\\usepackage{graphicx} % maths\n\\begin{document}";
+        for (name, left) in [
+            (
+                "amsmath",
+                "\\usepackage{graphicx} % maths\n\\begin{document}",
+            ),
+            (
+                "graphicx",
+                "\\usepackage{amsmath} % maths\n\\begin{document}",
+            ),
+        ] {
+            assert_eq!(apply(line, remove_package(line, name).unwrap()), left);
+        }
+    }
+
+    #[test]
     fn measures_lengths_the_page_is_drawn_in() {
         assert_eq!(length_mm("2cm"), Some(20.0));
         assert_eq!(length_mm(" 1in "), Some(25.4));

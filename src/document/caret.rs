@@ -1832,6 +1832,19 @@ mod tests {
         assert!(item_at("\\begin{itemize}\\itemsep0pt x", 20).is_none());
     }
 
+    const NESTED: &str = "\\begin{itemize}\n  \\item one\n  \\begin{enumerate}\n    \\item two\n  \\end{enumerate}\n  \\item three\n\\end{itemize}";
+
+    #[test]
+    fn an_item_with_a_list_in_it_ends_after_that_list() {
+        let it = item_at(NESTED, NESTED.find("one").unwrap()).unwrap();
+        assert_eq!(it.list, 0..NESTED.len());
+        assert!(!it.last);
+        assert_eq!(
+            &NESTED[it.text],
+            "one\n  \\begin{enumerate}\n    \\item two\n  \\end{enumerate}"
+        );
+    }
+
     #[test]
     fn enter_adds_an_item_and_leaves_on_an_empty_one() {
         let off = LIST.find("one").unwrap() + 3;
@@ -1873,6 +1886,16 @@ mod tests {
         // the first item cannot nest
         let it = item_at(LIST, LIST.find("one").unwrap()).unwrap();
         assert!(indent_item(LIST, &it, 0).is_none());
+    }
+
+    #[test]
+    fn tab_after_a_nested_list_joins_that_list() {
+        let off = NESTED.find("three").unwrap();
+        let it = item_at(NESTED, off).unwrap();
+        assert_eq!(
+            apply(NESTED, &indent_item(NESTED, &it, off).unwrap()),
+            "\\begin{itemize}\n  \\item one\n  \\begin{enumerate}\n    \\item two\n    \\item |three\n  \\end{enumerate}\n\\end{itemize}"
+        );
     }
 
     #[test]
@@ -2201,6 +2224,15 @@ mod tests {
         let hi = src.rfind('|').unwrap() - 1;
         let s = src.replacen('|', "", 2);
         apply(&s, &delete_range(&s, lo, hi))
+    }
+
+    #[test]
+    fn a_brace_in_a_comment_is_not_kept() {
+        assert_eq!(
+            del("\\textbf{|one % old}\ntwo |three} four"),
+            "\\textbf{|three} four"
+        );
+        assert_eq!(del("a |b % {x\nc| d"), "a | d");
     }
 
     #[test]

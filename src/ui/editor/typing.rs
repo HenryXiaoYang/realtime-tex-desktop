@@ -3275,7 +3275,7 @@ pub(super) mod tests {
                 let base = d.source.clone();
                 let (mut seen, mut key) = (vec![base.clone()], "");
                 for step in 0..80 {
-                    // (bug Ntyping-1: Undo can leave the caret inside a command's name)
+                    // (bug A29: Undo can leave the caret inside a command's name)
                     let undone = key == "undo";
                     if undone || rnd(3) == 0 {
                         catch_up(d);
@@ -3294,7 +3294,7 @@ pub(super) mod tests {
                     let line = d.source[..off].rsplit('\n').next().unwrap();
                     let item = line.rfind("\\item").unwrap_or(0);
                     if !line[..item].trim().is_empty() {
-                        // (bug Ntyping-2: an item that does not begin its line)
+                        // (bug A28: an item that does not begin its line)
                         continue;
                     }
                     let said = format!("seed {seed}, step {step}, {key:?} in\n{text}\ngives");
@@ -3396,7 +3396,7 @@ pub(super) mod tests {
 
     /// Undo leaves the caret where the text changed, not inside the command that follows.
     #[gpui_kit::test]
-    #[ignore = "bug Ntyping-1: what is typed after Undo goes into a command's name"]
+    #[ignore = "bug A29: what is typed after Undo goes into a command's name"]
     fn typing_after_undo_stays_out_of_a_command(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-undo-command-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);
@@ -3419,7 +3419,7 @@ pub(super) mod tests {
     /// Backspace at the start of an item, and Enter in an empty one, keep the items before it on
     /// its line.
     #[gpui_kit::test]
-    #[ignore = "bug Ntyping-2: Backspace or Enter in an item deletes those before it on its line"]
+    #[ignore = "bug A28: Backspace or Enter in an item deletes those before it on its line"]
     fn items_on_one_line_keep_their_text(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-one-line-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);

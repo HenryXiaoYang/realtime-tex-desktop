@@ -2109,6 +2109,37 @@ c &=& d
     }
 
     #[test]
+    fn a_comment_at_the_end_of_a_sized_group_keeps_its_line_end() {
+        let huge = run("{\\large [AB] % c\n}", |s, b, r| {
+            set_size(s, b, r, Size::Named("Huge"))
+        });
+        assert_eq!(huge.replace(['[', ']'], ""), "{\\Huge AB % c\n}");
+    }
+
+    #[test]
+    fn each_format_brings_its_package() {
+        for (cmd, package) in [
+            ("sout", Some("ulem")),
+            ("added", Some("changes")),
+            ("deleted", Some("changes")),
+            ("textbf", None),
+        ] {
+            let e = toggle_inline("a word", 0..6, 2..6, cmd).unwrap();
+            assert_eq!(e.packages, Vec::from_iter(package), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_list_taken_off_keeps_the_list_in_it() {
+        let src = "\\begin{itemize}\n  \\item one\n  \\begin{itemize}\n    \\item two\n  \\end{itemize}\n  \\item three\n\\end{itemize}";
+        let off = toggle_list(src, 0..src.len(), src.find("one").unwrap(), "itemize").unwrap();
+        assert_eq!(
+            off.text,
+            "one\n  \\begin{itemize}\n    \\item two\n  \\end{itemize}\n\nthree"
+        );
+    }
+
+    #[test]
     fn lists_toggle() {
         let src = "First para.\n\nSecond para.";
         let e = toggle_list(src, 0..src.len(), 3, "itemize").unwrap();
@@ -2203,6 +2234,19 @@ c &=& d
         assert_eq!(
             out,
             "\\documentclass{article}\n\\title{Intro text}\n\\begin{document}\n\\maketitle\n\\end{document}"
+        );
+    }
+
+    #[test]
+    fn a_title_for_a_paper_that_makes_one_changes_it() {
+        let src = "\\documentclass{article}\n\\title{Old}\n\\begin{document}\n\\maketitle\n\nNew name\n\nText.\n\\end{document}";
+        let b = src.find("New name").unwrap();
+        let t = set_style(src, b..b + 8, Style::Title).unwrap();
+        let mut out = src.to_string();
+        out.replace_range(t.range, &t.text);
+        assert_eq!(
+            out,
+            "\\documentclass{article}\n\\title{New name}\n\\begin{document}\n\\maketitle\n\nText.\n\\end{document}"
         );
     }
 
