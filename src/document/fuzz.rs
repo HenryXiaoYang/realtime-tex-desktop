@@ -765,7 +765,6 @@ fn fuzz_lines_under_a_last_row_with_a_comment() {
 }
 
 #[test]
-#[ignore = "bug A15: S[..], D{..}{..}{..} and *{n}{..} are misread"]
 fn fuzz_columns_of_numbers_and_repeated_columns() {
     tables(4000, "A15");
 }

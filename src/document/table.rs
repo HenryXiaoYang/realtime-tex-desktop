@@ -1,7 +1,7 @@
 // A `tabular` in its source: where each cell's TeX is, and the edits that add and remove rows and
 // columns and size them. Cells are kept as the TeX they are (a `\multicolumn`, a nested
 // environment), so nothing is lost by editing the one beside it.
-use super::scan::{comment_start, is_cmd, uncommented};
+use super::scan::{comment_start, is_cmd, opts_close, uncommented};
 use std::ops::Range;
 
 pub struct Table {
@@ -401,14 +401,12 @@ impl Table {
                 })
                 .collect();
             out.extend(self.clines(src, |a, b| Some((a + 1, b + 1))));
-            let s = &src[self.spec.clone()];
-            let (prefix, first) = spec_cols(s).into_iter().next()?;
-            let at = self.spec.start + prefix.map_or(first.start, |p| p.start);
-            let bar = s[first.end..].starts_with('|');
-            out.push(Change {
-                range: at..at,
-                text: if bar { "l|" } else { "l" }.into(),
-            });
+            let mut spec = self.spelled(src);
+            let (prefix, first) = spec_cols(&spec).into_iter().next()?;
+            let bar = spec[col_end(&spec, first.end)..].starts_with('|');
+            let at = prefix.map_or(first.start, |p| p.start);
+            spec.insert_str(at, if bar { "l|" } else { "l" });
+            out.push(self.set_spec(spec));
             return Some(out);
         };
         if col >= self.width(src) {
@@ -435,15 +433,14 @@ impl Table {
             let moved = |n: usize| if n > col + 1 { n + 1 } else { n };
             Some((moved(a), moved(b)))
         }));
-        let tokens = spec_tokens(&src[self.spec.clone()]);
-        let at = tokens
-            .get(col)
-            .map_or(self.spec.end, |t| self.spec.start + t.end);
-        let bar = src[at..self.spec.end].starts_with('|');
-        out.push(Change {
-            range: at + usize::from(bar)..at + usize::from(bar),
-            text: if bar { "l|" } else { "l" }.into(),
-        });
+        let mut spec = self.spelled(src);
+        let at = match spec_tokens(&spec).get(col) {
+            Some(t) => col_end(&spec, t.end),
+            None => spec.len(),
+        };
+        let bar = spec[at..].starts_with('|');
+        spec.insert_str(at + usize::from(bar), if bar { "l|" } else { "l" });
+        out.push(self.set_spec(spec));
         Some(out)
     }
 
@@ -490,15 +487,24 @@ impl Table {
             let b = if b > col { b - 1 } else { b };
             (a <= b).then_some((a, b))
         }));
-        let tokens = spec_tokens(&src[self.spec.clone()]);
-        let t = tokens.get(col)?.clone();
-        let s = &src[self.spec.clone()];
-        let end = t.end + usize::from(s[t.end..].starts_with('|'));
-        out.push(Change {
-            range: self.spec.start + t.start..self.spec.start + end,
-            text: String::new(),
-        });
+        let mut spec = self.spelled(src);
+        let t = spec_tokens(&spec).get(col)?.clone();
+        let end = col_end(&spec, t.end);
+        let end = end + usize::from(spec[end..].starts_with('|'));
+        spec.replace_range(t.start..end, "");
+        out.push(self.set_spec(spec));
         Some(out)
+    }
+
+    /// The column spec with each column written out: what `*{3}{c}` says for three is changed
+    /// for one.
+    fn spelled(&self, src: &str) -> String {
+        spelled_out(&src[self.spec.clone()])
+    }
+
+    fn set_spec(&self, text: String) -> Change {
+        let range = self.spec.clone();
+        Change { range, text }
     }
 }
 
@@ -506,23 +512,21 @@ impl Table {
     /// Column `col`'s alignment: `l`, `c` or `r` (a plain `p{3cm}` column has none; one set in
     /// `>{\\centering\\arraybackslash}p{3cm}` has it).
     pub fn align(&self, src: &str, col: usize) -> Option<char> {
-        let (prefix, t) = spec_cols(&src[self.spec.clone()]).into_iter().nth(col)?;
-        let text = &src[self.spec.start + t.start..self.spec.start + t.end];
+        let spec = self.spelled(src);
+        let (prefix, t) = spec_cols(&spec).into_iter().nth(col)?;
+        let text = &spec[t];
         if text.len() == 1 {
             return text.chars().next().filter(|c| "lcr".contains(*c));
         }
-        let prefix = prefix?;
-        prefix_align(&src[self.spec.start + prefix.start..self.spec.start + prefix.end])
+        prefix_align(&spec[prefix?])
     }
 
     /// Column `col`'s fixed width in points, when it has one in a unit TeX counts in.
     pub fn col_width(&self, src: &str, col: usize) -> Option<f64> {
-        let (_, t) = spec_cols(&src[self.spec.clone()]).into_iter().nth(col)?;
-        let text = &src[self.spec.start + t.start..self.spec.start + t.end];
-        if !text.starts_with(['p', 'm', 'b']) || text.len() < 3 {
-            return None;
-        }
-        length_pt(&text[2..text.len() - 1])
+        let spec = self.spelled(src);
+        let (_, t) = spec_cols(&spec).into_iter().nth(col)?;
+        let width = spec[t].strip_prefix(['p', 'm', 'b'])?.trim_start();
+        length_pt(width.strip_prefix('{')?.strip_suffix('}')?)
     }
 
     /// Column `col` made `pt` wide (a fixed width keeps its alignment); the packages it needs.
@@ -532,28 +536,19 @@ impl Table {
         col: usize,
         pt: f64,
     ) -> Option<(Change, Vec<&'static str>)> {
-        let (prefix, t) = spec_cols(&src[self.spec.clone()]).into_iter().nth(col)?;
-        let abs = |r: &Range<usize>| self.spec.start + r.start..self.spec.start + r.end;
-        let text = &src[abs(&t)];
+        let mut spec = self.spelled(src);
+        let (prefix, t) = spec_cols(&spec).into_iter().nth(col)?;
         let w = show_pt(pt.max(10.0));
+        let text = &spec[t.clone()];
         if text.starts_with(['p', 'm', 'b']) && text.len() >= 3 {
-            return Some((
-                Change {
-                    range: abs(&t),
-                    text: format!("{}{{{w}}}", &text[..1]),
-                },
-                vec![],
-            ));
+            let new = format!("{}{{{w}}}", &text[..1]);
+            spec.replace_range(t, &new);
+            return Some((self.set_spec(spec), vec![]));
         }
         let letter = text.chars().next().filter(|c| "lcr".contains(*c))?;
-        let from = prefix.as_ref().map_or(t.start, |p| p.start);
-        Some((
-            Change {
-                range: self.spec.start + from..self.spec.start + t.end,
-                text: format!("{}p{{{w}}}", align_prefix(letter)),
-            },
-            vec!["array"],
-        ))
+        let from = prefix.map_or(t.start, |p| p.start);
+        spec.replace_range(from..t.end, &format!("{}p{{{w}}}", align_prefix(letter)));
+        Some((self.set_spec(spec), vec!["array"]))
     }
 
     /// Room kept under row `row` beyond its text, in points (`\\[6pt]`).
@@ -611,7 +606,7 @@ impl Table {
     /// Which of LINES the table has, `rules` being a journal's; "" for lines of its own.
     pub fn lines(&self, src: &str, rules: &[&str; 3]) -> &'static str {
         let slots: Vec<&str> = self.rule_slots(src).into_iter().map(|r| &src[r]).collect();
-        let spec = spelled_out(&src[self.spec.clone()]);
+        let spec = self.spelled(src);
         let bars = spec.matches('|').count();
         let drawn = slots.iter().filter(|s| s.contains("\\")).count();
         let mid = slots.get(1..slots.len() - 1).unwrap_or_default();
@@ -652,7 +647,7 @@ impl Table {
             return None;
         }
         let mut out = vec![];
-        let spec = &spelled_out(&src[self.spec.clone()]);
+        let spec = &self.spelled(src);
         let mut bare = String::new();
         let mut at = 0;
         for (prefix, t) in spec_cols(spec) {
@@ -664,10 +659,7 @@ impl Table {
         }
         bare += &without_bars(&spec[at..]);
         bare += if style == "all" { "|" } else { "" };
-        out.push(Change {
-            range: self.spec.clone(),
-            text: bare,
-        });
+        out.push(self.set_spec(bare));
         let own_lines = src[self.body.clone()].contains('\n');
         let indent = match self.rows.first() {
             Some(r) if own_lines => indent_of(src, r.start),
@@ -809,7 +801,7 @@ impl Table {
     /// The columns in `cols` aligned `a` (`l`, `c` or `r`), a fixed width kept; whether that takes
     /// the `array` package. None where one cannot be.
     pub fn set_align(&self, src: &str, cols: Range<usize>, a: char) -> Option<(Change, bool)> {
-        let mut spec = spelled_out(&src[self.spec.clone()]);
+        let mut spec = self.spelled(src);
         let mut array = false;
         // from the last, so that the places of the others stay
         for (prefix, t) in spec_cols(&spec).get(cols)?.iter().rev() {
@@ -838,8 +830,7 @@ impl Table {
                 return None;
             }
         }
-        let range = self.spec.clone();
-        Some((Change { range, text: spec }, array))
+        Some((self.set_spec(spec), array))
     }
 }
 
@@ -944,15 +935,28 @@ fn spec_cols(spec: &str) -> Vec<(Option<Range<usize>>, Range<usize>)> {
     while i < spec.len() {
         let c = spec[i..].chars().next().unwrap_or(' ');
         let mut end = i + c.len_utf8();
-        if matches!(c, '|' | ' ') {
+        if c == '|' || c.is_whitespace() {
             i = end;
             continue;
         }
-        // `p{3cm}`, `@{}`: the group belongs to the letter
-        if spec[end..].starts_with('{')
-            && let Some(close) = group_end(spec, end)
-        {
+        if c == '%' {
+            i = spec[i..].find('\n').map_or(spec.len(), |n| i + n);
+            continue;
+        }
+        // `p{3cm}`, `D{.}{.}{2}`, `S[table-format=1.2]`: what follows belongs to the letter
+        loop {
+            let open = spec.len() - spec[end..].trim_start().len();
+            let close = match spec.as_bytes().get(open) {
+                Some(b'{') => group_end(spec, open),
+                Some(b'[') => opts_close(spec, open),
+                _ => None,
+            };
+            let Some(close) = close else { break };
             end = close + 1;
+            // (these take one)
+            if matches!(c, '>' | '<' | '@' | '!') {
+                break;
+            }
         }
         match c {
             '>' => prefix = Some(i..end),
@@ -963,6 +967,14 @@ fn spec_cols(spec: &str) -> Vec<(Option<Range<usize>>, Range<usize>)> {
         i = end;
     }
     out
+}
+
+/// Where the column of a spec whose letter and arguments end at `at` does, with the `<{…}` after it.
+fn col_end(spec: &str, at: usize) -> usize {
+    let group = spec[at..]
+        .starts_with("<{")
+        .then(|| group_end(spec, at + 1));
+    group.flatten().map_or(at, |close| col_end(spec, close + 1))
 }
 
 /// The alignment a `>{…}` prefix sets: `l`, `c` or `r`.
@@ -1224,7 +1236,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A15: a column is put in the middle of `S[..]`, `D{.}{.}{2}` or `*{3}{c}`"]
     fn a_column_goes_beside_one_with_arguments() {
         let (s, d) = ("S[table-format=1.2]", "D{.}{.}{2}");
         let (add, cut) = (Table::insert_col, Table::del_col);
@@ -1255,6 +1266,33 @@ mod tests {
             let out = apply(&src, table(&src).set_lines(&src, "all", &BOOKTABS).unwrap());
             assert_eq!(out[table(&out).spec], *want);
         }
+    }
+
+    #[test]
+    fn a_column_goes_beside_one_with_a_comment_or_an_ending() {
+        let (add, cut) = (Table::insert_col, Table::del_col);
+        let lines = "\n  l % name, text\n  S[table-format=1.2] % value\n";
+        for (spec, act, col, want) in [
+            (
+                lines,
+                add as fn(&_, &_, _) -> _,
+                1,
+                "\n  ll % name, text\n  S[table-format=1.2] % value\n",
+            ),
+            (lines, cut, 1, "\n  l % name, text\n   % value\n"),
+            ("l<{\\%}|w{c}{2cm}|", add, 1, "l<{\\%}|l|w{c}{2cm}|"),
+            ("l<{\\%}|w{c}{2cm}|", cut, 0, "w{c}{2cm}|"),
+        ] {
+            let src = format!("\\begin{{tabular}}{{{spec}}}\n  1 & 2 \\\\\n\\end{{tabular}}");
+            let out = apply(&src, act(&table(&src), &src, col).unwrap());
+            assert_eq!(out[table(&out).spec], *want, "{spec}");
+        }
+        let (mut src, wide) = (
+            format!("\\begin{{tabular}}{{{lines}}} 1 & 2 \\end{{tabular}}"),
+            "p {3cm}",
+        );
+        src = src.replace("S[table-format=1.2]", wide);
+        assert!((table(&src).col_width(&src, 1).unwrap() - 85.36).abs() < 0.01);
     }
 
     #[test]
