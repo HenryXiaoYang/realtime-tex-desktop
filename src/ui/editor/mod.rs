@@ -541,6 +541,9 @@ pub struct Doc {
     inflight: HashSet<(u32, u64, (u32, Option<render::DarkPaper>))>,
     /// With the region it shows and the paper it is on.
     live: Option<(Arc<RenderImage>, [f64; 4], Option<render::DarkPaper>)>,
+    /// How many drawings of it were asked for, and up to which one they are shown or let go of:
+    /// they can end in another order.
+    live_drawings: (usize, usize),
     pub zoom: f32,
     /// Running while a zoom has not paused for long enough to rasterize at: the stretched old
     /// images show meanwhile, and its end redraws once.
@@ -852,6 +855,7 @@ impl Doc {
             versions: HashMap::new(),
             inflight: HashSet::new(),
             live: None,
+            live_drawings: (0, 0),
             // fit width waits for the first pages
             zoom: match AppSettings::get(cx).default_zoom {
                 Zoom::Percent(p) => (p / 100.0) as f32,

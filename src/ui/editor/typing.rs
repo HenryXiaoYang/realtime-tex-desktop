@@ -2437,6 +2437,44 @@ mod tests {
         }
     }
 
+    /// The picture of a formula being edited is of the text as it is now, in whatever order the
+    /// drawings of it end, and of none once its box is closed.
+    #[gpui_kit::test(iterations = 20)]
+    fn a_formula_shows_its_latest_text_and_nothing_once_closed(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-live-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "first second third fourth fifth", cx);
+        let show = |d: &mut Doc, lines: &[&str]| {
+            let start = d.source.find("first").unwrap();
+            let end = start + "first second third fourth fifth".len();
+            let span = Span {
+                id: 1,
+                range: ByteRange { start, end },
+                kind: "Body".into(),
+            };
+            let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            set_on_pages(d, &lines, 47, (Some(1), false), vec![span]);
+        };
+        let tall = doc.update_in(cx, |d, window, cx| {
+            show(d, &["first second third fourth fifth"]);
+            let range = d.blocks[0].range.clone();
+            d.open_box(super::Active::new(1, range, false, None));
+            d.render_live(window, cx);
+            show(d, &["first second third", "fourth fifth"]);
+            d.render_live(window, cx);
+            super::union(d.blocks[0].rows.iter().map(|r| r.bbox)).unwrap()[3]
+        });
+        cx.run_until_parked();
+        doc.update_in(cx, |d, window, cx| {
+            let [_, y, _, h] = d.live.as_ref().unwrap().1;
+            assert!(y + h > tall, "an older text");
+            d.render_live(window, cx);
+            d.close_box(window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| doc.read(cx).live.is_none()), "a closed box's");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Blocks deleted from before an environment into it leave the environment whole.
     #[gpui_kit::test]
     fn blocks_deleted_into_an_environment_leave_it_whole(cx: &mut TestAppContext) {
