@@ -8,6 +8,7 @@ use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Whether this system has a spelling checker the app can ask.
 pub const SPELL_AVAILABLE: bool = cfg!(target_os = "macos");
@@ -330,6 +331,28 @@ impl AppSettings {
         }
     }
 
+    /// The terminal's font, the app's own too where the one chosen is not installed: GPUI would
+    /// draw in a proportional one. A ligature would take its characters out of their cells, and
+    /// fonts have them in each of these features.
+    pub fn terminal_face(&self, cx: &App) -> Font {
+        let face = |family: &str| Font {
+            features: FontFeatures(Arc::new(
+                ["calt", "liga", "clig"].map(|tag| (tag.into(), 0)).into(),
+            )),
+            ..font(family.to_string())
+        };
+        let ts = cx.text_system();
+        let installed = |f: &Font| {
+            let drawn = ts.get_font_for_id(ts.resolve_font(f));
+            drawn.is_some_and(|drawn| drawn.family == f.family)
+        };
+        Some(self.terminal_font.trim())
+            .filter(|family| !family.is_empty())
+            .map(face)
+            .filter(installed)
+            .unwrap_or_else(|| face(crate::ui::TERMINAL_FONT))
+    }
+
     /// The options `rtex serve` gets from these settings.
     fn serve_args(&self) -> Vec<String> {
         let mut a = vec![
@@ -421,6 +444,43 @@ pub(super) mod tests {
         assert!(json.contains(r#""default_zoom":null"#), "{json}");
         assert!(json.contains(r#""on_launch":"welcome""#), "{json}");
         assert_eq!(serde_json::from_str::<AppSettings>(&json).unwrap(), new);
+    }
+
+    /// Each character in a cell of its own: in a font with its ligatures in `liga` (Helvetica's fi)
+    /// or in `calt` (beUI Sans's arrow) too.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_terminal_draws_in_the_font_chosen_or_the_apps_own() {
+        use crate::ui::TERMINAL_FONT;
+        use gpui_kit::{TextRun, WindowTextSystem, px};
+        crate::ui::with_mac_fonts(|cx| {
+            let face = |family: &str| {
+                let terminal_font = family.into();
+                AppSettings {
+                    terminal_font,
+                    ..Default::default()
+                }
+                .terminal_face(cx)
+            };
+            for (chosen, drawn) in [
+                ("", TERMINAL_FONT),
+                ("Menlo", "Menlo"),
+                ("Gone Mono", TERMINAL_FONT),
+            ] {
+                assert_eq!(face(chosen).family, drawn, "{chosen:?}");
+            }
+            let ts = WindowTextSystem::new(cx.text_system().clone());
+            for (family, text) in [("Helvetica", "fi"), (beui::font::SANS, "->")] {
+                let run = TextRun {
+                    len: text.len(),
+                    font: face(family),
+                    ..Default::default()
+                };
+                let line = ts.layout_line(text, px(13.0), &[run], None);
+                let glyphs: usize = line.runs.iter().map(|r| r.glyphs.len()).sum();
+                assert_eq!(glyphs, 2, "{text} in {family}");
+            }
+        });
     }
 
     /// A file from when the app had themes of its own, an accent and changed colours: those are
