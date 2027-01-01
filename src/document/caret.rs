@@ -723,7 +723,9 @@ pub fn enter_in_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
                 Edit::marked(at..at, &format!("\n{indent}\\item {MARK}"))
             }
             Split::Mid(at, close, reopen) => {
-                Edit::marked(at..at, &format!("{close}\n{indent}\\item {reopen}{MARK}"))
+                let rest = format!("{reopen}{}", &src[at..it.text.end]);
+                let item = before_text(format!("\n{indent}\\item "), &rest);
+                Edit::marked(at..at, &format!("{close}{item}{reopen}{MARK}"))
             }
         });
     }
@@ -1621,7 +1623,7 @@ pub fn enter_in_paragraph(src: &str, block: Range<usize>, off: usize, soft: bool
             // (not in a comment it ends with)
             Split::End => {
                 let at = printed_end(src, block.end);
-                return Some(break_edit(at..at, 2));
+                return Some(break_edit(at..at, "", 2));
             }
             Split::Mid(..) => {
                 if let Some(e) = breaks(src, block.clone(), off, 2) {
@@ -1856,9 +1858,17 @@ pub fn line_break(src: &str, block: Range<usize>, off: usize) -> Option<Edit> {
 /// Two line breaks: what Enter writes between paragraphs with no indent, in one paragraph of TeX's.
 pub(super) const GAP: &str = "\\\\\\\\\n";
 
-/// `n` line breaks at `at`, the caret on the line after them.
-fn break_edit(at: Range<usize>, n: usize) -> Edit {
-    Edit::marked(at, &format!("{}\n{MARK}", "\\\\".repeat(n)))
+/// `n` line breaks at `at`, the caret on the line after them, `rest` after it.
+fn break_edit(at: Range<usize>, rest: &str, n: usize) -> Edit {
+    let breaks = before_text(format!("{}\n", "\\\\".repeat(n)), rest);
+    Edit::marked(at, &format!("{breaks}{MARK}"))
+}
+
+/// `tex`, which ends in a command, as it goes before `rest`: a `[` there, past a comment too, is text
+/// and not its option.
+fn before_text(tex: String, rest: &str) -> String {
+    let apart = apart(&tex, &uncommented(rest));
+    tex + apart
 }
 
 fn breaks(src: &str, block: Range<usize>, off: usize, n: usize) -> Option<Edit> {
@@ -1876,7 +1886,7 @@ fn breaks(src: &str, block: Range<usize>, off: usize, n: usize) -> Option<Edit> 
             groups
                 .iter()
                 .all(|(name, ..)| FORMAT.contains(&name.as_str()))
-                .then(|| break_edit(at..end, n))
+                .then(|| break_edit(at..end, &src[end..block.end], n))
         }
         _ => None,
     }
@@ -2515,6 +2525,42 @@ mod tests {
             go(at(" text") + 5),
             "\\begin{itemize}\n  \\item \\textbf{Rapid dev} text\n  \\item |\n\\end{itemize}"
         );
+    }
+
+    #[test]
+    fn a_bracket_after_a_break_is_text() {
+        for (text, item, line) in [
+            (
+                "one |[1] two",
+                "one \n\\item {}|[1] two",
+                "one \\\\\n{}|[1] two",
+            ),
+            (
+                "one|\n[1] two",
+                "one\n\\item {}|\n[1] two",
+                "one\\\\\n{}|[1] two",
+            ),
+            (
+                "one |% a\n[1] two",
+                "one \n\\item {}|% a\n[1] two",
+                "one \\\\\n{}|% a\n[1] two",
+            ),
+            // (one in formatting is not read as an option)
+            (
+                "\\emph{one |[1] two}",
+                "\\emph{one }\n\\item \\emph{|[1] two}",
+                "\\emph{one \\\\\n{}|[1] two}",
+            ),
+        ] {
+            let list = |s: &str| format!("\\begin{{itemize}}\n\\item {s}\n\\end{{itemize}}");
+            let src = list(text);
+            let (off, src) = (src.find('|').unwrap(), src.replace('|', ""));
+            let it = item_at(&src, off).unwrap();
+            let e = enter_in_item(&src, &it, off).unwrap();
+            assert_eq!(apply(&src, &e), list(item), "Enter in {text:?}");
+            let e = line_break(&src, it.text.clone(), off).unwrap();
+            assert_eq!(apply(&src, &e), list(line), "Shift-Enter in {text:?}");
+        }
     }
 
     #[test]
