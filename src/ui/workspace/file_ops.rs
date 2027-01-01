@@ -177,7 +177,8 @@ fn write_after(path: &Path, tex: bool, before: &str, text: &str) -> Result<(), S
     } else {
         text.to_string()
     };
-    std::fs::write(path, text).map_err(|e| crate::ui::plain_error(&e))
+    crate::engine::project::write_whole(path, text.as_bytes())
+        .map_err(|e| crate::ui::plain_error(&e))
 }
 
 /// “a.tex”, or “3 items”.
@@ -1264,7 +1265,6 @@ mod tests {
     /// whole process, so the test runs in one of its own.)
     #[cfg(unix)]
     #[gpui_kit::test]
-    #[ignore = "bug A2: a write that fails midway cuts the file short"]
     fn a_save_that_fails_leaves_the_file_whole(cx: &mut TestAppContext) {
         const ALONE: &str = "RTD_TEST_ALONE";
         if std::env::var_os(ALONE).is_none() {

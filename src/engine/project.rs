@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -17,23 +18,66 @@ pub fn directory(root: &Path) -> PathBuf {
 }
 pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let text = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|_| write_whole(path, &text))
+        .map_err(|e| e.to_string())
+}
+/// `bytes` as the file at `path`: all of them, or the file stays as it was (a full disk, a crash).
+/// They are written beside it and take its place.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // a linked file (settings kept with dotfiles) stays a link: what it points to is replaced
     let target = fs::canonicalize(path);
     let path = target.as_deref().unwrap_or(path);
+    // one that may not be written is refused: taking its place asks only for the folder's leave
+    let old = match fs::OpenOptions::new().write(true).open(path) {
+        Ok(f) => Some(f.metadata()?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
     let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("{}-{seq}.tmp", std::process::id()));
-    let mk_dir = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map_or(Ok(()), fs::create_dir_all);
-    let res = mk_dir
-        .and_then(|_| fs::write(&tmp, text))
-        .and_then(|_| fs::rename(&tmp, path));
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    res.map_err(|e| e.to_string())
+    let tmp = path.with_file_name(format!(".rtd-{}-{seq}.tmp", std::process::id()));
+    let made = match &old {
+        // a copy, for what goes with the file: its permissions, on a Mac its tags too
+        Some(old) => fs::copy(path, &tmp).map(|_| keep_group(&tmp, old)),
+        None => fs::File::create_new(&tmp).map(drop),
+    };
+    let res = match made {
+        // shortcut: a file in a folder that takes no new one is written in place, and can be cut
+        // short; keep its old text elsewhere first if that is ever met
+        Err(e) if old.is_some() && e.kind() == io::ErrorKind::PermissionDenied => {
+            fs::write(path, bytes)
+        }
+        made => made.and_then(|_| {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            drop(f);
+            // (Windows replaces no file that another program has open; there is room for it now)
+            fs::rename(&tmp, path).or_else(|e| {
+                if cfg!(windows) || e.kind() == io::ErrorKind::PermissionDenied {
+                    fs::write(path, bytes)
+                } else {
+                    Err(e)
+                }
+            })
+        }),
+    };
+    let _ = fs::remove_file(&tmp);
+    res
 }
+/// The group of the file `old` given to `file`: co-authors may have their access by it.
+#[cfg(unix)]
+fn keep_group(file: &Path, old: &fs::Metadata) {
+    use std::os::unix::fs::{MetadataExt, chown};
+    let _ = chown(file, None, Some(old.gid()));
+}
+#[cfg(not(unix))]
+fn keep_group(_: &Path, _: &fs::Metadata) {}
 pub fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> T {
     fs::read(path)
         .ok()
@@ -121,6 +165,42 @@ mod tests {
             fs::read_to_string(&real).unwrap(),
             "{\n  \"theme\": \"dark\"\n}"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file written anew is the file it was: its permissions stay, a read-only one is refused,
+    /// and nothing else is left in the folder, which may be one that takes no new file.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_written_keeps_its_permissions_and_leaves_nothing_beside_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rtd-whole-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.tex");
+        let mode = |p: &Path, m| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+        let state = || {
+            let names = fs::read_dir(&dir).unwrap().flatten();
+            let names: Vec<_> = names.map(|e| e.file_name()).collect();
+            assert_eq!(names, ["main.tex"]);
+            let mode = file.metadata().unwrap().permissions().mode() & 0o777;
+            (fs::read_to_string(&file).unwrap(), mode)
+        };
+        write_whole(&file, b"a new file").unwrap();
+        assert_eq!(state().0, "a new file");
+        mode(&file, 0o640);
+        write_whole(&file, b"old").unwrap();
+        assert_eq!(state(), ("old".into(), 0o640));
+        mode(&file, 0o440);
+        let refused = write_whole(&file, b"new").unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(state(), ("old".into(), 0o440));
+        mode(&file, 0o640);
+        mode(&dir, 0o500);
+        let written = write_whole(&file, b"new");
+        mode(&dir, 0o700);
+        written.unwrap();
+        assert_eq!(state(), ("new".into(), 0o640));
         fs::remove_dir_all(dir).unwrap();
     }
 }

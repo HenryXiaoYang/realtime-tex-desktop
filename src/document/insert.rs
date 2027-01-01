@@ -1032,7 +1032,7 @@ pub fn save_into_figures(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Resul
                 n += 1;
             }
             Err(_) => {
-                std::fs::write(&p, bytes)?;
+                crate::engine::project::write_whole(&p, bytes)?;
                 break;
             }
         }

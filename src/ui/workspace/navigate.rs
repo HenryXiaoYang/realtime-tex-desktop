@@ -319,10 +319,7 @@ impl Workspace {
     fn write_marks(&self, marks: &[Place]) -> std::io::Result<()> {
         let path = self.marks_file();
         std::fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_vec(marks)?)?;
-        std::fs::rename(tmp, path)?;
-        Ok(())
+        crate::engine::project::write_whole(&path, &serde_json::to_vec(marks)?)
     }
 
     pub(super) fn move_places(&mut self, old: &str, new: &str) {

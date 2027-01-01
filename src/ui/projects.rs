@@ -511,7 +511,7 @@ fn create(path: &Path) -> std::io::Result<()> {
         let name = path
             .file_name()
             .map_or("Untitled".into(), |n| n.to_string_lossy().to_string());
-        std::fs::write(main, template(&name))?;
+        crate::engine::project::write_whole(&main, template(&name).as_bytes())?;
     }
     Ok(())
 }

@@ -1076,7 +1076,8 @@ impl Doc {
             return;
         }
         self.keep_previous();
-        match std::fs::write(self.root.join(&self.path), self.to_write().as_bytes()) {
+        let path = self.root.join(&self.path);
+        match engine::project::write_whole(&path, self.to_write().as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
                 self.clear_draft();
