@@ -213,6 +213,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[gpui_kit::test]
+    fn a_cut_short_pdf_is_not_announced(cx: &mut gpui_kit::TestAppContext) {
+        use crate::ui::editor::{Notice, blank_pdf, typing::tests::doc_of};
+        let dir = std::env::temp_dir().join(format!("rtd-export-cut-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "Words.", cx);
+        let out = dir.join("main.pdf");
+        let whole = blank_pdf(2);
+        // as a disk that fills up leaves it
+        for (pdf, good) in [(&whole[..], true), (&whole[..whole.len() - 5], false)] {
+            std::fs::write(&out, pdf).unwrap();
+            let exported = crate::engine::Msg::Exported {
+                path: Some(out.to_string_lossy().to_string()),
+                ok: true,
+            };
+            doc.update_in(cx, |d, window, cx| {
+                d.notices.clear();
+                d.on_msg(exported, window, cx);
+            });
+            cx.run_until_parked();
+            doc.update(cx, |d, _| match &d.notices[..] {
+                [Notice::Exported { ok: true, .. }] if good => {}
+                [Notice::Failed { .. }] if !good => {}
+                _ => panic!("whole: {good}, said: {}", d.status),
+            });
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn with_no_estimate_the_time_so_far() {
         assert_eq!(progress(s(0.4), None), (None, String::new()));
