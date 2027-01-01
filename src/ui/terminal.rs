@@ -562,12 +562,29 @@ fn hsla(c: Rgb) -> Hsla {
     rgba(((c.r as u32) << 24) | ((c.g as u32) << 16) | ((c.b as u32) << 8) | 0xff).into()
 }
 
+/// The font of a cell. The app's own has its icons in a font apart, of one weight and style: the
+/// Nerd Font ones in private use, and three power signs.
+fn cell_face(base: &Font, ch: char, flags: Flags) -> Font {
+    let mut face = base.clone();
+    let icon = matches!(ch, '\u{23fc}'..='\u{23fe}' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..);
+    if icon && face.family == crate::ui::TERMINAL_FONT {
+        face.family = crate::ui::TERMINAL_ICONS.into();
+        return face;
+    }
+    if flags.intersects(Flags::BOLD) {
+        face.weight = FontWeight::BOLD;
+    }
+    if flags.contains(Flags::ITALIC) {
+        face.style = FontStyle::Italic;
+    }
+    face
+}
+
 impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let st = crate::ui::settings::AppSettings::get(cx).clone();
-        let (family, size) = (st.source_family(), st.source_font_size as f32);
-        let base = font(family.clone());
+        let (base, size) = (st.terminal_face(cx), st.terminal_font_size as f32);
         let ts = cx.text_system().clone();
         let id = ts.resolve_font(&base);
         let adv = ts
@@ -624,13 +641,6 @@ impl Render for Terminal {
                 }
                 let b = (invert || !default_bg).then_some(cb);
                 let mut f = cf;
-                let mut face = base.clone();
-                if c.flags.intersects(Flags::BOLD) {
-                    face.weight = FontWeight::BOLD;
-                }
-                if c.flags.contains(Flags::ITALIC) {
-                    face.style = FontStyle::Italic;
-                }
                 if c.flags.contains(Flags::DIM) {
                     f.a *= 0.65;
                 }
@@ -659,7 +669,7 @@ impl Render for Terminal {
                 text[row].push_str(&piece);
                 let run = TextRun {
                     len,
-                    font: face,
+                    font: cell_face(&base, ch, c.flags),
                     color: f,
                     background_color: b,
                     underline,
@@ -707,7 +717,7 @@ impl Render for Terminal {
             .cursor_text()
             .bg(bg)
             .text_color(fg)
-            .font_family(family)
+            .font_family(base.family)
             .text_size(px(size))
             .line_height(px(cell.1))
             .px_2()
@@ -883,7 +893,10 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(|cx| {
             crate::ui::init(cx);
-            cx.set_global(crate::ui::settings::AppSettings::default());
+            cx.set_global(crate::ui::settings::AppSettings {
+                terminal_font_size: 20.0,
+                ..Default::default()
+            });
         });
         let dir = std::env::temp_dir();
         let (term, cx) = cx.add_window_view(|window, cx| Terminal::new(dir.clone(), window, cx));
@@ -917,6 +930,34 @@ mod tests {
             assert!(std::time::Instant::now() < until, "no answer:\n{seen}");
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
+        assert_eq!(term.read_with(cx, |t, _| t.cell.1), 27.0, "a line at 20 px");
+    }
+
+    /// An icon in the app's own font, bold or not, is from the font of icons and not from one the
+    /// system falls back to.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn icons_come_from_the_font_of_icons() {
+        use super::{Flags, cell_face};
+        use crate::ui::{MONO, TERMINAL_FONT, TERMINAL_ICONS};
+        use gpui_kit::{TextRun, WindowTextSystem, font, px};
+        crate::ui::with_mac_fonts(|cx| {
+            let ts = WindowTextSystem::new(cx.text_system().clone());
+            for icon in ['\u{23fd}', '\u{f07b}', '\u{f0001}'] {
+                let cell = |family| cell_face(&font(family), icon, Flags::BOLD_ITALIC);
+                assert_eq!(cell(MONO), font(MONO).bold().italic());
+                let run = TextRun {
+                    len: icon.len_utf8(),
+                    font: cell(TERMINAL_FONT),
+                    ..Default::default()
+                };
+                let line = ts.layout_line(icon.to_string(), px(13.0), &[run], None);
+                assert_eq!(line.runs.len(), 1);
+                let drawn = ts.get_font_for_id(line.runs[0].font_id).map(|f| f.family);
+                assert_eq!(drawn.as_deref(), Some(TERMINAL_ICONS), "{icon:?}");
+                assert_ne!(line.runs[0].glyphs[0].id.0, 0, "{icon:?}");
+            }
+        });
     }
 
     #[test]

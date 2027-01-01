@@ -59,14 +59,14 @@ jobs:
         run: |
           cargo build --release
           PKG="Realtime-Tex-Desktop-$VERSION-${{ matrix.target }}.zip"
-          7z a "$PKG" ./target/release/realtime-tex-desktop.exe
+          7z a "$PKG" ./target/release/realtime-tex-desktop.exe ./assets/fonts/MapleMono-LICENSE.txt
           echo "PKG=$PKG" >> "$GITHUB_ENV"
       - name: Package (Linux)
         if: github.event_name != 'pull_request' && runner.os == 'Linux'
         run: |
           cargo build --release
           PKG="Realtime-Tex-Desktop-$VERSION-${{ matrix.target }}.tar.gz"
-          tar -czf "$PKG" -C target/release realtime-tex-desktop
+          tar -czf "$PKG" -C target/release realtime-tex-desktop -C ../../assets/fonts MapleMono-LICENSE.txt
           echo "PKG=$PKG" >> "$GITHUB_ENV"
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
