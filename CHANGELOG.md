@@ -25,6 +25,8 @@
 - A paragraph that shares a group with another is no longer dragged out of it, which stopped LaTeX.
 - Text half typed in a LaTeX box or in the preamble panel is no longer lost when its tab, its window
   or the app closes, also with Auto-save on.
+- Text typed or changed beside the code in Source mode is no longer lost at the next key. The pages
+  there leave the keys to the code, and Undo takes such a change back.
 - A save that fails midway, for example on a full disk, leaves the file as it was.
 - An export with LaTeX errors never replaces a PDF that is already there. The old one is kept, and
   the app says so.
