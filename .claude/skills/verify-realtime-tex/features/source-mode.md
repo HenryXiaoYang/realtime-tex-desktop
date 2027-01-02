@@ -30,5 +30,4 @@ Preconditions:
 
 - At 100% a letter page is wider than its half of a 1460-point window; use the zoom menu's Fit Width.
 - The page caret blinks; a single shot may catch it off.
-- Click a page, not the grey beside it: what is typed then shows on the page but not in the code, and the next key in the code deletes it.
 - The pages scroll to the code cursor as you type; shoot again before the next click on them.

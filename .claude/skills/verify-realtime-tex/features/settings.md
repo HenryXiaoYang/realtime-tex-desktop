@@ -38,6 +38,5 @@ Preconditions:
 - Background ⌘, sometimes doesn't arrive right after launch; wait a second and retry once. If it still fails, `$R stop` and relaunch (orca can't click the menu bar in the background; cua-driver's `invoke_menu` can).
 - The Settings window has the empty title `''`; `use` its id before driving it.
 - On launch, Open files at, Outline depth and the fonts open a list over the row; shoot again before clicking an option.
-- End a shortcut recording (a key or Escape) before closing the window. Until then it takes the next keys typed in a document, and Backspace there removes the shortcut.
 - `launch` writes `{"tour_seen": true}`, which reads as a file from before spell check: Underline misspelled words is off and Editor shows a reset arrow from the start.
 - rtd.sh has no restart-in-place: persistence is proved by the saved `settings.json`, and `settings-bad-file` only by the tests.
