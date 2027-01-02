@@ -31,6 +31,7 @@
 - An export with LaTeX errors never replaces a PDF that is already there. The old one is kept, and
   the app says so.
 - One bad value in the settings file no longer resets all your settings.
+- A shortcut left half recorded in Settings no longer takes the keys typed in a document.
 - Another style on a heading keeps its label, its short title and the paragraph after it.
 - rtex 0.0.12, which the app downloads by itself: a paper opens on its last pages and can be typed
   in sooner, typing goes on while a new layout comes in, a loop in the TeX no longer blocks later

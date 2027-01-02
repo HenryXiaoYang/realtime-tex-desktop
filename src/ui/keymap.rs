@@ -783,9 +783,13 @@ impl Global for Recording {}
 
 /// Start recording a key for `id`: the next key pressed (with a modifier, or a function key)
 /// becomes its shortcut, unless another command has it; Backspace leaves it none, Escape
-/// cancels.
-pub fn record(id: &'static str, cx: &mut App) {
-    let sub = cx.intercept_keystrokes(|ev, window, cx| {
+/// cancels. A key pressed in another window ends it, and goes where it was pressed.
+pub fn record(id: &'static str, window: &Window, cx: &mut App) {
+    let from = window.window_handle();
+    let sub = cx.intercept_keystrokes(move |ev, window, cx| {
+        if window.window_handle() != from {
+            return stop_recording(cx);
+        }
         let Some(id) = cx.global::<Recording>().id else {
             return;
         };
@@ -851,6 +855,14 @@ pub fn record(id: &'static str, cx: &mut App) {
         refused: None,
         _keys: Some(sub),
     });
+}
+
+/// No key is waited for any more; a question about a clash stays.
+pub fn stop_recording(cx: &mut App) {
+    if cx.try_global::<Recording>().is_some_and(|r| r.id.is_some()) {
+        cx.set_global(Recording::default());
+        cx.refresh_windows();
+    }
 }
 
 #[cfg(test)]
