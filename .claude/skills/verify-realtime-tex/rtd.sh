@@ -42,12 +42,18 @@ launch)
   # rtex: reuse the pinned copy if the real support dir has it (else the app downloads it)
   real="$HOME/Library/Application Support/Realtime Tex Desktop/rtex"
   [ -d "$real" ] && cp -R "$real" "$SUP/rtex"
-  if [ -n "$target" ]; then
-    HOME=$HOMEDIR "$APP" "$target" >"$ROOT/app.log" 2>&1 &
-  else
-    HOME=$HOMEDIR "$APP" >"$ROOT/app.log" 2>&1 &
-  fi
-  PID=$!
+  # in the background (-g): started from the shell it would take the user's focus
+  case "$target" in ""|/*) ;; *) target=$PWD/$target ;; esac
+  open -g -n --env "HOME=$HOMEDIR" --stdout "$ROOT/app.log" --stderr "$ROOT/app.log" \
+    "${APP%/Contents/*}" ${target:+--args "$target"} || die "open failed"
+  PID=""; i=0
+  while [ -z "$PID" ] && [ $i -lt 20 ]; do
+    for p in $(pgrep -f "$APP"); do
+      ps -E -p "$p" -o command= | grep -q "HOME=$HOMEDIR" && PID=$p
+    done
+    sleep 0.5; i=$((i+1))
+  done
+  [ -n "$PID" ] || die "the app did not start; see $ROOT/app.log"
   mkdir -p "$(dirname "$STATE")"
   printf 'RUN=%s\nROOT=%s\nHOMEDIR=%s\nEVID=%s\nPID=%s\nWIN=\n' "$RUN" "$ROOT" "$HOMEDIR" "$EVID" "$PID" > "$STATE"
   # ready = a window the app drew (a window can exist before orca can read it)
