@@ -34,9 +34,7 @@ pub fn save(path: &Path, block: Block) -> io::Result<()> {
     blocks.push(block);
     blocks.sort_by_key(|b| b.name.to_lowercase());
     fs::create_dir_all(path.parent().unwrap())?;
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(&blocks)?)?;
-    fs::rename(tmp, path)
+    crate::engine::project::write_whole(path, &serde_json::to_vec_pretty(&blocks)?)
 }
 
 #[cfg(test)]

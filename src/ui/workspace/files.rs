@@ -116,6 +116,7 @@ impl Workspace {
         let Some(doc) = self.tabs.get(ix).cloned() else {
             return;
         };
+        doc.update(cx, |d, cx| d.take_typed(cx));
         // (the tour's scratch copy is not asked about)
         if !doc.read(cx).dirty || unsaved::silent(cx) || self.root == tour::dir() {
             return self.close_now(ix, window, cx);
@@ -149,6 +150,13 @@ impl Workspace {
             .filter(|d| d.dirty)
             .map(|d| d.path.clone())
             .collect()
+    }
+
+    /// What is half typed in the open files goes in: they are about to close.
+    pub fn take_typed(&self, cx: &mut Context<Self>) {
+        for d in &self.tabs {
+            d.update(cx, |d, cx| d.take_typed(cx));
+        }
     }
 
     /// Every open file's edits not saved thrown away ("Don’t Save").

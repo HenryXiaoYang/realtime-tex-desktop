@@ -189,7 +189,10 @@ impl Workspace {
             cx.notify();
             return None;
         };
-        doc.update(cx, |d, cx| d.leave(w, cx));
+        doc.update(cx, |d, cx| {
+            d.take_typed(cx);
+            d.leave(w, cx)
+        });
         Some(doc)
     }
     pub(super) fn set_reviewer(&mut self, w: &mut Window, cx: &mut Context<Self>) {

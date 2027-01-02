@@ -155,7 +155,7 @@ fn quit_asking(cx: &mut App) {
     let quitting = p.quitting;
     for (handle, ws) in asked.iter().filter(|_| !quitting) {
         let waits = handle.update(cx, |_, window, cx| {
-            let waits = !label_in(ws, window, cx);
+            let waits = !typed_in(ws, window, cx);
             if waits {
                 window.activate_window();
             }
@@ -511,7 +511,7 @@ fn create(path: &Path) -> std::io::Result<()> {
         let name = path
             .file_name()
             .map_or("Untitled".into(), |n| n.to_string_lossy().to_string());
-        std::fs::write(main, template(&name))?;
+        crate::engine::project::write_whole(&main, template(&name).as_bytes())?;
     }
     Ok(())
 }
@@ -620,11 +620,14 @@ fn open_in(root: PathBuf, file: Option<String>, cx: &mut App) {
     .detach();
 }
 
-/// A label still being typed goes in as its window closes; false when it has references in other
-/// files, whose preview comes first.
-fn label_in(ws: &WeakEntity<Workspace>, window: &mut Window, cx: &mut App) -> bool {
+/// What is half typed goes in as its window closes; false when it is a label with references in
+/// other files, whose preview comes first.
+fn typed_in(ws: &WeakEntity<Workspace>, window: &mut Window, cx: &mut App) -> bool {
     let asked = window.has_active_dialog(cx);
-    let _ = ws.update(cx, |ws, cx| ws.apply_label(window, cx));
+    let _ = ws.update(cx, |ws, cx| {
+        ws.take_typed(cx);
+        ws.apply_label(window, cx)
+    });
     asked || !window.has_active_dialog(cx)
 }
 
@@ -637,7 +640,7 @@ pub(crate) fn should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    if !label_in(ws, window, cx) {
+    if !typed_in(ws, window, cx) {
         return false;
     }
     let files = ws

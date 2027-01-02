@@ -25,22 +25,31 @@ pub struct View {
     pub pages: Vec<(f32, f32)>,
 }
 
+/// Whether `bytes` are a PDF written to its end.
+pub fn is_whole(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"%PDF-") && bytes.trim_ascii_end().ends_with(b"%%EOF")
+}
+
 pub fn validate_export(bytes: Vec<u8>) -> Result<usize, String> {
-    if !bytes.starts_with(b"%PDF-") || !bytes.trim_ascii_end().ends_with(b"%%EOF") {
+    if !is_whole(&bytes) {
         return Err("Missing PDF header or end marker".into());
     }
-    let doc = hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| "Unreadable PDF structure")?;
-    let pages = doc.pages();
-    if pages.is_empty() {
-        return Err("No pages".into());
-    }
-    for (i, p) in pages.iter().enumerate() {
-        let (w, h) = p.render_dimensions();
-        if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
-            return Err(format!("Invalid size on page {}", i + 1));
+    const UNREADABLE: &str = "Unreadable PDF structure";
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let doc = hayro::hayro_syntax::Pdf::new(bytes).map_err(|_| UNREADABLE)?;
+        let pages = doc.pages();
+        if pages.is_empty() {
+            return Err("No pages".into());
         }
-    }
-    Ok(pages.len())
+        for (i, p) in pages.iter().enumerate() {
+            let (w, h) = p.render_dimensions();
+            if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+                return Err(format!("Invalid size on page {}", i + 1));
+            }
+        }
+        Ok(pages.len())
+    }))
+    .unwrap_or_else(|_| Err(UNREADABLE.into()))
 }
 
 pub fn open(file: &Path) -> Result<View, String> {

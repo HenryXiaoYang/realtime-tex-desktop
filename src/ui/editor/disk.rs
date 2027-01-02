@@ -48,7 +48,8 @@ pub(crate) fn read(path: &Path, tex: bool) -> std::io::Result<(String, bool)> {
     Ok((text.replace("\r\n", "\n"), crlf))
 }
 
-/// Edits put aside when their file could not be saved: what to say of them, and where they are.
+/// Edits put aside when their file could not be saved, or a PDF not replaced as the app quit:
+/// what to say of it, and where it is.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Kept {
     pub message: String,
@@ -181,6 +182,7 @@ impl Doc {
         }
         self.disk.text = text.clone();
         // what is typed in an open box is part of what is here
+        self.take_typed(cx);
         self.leave(window, cx);
         if self.source == text {
             self.dirty = false;
@@ -339,6 +341,7 @@ impl Doc {
     /// the edits put in `<file>.mine` beside it (the file keeps what was written there) or, where
     /// nothing can be written, in the app's own folder: nothing is lost unasked. Where they went.
     pub fn save_closing(&mut self, cx: &mut Context<Self>) -> Option<Kept> {
+        self.take_typed(cx);
         if !self.dirty {
             return None;
         }

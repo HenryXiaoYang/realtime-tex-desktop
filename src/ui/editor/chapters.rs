@@ -453,7 +453,6 @@ mod tests {
 
     /// rtex writes the PDF where it is told to, one with LaTeX's errors in it too.
     #[gpui_kit::test]
-    #[ignore = "bug A4: an export with LaTeX errors replaces the last good PDF"]
     fn an_export_with_errors_leaves_the_good_pdf(cx: &mut TestAppContext) {
         let (root, cx) = project("export-bad", &[("main.tex", MAIN)], cx);
         let main = open(&root, "main.tex", cx);
@@ -494,6 +493,138 @@ mod tests {
             });
             cx.run_until_parked();
             assert!(kept(), "ok {ok}, quit {quit}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// One of two exports asked for at once is not taken for the other, and a damaged PDF stays out
+    /// of the way of the good one. With none there yet, one with errors is better than none.
+    #[gpui_kit::test]
+    fn each_export_goes_to_its_place_or_says_why_not(cx: &mut TestAppContext) {
+        use crate::ui::editor::Notice;
+        let (root, cx) = project("exports", &[("main.tex", MAIN)], cx);
+        let main = open(&root, "main.tex", cx);
+        let pages = |name: &str| std::fs::read(root.join(name)).ok();
+        // what rtex hands out as new when LaTeX makes none
+        let left = main.read_with(cx, |d, _| d.build().join("export/main.pdf"));
+        std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+        std::fs::write(&left, "the last one").unwrap();
+        let made = main.update(cx, |d, cx| {
+            d.sent();
+            assert!(d.ask_export(&root.join("a.pdf"), cx));
+            assert!(d.ask_export(&root.join("b.pdf"), cx));
+            let sent = d.sent().into_iter();
+            sent.map(|v| v["out"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        });
+        assert!(!left.exists());
+        let blank = crate::ui::editor::blank_pdf;
+        let answer = |made: &str, pdf: &[u8], ok, cx: &mut VisualTestContext| {
+            std::fs::write(made, pdf).unwrap();
+            let path = Some(made.to_string());
+            main.update_in(cx, |d, window, cx| {
+                d.on_msg(Msg::Exported { path, ok }, window, cx)
+            });
+        };
+        answer(&made[0], &blank(1), false, cx);
+        let bar = cx.read(|cx| main.read(cx).export_progress());
+        assert!(bar.unwrap().1.contains("b.pdf"));
+        answer(&made[1], &blank(2), true, cx);
+        cx.run_until_parked();
+        assert_eq!(pages("a.pdf"), Some(blank(1)));
+        assert_eq!(pages("b.pdf"), Some(blank(2)));
+        assert!(!made.iter().any(|m| Path::new(m).exists()), "left behind");
+
+        for (pdf, ok, said) in [
+            (&blank(3)[..], false, "Kept the old b.pdf"),
+            (&blank(3)[..40], true, "Couldn’t export b.pdf"),
+        ] {
+            let made = main.update(cx, |d, cx| {
+                d.notices.clear();
+                d.ask_export(&root.join("b.pdf"), cx);
+                d.sent()[0]["out"].as_str().unwrap().to_string()
+            });
+            answer(&made, pdf, ok, cx);
+            cx.run_until_parked();
+            assert_eq!(pages("b.pdf"), Some(blank(2)));
+            main.read_with(cx, |d, _| {
+                assert!(d.status.starts_with(said), "{}", d.status);
+                match &d.notices[..] {
+                    [Notice::PdfKept(path)] => assert!(!ok && path.ends_with("b.pdf")),
+                    [Notice::Failed { why, .. }] => {
+                        assert!(ok && why.ends_with(". The old b.pdf was kept"), "{why}")
+                    }
+                    _ => panic!("{said}"),
+                }
+            });
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// LaTeX's good PDF is the writer's, also when the app's own reader fails on it.
+    #[gpui_kit::test]
+    fn a_whole_pdf_the_app_cannot_read_is_exported(cx: &mut TestAppContext) {
+        use crate::ui::editor::Notice;
+        let (root, cx) = project("export-unread", &[("main.tex", MAIN)], cx);
+        let main = open(&root, "main.tex", cx);
+        let pdf = root.join("main.pdf");
+        std::fs::write(&pdf, "old").unwrap();
+        let new = b"%PDF-1.5\nnot for this reader\n%%EOF\n";
+        main.update_in(cx, |d, window, cx| {
+            d.sent();
+            d.notices.clear();
+            d.ask_export(&pdf, cx);
+            let out = d.sent()[0]["out"].as_str().unwrap().to_string();
+            std::fs::write(&out, new).unwrap();
+            let path = Some(out);
+            d.on_msg(Msg::Exported { path, ok: true }, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&pdf).unwrap(), new);
+        main.read_with(cx, |d, _| {
+            assert_eq!(d.status, "Couldn’t validate main.pdf");
+            assert!(matches!(&d.notices[..], [Notice::Failed { what, .. }] if *what == d.status));
+        });
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The app quits without a word of a PDF it did not replace: the next window tells of it.
+    #[gpui_kit::test]
+    fn a_pdf_the_quit_did_not_replace_is_told_of(cx: &mut TestAppContext) {
+        let (root, cx) = project("export-told", &[("main.tex", MAIN)], cx);
+        let main = open(&root, "main.tex", cx);
+        let pdf = root.join("main.pdf");
+        let told = || crate::ui::editor::take_told();
+        told();
+        for (there, msg) in [
+            (
+                false,
+                Msg::Exported {
+                    path: None,
+                    ok: false,
+                },
+            ),
+            (
+                true,
+                Msg::Exported {
+                    path: None,
+                    ok: false,
+                },
+            ),
+            (true, Msg::Failed),
+        ] {
+            if there {
+                std::fs::write(&pdf, "old").unwrap();
+            }
+            main.update_in(cx, |d, window, cx| {
+                assert!(d.export_for_quit(window, cx));
+                d.on_msg(msg, window, cx);
+                assert!(!d.quit_compiling());
+            });
+            cx.run_until_parked();
+            let told = told();
+            assert_eq!(told.len(), usize::from(there));
+            assert!(told.iter().all(|k| k.path.as_ref() == Some(&pdf)));
         }
         std::fs::remove_dir_all(root).unwrap();
     }

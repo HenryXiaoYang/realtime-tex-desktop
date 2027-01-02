@@ -207,14 +207,36 @@ fn file() -> PathBuf {
     support_dir().join("settings.json")
 }
 
+/// The settings in a file's `text`, each value that cannot be (a slip, a choice of a newer
+/// version) at its default. None when the text is no JSON.
+fn saved(text: &[u8]) -> Option<AppSettings> {
+    use serde_json::{Map, Value, from_value};
+    let mut good = serde_json::from_slice::<Map<String, Value>>(text).ok()?;
+    let fits = |key: &String, value: &Value| {
+        let alone = Map::from_iter([(key.clone(), value.clone())]);
+        from_value::<AppSettings>(alone.into()).is_ok()
+    };
+    good.retain(|key, value| {
+        // (one wrong shortcut leaves the others)
+        if let Value::Object(each) = value {
+            each.retain(|k, v| fits(key, &Map::from_iter([(k.clone(), v.clone())]).into()));
+        }
+        fits(key, value)
+    });
+    from_value(good.into()).ok()
+}
+
 impl AppSettings {
     /// Read the saved settings (defaults when there are none) and apply them.
     pub fn init(cx: &mut App) {
-        let s = std::fs::read_to_string(file())
-            .ok()
-            .and_then(|t| serde_json::from_str::<AppSettings>(&t).ok())
-            .unwrap_or_default();
-        cx.set_global::<AppSettings>(s);
+        let s = std::fs::read(file()).ok().map(|t| {
+            saved(&t).unwrap_or_else(|| {
+                // unreadable: a copy kept aside, which the next change does not write over
+                let _ = std::fs::copy(file(), file().with_extension("json.bad"));
+                AppSettings::default()
+            })
+        });
+        cx.set_global::<AppSettings>(s.unwrap_or_default());
         // where the system does not hide scrollbars the kit shows them all the time: here on hover
         if !cx.should_auto_hide_scrollbars() {
             Theme::set_scrollbar_mode(ScrollbarMode::Hover, cx);
@@ -509,6 +531,24 @@ pub(super) mod tests {
         assert_eq!(s, want);
     }
 
+    /// Only the value that cannot be is at its default.
+    #[test]
+    fn one_bad_value_leaves_the_other_settings() {
+        let text =
+            br#"{"theme": "dark", "autosave": false, "recent_kept": -1, "default_zoom": null,
+            "on_launch": "of-a-newer-version", "spell_check": true,
+            "shortcuts": {"save": "cmd-s", "undo": 3}}"#;
+        let want = AppSettings {
+            theme: "dark".into(),
+            autosave: false,
+            default_zoom: super::Zoom::FitWidth,
+            shortcuts: [("save".to_string(), "cmd-s".to_string())].into(),
+            ..AppSettings::default()
+        };
+        assert_eq!(super::saved(text), Some(want));
+        assert_eq!(super::saved(br#"{"theme": "dark",}"#), None);
+    }
+
     /// There: `AppSettings::set` writes the file in this test.
     pub(super) struct Writes;
     impl gpui_kit::Global for Writes {}
@@ -516,7 +556,6 @@ pub(super) mod tests {
     /// A slip in a settings file edited by hand, or a choice of a newer version: what is right in
     /// the file is still in it, or in one beside it, after the next change is saved.
     #[gpui_kit::test]
-    #[ignore = "bug A22: one bad value resets all settings, and the next change writes over the file"]
     fn a_damaged_settings_file_is_kept_aside(cx: &mut TestAppContext) {
         let path = super::file();
         assert!(path.starts_with(std::env::temp_dir()), "the real settings");

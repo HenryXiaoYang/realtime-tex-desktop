@@ -104,3 +104,37 @@ fn quitting_exports_no_fragment(cx: &mut TestAppContext) {
     assert!(!cx.read(|cx| doc.read(cx).quit_compiling()));
     assert!(!dir.join("main.pdf").exists());
 }
+
+/// With LaTeX errors, or with no PDF made at all, the good PDF beside the file stays. rtex gives
+/// the last export's in the second case, and says that it is good.
+#[gpui_kit::test]
+#[ignore]
+fn quitting_keeps_the_good_pdf(cx: &mut TestAppContext) {
+    let dir = scratch("quit-export-bad", DOC);
+    let (doc, cx) = open(cx, dir.clone(), "main.tex", 0);
+    calm(cx, &doc);
+    let pdf = dir.join("main.pdf");
+    let export = |cx: &mut gpui_kit::VisualTestContext| {
+        assert!(doc.update_in(cx, |d, w, cx| d.export_for_quit(w, cx)));
+        wait(cx, &doc, "the export", |d| !d.quit_compiling());
+        std::fs::read(&pdf).unwrap()
+    };
+    let good = export(cx);
+    std::fs::write(&pdf, [&good[..], b"\n"].concat()).unwrap();
+    let mine = std::fs::read(&pdf).unwrap();
+    for (from, to) in [
+        ("Hello.", "Hello \\notamacro there."),
+        ("Hello \\notamacro there.", "\\input{gone}"),
+    ] {
+        doc.update(cx, |d, cx| {
+            let at = d.source.find(from).unwrap();
+            d.replace(at..at + from.len(), to, cx);
+        });
+        assert!(export(cx) == mine, "{to}");
+    }
+    doc.update(cx, |d, cx| {
+        let at = d.source.find("\\input{gone}").unwrap();
+        d.replace(at..at + "\\input{gone}".len(), "Bye.", cx);
+    });
+    assert!(export(cx) != mine, "a good one goes there again");
+}

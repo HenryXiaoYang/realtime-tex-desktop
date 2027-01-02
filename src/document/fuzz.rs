@@ -47,9 +47,6 @@ impl Rng {
 /// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
 /// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
 const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
-    ("A3", "style normal: a label is gone", a_heading),
-    ("A3", "style quote: a label is gone", a_heading),
-    ("A3", "style section: a label is gone", a_heading),
     ("A5", "deletion: a line goes into a comment", a_note),
     (
         "A6",
@@ -80,11 +77,6 @@ const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
         "A8",
         "replace: a paragraph ends in a command's argument",
         whole_lines_selected,
-    ),
-    (
-        "A13",
-        "style section: a brace goes into a comment",
-        a_note_last,
     ),
     (
         "A35",
@@ -138,10 +130,6 @@ fn any(_: &str) -> bool {
     true
 }
 
-fn a_heading(src: &str) -> bool {
-    src.trim_start_matches(OPEN).starts_with("\\section")
-}
-
 fn with_options(src: &str) -> bool {
     src.contains("\\begin{enumerate}[")
 }
@@ -155,17 +143,6 @@ fn a_note_above(src: &str) -> bool {
     let head = src.split(OPEN).next().unwrap();
     let mut items = head.match_indices("\\item");
     items.any(|(i, _)| head[..i].trim_end().lines().last().is_some_and(a_note))
-}
-
-/// No words after the last comment; in a heading one anywhere, as its title may have it.
-fn a_note_last(src: &str) -> bool {
-    if a_heading(src) {
-        return a_note(src);
-    }
-    let src = src.replace(CLOSE, "");
-    let lines: Vec<&str> = src.lines().collect();
-    let last = lines.iter().rposition(|l| comment_start(l).is_some());
-    last.is_some_and(|i| words(&lines[i + 1..].concat()).is_empty())
 }
 
 fn a_note_in_the_last_row(src: &str) -> bool {
@@ -1409,7 +1386,6 @@ fn fuzz_formatting() {
 }
 
 #[test]
-#[ignore = "bug A3: a style drops the heading's label and run-in text"]
 fn fuzz_headings_keep_their_label_and_text() {
     formatting(1000, "A3");
 }
@@ -1427,7 +1403,6 @@ fn fuzz_deleting_keeps_paragraphs_whole() {
 }
 
 #[test]
-#[ignore = "bug A13: the closing brace goes into the comment"]
 fn fuzz_headings_made_of_text_with_a_comment() {
     formatting(1000, "A13");
 }

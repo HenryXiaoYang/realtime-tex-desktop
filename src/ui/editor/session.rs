@@ -239,7 +239,7 @@ impl Doc {
                 self.awaited = None;
                 self.full_since = None;
                 self.quit_runs = 0;
-                self.quit_export = QuitExport::No;
+                self.quit_without_pdf("LaTeX couldn’t typeset your last change");
                 self.image_pending = None;
                 self.clear_broken_aux();
             }
@@ -248,10 +248,11 @@ impl Doc {
                 self.full_run_started();
             }
             engine::Msg::Exported { path, ok } => {
-                // an earlier export's answer (rtex echoes the path asked for) leaves the bar
-                // of the one under way
-                let earlier = matches!((&path, &self.exporting),
-                    (Some(p), Some(e)) if Path::new(p) != e.out);
+                let asked = self.answered_export(path.as_deref().map(Path::new));
+                let out = asked.clone().or(path.as_ref().map(PathBuf::from));
+                // an earlier export's answer leaves the bar of the one under way
+                let earlier = !self.exports.is_empty()
+                    || matches!((&out, &self.exporting), (Some(p), Some(e)) if *p != e.out);
                 if !earlier {
                     self.export_ended(path.is_some());
                 }
@@ -259,30 +260,56 @@ impl Doc {
                 let quitting = !earlier
                     && std::mem::replace(&mut self.quit_export, QuitExport::No)
                         == QuitExport::Asked;
-                if let Some(p) = path {
+                if let (Some(made), Some(out)) = (path, out) {
                     let open = !earlier && !quitting && AppSettings::get(cx).open_after_export;
                     if !earlier {
                         self.status = "Validating PDF…".into();
                     }
                     let generation = self.export_generation;
-                    let file = p.clone();
-                    let check = cx.background_executor().spawn(async move {
-                        std::fs::read(file)
-                            .map_err(|e| e.to_string())
-                            .and_then(viewer::validate_export)
-                    });
-                    cx.spawn(async move |this, cx| {
-                        let result = check.await;
+                    let before = self.placing.take();
+                    self.placing = Some(cx.spawn(async move |this, cx| {
+                        // (two exports to one place: the later one stays)
+                        if let Some(before) = before {
+                            before.await;
+                        }
+                        let to = out.clone();
+                        let put = cx.background_executor().spawn(async move {
+                            export_progress::put_in_place(Path::new(&made), &to, ok)
+                        });
+                        let result = put.await;
+                        let why = match &result {
+                            Ok(Some(_)) => None,
+                            Ok(None) => Some("the new one has LaTeX errors"),
+                            Err(why) => Some(why.as_str()),
+                        };
+                        if let Some(why) = why.filter(|_| quitting) {
+                            export_progress::tell_not_replaced(&out, why);
+                        }
                         let _ = this.update(cx, |d, cx| {
                             if d.export_generation != generation {
                                 return;
                             }
-                            let name = Path::new(&p)
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy();
+                            let name = out.file_name().unwrap_or_default().to_string_lossy();
+                            let path = out.to_string_lossy().to_string();
                             let status = match result {
-                                Err(why) => {
+                                Err(mut why) => {
+                                    let what = format!("Couldn’t export {name}");
+                                    if out.exists() {
+                                        why += &format!(". The old {name} was kept");
+                                    }
+                                    d.notices.push(Notice::Failed {
+                                        what: what.clone(),
+                                        why,
+                                    });
+                                    what
+                                }
+                                Ok(None) => {
+                                    d.notices.push(Notice::PdfKept(path));
+                                    format!(
+                                        "Kept the old {name}: the new one has LaTeX errors (see Problems)"
+                                    )
+                                }
+                                Ok(Some(Err(why))) => {
                                     let what = format!("Couldn’t validate {name}");
                                     d.notices.push(Notice::Failed {
                                         what: what.clone(),
@@ -290,12 +317,12 @@ impl Doc {
                                     });
                                     what
                                 }
-                                Ok(n) => {
+                                Ok(Some(Ok(n))) => {
                                     if open && d.exporting.is_none() {
-                                        cx.open_with_system(Path::new(&p));
+                                        cx.open_with_system(&out);
                                     }
                                     d.notices.push(Notice::Exported {
-                                        path: Some(p.clone()),
+                                        path: Some(path),
                                         ok,
                                     });
                                     if ok {
@@ -313,9 +340,11 @@ impl Doc {
                             }
                             cx.notify();
                         });
-                    })
-                    .detach();
+                    }));
                 } else {
+                    if quitting && let Some(out) = asked {
+                        export_progress::tell_not_replaced(&out, "LaTeX made no new PDF");
+                    }
                     self.notices.push(Notice::Exported { path: None, ok });
                     self.status="Couldn’t export the PDF: LaTeX made none. Fix the errors in Problems, then export again".into();
                 }
@@ -334,7 +363,7 @@ impl Doc {
                 engine::Rtex::shutdown_async(self.rtex.take());
                 self.compiling = false;
                 self.quit_runs = 0;
-                self.quit_export = QuitExport::No;
+                self.quit_without_pdf("the typesetting engine stopped");
                 self.export_ended(false);
                 self.full_since = None;
                 // no typeset is coming: the handles come back
@@ -408,7 +437,7 @@ impl Doc {
     }
 
     /// rtex's folder for what it makes.
-    fn build(&self) -> PathBuf {
+    pub(super) fn build(&self) -> PathBuf {
         match &self.performance.chapter {
             Some(dir) => dir.join("build"),
             None => engine::build_dir(&self.root, &self.path),

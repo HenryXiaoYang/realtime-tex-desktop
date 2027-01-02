@@ -6,7 +6,7 @@
 // which packages it needs.
 use super::caret::{self, item_at, open_groups};
 use super::glyphmap::has_visible;
-use super::scan::{comment_start, group_close};
+use super::scan::group_close;
 use std::ops::Range;
 
 /// A formatting edit: `range` becomes `text`; the selection after it, and the packages it needs.
@@ -1360,13 +1360,17 @@ pub fn style_of(src: &str, block: Range<usize>) -> Style {
         .map_or(Style::Normal, Style::Heading)
 }
 
-/// The text of block `block` without its style: a heading's title, a quote's body, or itself. With
-/// `unalign`, an alignment around it goes too (a heading or quote carries no `center` of its own).
-fn bare_text(src: &str, block: Range<usize>, unalign: bool) -> String {
+/// The text of block `block` without its style: a heading's title, a quote's body, or itself; before
+/// it a heading's star and short title, and after it what follows a heading in its block: its label,
+/// and the paragraph that a `\paragraph` runs into. With `unalign`, an alignment around it goes too
+/// (a heading or quote carries no `center` of its own).
+fn bare_text(src: &str, block: Range<usize>, unalign: bool) -> [&str; 3] {
     let mut t = &src[block];
     loop {
         if let Some(title) = caret::heading_title(t, 0) {
-            return t[title].to_string();
+            let head = &t[1..title.start - 1];
+            let head = head.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+            return [head, &t[title.clone()], &t[title.end + 1..]];
         }
         let wrapped = ["quote", "quotation"]
             .into_iter()
@@ -1379,7 +1383,7 @@ fn bare_text(src: &str, block: Range<usize>, unalign: bool) -> String {
         match wrapped {
             // (a quote ends it: what is inside is the text)
             Some(inner) if unalign => t = inner.trim(),
-            Some(inner) => return inner.trim().to_string(),
+            Some(inner) => return ["", inner.trim(), ""],
             None => {
                 let decl = ["\\centering", "\\raggedright", "\\raggedleft"]
                     .into_iter()
@@ -1396,48 +1400,48 @@ fn bare_text(src: &str, block: Range<usize>, unalign: bool) -> String {
             }
         }
     }
-    t.to_string()
+    ["", t, ""]
 }
 
 /// Give block `block` style `style`. A title goes into the preamble (`\title{…}`) and the block
 /// becomes `\maketitle` (or goes, when the document already makes its title).
 pub fn set_style(src: &str, block: Range<usize>, style: Style) -> Option<Fmt> {
-    let text = bare_text(src, block.clone(), style != Style::Normal);
+    let [head, title, after] = bare_text(src, block.clone(), style != Style::Normal);
+    // (a word right after the heading stays apart from its title)
+    let joined = after.is_empty()
+        || after.starts_with(|c: char| c.is_whitespace() || "%~".contains(c))
+        || after.starts_with("\\label");
+    let text = [title, if joined { "" } else { " " }, after].concat();
     // a heading, a quote or a title holds running text: an environment (a list, a figure, a
     // table) does not go inside one
-    if style != Style::Normal && (text.contains("\\begin{") || text.contains("\\end{")) {
+    let held = match style {
+        Style::Quote => text.as_str(),
+        _ => title,
+    };
+    if style != Style::Normal && (held.contains("\\begin{") || held.contains("\\end{")) {
         return None;
     }
     // a heading's title is one paragraph
-    // (a comment ending a paragraph keeps its line break, or it would take the next one with it)
+    // (a comment ending a paragraph keeps its line break, or it would take what comes next with it)
     let one_line = |t: &str| {
+        let noted = |t: &str| super::preamble::commented(t, t.len());
         let mut out = String::new();
         for p in t.split("\n\n").map(str::trim) {
             if !out.is_empty() {
-                let last = out.rsplit('\n').next().unwrap_or("");
-                out.push(if comment_start(last).is_some() {
-                    '\n'
-                } else {
-                    ' '
-                });
+                out.push(if noted(&out) { '\n' } else { ' ' });
             }
             out.push_str(p);
         }
+        if noted(&out) {
+            out.push('\n');
+        }
         out
     };
-    let star = src[block.clone()]
-        .split('{')
-        .next()
-        .is_some_and(|h| h.ends_with('*'));
     let new = match style {
         Style::Normal => text,
-        Style::Heading(h) => format!(
-            "\\{h}{}{{{}}}",
-            if star { "*" } else { "" },
-            one_line(&text)
-        ),
+        Style::Heading(h) => format!("\\{h}{head}{{{}}}{after}", one_line(title)),
         Style::Quote => format!("\\begin{{quote}}\n{text}\n\\end{{quote}}"),
-        Style::Title => return set_title(src, block, &one_line(&text)),
+        Style::Title => return set_title(src, block, &one_line(title), after),
     };
     let select = block.start..block.start + new.len();
     Some(Fmt {
@@ -1476,8 +1480,9 @@ pub fn set_style_each(src: &str, blocks: &[Range<usize>], style: Style) -> Optio
     })
 }
 
-/// `\title{text}` in the preamble (replacing one there), and the block made `\maketitle`.
-fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
+/// `\title{text}` in the preamble (replacing one there), and the block made `\maketitle`, with what
+/// is `after` the title in it.
+fn set_title(src: &str, block: Range<usize>, text: &str, after: &str) -> Option<Fmt> {
     let begin = super::preamble::begin_document(src)?;
     let has_make = super::preamble::find_live(&src[begin..], "\\maketitle").is_some();
     let title = format!("\\title{{{text}}}");
@@ -1495,8 +1500,10 @@ fn set_title(src: &str, block: Range<usize>, text: &str) -> Option<Fmt> {
     if !has_make {
         text_out.push_str("\\maketitle");
     }
+    text_out.push_str(caret::apart(&text_out, after));
+    text_out.push_str(after);
     let select = from..from + text_out.len();
-    let range = from..if has_make {
+    let range = from..if has_make && after.is_empty() {
         // the block goes, with the blank line after it
         block.end + src[block.end..].len() - src[block.end..].trim_start().len()
     } else {
@@ -2323,7 +2330,6 @@ c &=& d
 
     /// A heading's block as rtex gives it: its whole line, and the paragraph after a run-in one.
     #[test]
-    #[ignore = "bug A3: a new style deletes a heading's label, short title and run-in text"]
     fn a_heading_keeps_its_label_and_its_run_in_text() {
         let sub = Style::Heading("subsection");
         let text = "We ran it twice on each machine\nand kept the faster time.";
@@ -2361,7 +2367,28 @@ c &=& d
     }
 
     #[test]
-    #[ignore = "bug A13: a heading's closing brace goes into the comment before it"]
+    fn a_title_made_of_a_run_in_heading_leaves_its_paragraph() {
+        for (makes, want) in [
+            ("", "\\maketitle We ran it."),
+            ("\\maketitle\n\n", "We ran it."),
+        ] {
+            let src = format!(
+                "\\begin{{document}}\n{makes}\\paragraph{{Setup.}}We ran it.\n\nMore.\n\\end{{document}}"
+            );
+            let (at, to) = (src.find("\\para").unwrap(), src.find("\n\nMore").unwrap());
+            let mut out = src.clone();
+            let title = set_style(&src, at..to, Style::Title).unwrap();
+            out.replace_range(title.range, &title.text);
+            assert_eq!(
+                out,
+                format!(
+                    "\\title{{Setup.}}\n\\begin{{document}}\n{makes}{want}\n\nMore.\n\\end{{document}}"
+                )
+            );
+        }
+    }
+
+    #[test]
     fn a_heading_closes_outside_a_comment() {
         for (style, want) in [
             (

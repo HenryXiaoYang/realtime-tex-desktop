@@ -114,6 +114,8 @@ pub enum Notice {
         path: Option<String>,
         ok: bool,
     },
+    /// An export had LaTeX errors, and the PDF already at its place was kept.
+    PdfKept(String),
     /// Anything else that failed: what, and why.
     Failed {
         what: String,
@@ -485,6 +487,10 @@ pub struct Doc {
     /// A PDF export under way, for its progress bar.
     export_generation: u64,
     exporting: Option<export_progress::Exporting>,
+    /// The PDFs asked of rtex and not answered yet: where it makes each, and where that goes.
+    exports: Vec<(PathBuf, PathBuf)>,
+    /// The last one made going to its place.
+    placing: Option<Task<()>>,
     /// When the full LaTeX run under way started, and how long the last one took: an
     /// export's estimate when there is none of its own.
     full_since: Option<Instant>,
@@ -818,6 +824,8 @@ impl Doc {
             quit_export: QuitExport::No,
             export_generation: 0,
             exporting: None,
+            exports: vec![],
+            placing: None,
             full_since: None,
             numbers_left: false,
             last_full: None,
@@ -1032,6 +1040,7 @@ impl Doc {
             }
         }
         // the last rtex's messages end here: its exit must not stop this one
+        self.exports.clear();
         self._tasks = vec![cx.spawn_in(window, async move |this, cx| {
             while let Some(msg) = rx.next().await {
                 // with all that came behind it: the pages' blocks are made once for them
@@ -1076,7 +1085,8 @@ impl Doc {
             return;
         }
         self.keep_previous();
-        match std::fs::write(self.root.join(&self.path), self.to_write().as_bytes()) {
+        let path = self.root.join(&self.path);
+        match engine::project::write_whole(&path, self.to_write().as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
                 self.clear_draft();
@@ -1202,16 +1212,12 @@ impl Doc {
             return;
         }
         self.give_files(cx);
-        let Some(r) = self.rtex.as_mut() else {
+        let out = self.main_pdf();
+        if !self.ask_export(&out, cx) {
             self.quit_export = QuitExport::No;
             return;
-        };
-        // the PDF is of the whole document, named after its main file (a chapter's too)
-        let main = document::main_for(&self.root, &self.path);
-        let out = self.root.join(main).with_extension("pdf");
-        r.export_pdf(&out);
+        }
         self.quit_export = QuitExport::Asked;
-        self.export_started(&out, cx);
         let name = out
             .file_name()
             .map_or(String::new(), |n| n.to_string_lossy().to_string());
@@ -1221,7 +1227,9 @@ impl Doc {
     /// Whether what the quit asked for (`compile_for_quit`'s runs, `export_for_quit`'s PDF) is
     /// not all done yet.
     pub fn quit_compiling(&self) -> bool {
-        self.quit_runs > 0 || self.quit_export != QuitExport::No
+        self.quit_runs > 0
+            || self.quit_export != QuitExport::No
+            || self.placing.as_ref().is_some_and(|t| !t.is_ready())
     }
 
     /// A full run came back: the next of the quit's runs asked for, if there is one.
@@ -1276,6 +1284,7 @@ impl Doc {
         if self.rtex.is_none() {
             return;
         }
+        self.take_typed(cx);
         // the PDF is of the whole document, so named after its main file (from a chapter too)
         let main = self.root.join(document::main_for(&self.root, &self.path));
         let stem = main
@@ -1291,9 +1300,7 @@ impl Doc {
                         return;
                     }
                     this.give_files(cx);
-                    if let Some(r) = this.rtex.as_mut() {
-                        r.export_pdf(&out);
-                        this.export_started(&out, cx);
+                    if this.ask_export(&out, cx) {
                         let name = out
                             .file_name()
                             .map_or(String::new(), |n| n.to_string_lossy().to_string());
