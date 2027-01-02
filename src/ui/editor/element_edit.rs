@@ -302,10 +302,6 @@ impl Doc {
             self.status = "File changed. Reopen the review before applying this edit.".into();
         } else {
             self.apply_review(new, cx);
-            if !self.tex || self.source_mode {
-                self.code
-                    .update(cx, |s, cx| s.set_value(new.to_owned(), w, cx));
-            }
             self.status = "Applied review edit".into();
         }
         cx.notify();

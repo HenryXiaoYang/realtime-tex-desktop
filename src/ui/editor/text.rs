@@ -1,6 +1,7 @@
 // The file's text and its undo steps. The text is read everywhere, as a string, and changed in one
 // place, `Doc::replace`, which tells rtex, the blocks, the caret, the outline and auto-save.
 use super::*;
+use gpui_kit::component::input::{Redo, Undo};
 use std::ops::Deref;
 
 /// How many undo steps are kept.
@@ -252,6 +253,7 @@ impl Doc {
             self.refresh_outline();
         }
         self.dirty = true;
+        self.code_behind = true;
         self.recovery_due.get_or_insert_with(Instant::now);
         let s = AppSettings::get(cx);
         if s.autosave {
@@ -268,6 +270,9 @@ impl Doc {
 
     /// Back to the source before the last edit (⌘Z with no editor focused).
     pub fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source_mode {
+            return self.step_in_code(Undo, window, cx);
+        }
         if self.in_blank() {
             return self.drop_blank(cx);
         }
@@ -288,6 +293,9 @@ impl Doc {
     }
 
     pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source_mode {
+            return self.step_in_code(Redo, window, cx);
+        }
         let Some(next) = self.source.redo.pop() else {
             return;
         };
@@ -297,6 +305,13 @@ impl Doc {
         self.replace(0..self.source.len(), &next, cx);
         self.source.redo = redo;
         self.after_history();
+    }
+
+    /// Source mode's steps are the code editor's own: what is typed there makes none here, where the
+    /// last one is from before all of it.
+    fn step_in_code(&mut self, step: impl Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_focus(window, cx);
+        window.dispatch_action(Box::new(step), cx);
     }
 
     /// After undo or redo: the caret at the end of what changed, or where it was when only the

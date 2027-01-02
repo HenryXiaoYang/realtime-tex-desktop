@@ -53,8 +53,14 @@ impl Doc {
 
     /// A caret for what goes into the text: the one there is, else one at the end of the block
     /// being edited or selected (of the text nearest to a picture or a formula), else of the
-    /// first text in view. False, and it says so, with no text to put it in.
+    /// first text in view. False, and it says so, with no text to put it in, or in Source mode,
+    /// which does not show the box a formula or a footnote is written in.
     pub fn ready_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.source_mode {
+            self.status = "Open a TeX document in visual mode to insert content".into();
+            cx.notify();
+            return false;
+        }
         let edited = self.active_block().map(|b| b.range.start);
         if let Some(after) = self.close_box(window, cx) {
             self.set_caret(after, cx);
@@ -415,7 +421,6 @@ impl Doc {
         &mut self,
         parts: &[(usize, String)],
         joined: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !joined {
@@ -424,10 +429,6 @@ impl Doc {
         self.burst.end();
         for (at, text) in parts.iter().rev() {
             self.replace(*at..*at, text, cx);
-        }
-        if !self.tex || self.source_mode {
-            let text = self.source.clone();
-            self.code.update(cx, |s, cx| s.set_value(text, window, cx));
         }
     }
 

@@ -811,7 +811,7 @@ impl Workspace {
                             return false;
                         }
                         let joined = joined && d.source == source;
-                        d.insert_parts(&parts, joined, w, c);
+                        d.insert_parts(&parts, joined, c);
                         true
                     })
                 });

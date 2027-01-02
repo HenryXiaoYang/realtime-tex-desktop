@@ -1,7 +1,7 @@
 // Editing a block as source: opening the box over its lines (or at an insert spot), typing in it,
 // and leaving it; and Source mode, the whole file in a code editor beside its pages.
 use super::*;
-use gpui_kit::component::input::Rope;
+use gpui_kit::component::input::{Rope, RopeExt as _};
 
 /// Compare whole rope chunks first so a one-character edit only materializes
 /// the changed chunk. replace() narrows the remaining difference to characters.
@@ -279,7 +279,57 @@ impl Doc {
     pub(super) fn on_code(&mut self, cx: &mut Context<Self>) {
         let (region, new) = code_change(&self.source, self.code.read(cx).text());
         self.replace(region, &new, cx);
+        self.code_behind = false;
         self.follow_code(false, cx);
+    }
+
+    /// An edit made beside the code editor (by a dialog, a panel, Undo, another program) goes into
+    /// it too, as a step of its own undo: its next key would take the edit out again (`on_code`).
+    /// The cursor and what is in view stay on their text.
+    pub(super) fn give_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.code_behind) || self.tex && !self.source_mode {
+            return;
+        }
+        let (region, was) = code_change(&self.source, self.code.read(cx).text());
+        let now = &self.source[region.clone()];
+        if was == now {
+            return;
+        }
+        let moved = document::moved_offsets(&was, now);
+        let follow = |at: usize| match at.checked_sub(region.start) {
+            None => at,
+            Some(i) if i < was.len() => region.start + moved(i),
+            Some(i) => region.end + i - was.len(),
+        };
+        let row = |s: &EditorState, at: usize| {
+            let line = s.text().offset_to_point(at).row;
+            s.display_map().buffer_line_to_display_row(line) as f32
+        };
+        self.code.update(cx, |s, cx| {
+            // the cursor's line stays where it is, or when that is out of view the first one
+            let line = s.cursor_position().line as usize;
+            let view = s.line_height().zip(s.visible_row_range());
+            let view = view.map(|(height, shown)| {
+                let line = if shown.contains(&line) {
+                    line
+                } else {
+                    shown.start
+                };
+                let at = s.text().line_start_offset(line);
+                let down = s.scroll_offset() + point(px(0.0), height * row(s, at));
+                (height, at, down)
+            });
+            let (selected, reversed) = (s.selected_range(), s.is_selection_reversed());
+            s.begin_undo_group();
+            s.replace_ranges([(region.start..region.start + was.len(), now)], window, cx);
+            let selected = follow(selected.start)..follow(selected.end);
+            s.set_selected_range_with_direction(selected, reversed, cx);
+            s.end_undo_group();
+            if let Some((height, at, down)) = view {
+                let up = height * row(s, follow(at));
+                s.set_scroll_offset(down - point(px(0.0), up), cx);
+            }
+        });
     }
 
     /// Source mode: the caret on the pages where the code editor's cursor is, the pages
@@ -492,6 +542,7 @@ impl Doc {
                 }
                 s.focus(window, cx);
             });
+            self.code_behind = false;
         } else if self.code.focus_handle(cx).is_focused(window) {
             // the hidden editor keeps focus otherwise, and ⌘S and the other keys reach nothing
             self.focus.focus(window, cx);
@@ -600,7 +651,324 @@ pub(super) struct Flash {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rope, code_change};
+    use super::super::insert_menu::tests::doc;
+    use super::{Doc, FormatOp, Rope, code_change};
+    use crate::document::element::Kind;
+    use gpui_kit::component::input::{Redo, Undo};
+    use gpui_kit::{
+        Context, Entity, Modifiers, TestAppContext, VisualTestContext, Window, point, px, size,
+    };
+
+    const PAPER: &str = r"\documentclass{article}
+\usepackage{xcolor}
+\usepackage{changes}
+\begin{document}
+\section{One}\label{sec:one}
+
+A cat \added{and a dog}, see \ref{sec:one}.
+
+The middle stays.
+
+A cat \deleted{or two}.
+\end{document}
+";
+
+    /// `text` in Source mode, its code editor with the keys.
+    fn in_source_mode<'a>(
+        name: &str,
+        text: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Doc>, &'a mut VisualTestContext) {
+        let (doc, cx) = doc(&format!("source-{name}"), "One.", cx);
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.update(|window, _| window.activate_window());
+        show(&doc, text, cx);
+        (doc, cx)
+    }
+
+    fn show(doc: &Entity<Doc>, text: &str, cx: &mut VisualTestContext) {
+        doc.update_in(cx, |d, w, cx| {
+            d.set_source_mode(false, w, cx);
+            d.replace(0..d.source.len(), text, cx);
+            d.lay_paragraphs();
+            d.set_source_mode(true, w, cx);
+        });
+        put(doc, "middle", cx);
+    }
+
+    /// The code editor's cursor before `at`, and the keys there.
+    fn put(doc: &Entity<Doc>, at: &str, cx: &mut VisualTestContext) {
+        doc.update_in(cx, |d, w, cx| {
+            let at = d.source.find(at).unwrap();
+            d.code.update(cx, |s, cx| {
+                s.set_selected_range(at..at, cx);
+                s.focus(w, cx);
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    /// The source, which the code editor has too.
+    fn text(doc: &Entity<Doc>, cx: &mut VisualTestContext) -> String {
+        cx.read(|cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.code.read(cx).text().to_string(), *d.source);
+            d.source.to_string()
+        })
+    }
+
+    /// Source mode's pages are a preview: however they come to the keys, what is typed goes into
+    /// the code, and stays there.
+    #[gpui_kit::test]
+    fn source_mode_types_in_the_code_alone(cx: &mut TestAppContext) {
+        let (doc, cx) = in_source_mode("keys", PAPER, cx);
+        let grey = |cx: &mut VisualTestContext| {
+            let pages = cx.read(|cx| doc.read(cx).scroll.bounds());
+            let at = point(pages.right() - px(12.0), pages.bottom() - px(12.0));
+            cx.simulate_click(at, Modifiers::default());
+        };
+        grey(cx);
+        cx.simulate_input("a");
+        // as when a dialog over the pages closes
+        doc.update_in(cx, |d, w, cx| d.focus.focus(w, cx));
+        cx.run_until_parked();
+        cx.simulate_input("b");
+        // the outline has the keys until its Show in Source
+        cx.update(|w, cx| w.blur(cx));
+        doc.update_in(cx, |d, w, cx| {
+            d.source_at(d.source.find("The ab").unwrap(), w, cx)
+        });
+        cx.simulate_keystrokes("left");
+        cx.simulate_input("c");
+        let typed = PAPER.replace("The middle", "cThe abmiddle");
+        assert_eq!(text(&doc, cx), typed);
+
+        // nor is a box opened there, which is not shown
+        let acts: [fn(&mut Doc, &mut Window, &mut Context<Doc>); 4] = [
+            Doc::insert_math,
+            Doc::insert_display_math,
+            Doc::insert_footnote,
+            Doc::insert_comment,
+        ];
+        for act in acts {
+            doc.update_in(cx, |d, w, cx| {
+                act(d, w, cx);
+                assert!(!d.box_open() && d.status.contains("visual mode"));
+            });
+        }
+        assert_eq!(text(&doc, cx), typed);
+
+        // on Visual mode's pages it takes the keys, as ever
+        doc.update_in(cx, |d, w, cx| d.set_source_mode(false, w, cx));
+        cx.run_until_parked();
+        cx.update(|w, cx| w.blur(cx));
+        grey(cx);
+        cx.run_until_parked();
+        assert!(cx.update(|w, cx| doc.read(cx).focus.is_focused(w)));
+    }
+
+    /// What is done to the file beside the code editor is in it at once: ⌘Z there takes it back,
+    /// and the next key keeps it.
+    #[gpui_kit::test]
+    fn an_edit_beside_the_code_stays_at_its_next_key(cx: &mut TestAppContext) {
+        type Act = fn(&mut Doc, &mut Window, &mut Context<Doc>);
+        fn find(d: &mut Doc, w: &mut Window, cx: &mut Context<Doc>) {
+            d.open_find(true, w, cx);
+            let f = d.find.as_ref().unwrap();
+            let (query, with) = (f.query.clone(), f.with.clone());
+            query.update(cx, |s, cx| s.set_text("cat", cx));
+            with.update(cx, |s, cx| s.set_text("cow", cx));
+            d.refind(cx);
+        }
+        let acts: &[(&str, Act)] = &[
+            ("accept changes", |d, _, cx| {
+                d.resolve_changes(true, cx);
+            }),
+            ("reject changes", |d, _, cx| {
+                d.resolve_changes(false, cx);
+            }),
+            ("track changes", |d, w, cx| d.toggle_tracking("Ann", w, cx)),
+            ("margins", |d, _, cx| d.page_field("margin", "30mm", cx)),
+            ("load a package", |d, _, cx| d.add_package("booktabs", cx)),
+            ("drop a package", |d, _, cx| d.remove_package("xcolor", cx)),
+            ("a style", |d, _, cx| {
+                d.define_style("mine", &["bold"], cx);
+            }),
+            ("rename a label", |d, _, cx| {
+                let keys: Vec<_> = d.source.match_indices("sec:one").collect();
+                let keys: Vec<_> = keys.iter().map(|k| k.0..k.0 + k.1.len()).collect();
+                d.replace_ranges(&keys, "sec:uno", cx)
+            }),
+            ("a label", |d, _, cx| {
+                let at = d.source.find("\\section").unwrap();
+                d.set_field_at(Kind::Heading, at, "label", "sec:uno", cx)
+            }),
+            ("replace", |d, w, cx| {
+                find(d, w, cx);
+                d.replace_current(w, cx);
+                d.replace_current(w, cx);
+                d.close_find(w, cx)
+            }),
+            ("replace all", |d, w, cx| {
+                find(d, w, cx);
+                d.replace_all(cx);
+                d.close_find(w, cx)
+            }),
+            ("a table", |d, _, cx| d.insert_table(2, 2, cx)),
+            ("a citation", |d, _, cx| {
+                d.insert_citation("knuth", "cite", cx)
+            }),
+            ("bold", |d, w, cx| {
+                d.format(FormatOp::Inline("textbf"), w, cx)
+            }),
+            ("a bibliography", |d, _, cx| {
+                let end = d.source.find("\\end{document}").unwrap();
+                let parts = [
+                    (0, "% one\n".into()),
+                    (end, "\\bibliography{refs}\n".into()),
+                ];
+                d.insert_parts(&parts, false, cx)
+            }),
+            ("a review", |d, w, cx| {
+                d.review_edit(PAPER, &PAPER.replace("cat", "emu"), w, cx)
+            }),
+            ("an older version", |d, w, cx| {
+                d.restore_version(PAPER, &PAPER.replace("cat", "emu"), w, cx)
+            }),
+            ("another program", |d, w, cx| {
+                d.save(cx);
+                let file = d.root.join(&d.path);
+                std::fs::write(file, PAPER.replace("cat", "emu, its tail")).unwrap();
+                d.check_disk(w, cx)
+            }),
+            ("the preamble", |d, w, cx| {
+                d.type_in_preamble("\n% mine", w, cx);
+                d.preamble_left(cx)
+            }),
+        ];
+        let (doc, cx) = in_source_mode("beside", PAPER, cx);
+        let (mut lost, mut stuck) = (vec![], vec![]);
+        for (what, act) in acts {
+            show(&doc, PAPER, cx);
+            doc.update_in(cx, |d, w, cx| act(d, w, cx));
+            cx.run_until_parked();
+            let made = cx.read(|cx| doc.read(cx).source.to_string());
+            assert_ne!(made, PAPER, "{what}");
+            put(&doc, "middle", cx);
+            cx.simulate_input("x");
+            let typed = cx.read(|cx| doc.read(cx).source.to_string());
+            if typed != made.replace("middle", "xmiddle") {
+                lost.push(*what);
+                continue;
+            }
+            cx.dispatch_action(Undo);
+            cx.dispatch_action(Undo);
+            if text(&doc, cx) != PAPER {
+                stuck.push(*what);
+                continue;
+            }
+            cx.dispatch_action(Redo);
+            assert_eq!(text(&doc, cx), made, "{what}");
+            cx.simulate_input("x");
+            assert_eq!(text(&doc, cx).len(), made.len() + 1, "{what}: one cursor");
+        }
+        let none: Vec<&str> = vec![];
+        assert_eq!((lost, stuck), (none.clone(), none));
+    }
+
+    /// ⌘Z with the keys elsewhere, or a notice's Undo, takes back what was typed last in the code,
+    /// not all there is since Source mode began.
+    #[gpui_kit::test]
+    fn undo_from_beside_the_code_takes_its_last_step(cx: &mut TestAppContext) {
+        let (doc, cx) = in_source_mode("steps", PAPER, cx);
+        cx.simulate_input("a");
+        put(&doc, "stays", cx);
+        cx.simulate_input("b");
+        let both = PAPER.replace("middle stays", "amiddle bstays");
+        assert_eq!(text(&doc, cx), both);
+        cx.update(|w, cx| w.blur(cx));
+        doc.update_in(cx, |d, w, cx| d.undo(w, cx));
+        assert_eq!(text(&doc, cx), PAPER.replace("middle", "amiddle"));
+        cx.update(|w, cx| w.blur(cx));
+        doc.update_in(cx, |d, w, cx| d.redo(w, cx));
+        assert_eq!(text(&doc, cx), both);
+    }
+
+    /// The cursor, or what is selected, stays on its text and where it is in the window when the
+    /// file is changed above and below it; and the first line in view does with the cursor
+    /// elsewhere.
+    #[gpui_kit::test]
+    fn an_edit_beside_the_code_moves_nothing_in_view(cx: &mut TestAppContext) {
+        let line = |i: usize| format!("Line {i} has a cat.\n\n");
+        let body: String = (0..200).map(line).collect();
+        let paper = PAPER.replace("The middle", &format!("{body}The middle"));
+        let (doc, cx) = in_source_mode("view", &paper, cx);
+        let at = |what: &str, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let code = doc.read(cx).code.read(cx);
+                let at = code.text().to_string().find(what).unwrap();
+                let top = code.range_to_bounds(&(at..at)).map(|b| b.top());
+                (code.selected_range(), top.expect("in view"))
+            })
+        };
+        let edit = |cx: &mut VisualTestContext| {
+            doc.update(cx, |d, cx| {
+                // in every tenth line, with a new one after it
+                let new = d
+                    .source
+                    .replace("0 has a cat.", "0 has a dog.\n\nAnd more.");
+                d.replace(0..d.source.len(), &new, cx);
+            })
+        };
+        put(&doc, "Line 120 ", cx);
+        doc.update(cx, |d, cx| {
+            let at = d.source.find("120 has").unwrap();
+            d.code.update(cx, |s, cx| {
+                s.set_selected_range_with_direction(at..at + 7, true, cx)
+            })
+        });
+        let (was, top) = at("Line 120 ", cx);
+        edit(cx);
+        let (now, still) = at("Line 120 ", cx);
+        assert!(now.start > was.start);
+        doc.read_with(cx, |d, cx| {
+            assert_eq!(&d.source[now], "120 has");
+            assert!(d.code.read(cx).is_selection_reversed());
+        });
+        assert!((top - still).abs() < px(1.0), "{top:?} -> {still:?}");
+
+        // the cursor left behind by the scrolling
+        show(&doc, &paper, cx);
+        put(&doc, "Line 3 ", cx);
+        let first = doc.update(cx, |d, cx| {
+            d.code.update(cx, |s, cx| {
+                let down = s.line_height().unwrap() * 150.0;
+                s.set_scroll_offset(point(px(0.0), -down), cx);
+            });
+            d.code.clone()
+        });
+        cx.run_until_parked();
+        let shown = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let s = first.read(cx);
+            let rows = s.visible_row_range().unwrap();
+            let text = s.text().to_string();
+            let mut lines = text.lines().skip(rows.start);
+            lines
+                .find(|l| l.starts_with("Line"))
+                .unwrap()
+                .replace("cat.", "")
+        });
+        let (_, top) = at(&shown, cx);
+        edit(cx);
+        let (_, still) = at(&shown, cx);
+        assert!(
+            (top - still).abs() < px(1.0),
+            "{shown}: {top:?} -> {still:?}"
+        );
+    }
 
     #[test]
     fn code_changes_keep_multibyte_boundaries_and_unchanged_chunks() {
