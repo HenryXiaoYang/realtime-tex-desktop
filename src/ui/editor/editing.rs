@@ -679,7 +679,7 @@ A cat \deleted{or two}.
         text: &str,
         cx: &'a mut TestAppContext,
     ) -> (Entity<Doc>, &'a mut VisualTestContext) {
-        let (doc, cx) = doc(name, "One.", cx);
+        let (doc, cx) = doc(&format!("source-{name}"), "One.", cx);
         cx.simulate_resize(size(px(1200.0), px(800.0)));
         cx.update(|window, _| window.activate_window());
         show(&doc, text, cx);
