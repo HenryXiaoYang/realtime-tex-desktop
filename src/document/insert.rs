@@ -922,7 +922,7 @@ pub fn bib_entries(bib: &str) -> Vec<BibEntry> {
         let body_end = if bib[open..].starts_with('(') {
             bib[open..].find(")\n").map_or(bib.len(), |i| open + i)
         } else {
-            group_close(bib, open).unwrap_or(bib.len())
+            field_close(bib, open).unwrap_or(bib.len())
         };
         let body = &bib[open + 1..body_end];
         let Some((key, fields)) = body.split_once(',') else {
@@ -954,6 +954,25 @@ pub fn bib_entries(bib: &str) -> Vec<BibEntry> {
     out
 }
 
+/// Where the group opening at `open` in a .bib file closes: BibTeX knows no comments, so the `%` of
+/// an address (`{https://a.org/b%20c}`) is none.
+fn field_close(bib: &str, open: usize) -> Option<usize> {
+    let mut depth = 0;
+    let mut chars = bib[open..].char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => drop(chars.next()),
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => continue,
+        }
+        if depth == 0 {
+            return Some(open + i);
+        }
+    }
+    None
+}
+
 /// The value of field `name` in a .bib entry's fields: `{…}`, `"…"` or a bare word.
 fn field_of(fields: &str, name: &str) -> Option<String> {
     let lower = fields.to_ascii_lowercase();
@@ -968,7 +987,7 @@ fn field_of(fields: &str, name: &str) -> Option<String> {
         let v = rest[1..].trim_start();
         let start = fields.len() - v.len();
         return Some(match v.chars().next()? {
-            '{' => fields[start + 1..group_close(fields, start)?].to_string(),
+            '{' => fields[start + 1..field_close(fields, start)?].to_string(),
             '"' => v[1..].split('"').next()?.to_string(),
             _ => v.split([',', '\n']).next()?.trim().to_string(),
         });
@@ -1360,6 +1379,14 @@ mod tests {
         );
         assert_eq!(e[1].key, "lamport");
         assert_eq!(e[1].title, "LaTeX: A Document Preparation System");
+    }
+
+    #[test]
+    fn a_percent_in_a_bibliography_is_no_comment() {
+        let bib = "@misc{a, url={https://a.org/b%20c}, title={One}}\n@misc{b, title={50% more}}";
+        let titles: Vec<_> = bib_entries(bib).into_iter().map(|e| e.title).collect();
+        assert_eq!(titles[0], "One");
+        assert_eq!(titles.len(), 2);
     }
 
     #[test]

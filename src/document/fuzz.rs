@@ -43,166 +43,15 @@ impl Rng {
     }
 }
 
-/// The live bugs found here: how the failures they make start, and what must be in the input for it
-/// to be them and not a new bug that looks the same. A usual run (of no bug) leaves these out; the
-/// run of a bug, an ignored test until the bug is fixed, leaves out only the others'.
-const KNOWN: &[(&str, &str, fn(&str) -> bool)] = &[
-    ("A5", "deletion: a line goes into a comment", a_note),
-    (
-        "A6",
-        "item backspace: a brace goes into a comment",
-        a_note_above,
-    ),
-    (
-        "A6",
-        "item backspace: text goes into or out of a comment",
-        a_note_above,
-    ),
-    (
-        "A8",
-        "delete range: one paragraph became two",
-        whole_lines_selected,
-    ),
-    (
-        "A8",
-        "delete range: a paragraph ends in a command's argument",
-        whole_lines_selected,
-    ),
-    (
-        "A8",
-        "replace: one paragraph became two",
-        whole_lines_selected,
-    ),
-    (
-        "A8",
-        "replace: a paragraph ends in a command's argument",
-        whole_lines_selected,
-    ),
-    (
-        "A35",
-        "line break: a paragraph ends in a command's argument",
-        at_a_line_end,
-    ),
-    ("A35", "line break: one paragraph became two", at_a_line_end),
-    (
-        "A35",
-        "soft enter: a paragraph ends in a command's argument",
-        at_a_line_end,
-    ),
-    (
-        "A36",
-        "item backspace: a list does not start with an item",
-        with_options,
-    ),
-    (
-        "A36",
-        "item outdent: a list does not start with an item",
-        with_options,
-    ),
-    ("A17", "set numbered: an alignat loses its columns", any),
-    ("A34", "set label: an alignat loses its columns", any),
-    (
-        "A14",
-        "set_lines all: LaTeX reads other cells",
-        a_note_in_the_last_row,
-    ),
-    (
-        "A14",
-        "set_lines journal: LaTeX reads other cells",
-        a_note_in_the_last_row,
-    ),
-    (
-        "A18",
-        "html_to_tex: a paragraph ends in a command's argument",
-        a_block_in_a_format,
-    ),
-    (
-        "A18",
-        "html_to_tex: a paragraph starts with a line break",
-        |h| h.contains("<br"),
-    ),
-    ("A20", "item backspace: a list loses its options", any),
-    ("A20", "item enter: a list loses its options", any),
-    ("A20", "item outdent: a list loses its options", any),
-];
-
-fn any(_: &str) -> bool {
-    true
-}
-
-fn with_options(src: &str) -> bool {
-    src.contains("\\begin{enumerate}[")
-}
-
-fn a_note(src: &str) -> bool {
-    src.lines().any(|l| comment_start(l).is_some())
-}
-
-/// A comment ends what stands above an item that begins before the caret.
-fn a_note_above(src: &str) -> bool {
-    let head = src.split(OPEN).next().unwrap();
-    let mut items = head.match_indices("\\item");
-    items.any(|(i, _)| head[..i].trim_end().lines().last().is_some_and(a_note))
-}
-
-fn a_note_in_the_last_row(src: &str) -> bool {
-    a_note(src.rsplit("\\\\").next().unwrap())
-}
-
-/// Nothing else is printed on the lines the selection begins and ends in.
-fn whole_lines_selected(src: &str) -> bool {
-    let (head, tail) = (src.split(OPEN).next(), src.split(CLOSE).next_back());
-    let line = [
-        head.unwrap().rsplit('\n').next(),
-        tail.unwrap().split('\n').next(),
-    ];
-    line.iter().all(|l| letters(l.unwrap()).is_empty())
-}
-
-fn at_a_line_end(src: &str) -> bool {
-    let after = src.split(OPEN).next_back().unwrap();
-    let line = after.split_once('\n');
-    line.is_some_and(|(rest, _)| letters(&read(rest)).is_empty())
-}
-
-/// Something is opened that formats words, and a block or a break comes after it.
-fn a_block_in_a_format(html: &str) -> bool {
-    let formats = [
-        "<h", "<pre", "<b>", "<strong", "<i>", "<em", "<u>", "<code", "<span", "<font",
-    ];
-    let blocks = [
-        "<p", "</p", "<br", "<h", "</h", "<ul", "</ul", "<ol", "</ol", "<li", "</li", "<pre",
-        "</pre", "<table", "<td", "</t", "<div", "</div", "<block", "</block",
-    ];
-    let first = formats.iter().filter_map(|t| html.find(t)).min();
-    first.is_some_and(|i| blocks.iter().any(|t| html[i + 2..].contains(t)))
-}
-
 /// What went wrong, by kind: the shortest input that did it.
+#[derive(Default)]
 struct Failures {
     found: BTreeMap<String, String>,
-    bug: &'static str,
 }
 
 impl Failures {
-    fn of(bug: &'static str) -> Self {
-        Failures {
-            found: BTreeMap::new(),
-            bug,
-        }
-    }
-
-    fn known(&self, kind: &str, input: &str) -> bool {
-        let src = input.split("\n=> ").next().unwrap();
-        let mut others = KNOWN.iter().filter(|k| k.0 != self.bug);
-        others.any(|(_, start, has)| kind.starts_with(start) && has(src))
-    }
-
     fn note(&mut self, kind: impl Into<String>, input: &str) {
         let kind = kind.into();
-        if self.known(&kind, input) {
-            return;
-        }
         let kept = self.found.entry(kind).or_insert_with(|| input.into());
         if input.len() < kept.len() {
             *kept = input.into();
@@ -856,19 +705,17 @@ fn fuzz_tables() {
 }
 
 #[test]
-#[ignore = "bug A14: a row ending in a comment gets its `\\\\` in it"]
 fn fuzz_lines_under_a_last_row_with_a_comment() {
     tables(4000, "A14");
 }
 
 #[test]
-#[ignore = "bug A15: S[..], D{..}{..}{..} and *{n}{..} are misread"]
 fn fuzz_columns_of_numbers_and_repeated_columns() {
     tables(4000, "A15");
 }
 
 fn tables(n: usize, bug: &'static str) {
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0x9E37_79B9_7F4A_7C15 ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
@@ -888,7 +735,7 @@ struct Gen {
     s: String,
     spots: Vec<usize>,
     bug: &'static str,
-    /// With lone braces in its comments: few, as half of the edits are not tried on them (A31).
+    /// With lone braces in its comments.
     lone: bool,
 }
 
@@ -1360,15 +1207,15 @@ fn smaller(m: &str) -> Vec<String> {
     out
 }
 
-/// The smallest paragraph that still goes wrong the same way, and not by a bug known.
-fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str, f: &Failures) -> Case {
+/// The smallest paragraph that still goes wrong the same way.
+fn shrink(c: Case, name: &str, op: &FmtFn, kind: &str) -> Case {
     let mut best = c;
     'again: loop {
         for t in smaller(&best.marked()) {
             let Some(cand) = Case::parse(&t) else {
                 continue;
             };
-            if broken(&read(&cand.src)) || f.known(kind, &cand.marked()) {
+            if broken(&read(&cand.src)) {
                 continue;
             }
             if judge(&cand, name, op).iter().any(|k| k == kind) {
@@ -1391,13 +1238,11 @@ fn fuzz_headings_keep_their_label_and_text() {
 }
 
 #[test]
-#[ignore = "bug A6: an item joined to one that ends in a comment goes into it"]
 fn fuzz_items_joined_after_a_comment() {
     formatting(1000, "A6");
 }
 
 #[test]
-#[ignore = "bug A8: a line deleted leaves a blank line"]
 fn fuzz_deleting_keeps_paragraphs_whole() {
     formatting(1000, "A8");
 }
@@ -1408,54 +1253,37 @@ fn fuzz_headings_made_of_text_with_a_comment() {
 }
 
 #[test]
-#[ignore = "bug A19: a list taken off prints its commented-out items"]
 fn fuzz_lists_with_a_commented_item() {
     formatting(1000, "A19");
 }
 
 #[test]
-#[ignore = "bug A20: the second half loses the options"]
 fn fuzz_a_list_split_in_two_keeps_its_options() {
     formatting(1000, "A20");
 }
 
 #[test]
-#[ignore = "bug A31: a brace in a comment is taken for a group's"]
 fn fuzz_a_lone_brace_in_a_comment() {
     formatting(1000, "A31");
 }
 
 #[test]
-#[ignore = "bug A33: what stands between `\\begin` and the first item is deleted"]
 fn fuzz_leaving_a_list_keeps_what_stands_before_its_items() {
     formatting(1000, "A33");
 }
 
 #[test]
-#[ignore = "bug A35: `\\\\` and a line end, before the line end, are a blank line"]
 fn fuzz_a_line_break_at_the_end_of_a_line() {
     formatting(1000, "A35");
 }
 
 #[test]
-#[ignore = "bug A36: a list with options left with no item stays"]
 fn fuzz_an_item_that_leaves_its_list_alone() {
     formatting(1000, "A36");
 }
 
-/// The edits that take a lone brace in a comment for the end or the start of a group (A31).
-const COUNTS_LONE: &[&str] = &[
-    "toggle",
-    "font",
-    "enter",
-    "soft enter",
-    "line break",
-    "style",
-    "item enter",
-];
-
 fn formatting(n: usize, bug: &'static str) {
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0xD1B5_4A32_D192_ED03 ^ seed.wrapping_mul(0x9E37_79B9));
     let ops = fmt_ops();
@@ -1480,15 +1308,11 @@ fn formatting(n: usize, bug: &'static str) {
             _ => a.min(b)..a.max(b),
         };
         let case = Case { src: text, sel };
-        let lone = case.src.contains("% note }") || case.src.contains("% {note");
         for (name, op) in &ops {
-            if lone && bug != "A31" && COUNTS_LONE.iter().any(|n| name.starts_with(n)) {
-                continue;
-            }
             let wrong = judge(&case, name, op);
             for kind in &wrong {
-                if !f.known(kind, &case.marked()) && seen.insert(kind.clone()) {
-                    let small = shrink(case.clone(), name, op, kind, &f);
+                if seen.insert(kind.clone()) {
+                    let small = shrink(case.clone(), name, op, kind);
                     let fm = op(&small.src, 0..small.src.len(), small.sel.clone());
                     let mut out = small.src.clone();
                     if let Some(fm) = fm {
@@ -1528,7 +1352,7 @@ fn formatting(n: usize, bug: &'static str) {
             }
             for kind in again {
                 let kind = format!("{kind} (the second time)");
-                if !f.known(&kind, &next.marked()) && seen.insert(kind.clone()) {
+                if seen.insert(kind.clone()) {
                     f.note(kind, &next.marked());
                 }
             }
@@ -1593,13 +1417,12 @@ fn fuzz_tikz() {
 }
 
 #[test]
-#[ignore = "bug A12: a style's `]` goes into the comment before it"]
 fn fuzz_pictures_with_a_last_comment() {
     pictures(1000, "A12");
 }
 
 fn pictures(n: usize, bug: &'static str) {
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0xA5A5_1234_DEAD_BEEF ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
@@ -1862,44 +1685,38 @@ fn fuzz_element_fields() {
 }
 
 #[test]
-#[ignore = "bug A7: keys and formulas in a caption are escaped"]
 fn fuzz_captions_with_keys_and_formulas() {
     fields(500, "A7");
 }
 
 #[test]
-#[ignore = "bug A12: the options' `]` goes into the comment before it"]
 fn fuzz_options_with_a_last_comment() {
     fields(500, "A12");
 }
 
 #[test]
-#[ignore = "bug A17: numbered on or off drops the `{2}`"]
 fn fuzz_alignat_keeps_its_columns() {
     fields(500, "A17");
 }
 
 #[test]
-#[ignore = "bug A34: the label goes between `\\begin{alignat}` and its `{2}`"]
 fn fuzz_a_label_on_an_alignat() {
     fields(500, "A34");
 }
 
 #[test]
-#[ignore = "bug A21: the options are taken to end at the label's `]`"]
 fn fuzz_a_list_label_with_a_bracket() {
     fields(500, "A21");
 }
 
 #[test]
-#[ignore = "bug A32: the options are taken to end at the comment's `]`"]
 fn fuzz_options_with_a_bracket_in_a_comment() {
     fields(500, "A32");
 }
 
 fn fields(n: usize, bug: &'static str) {
     use super::element;
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let own = MORE
         .iter()
         .find(|(b, _)| *b == bug)
@@ -2022,7 +1839,13 @@ fn fields(n: usize, bug: &'static str) {
                 let plain =
                     !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
                 if plain && !matches!(fld.input, element::Input::Text) {
-                    let mut at2 = at.min(out.len());
+                    // (where the caret is after the change)
+                    let end = ch.range.start + ch.text.len();
+                    let mut at2 = match at {
+                        _ if at <= ch.range.start => at,
+                        _ if at <= ch.range.end => at.min(end),
+                        _ => at - ch.range.end + end,
+                    };
                     while !out.is_char_boundary(at2) {
                         at2 -= 1;
                     }
@@ -2139,19 +1962,9 @@ fn soup(r: &mut Rng, pool: &[&str], max: usize) -> String {
 
 #[test]
 fn fuzz_parsers() {
-    parsers(6000, "");
-}
-
-#[test]
-#[ignore = "bug A18: `\\textbf{}` over paragraphs, and a paragraph of only `\\\\`"]
-fn fuzz_pasted_blocks_in_bold() {
-    parsers(6000, "A18");
-}
-
-fn parsers(n: usize, bug: &'static str) {
     use super::{find as finder, html, insert, math, outline};
-    let mut f = Failures::of(bug);
-    let (n, seed) = runs(n);
+    let mut f = Failures::default();
+    let (n, seed) = runs(6000);
     let mut r = Rng(0xBADC_0FFE_E0DD_F00D ^ seed.wrapping_mul(0x9E37_79B9));
     for _ in 0..n {
         // pasted HTML: no panic, TeX that holds together, and the words that were there
@@ -2318,14 +2131,13 @@ fn fuzz_review_styles_layout() {
 }
 
 #[test]
-#[ignore = "bug A31: a brace in a comment is taken for the end of a change mark"]
 fn fuzz_marks_with_a_lone_brace_in_a_comment() {
     review_styles_layout(6000, "A31");
 }
 
 fn review_styles_layout(n: usize, bug: &'static str) {
     use super::{pagelayout, review, spell, styles};
-    let mut f = Failures::of(bug);
+    let mut f = Failures::default();
     let (n, seed) = runs(n);
     let mut r = Rng(0x5EED_CAFE_0001 ^ seed.wrapping_mul(0x9E37_79B9));
     let pool = [
@@ -2617,7 +2429,7 @@ impl Paper {
             7 => self.src.push_str(r.pick(&[
                 "\\newpage",
                 "% nothing {\n",
-                "{\\small",
+                "{\\small ",
                 "}",
                 "\\end{x}",
             ])),
@@ -2806,20 +2618,10 @@ impl Paper {
 /// after an edit the blocks are those found again.
 #[test]
 fn fuzz_wrapped_papers() {
-    wrapped_papers(60, "");
-}
-
-#[test]
-#[ignore = "bug A5: the line goes into the comment above it"]
-fn fuzz_deleting_at_the_start_of_a_line_after_a_comment() {
-    wrapped_papers(60, "A5");
-}
-
-fn wrapped_papers(n: usize, bug: &'static str) {
     use super::caret::sane_deletion;
     use super::{Block, blocks, shift_blocks};
-    let mut f = Failures::of(bug);
-    let (n, seed) = runs(n);
+    let mut f = Failures::default();
+    let (n, seed) = runs(60);
     let mut r = Rng(0x0DDB_A11A_D0BE_5EED ^ seed.wrapping_mul(0x9E37_79B9));
     let ranges = |bs: &[Block]| bs.iter().map(|b| b.range.clone()).collect::<Vec<_>>();
     let (mut seen, mut known, mut wrong) = (0, 0, 0);

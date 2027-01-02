@@ -359,6 +359,12 @@ impl Doc {
                 at_end,
             )
         };
+        if let Some((region, new, _)) = &moving
+            && !document::caret::same_unpaired(&self.source[region.clone()], new)
+        {
+            self.status = selection::IN_ONE_GROUP.into();
+            return;
+        }
         // nothing changes when it is let go where it was: no undo step for that
         if moving.is_none() && text == self.source[range.clone()] {
             return;
@@ -716,7 +722,6 @@ mod tests {
     /// A paragraph that opens or closes a group with another is not dragged out of it, as Move
     /// Down does not take it out: the braces would cross, and LaTeX stops.
     #[gpui_kit::test]
-    #[ignore = "bug A16: a drag parts the braces of a group over two paragraphs"]
     fn a_drag_keeps_a_group_whole(cx: &mut TestAppContext) {
         let parts = [r"{\large One.", "Two.}", "Three."];
         let (doc, cx) = doc("group", &parts.join("\n\n"), cx);

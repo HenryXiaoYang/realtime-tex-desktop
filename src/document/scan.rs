@@ -1,31 +1,76 @@
 // Reading TeX source without typesetting it: where verbatim text, formulas, pictures and
 // comments are, where groups and environments open and close, and text escaped as TeX.
+use super::preamble::{commented, literal_end};
 use std::ops::Range;
 
-/// The brace depth `s` ends at (escaped braces aside).
+/// The brace depth `s` ends at (escaped braces and comments aside).
 pub(super) fn depth(s: &str) -> i64 {
-    brace_depths(s).last().copied().unwrap_or(0)
+    depths(s).last().unwrap_or(0)
 }
 
 /// The lowest brace depth `s` reaches.
 pub(super) fn min_depth(s: &str) -> i64 {
-    brace_depths(s).into_iter().min().unwrap_or(0)
+    depths(s).min().unwrap_or(0)
 }
 
-fn brace_depths(s: &str) -> Vec<i64> {
-    let b = s.as_bytes();
-    let (mut d, mut out, mut i) = (0, vec![], 0);
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 1,
-            b'{' => d += 1,
-            b'}' => d -= 1,
-            _ => {}
+/// The brace depth after each brace of `s`.
+fn depths(s: &str) -> impl Iterator<Item = i64> {
+    marks(s, 0).scan(0, |d, (_, c)| {
+        *d += i64::from(c == b'{') - i64::from(c == b'}');
+        Some(*d)
+    })
+}
+
+/// The braces and brackets of `src` from `from` on that hold something together, not the escaped
+/// ones nor those in a comment, and the `%` that each comment starts with.
+pub(super) fn marks(src: &str, from: usize) -> impl Iterator<Item = (usize, u8)> {
+    let s = src.as_bytes();
+    // up to where a `%` is itself: in an address, `\verb` or verbatim text
+    let mut own = None;
+    let (mut looked, mut i) = (0, from);
+    std::iter::from_fn(move || {
+        while i < s.len() {
+            let at = i;
+            i += 1;
+            let in_own = own.is_some_and(|end| at < end);
+            match s[at] {
+                b'\\' => {
+                    if !in_own && at >= looked {
+                        own = match literal_end(src, at) {
+                            Some(None) => {
+                                // (the rest of the line has been read for its end)
+                                looked = line_end(src, at);
+                                None
+                            }
+                            Some(end) => end,
+                            None => verbatim_end(src, at),
+                        };
+                    }
+                    i += 1;
+                }
+                b'%' if in_own || own.is_none() && in_address(src, from, at) => {}
+                b'%' => {
+                    i = line_end(src, at);
+                    return Some((at, b'%'));
+                }
+                c @ (b'{' | b'}' | b'[' | b']') => return Some((at, c)),
+                _ => {}
+            }
         }
-        out.push(d);
-        i += 1;
-    }
-    out
+        None
+    })
+}
+
+/// Whether `from` and the `%` at `at`, with no command between them, are in one address.
+fn in_address(src: &str, from: usize, at: usize) -> bool {
+    let line = src[..from].rfind('\n').map_or(0, |i| i + 1);
+    let command = src[line..from].rfind('\\');
+    let end = command.and_then(|i| literal_end(src, line + i)?);
+    end.is_some_and(|end| at < end)
+}
+
+fn line_end(src: &str, at: usize) -> usize {
+    src[at..].find('\n').map_or(src.len(), |n| at + n)
 }
 
 /// What the caret does not go into, as it is edited as source: inline math, TikZ pictures
@@ -322,47 +367,39 @@ pub fn envs_at(src: &str, off: usize) -> Vec<String> {
     open
 }
 
-/// Where the group opening at `open` closes.
+/// Where the group opening at `open` closes; None for one in a comment that does not close there.
 pub fn group_close(src: &str, open: usize) -> Option<usize> {
-    let s = src.as_bytes();
     let mut depth = 0;
-    let mut i = open;
-    while i < s.len() {
-        match s[i] {
-            b'\\' => i += 1,
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    None
+    let close = marks(src, open).find(|(_, c)| {
+        depth += i64::from(*c == b'{') - i64::from(*c == b'}');
+        *c == b'}' && depth == 0
+    });
+    out_of_comment(src, open, close?.0)
 }
 
 /// Where the `[options]` opening at `open` close: at the first `]` outside braces, as LaTeX
 /// reads it (`[comment={see [3]}]`).
 pub fn opts_close(src: &str, open: usize) -> Option<usize> {
-    let s = src.as_bytes();
     let mut depth = 0;
-    let mut i = open + 1;
-    while i < s.len() {
-        match s[i] {
-            b'\\' => i += 1,
+    for (i, c) in marks(src, open).skip(1) {
+        match c {
             b'{' => depth += 1,
             b'}' if depth == 0 => return None,
             b'}' => depth -= 1,
-            b']' if depth == 0 => return Some(i),
+            b']' if depth == 0 => return out_of_comment(src, open, i),
             _ => {}
         }
-        i += 1;
     }
     None
 }
+
+/// `close`, unless `open` is in a comment that ends before it.
+fn out_of_comment(src: &str, open: usize, close: usize) -> Option<usize> {
+    let out = src[open..close].contains('\n') && commented(src, open);
+    (!out).then_some(close)
+}
+
+const NONE: u32 = u32::MAX;
 
 /// Where the groups of a text close, worked out in one reading of it.
 pub struct Groups {
@@ -372,62 +409,63 @@ pub struct Groups {
 
 impl Groups {
     pub fn new(src: &str) -> Self {
-        const NONE: u32 = u32::MAX;
-        let s = src.as_bytes();
-        let (mut braces, mut brackets) = (vec![NONE; s.len()], vec![NONE; s.len()]);
-        // the brackets and braces that are not escaped
-        let (mut marks, mut open) = (vec![], vec![]);
-        let mut i = 0;
-        while i < s.len() {
-            match s[i] {
-                b'\\' => {
-                    i += 2;
-                    continue;
-                }
+        let (braces, brackets) = (vec![NONE; src.len()], vec![NONE; src.len()]);
+        let mut groups = Self { braces, brackets };
+        let live: Vec<_> = marks(src, 0).collect();
+        groups.close(&live);
+        // those in a comment are its own
+        for (percent, _) in live.into_iter().filter(|m| m.1 == b'%') {
+            let (mut from, end) = (percent + 1, line_end(src, percent));
+            while from < end {
+                let to = comment_start(&src[from..end]).map_or(end, |n| from + n);
+                groups.close(&marks(&src[..to], from).collect::<Vec<_>>());
+                from = to + 1;
+            }
+        }
+        groups
+    }
+
+    fn close(&mut self, marks: &[(usize, u8)]) {
+        let mut open = vec![];
+        for &(i, c) in marks {
+            match c {
                 b'{' => open.push(i),
                 b'}' => {
                     if let Some(o) = open.pop() {
-                        braces[o] = i as u32;
+                        self.braces[o] = i as u32;
                     }
                 }
-                b'[' | b']' => {}
-                _ => {
-                    i += 1;
-                    continue;
-                }
+                _ => {}
             }
-            marks.push(i);
-            i += 1;
         }
         // from the end: the next `]` in each group open there
         let mut next = vec![NONE];
-        for &i in marks.iter().rev() {
+        for &(i, c) in marks.iter().rev() {
             let Some(top) = next.last_mut() else { break };
-            match s.get(i) {
-                Some(b']') => *top = i as u32,
-                Some(b'[') => brackets[i] = *top,
-                Some(b'}') => next.push(NONE),
+            match c {
+                b']' => *top = i as u32,
+                b'[' => self.brackets[i] = *top,
+                b'}' => next.push(NONE),
                 // (one that does not close holds all that follows)
-                Some(b'{') if braces[i] == NONE => *top = NONE,
-                Some(b'{') if next.len() > 1 => {
+                b'{' if self.braces[i] == NONE => *top = NONE,
+                b'{' if next.len() > 1 => {
                     next.pop();
                 }
                 _ => {}
             }
         }
-        Self { braces, brackets }
     }
 
     /// Where the `{` at `at` closes (as `group_close`).
     pub fn brace(&self, at: usize) -> Option<usize> {
         let close = *self.braces.get(at)?;
-        (close != u32::MAX).then_some(close as usize)
+        (close != NONE).then_some(close as usize)
     }
 
     /// Where the `[` at `at` closes (as `opts_close`).
     pub fn bracket(&self, at: usize) -> Option<usize> {
         let close = *self.brackets.get(at)?;
-        (close != u32::MAX).then_some(close as usize)
+        (close != NONE).then_some(close as usize)
     }
 }
 
@@ -453,6 +491,17 @@ pub(super) fn is_verbatim(name: &str) -> bool {
     VERBATIM.contains(&name)
 }
 
+/// Where the verbatim environment that begins at `at` ends, if one does.
+fn verbatim_end(src: &str, at: usize) -> Option<usize> {
+    let rest = &src[at..];
+    // (a name that is none of them may be as long as it likes)
+    let name = rest.strip_prefix("\\begin{")?;
+    let (name, _) = name[..name.floor_char_boundary(40)].split_once('}')?;
+    is_verbatim(name.strip_suffix('*').unwrap_or(name)).then_some(())?;
+    let end = format!("\\end{{{name}}}");
+    Some(rest.find(&end).map_or(src.len(), |e| at + e + end.len()))
+}
+
 /// Where `src` is taken as it is: verbatim environments (from `\begin` to `\end`) and
 /// `\verb|…|`, outside comments.
 pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
@@ -464,21 +513,7 @@ pub fn verbatim_regions(src: &str) -> Vec<Range<usize>> {
         match s[i] {
             b'%' => i += src[i..].find('\n').unwrap_or(src.len() - i),
             b'\\' => {
-                let rest = &src[i..];
-                // (a name that is none of them may be as long as it likes)
-                let env = rest
-                    .strip_prefix("\\begin{")
-                    .and_then(|r| r[..r.floor_char_boundary(40)].split_once('}'))
-                    .map(|(n, _)| n)
-                    .filter(|n| VERBATIM.contains(&n.strip_suffix('*').unwrap_or(n)));
-                let end = match env {
-                    Some(n) => {
-                        let end = format!("\\end{{{n}}}");
-                        Some(rest.find(&end).map_or(src.len(), |e| i + e + end.len()))
-                    }
-                    None => inline.end(i),
-                };
-                let Some(end) = end else {
+                let Some(end) = verbatim_end(src, i).or_else(|| inline.end(i)) else {
                     i += 2;
                     continue;
                 };
@@ -642,6 +677,24 @@ mod tests {
                 escaped = c == '\\' && !escaped;
             }
         }
+    }
+
+    /// Each text is a group that closes at its end.
+    #[test]
+    fn a_percent_in_an_address_or_code_hides_no_brace() {
+        for src in [
+            "{a % }\n}",
+            "{\\url{https://a.org/b%20c}}",
+            "{\\href{https://a.org/b%20c}{x}}",
+            "{\\verb|%|}",
+            "{\n\\begin{lstlisting}\nif (x) { printf(\"%d\"); }\n\\end{lstlisting}}",
+        ] {
+            assert_eq!(group_close(src, 0), Some(src.len() - 1), "{src}");
+            assert_eq!(Groups::new(src).brace(0), Some(src.len() - 1), "{src}");
+        }
+        let (src, opts) = ("\\url{b%20c} x", "[a, % ]\n b]");
+        assert_eq!(group_close(src, 4), src.find('}'));
+        assert_eq!(opts_close(opts, 0), Some(opts.len() - 1));
     }
 
     #[test]

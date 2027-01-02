@@ -2,6 +2,9 @@
 use super::*;
 use document::caret;
 
+/// A group opens in one paragraph and closes in another, and a move would cross its braces.
+pub(super) const IN_ONE_GROUP: &str = "These paragraphs are in one group and stay in order";
+
 impl Doc {
     /// The block starting at source offset `off` (or containing it).
     pub(super) fn block_at(&self, off: usize) -> Option<usize> {
@@ -137,7 +140,7 @@ impl Doc {
             }
             // (a group that opens in one paragraph and closes in the other)
             if !caret::same_unpaired(was, &now) {
-                self.status = "These paragraphs are in one group and stay in order".into();
+                self.status = IN_ONE_GROUP.into();
                 cx.notify();
                 return;
             }
@@ -177,8 +180,12 @@ impl Doc {
             .bytes()
             .take_while(|c| c.is_ascii_whitespace())
             .count();
-        let kept = caret::delete_range(&self.source, r.start, r.end).text;
-        let end = r.end + if kept.is_empty() { ws } else { 0 };
+        let mut kept = caret::delete_range(&self.source, r.start, r.end).text;
+        let mut end = r.end;
+        if kept.trim().is_empty() {
+            kept.clear();
+            end += ws;
+        }
         self.leave(window, cx);
         self.checkpoint();
         if self.replace(r.start..end, &kept, cx) {

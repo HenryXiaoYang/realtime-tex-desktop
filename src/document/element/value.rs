@@ -4,7 +4,8 @@ use super::document::geometry_opt;
 use super::picture::{graphics, width_percent};
 use super::{Element, Kind};
 use crate::document::command::{find_cmd, opt_of};
-use crate::document::{academic, pagelayout, scan};
+use crate::document::format::SIZES;
+use crate::document::{academic, caret, pagelayout, scan};
 
 /// What field `key` may be set to from what was typed (`v`, trimmed); None: it cannot.
 pub(super) fn checked(key: &str, v: &str) -> Option<String> {
@@ -159,38 +160,93 @@ fn is_length(s: &str) -> bool {
 
 /// Text typed for TeX (a caption, a short title): its braces must balance; `%`, `#` and `&`
 /// (which would end or break the argument) are escaped, and so are `$` when they do not pair
-/// up and `_`/`^` outside a formula.
+/// up and `_`/`^` outside a formula and what a command reads for itself (`\ref{fig:my_plot}`).
 pub fn tex_text(v: &str) -> Option<String> {
+    let escaped = |at: usize| (at - v[..at].trim_end_matches('\\').len()) % 2 == 1;
     // a backslash at the end would escape the brace that closes the argument
-    let trailing = v.chars().rev().take_while(|&c| c == '\\').count();
-    if !scan::balanced(v) || trailing % 2 == 1 {
+    if escaped(v.len()) {
         return None;
     }
-    let chars: Vec<char> = v.chars().collect();
-    let escaped = |i: usize| i > 0 && chars[i - 1] == '\\';
-    let dollars = (0..chars.len())
-        .filter(|&i| chars[i] == '$' && !escaped(i))
-        .count();
+    let dollars = v.match_indices('$').filter(|(at, _)| !escaped(*at));
+    let paired = dollars.count() % 2 == 0;
     let mut out = String::new();
     let mut math = false;
-    for (i, &c) in chars.iter().enumerate() {
-        let plain = !escaped(i);
+    // where a formula or what a command reads for itself ends
+    let mut own = 0;
+    for (at, c) in v.char_indices() {
+        let plain = !escaped(at);
+        let text = plain && !math && at >= own;
         match c {
+            '(' if !plain => own = v[at..].find("\\)").map_or(own, |n| at + n),
+            '{' if text && !holds_text(v, at) => own = scan::group_close(v, at).unwrap_or(own),
+            '[' if text && v[..at].ends_with("\\hyperref") => {
+                own = scan::opts_close(v, at).unwrap_or(own)
+            }
             '%' | '#' | '&' if plain => out.push('\\'),
-            '$' if plain && dollars % 2 == 1 => out.push('\\'),
-            '$' if plain => math = !math,
-            '_' | '^' if plain && !math => out.push('\\'),
+            '$' if plain && paired => math = !math,
+            '$' if plain => out.push('\\'),
+            '_' | '^' if text => out.push('\\'),
             _ => {}
         }
         out.push(c);
-        if (c == '_' || c == '^') && plain && !math {
-            // \^ takes an argument: give it an empty one
-            if c == '^' {
-                out.push_str("{}");
-            }
+        // \^ takes an argument: give it an empty one
+        if c == '^' && text {
+            out.push_str("{}");
         }
     }
-    Some(out)
+    // (only now is a `%` typed no comment, which would hide a brace after it)
+    scan::balanced(&out).then_some(out)
+}
+
+/// Whether the group opening at `open` of `tex` prints as text: one of no command, or the argument
+/// of a command known to take text. (Any other may take a key, a formula or a file's name.)
+fn holds_text(tex: &str, open: usize) -> bool {
+    const TEXT: &[&str] = &[
+        "text",
+        "textnormal",
+        "textsuperscript",
+        "textsubscript",
+        "mbox",
+        "fbox",
+        "makebox",
+        "framebox",
+        "parbox",
+        "raisebox",
+        "colorbox",
+        "fcolorbox",
+        "textcolor",
+        "href",
+        "hyperref",
+        "hyperlink",
+        "hypertarget",
+        "footnote",
+        "footnotetext",
+        "thanks",
+        "enquote",
+        "textquote",
+        "uwave",
+        "ul",
+        "st",
+        "so",
+        "MakeUppercase",
+        "MakeLowercase",
+        "uppercase",
+        "lowercase",
+        "texorpdfstring",
+        "bf",
+        "it",
+        "em",
+        "tt",
+        "added",
+        "deleted",
+        "replaced",
+        "todo",
+    ];
+    let (start, name) = caret::group_command(tex, open);
+    let name = name.as_str();
+    let text = caret::takes_one(name) || SIZES.contains(&name) || TEXT.contains(&name);
+    // (a colour, a width or an address comes before the text)
+    name.is_empty() || text && tex[start..open].matches('{').count() >= caret::extra_arguments(name)
 }
 
 #[cfg(test)]
@@ -250,6 +306,8 @@ mod tests {
         assert_eq!(set(fig, &el, "label", "a#b"), None);
         // TeX text: braces must balance; specials are escaped
         assert_eq!(set(fig, &el, "caption", "\\textbf{x"), None);
+        assert_eq!(set(fig, &el, "caption", "50% \\textbf{x"), None);
+        assert_eq!(tex_text("a\\\\% b").unwrap(), "a\\\\\\% b");
         // a backslash ending it would escape the brace that closes the caption
         assert_eq!(set(fig, &el, "caption", "ends with \\"), None);
         assert!(set(fig, &el, "caption", "a line\\\\ break").is_some());
@@ -263,7 +321,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A7: a `_` or `^` in a key or in \\(..\\) is escaped, and LaTeX stops"]
     fn a_caption_keeps_the_keys_in_it() {
         for (typed, want) in [
             ("a_b at $x_1^2$", "a\\_b at $x_1^2$"),
@@ -276,8 +333,44 @@ mod tests {
                 "a\\_b \\citep[see][p.~5]{smith_2020,lee_21}",
             ),
             ("a_b at \\(x_1^2\\)", "a\\_b at \\(x_1^2\\)"),
+            (
+                "\\ce{SO4^2-} and \\textbf{a_b}",
+                "\\ce{SO4^2-} and \\textbf{a\\_b}",
+            ),
+            (
+                "\\textcolor{my_red}{a_b}, \\hyperref[fig:a_b]{c_d}",
+                "\\textcolor{my_red}{a\\_b}, \\hyperref[fig:a_b]{c\\_d}",
+            ),
+            (
+                "\\fcolorbox{my_red}{my_blue}{a_b} \\parbox[t]{5cm}{a_b} \\href{u_v}{a_b}",
+                "\\fcolorbox{my_red}{my_blue}{a\\_b} \\parbox[t]{5cm}{a\\_b} \\href{u_v}{a\\_b}",
+            ),
         ] {
             assert_eq!(tex_text(typed).as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn a_caption_s_text_is_text_in_its_boxes_quotes_and_sizes_too() {
+        for name in [
+            "enquote",
+            "enquote*",
+            "fbox",
+            "framebox[2cm]",
+            "makebox[2cm][l]",
+            "parbox{5cm}",
+            "raisebox{2pt}",
+            "mbox",
+            "footnotesize",
+            "em",
+            "uwave",
+            "MakeUppercase",
+            "added[id=me]",
+            "todo",
+        ] {
+            let typed = format!("a_b \\{name}{{c_d \\textbf{{e_f}} \\ref{{g_h}}}}");
+            let want = format!("a\\_b \\{name}{{c\\_d \\textbf{{e\\_f}} \\ref{{g_h}}}}");
+            assert_eq!(tex_text(&typed), Some(want));
         }
     }
 }

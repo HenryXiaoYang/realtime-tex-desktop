@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Words no longer vanish from the PDF after a comment: Backspace at the start of a line, an item or
+  a paragraph keeps them out of the comment above, and headings, tables and options that end in a
+  comment no longer stop LaTeX.
+- Backspace or Enter in a list item no longer deletes the items before it on the same source line. A
+  list split in two keeps its options, and comments before its first item stay.
+- Deleting or replacing a whole source line no longer splits the paragraph, nor does Shift-Enter at
+  its end.
+- A letter typed, pasted or composed right after a command such as `\item` or `\LaTeX` no longer
+  joins its name, also after Undo or when bold is taken off, and a `[` typed first in an item is
+  printed.
+- Editing a caption leaves its citations, references and formulas as they are, and a short title may
+  have brackets.
+- Columns and lines go into tables with number columns (`S`, `D`) and repeated ones without breaking
+  them. Numbered on or off keeps an `alignat`'s columns.
+- Text pasted from Google Docs is no longer all bold, and bold paragraphs paste as paragraphs.
+- Renaming or moving a file also updates `\input` without braces, listings, `\includepdf`,
+  `\import`, subfiles and your own packages, and says which names and files it could not change.
+- A paragraph that shares a group with another is no longer dragged out of it, which stopped LaTeX.
 - Text half typed in a LaTeX box or in the preamble panel is no longer lost when its tab, its window
   or the app closes, also with Auto-save on.
 - A save that fails midway, for example on a full disk, leaves the file as it was.

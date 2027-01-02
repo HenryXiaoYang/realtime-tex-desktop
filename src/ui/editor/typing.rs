@@ -897,7 +897,8 @@ impl Doc {
             _ if blank => return,
             _ => {
                 let tex = scan::escape(text);
-                document::front::commas(src, off, &tex).unwrap_or(tex)
+                let tex = document::front::commas(src, off, &tex).unwrap_or(tex);
+                caret::fitted(&src[..off], &tex, &src[off..])
             }
         };
         let (at, font) = match &room {
@@ -1036,12 +1037,13 @@ impl Doc {
         if let Some(r) = comma.flatten().or_else(undrawn) {
             self.burst.overlay = None;
             self.step("", true, false);
-            self.replace(r.clone(), "", cx);
+            let e = caret::cut(&self.source, r);
+            self.replace(e.range, &e.text, cx);
             if let Some(c) = self.caret.as_mut() {
-                (c.off, c.goal_x) = (r.start, None);
+                (c.off, c.goal_x) = (e.caret, None);
             }
             if let Some(t) = self.burst.step.as_mut() {
-                t.end = r.start;
+                t.end = e.caret;
             }
             return;
         }
@@ -1119,13 +1121,7 @@ impl Doc {
                 });
                 self.burst.overlay = None;
                 self.step("", true, false);
-                self.replace(r.clone(), "", cx);
-                let mut at = r.start;
-                // a \textbf{} with nothing left in it goes too
-                if let Some(g) = caret::empty_group(&self.source, at) {
-                    self.replace(g.clone(), "", cx);
-                    at = g.start;
-                }
+                let at = self.drop_text(caret::cut(&self.source, r), cx);
                 let need = self.expected_revision();
                 self.burst.overlay = held.filter(|o| o.end == at).map(|o| Overlay { need, ..o });
                 if let Some(c) = self.caret.as_mut() {
@@ -1179,12 +1175,7 @@ impl Doc {
             {
                 // (text right after the caret keeps a space from the text before it)
                 let glued = self.source[off..].starts_with(|c: char| !c.is_whitespace());
-                let e = Edit {
-                    range: end..off,
-                    text: if glued { " ".into() } else { String::new() },
-                    caret: end,
-                };
-                self.apply(e, cx);
+                self.apply(caret::joined(&self.source, end..off, glued), cx);
             }
         }
     }
@@ -1215,11 +1206,8 @@ impl Doc {
         let prose = |r: &Range<usize>| self.source.get(r.clone()).is_some_and(caret::is_prose);
         let between = self.source.get(ra.end..rb.start).unwrap_or("x");
         if prose(&ra) && prose(&rb) && between.trim().is_empty() {
-            let e = Edit {
-                range: ra.end..rb.start,
-                text: " ".into(),
-                caret: ra.end + usize::from(!back),
-            };
+            let mut e = caret::joined(&self.source, ra.end..rb.start, true);
+            e.caret += usize::from(!back);
             return self.apply(e, cx);
         }
         if self.is_text_block(other) {
@@ -1938,7 +1926,8 @@ impl EntityInputHandler for Doc {
             let (a, b) = (byte_of(&self.source, r.start), byte_of(&self.source, r.end));
             if a < b && b <= self.source.len() {
                 self.step(text, false, true);
-                let esc = scan::escape(text);
+                let (before, after) = (&self.source[..a], &self.source[b..]);
+                let esc = caret::fitted(before, &scan::escape(text), after);
                 self.replace(a..b, &esc, cx);
                 if let Some(c) = self.caret.as_mut() {
                     c.off = a + esc.len();
@@ -2410,7 +2399,6 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    #[ignore = "bug A5: Backspace at a line's start makes the line part of the comment above it"]
     fn backspace_never_joins_a_line_to_a_comment(cx: &mut TestAppContext) {
         let mut out = |src| {
             let line = ("One two three.", 100.0);
@@ -2426,7 +2414,6 @@ pub(super) mod tests {
     }
 
     #[gpui_kit::test]
-    #[ignore = "bug A6: a paragraph joined to one that ends in a comment becomes part of the comment"]
     fn joining_after_a_comment_keeps_the_words(cx: &mut TestAppContext) {
         for (first, printed, want) in [
             ("One here.", "One here.", "One here. Two words."),
@@ -3128,7 +3115,7 @@ pub(super) mod tests {
 
     /// What `tex` prints, of the little TeX these tests are written in; `$W$` is one sign.
     fn printed(tex: &str) -> String {
-        const PRINTS: [(&str, &str); 17] = [
+        const PRINTS: [(&str, &str); 18] = [
             ("\\begin{itemize}", ""),
             ("\\end{itemize}", ""),
             ("\\section{", ""),
@@ -3139,6 +3126,7 @@ pub(super) mod tests {
             ("{\\small\\", "\\"),
             ("\\item ", ""),
             ("\\item\n", ""),
+            ("\\item\\", "\\"),
             ("\\[\\frac{a}{b}\\]", " ab "),
             ("$W$", "W"),
             ("\\%", "%"),
@@ -3308,37 +3296,27 @@ pub(super) mod tests {
                 };
                 write(d, TEXT, cx);
                 let base = d.source.clone();
-                let (mut seen, mut key) = (vec![base.clone()], "");
+                let mut seen = vec![base.clone()];
                 for step in 0..80 {
-                    // (bug A29: Undo can leave the caret inside a command's name)
-                    let undone = key == "undo";
-                    if undone || rnd(3) == 0 {
+                    if rnd(3) == 0 {
                         catch_up(d);
-                        if undone || rnd(2) == 0 {
+                        if rnd(2) == 0 {
                             // a click somewhere
                             let maps = (0..d.blocks.len()).filter_map(|b| d.map_of(b, 1));
                             let stops = maps.flat_map(|m| m.stops.clone()).collect::<Vec<_>>();
                             d.set_caret(stops[rnd(stops.len())].off, cx);
                         }
                     }
-                    key = KEYS[rnd(KEYS.len())];
+                    let key = KEYS[rnd(KEYS.len())];
                     let (was, text) = (signs(d), with_caret(d));
                     let off = d.caret.as_ref().unwrap().off;
                     let word = d.source[..off].trim_end_matches(|c: char| c.is_ascii_alphabetic());
                     let (named, stands) = (word.ends_with('\\'), d.caret_stop().is_some());
-                    let line = d.source[..off].rsplit('\n').next().unwrap();
-                    let item = line.rfind("\\item").unwrap_or(0);
-                    if !line[..item].trim().is_empty() {
-                        // (bug A28: an item that does not begin its line)
-                        continue;
-                    }
                     let said = format!("seed {seed}, step {step}, {key:?} in\n{text}\ngives");
                     match key {
                         "back" | "delete" => d.delete(key == "back", cx),
                         "enter" => d.enter(false, cx),
                         "undo" => d.undo(window, cx),
-                        // (bug A9: a letter right after a command joins its name)
-                        _ if named => continue,
                         _ => d.type_text(key, false, cx),
                     }
                     if d.source != *seen.last().unwrap() {
@@ -3388,7 +3366,6 @@ pub(super) mod tests {
     /// A letter typed right after a command does not join its name, nor is a `[` typed first in an
     /// item or after a line break taken for its option.
     #[gpui_kit::test]
-    #[ignore = "bug A9: a letter joins the command before it, and a [ is its option"]
     fn a_letter_after_a_command_stays_apart(cx: &mut TestAppContext) {
         let item = "\\begin{itemize}\n\\item|\n\\item two\n\\end{itemize}";
         let first = "\\begin{itemize}\n\\item |\n\\item two\n\\end{itemize}";
@@ -3429,9 +3406,51 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Nor does what is pasted or added there, nor what is left when the text between goes.
+    #[gpui_kit::test]
+    fn a_command_stays_apart_from_what_comes_beside_it(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-beside-cmd-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (text, put, want) in [
+                ("In \\LaTeX|. It", "s", "In \\LaTeX s|. It"),
+                ("In \\LaTeX|. It", " too", "In \\LaTeX{} too|. It"),
+                ("In \\LaTeX|. It", "\\cite{a}", "In \\LaTeX\\cite{a}|. It"),
+                ("One\\\\\n|two", "[1] ", "One\\\\\n{}[1] |two"),
+                ("See |it", "\\TeX", "See \\TeX |it"),
+                ("See| it", "\\TeX", "See\\TeX{}| it"),
+            ] {
+                write(d, text, cx);
+                d.insert_inline(put, &[], cx);
+                assert_eq!(with_caret(d), want, "{put} in {text}");
+                d.undo(window, cx);
+                assert_eq!(with_caret(d).replace('|', ""), text.replace('|', ""));
+            }
+            for (text, want) in [
+                ("In \\LaTeX-|based", "In \\LaTeX |based"),
+                ("In \\LaTeX,| too", "In \\LaTeX{}| too"),
+                ("In a,| too", "In a| too"),
+            ] {
+                write(d, text, cx);
+                d.delete(true, cx);
+                assert_eq!(with_caret(d), want, "Backspace in {text}");
+                write(d, text, cx);
+                let off = d.caret.as_ref().unwrap().off;
+                d.caret.as_mut().unwrap().anchor = Some(off - 1);
+                d.delete_selection(cx);
+                assert_eq!(with_caret(d), want, "a selection deleted in {text}");
+            }
+            // the accent menu, over the sign before the caret
+            write(d, "In \\LaTeX-|. It", cx);
+            let at = super::utf16_len(&d.source[..d.caret.as_ref().unwrap().off]);
+            d.replace_text_in_range(Some(at - 1..at), "é", window, cx);
+            assert_eq!(with_caret(d), "In \\LaTeX é|. It");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Undo leaves the caret where the text changed, not inside the command that follows.
     #[gpui_kit::test]
-    #[ignore = "bug A29: what is typed after Undo goes into a command's name"]
     fn typing_after_undo_stays_out_of_a_command(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-undo-command-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);
@@ -3454,7 +3473,6 @@ pub(super) mod tests {
     /// Backspace at the start of an item, and Enter in an empty one, keep the items before it on
     /// its line.
     #[gpui_kit::test]
-    #[ignore = "bug A28: Backspace or Enter in an item deletes those before it on its line"]
     fn items_on_one_line_keep_their_text(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-one-line-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);
@@ -3544,6 +3562,107 @@ pub(super) mod tests {
             d.delete(true, cx);
             assert_eq!(d.source, was);
             assert_eq!(d.selected, Some((equation, equation)));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What empties a line of a paragraph leaves no blank one, which would end the paragraph; what is
+    /// typed there next stands apart from the words around.
+    #[gpui_kit::test]
+    fn a_line_emptied_leaves_its_paragraph_whole(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-emptied-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (gone, line) in [
+                ("G", "G|"),
+                ("G", "\\textbf{G|}"),
+                ("Gone.", "\\textbf{Gone.|}"),
+            ] {
+                write(d, &format!("One.\n{line}\nTwo."), cx);
+                let was = d.source.clone();
+                if gone.len() > 1 {
+                    let c = d.caret.as_mut().unwrap();
+                    c.anchor = Some(c.off - gone.len());
+                }
+                d.delete(true, cx);
+                assert_eq!(with_caret(d), "One. |\nTwo.", "{line}");
+                d.type_text("x", false, cx);
+                assert_eq!(with_caret(d), "One. x|\nTwo.", "{line}");
+                d.undo(window, cx);
+                d.undo(window, cx);
+                assert_eq!(d.source, was);
+            }
+            write(d, "One.\nGone. Gone.\nGone.\nTwo.|", cx);
+            d.open_find(true, window, cx);
+            let matches = crate::document::find::find(&d.source, &[body_of(d)], "Gone.", true);
+            d.find.as_mut().unwrap().matches = matches;
+            d.replace_all(cx);
+            let left = &d.source[body_of(d)];
+            assert!(!left.contains("\n\n"), "{left:?}");
+            assert_eq!(
+                printed(left).split_whitespace().collect::<Vec<_>>(),
+                ["One.", "Two."]
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line emptied and written again stands where its line end counts: in a listing, after an
+    /// `\end`, and before a bracket.
+    #[gpui_kit::test]
+    fn a_line_written_again_stays_where_it_was(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("rtd-again-{}", std::process::id()));
+        let (doc, cx) = doc_of(&dir, "", cx);
+        doc.update_in(cx, |d, window, cx| {
+            for (text, left, again) in [
+                (
+                    "\\begin{lstlisting}\na();\n#\nb();\n\\end{lstlisting}",
+                    "\\begin{lstlisting}\na();\n\nb();\n\\end{lstlisting}",
+                    "\\begin{lstlisting}\na();\nz|\nb();\n\\end{lstlisting}",
+                ),
+                (
+                    "\\begin{verbatim}\na\n\\end{verbatim}\n#\nTwo words.",
+                    "\\begin{verbatim}\na\n\\end{verbatim}\n Two words.",
+                    "\\begin{verbatim}\na\n\\end{verbatim}\nz| Two words.",
+                ),
+                (
+                    "One.\\\\\n#\n[x] two.",
+                    "One.\\\\{} \n[x] two.",
+                    "One.\\\\{} z|\n[x] two.",
+                ),
+                (
+                    "One.\\\\ % a\n#\n[x] two.",
+                    "One.\\\\ % a\n{} [x] two.",
+                    "One.\\\\ % a\n{}z| [x] two.",
+                ),
+            ] {
+                // its last letter, a selection, and Replace All with nothing
+                for gone in ["G", "Gone", ""] {
+                    // (this page maps no letter of a listing)
+                    if gone == "G" && text.contains("{lstlisting}") {
+                        continue;
+                    }
+                    let line = if gone.is_empty() { "Gone" } else { gone };
+                    write(d, &text.replace('#', &format!("{line}|")), cx);
+                    if gone.is_empty() {
+                        d.open_find(true, window, cx);
+                        let all = [body_of(d)];
+                        let matches = crate::document::find::find(&d.source, &all, line, true);
+                        d.find.as_mut().unwrap().matches = matches;
+                        d.replace_all(cx);
+                        assert_eq!(&d.source[body_of(d)], left, "{text}");
+                        continue;
+                    }
+                    if gone.len() > 1 {
+                        let c = d.caret.as_mut().unwrap();
+                        c.anchor = Some(c.off - gone.len());
+                    }
+                    d.delete(true, cx);
+                    assert_eq!(&d.source[body_of(d)], left, "{text}");
+                    d.type_text("z", false, cx);
+                    assert_eq!(with_caret(d), again, "{text}");
+                }
+            }
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

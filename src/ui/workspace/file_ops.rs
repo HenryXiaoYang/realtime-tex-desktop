@@ -146,19 +146,30 @@ fn names_after(
         ..Default::default()
     };
     let (paths, _) = search::tex_files(root, &all);
+    // (pdfLaTeX also takes Latin-1, which is not written here: its names are only looked at)
+    let mut odd = vec![];
     let files: Vec<_> = paths
         .into_iter()
-        .filter_map(|p| {
+        .map(|p| {
             let text = match open.get(&p) {
                 Some(text) => text.clone(),
-                None => read_text(&root.join(&p), p.ends_with(".tex")).ok()?.0,
+                None => match read_text(&root.join(&p), p.ends_with(".tex")) {
+                    Ok((text, _)) => text,
+                    Err(_) => {
+                        odd.push(p.clone());
+                        let bytes = std::fs::read(root.join(&p)).unwrap_or_default();
+                        String::from_utf8_lossy(&bytes).into_owned()
+                    }
+                },
             };
-            Some((p, text))
+            (p, text)
         })
         .collect();
     let main_for = |file: &str| crate::document::main_for(root, file);
     let is_file = |p: &str| root.join(p).is_file();
-    let plan = file_refs::follow(&files, moves, &main_for, &is_file);
+    let mut plan = file_refs::follow(&files, moves, &main_for, &is_file);
+    let odd = plan.revisions.extract_if(.., |r| odd.contains(&r.path));
+    plan.unread = odd.map(|r| r.path).collect();
     let mains = tabs.into_iter().map(|t| {
         let main = main_for(&t);
         (t, main)
@@ -489,7 +500,8 @@ impl Workspace {
                     }
                 }
                 this.typeset_moved(&moves, &mains, !edits.is_empty(), window, cx);
-                this.say_moved(what, &moves, &edits, plan.unsure, window, cx);
+                let left = (plan.unsure, &plan.unread[..]);
+                this.say_moved(what, &moves, &edits, left, window, cx);
                 if !undoing {
                     this.files.undo.push(Done {
                         what,
@@ -523,7 +535,7 @@ impl Workspace {
         what: &'static str,
         moves: &[(String, String)],
         edits: &[Revision],
-        unsure: usize,
+        (unsure, unread): (usize, &[String]),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -548,6 +560,12 @@ impl Workspace {
             let names = count(unsure, "name", "names");
             more.push(format!(
                 "{names} in the TeX may mean it too and stayed as it was: look at them yourself."
+            ));
+        }
+        if !unread.is_empty() {
+            let files = unread.join(" and ");
+            more.push(format!(
+                "{files}: not in UTF-8 and stayed as it was. Update the name there yourself."
             ));
         }
         let more = more.join(" ");
@@ -1240,7 +1258,6 @@ mod tests {
     /// A chapter that is not UTF-8 (pdfLaTeX takes Latin-1) has its name changed too, or the
     /// writer is told of the chapter.
     #[gpui_kit::test]
-    #[ignore = "bug A11: a rename skips a Latin-1 chapter without a word"]
     fn a_rename_says_which_file_it_could_not_read(cx: &mut TestAppContext) {
         let (dir, ws, cx) = thesis("ops-latin", cx);
         let old = dir.join("old.tex");

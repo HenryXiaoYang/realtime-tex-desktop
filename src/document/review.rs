@@ -2,7 +2,7 @@
 // `\replaced{new}{old}` (each with an optional `[id=…]`). Accepting every change keeps what was
 // added and drops what was deleted; rejecting does the reverse. Comments and highlights are left.
 use super::caret::{apart_from, defines, word_start};
-use super::scan::{Groups, verbatim_regions};
+use super::scan::{Groups, marks, verbatim_regions};
 use std::ops::Range;
 
 /// Each mark, and how many texts it has.
@@ -36,25 +36,11 @@ enum Piece {
 
 impl<'a> Text<'a> {
     fn new(body: &'a str) -> Self {
-        let mut braces = vec![];
-        let mut comment = false;
-        let mut bytes = body.bytes().enumerate();
-        while let Some((i, b)) = bytes.next() {
-            match b {
-                b'\n' => comment = false,
-                _ if comment => {}
-                b'%' => comment = true,
-                b'\\' => {
-                    bytes.next();
-                }
-                b'{' | b'}' => braces.push(i),
-                _ => {}
-            }
-        }
+        let braces = marks(body, 0).filter(|m| b"{}".contains(&m.1));
         Self {
             body,
             groups: Groups::new(body),
-            braces,
+            braces: braces.map(|m| m.0).collect(),
             verbatim: verbatim_regions(body).into_iter().peekable(),
         }
     }

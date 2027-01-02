@@ -6,7 +6,7 @@
 // which packages it needs.
 use super::caret::{self, item_at, open_groups};
 use super::glyphmap::has_visible;
-use super::scan::group_close;
+use super::scan::{Tok, group_close, opts_close};
 use std::ops::Range;
 
 /// A formatting edit: `range` becomes `text`; the selection after it, and the packages it needs.
@@ -600,16 +600,25 @@ fn word_at(src: &str, off: usize) -> Option<Range<usize>> {
     Some(start..off + after)
 }
 
-/// `src[r]` without `cuts`, which are in order and apart.
-fn without(src: &str, r: Range<usize>, cuts: &[Range<usize>]) -> String {
+/// `src[r]` without `cuts`, which are in order and apart, and with `gap` for each.
+fn without(src: &str, r: Range<usize>, cuts: &[Range<usize>], gap: &str) -> String {
     let (mut out, mut at) = (String::new(), r.start);
     let from = cuts.partition_point(|c| c.end <= r.start);
     for c in cuts[from..].iter().take_while(|c| c.start < r.end) {
         out.push_str(&src[at..c.start.max(at)]);
+        out.push_str(gap);
         at = c.end;
     }
     out.push_str(&src[at.min(r.end)..r.end]);
     out
+}
+
+/// `text` taken out of its command, which `before` and `after` are beside: still apart from a
+/// command's name there, or from the one it ends in (`\LaTeX\textbf{s}` is not `\LaTeXs`).
+fn bared(before: &str, text: &str, after: &str) -> String {
+    let start = caret::apart(before, text);
+    let last = if text.is_empty() { before } else { text };
+    [start, text, caret::apart(last, after)].concat()
 }
 
 /// Take commands `names` off `sel` when all of its text is in their groups: what of those is outside
@@ -670,7 +679,10 @@ fn take_off(src: &str, block: Range<usize>, sel: Range<usize>, names: &[&str]) -
     }
     markup.sort_by_key(|m| m.start);
     let (first, last) = (groups.first()?, groups.last()?);
-    let plain = |r: Range<usize>| without(src, r, &markup);
+    // where markup went, and the ends of the selection
+    const GONE: char = caret::MARK;
+    const EDGE: char = '\u{E002}';
+    let plain = |r: Range<usize>| without(src, r, &markup, &GONE.to_string());
     let sel = match first.start < sel.start {
         true => sel.start.max(first.open + 1)..sel.end,
         false => sel,
@@ -679,7 +691,7 @@ fn take_off(src: &str, block: Range<usize>, sel: Range<usize>, names: &[&str]) -
     if !(first.open < sel.start && sel.end <= first.close) {
         let runs = segments(src, sel.clone(), command(first));
         let whole: Vec<_> = groups.iter().map(|g| g.start..g.close + 1).collect();
-        let bare = |r: &Range<usize>| has_visible(&without(src, r.clone(), &whole));
+        let bare = |r: &Range<usize>| has_visible(&without(src, r.clone(), &whole, ""));
         if runs.is_empty() || runs.iter().any(bare) {
             return None;
         }
@@ -704,19 +716,43 @@ fn take_off(src: &str, block: Range<usize>, sel: Range<usize>, names: &[&str]) -
     let (mut range, mut text) = (sel.clone(), String::new());
     if first.start < sel.start {
         range.start = first.start;
-        text = again(first, first.open + 1..sel.start);
+        text = format!("{GONE}{}", again(first, first.open + 1..sel.start));
     }
-    let from = range.start + text.len();
-    text += &plain(sel.clone());
-    let to = range.start + text.len();
+    text += &format!("{EDGE}{}{EDGE}", plain(sel.clone()));
     if last.close >= sel.end {
         range.end = last.close + 1;
-        text += &again(last, sel.end..last.close);
+        text += &format!("{}{GONE}", again(last, sel.end..last.close));
+    }
+    // what stood beside the markup is not to be read as one command
+    let (mut out, mut edges) = (String::new(), vec![]);
+    for (i, c) in text.char_indices() {
+        let at = range.start + out.len();
+        match c {
+            EDGE => edges.push(at),
+            GONE => {
+                let next = text[i..].trim_start_matches([GONE, EDGE]);
+                let next = if next.is_empty() {
+                    &src[range.end..]
+                } else {
+                    next
+                };
+                let before = if out.is_empty() {
+                    &src[..range.start]
+                } else {
+                    &out
+                };
+                out += caret::apart(before, next);
+                if edges == [at] {
+                    edges = vec![range.start + out.len()];
+                }
+            }
+            c => out.push(c),
+        }
     }
     Some(Fmt {
         range,
-        text,
-        select: from..to,
+        text: out,
+        select: edges[0]..edges[1],
         packages: vec![],
     })
 }
@@ -954,26 +990,12 @@ fn unwrap_commands(text: &str, names: &[&str]) -> String {
         for n in names {
             let head = format!("\\{n}{{");
             if rest.starts_with(&head) {
-                // the matching brace
-                let (mut depth, mut j) = (1, i + head.len());
-                let bytes = text.as_bytes();
-                while j < text.len() {
-                    match bytes[j] {
-                        b'\\' => j += 1,
-                        b'{' => depth += 1,
-                        b'}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    j += 1;
-                }
-                if depth == 0 {
-                    out.push_str(&unwrap_commands(&text[i + head.len()..j], names));
-                    i = j + 1;
+                let open = i + head.len() - 1;
+                if let Some(close) = group_close(text, open) {
+                    let inner = unwrap_commands(&text[open + 1..close], names);
+                    let inner = bared(&out, &inner, &text[close + 1..]);
+                    out.push_str(&inner);
+                    i = close + 1;
                     continue 'scan;
                 }
             }
@@ -993,12 +1015,13 @@ fn clear_color(src: &str, block: Range<usize>, sel: Range<usize>) -> Option<Fmt>
         sel
     };
     let (start, open, close) = enclosing(src, block, sel, |n| n == "textcolor")?;
-    let text = src[open + 1..close].to_string();
-    let select = start..start + text.len();
+    let inner = &src[open + 1..close];
+    let text = bared(&src[..start], inner, &src[close + 1..]);
+    let from = start + caret::apart(&src[..start], inner).len();
     Some(Fmt {
         range: start..close + 1,
         text,
-        select,
+        select: from..from + inner.len(),
         packages: vec![],
     })
 }
@@ -1134,12 +1157,13 @@ pub fn toggle_list(src: &str, blocks: Range<usize>, at: usize, env: &str) -> Opt
         } else {
             body
         };
-        let items: Vec<String> = split_items(body)
-            .into_iter()
-            .map(|t| t.trim().to_string())
+        // (of what stands before the first, the comments stay)
+        let mut items = split_items(body).into_iter();
+        let text = std::iter::once(caret::notes(items.next().unwrap()))
+            .chain(items.map(|t| t.trim().to_string()))
             .filter(|t| !t.is_empty())
-            .collect();
-        let text = items.join("\n\n");
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let select = list.start..list.start + text.len();
         return Some(Fmt {
             range: list,
@@ -1163,39 +1187,23 @@ pub fn toggle_list(src: &str, blocks: Range<usize>, at: usize, env: &str) -> Opt
     })
 }
 
-/// A list's body split at its own `\item`s (not those of lists nested in it).
+/// A list's body split at its own `\item`s (not those of lists nested in it, nor in a comment):
+/// what stands before the first, then each item.
 fn split_items(body: &str) -> Vec<&str> {
-    let mut out = vec![];
-    let mut depth = 0;
-    let mut start = None;
-    let mut i = 0;
-    let b = body.as_bytes();
-    while i < body.len() {
-        let rest = &body[i..];
-        if rest.starts_with("\\begin{") {
-            depth += 1;
-        } else if rest.starts_with("\\end{") {
-            depth -= 1;
-        } else if depth == 0
-            && rest.starts_with("\\item")
-            && !rest[5..].starts_with(|c: char| c.is_ascii_alphabetic())
-        {
-            if let Some(s) = start {
-                out.push(&body[s..i]);
+    let (mut out, mut depth, mut start) = (vec![], 0, 0);
+    for (at, end, tok) in super::scan::tokens(body) {
+        match tok {
+            Tok::Begin(_) => depth += 1,
+            Tok::End(_) => depth -= 1,
+            Tok::Item if depth == 0 => {
+                out.push(&body[start..at]);
+                let label = body[end..].starts_with('[').then(|| opts_close(body, end));
+                start = label.flatten().map_or(end, |close| close + 1);
             }
-            let mut j = i + 5;
-            if b.get(j) == Some(&b'[') {
-                j = body[j..].find(']').map_or(j, |k| j + k + 1);
-            }
-            start = Some(j);
-            i = j;
-            continue;
+            Tok::Item => {}
         }
-        i += rest.chars().next().map_or(1, char::len_utf8);
     }
-    if let Some(s) = start {
-        out.push(&body[s..]);
-    }
+    out.push(&body[start..]);
     out
 }
 
@@ -1407,9 +1415,9 @@ fn bare_text(src: &str, block: Range<usize>, unalign: bool) -> [&str; 3] {
 /// becomes `\maketitle` (or goes, when the document already makes its title).
 pub fn set_style(src: &str, block: Range<usize>, style: Style) -> Option<Fmt> {
     let [head, title, after] = bare_text(src, block.clone(), style != Style::Normal);
-    // (a word right after the heading stays apart from its title)
+    // (a word right after the heading stays apart from its title, a full stop does not)
     let joined = after.is_empty()
-        || after.starts_with(|c: char| c.is_whitespace() || "%~".contains(c))
+        || after.starts_with(|c: char| c.is_whitespace() || "%~.,;:!?)]’”…".contains(c))
         || after.starts_with("\\label");
     let text = [title, if joined { "" } else { " " }, after].concat();
     // a heading, a quote or a title holds running text: an environment (a list, a figure, a
@@ -1518,7 +1526,8 @@ fn set_title(src: &str, block: Range<usize>, text: &str, after: &str) -> Option<
 }
 
 /// Where `\usepackage{name}` goes when the preamble does not load `name` yet: after its last
-/// `\usepackage`, else before `\begin{document}`. None when it is loaded already.
+/// `\usepackage` and what else is on its line, else before `\begin{document}`. None when it is
+/// loaded already.
 pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
     let begin = super::preamble::begin_document(src)?;
     let uses = super::preamble::uses(src);
@@ -1529,9 +1538,11 @@ pub fn add_package(src: &str, name: &str) -> Option<(usize, String)> {
         return None;
     }
     let last = uses.last().map(|(c, _)| {
-        src[c.end..begin]
-            .find('\n')
-            .map_or(begin, |j| c.end + j + 1)
+        // (a group that opens there may go on over more lines)
+        let rest = &src[c.end..begin];
+        let mut lines = rest.match_indices('\n').map(|(j, _)| j);
+        let whole = lines.find(|j| super::scan::depth(&rest[..*j]) <= 0);
+        whole.map_or(begin, |j| c.end + j + 1)
     });
     let at = last.unwrap_or(begin);
     // (`changes` has a \comment of its own, which the comment and verbatim packages have too)
@@ -2367,6 +2378,20 @@ c &=& d
     }
 
     #[test]
+    fn a_heading_made_text_has_no_space_before_a_sign() {
+        for (after, want) in [
+            (". We ran it.", "Setup. We ran it."),
+            (": we ran it.", "Setup: we ran it."),
+            ("We ran it.", "Setup We ran it."),
+            ("(we ran it)", "Setup (we ran it)"),
+        ] {
+            let src = format!("\\paragraph{{Setup}}{after}");
+            let f = set_style(&src, 0..src.len(), Style::Normal).unwrap();
+            assert_eq!(f.text, want);
+        }
+    }
+
+    #[test]
     fn a_title_made_of_a_run_in_heading_leaves_its_paragraph() {
         for (makes, want) in [
             ("", "\\maketitle We ran it."),
@@ -2386,6 +2411,34 @@ c &=& d
                 )
             );
         }
+    }
+
+    #[test]
+    fn a_format_taken_off_beside_a_command_leaves_its_name() {
+        for cmd in ["textbf", "textit", "uline", "sout", "added", "keyterm"] {
+            let off = |marked: &str| {
+                let marked = marked.replace("CMD", cmd);
+                run(&marked, |s, b, r| toggle_inline(s, b, r, cmd)).replace(['[', ']'], "")
+            };
+            for (marked, want) in [
+                ("\\item\\CMD{[heat]}", "\\item heat"),
+                ("\\LaTeX\\CMD{[s]}", "\\LaTeX s"),
+                ("\\CMD{[\\LaTeX]}s", "\\LaTeX s"),
+                ("\\CMD{[\\LaTeX]} is", "\\LaTeX{} is"),
+                ("\\LaTeX\\CMD{\\LARGE [s]}", "\\LaTeX\\LARGE s"),
+                ("a\\CMD{[b]}c", "abc"),
+                ("[\\CMD{\\LaTeX}\\CMD{s}]", "\\LaTeX s"),
+            ] {
+                assert_eq!(off(marked), want, "{marked} with {cmd}");
+            }
+        }
+        // (nor does a colour, or a family in another)
+        let marked = "\\LaTeX\\textcolor{red}{[s]}";
+        assert_eq!(run(marked, |s, b, r| set_color(s, b, r, "")), "\\LaTeX [s]");
+        assert_eq!(
+            unwrap_commands("\\LaTeX\\textsf{s}", &["textsf"]),
+            "\\LaTeX s"
+        );
     }
 
     #[test]
@@ -2413,7 +2466,6 @@ c &=& d
     }
 
     #[test]
-    #[ignore = "bug A19: a commented-out item is printed when its list is turned off"]
     fn a_commented_item_stays_out() {
         for note in ["% Old", "% \\item Old"] {
             let src =
@@ -2425,7 +2477,6 @@ c &=& d
     }
 
     #[test]
-    #[ignore = "bug A24: a package is added inside the \\hypersetup{ that opens on the last one's line"]
     fn a_package_is_not_added_inside_another_commands_group() {
         let setup = "\\hypersetup{\n  colorlinks=true,\n}\n";
         for between in ["\n", ""] {

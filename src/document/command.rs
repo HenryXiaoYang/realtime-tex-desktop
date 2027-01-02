@@ -83,45 +83,126 @@ pub(super) fn cmd_at(src: &str, start: usize, after: usize) -> Option<Cmd> {
 /// `key=value` options as parse_opts reads them.
 type Opts = Vec<(String, Option<String>)>;
 
-/// `key=value` options, split at top-level commas.
-pub fn parse_opts(s: &str) -> Vec<(String, Option<String>)> {
-    let mut out = vec![];
-    let mut depth = 0;
-    let mut cur = String::new();
-    let mut push = |cur: &mut String| {
-        let t = cur.trim();
-        if !t.is_empty() {
-            match t.split_once('=') {
-                Some((k, v)) => out.push((k.trim().to_string(), Some(v.trim().to_string()))),
-                None => out.push((t.to_string(), None)),
-            }
-        }
-        cur.clear();
-    };
-    for c in s.chars() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            ',' if depth == 0 => {
-                push(&mut cur);
-                continue;
+/// Where each option of `s` is: between its commas outside braces and comments.
+fn pieces(s: &str) -> Vec<Range<usize>> {
+    let b = s.as_bytes();
+    let (mut out, mut depth, mut start, mut i) = (vec![], 0, 0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'%' => i += s[i..].find('\n').unwrap_or(s.len() - i),
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            b',' if depth == 0 => {
+                out.push(start..i);
+                start = i + 1;
             }
             _ => {}
         }
-        cur.push(c);
+        i += 1;
     }
-    push(&mut cur);
+    out.push(start..s.len());
     out
 }
 
-pub(super) fn render_opts(opts: &[(String, Option<String>)]) -> String {
-    opts.iter()
-        .map(|(k, v)| match v {
-            Some(v) => format!("{k}={v}"),
-            None => k.clone(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+/// The options of `s`, each with the comments on it, a line for each: those in it, and the one
+/// after its comma. An option that is not there has comments too.
+fn noted_opts(s: &str) -> Vec<((String, Option<String>), String)> {
+    let mut out: Vec<((String, Option<String>), String)> = vec![];
+    for piece in pieces(s) {
+        let (mut text, mut notes, mut noted) = (String::new(), String::new(), false);
+        for (n, line) in s[piece].split_inclusive('\n').enumerate() {
+            let note = scan::comment_start(line);
+            let own = &line[..note.unwrap_or(line.len())];
+            // (a comment goes with its line end and the spaces after it)
+            text += if noted { own.trim_start() } else { own };
+            noted = note.is_some();
+            if let Some(at) = note {
+                let on = match out.last_mut() {
+                    Some((_, before)) if n == 0 && own.trim().is_empty() => before,
+                    _ => &mut notes,
+                };
+                *on += line[at..].trim_end();
+                on.push('\n');
+            }
+        }
+        let t = text.trim();
+        // (not that of `-{Stealth[length=2mm]}`)
+        let mut equals = t.match_indices('=').map(|(i, _)| i);
+        let opt = match equals.find(|i| scan::depth(&t[..*i]) == 0) {
+            Some(i) => (
+                t[..i].trim().to_string(),
+                Some(t[i + 1..].trim().to_string()),
+            ),
+            None => (t.to_string(), None),
+        };
+        out.push((opt, notes));
+    }
+    out
+}
+
+/// `key=value` options, split at top-level commas, without their comments.
+pub fn parse_opts(s: &str) -> Vec<(String, Option<String>)> {
+    let opts = noted_opts(s).into_iter().map(|(opt, _)| opt);
+    opts.filter(|(k, v)| !k.is_empty() || v.is_some()).collect()
+}
+
+/// The options `s` rewritten by `f`, their comments where they were; "" when no option is left.
+pub(super) fn rewritten(s: &str, f: impl FnOnce(&mut Opts)) -> String {
+    let had = noted_opts(s);
+    let mut list = parse_opts(s);
+    f(&mut list);
+    let Some(last) = list.len().checked_sub(1) else {
+        return String::new();
+    };
+    // (a line after a comment starts as the options' lines did)
+    let indent = s.split_once('\n').map_or("", |(_, line)| {
+        &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
+    });
+    let put = |out: &mut String, text: &str| {
+        *out += match out.chars().next_back() {
+            None => "",
+            Some('\n') => indent,
+            Some(_) => " ",
+        };
+        *out += text;
+    };
+    let put_notes = |out: &mut String, notes: &str| {
+        for note in notes.lines() {
+            put(out, note);
+            out.push('\n');
+        }
+    };
+    let (mut out, mut from) = (String::new(), 0);
+    for (n, (key, value)) in list.iter().enumerate() {
+        let same = had[from..].iter().position(|((k, _), _)| k == key);
+        // those on an option that is gone stay where it was
+        for (_, notes) in &had[from..from + same.unwrap_or(0)] {
+            put_notes(&mut out, notes);
+        }
+        put(&mut out, key);
+        if let Some(value) = value {
+            // (a comma or a bracket of its own would end it)
+            let whole = pieces(value).len() == 1
+                && scan::opts_close(&format!("[{value}]"), 0) == Some(value.len() + 1);
+            out += &if whole {
+                format!("={value}")
+            } else {
+                format!("={{{value}}}")
+            };
+        }
+        if n < last {
+            out.push(',');
+        }
+        if let Some(same) = same {
+            put_notes(&mut out, &had[from + same].1);
+            from += same + 1;
+        }
+    }
+    for (_, notes) in &had[from..] {
+        put_notes(&mut out, notes);
+    }
+    out
 }
 
 pub(super) fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> {
@@ -132,18 +213,8 @@ pub(super) fn opt_of(src: &str, cmd: &Cmd, key: &str) -> Option<Option<String>> 
 /// Where the value of option `key` is in the options `opts` of `src`, the comments between them
 /// looked past.
 pub(super) fn opt_value(src: &str, opts: Range<usize>, key: &str) -> Option<Range<usize>> {
-    let (mut depth, mut start) = (0, opts.start);
-    let ends = src[opts.clone()].char_indices().filter_map(|(i, c)| {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            ',' if depth == 0 => return Some(opts.start + i),
-            _ => {}
-        }
-        None
-    });
-    for end in ends.chain([opts.end]).collect::<Vec<_>>() {
-        let mut at = start;
+    for piece in pieces(&src[opts.clone()]) {
+        let (mut at, end) = (opts.start + piece.start, opts.start + piece.end);
         loop {
             let rest = &src[at..end];
             at += rest.len() - rest.trim_start().len();
@@ -160,7 +231,6 @@ pub(super) fn opt_value(src: &str, opts: Range<usize>, key: &str) -> Option<Rang
             let value = &value[..scan::comment_start(value).unwrap_or(value.len())];
             return Some(from..from + value.trim_end().len());
         }
-        start = end + 1;
     }
     None
 }
@@ -175,15 +245,11 @@ pub(super) fn edit_opts(
     packages: Vec<&'static str>,
     f: impl FnOnce(&mut Opts),
 ) -> Option<Change> {
-    let mut list = opts
-        .clone()
-        .map(|o| parse_opts(&src[o]))
-        .unwrap_or_default();
-    f(&mut list);
+    let list = rewritten(opts.clone().map_or("", |o| &src[o]), f);
     let text = if list.is_empty() {
         String::new()
     } else {
-        format!("[{}]", render_opts(&list))
+        format!("[{list}]")
     };
     let range = match opts {
         Some(o) => o.start - 1..o.end + 1,
@@ -228,7 +294,28 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A12: the bracket after options goes into the comment on the last one"]
+    fn rewritten_options_keep_their_comments_and_their_ends() {
+        let src = "\\documentclass[\n  % the size, for us\n  11pt, % was 10pt\n  a4paper % last\n]{article}\n\\begin{document}\nx\n\\end{document}";
+        assert!(field(src, "fontsize", "12pt").starts_with(
+            "\\documentclass[% the size, for us\n  % was 10pt\n  a4paper, % last\n  12pt]{article}"
+        ));
+        let arrow = "\\draw[-{Stealth[length=2mm]}, % tip\n  red] (0,0) -- (1,1);";
+        assert_eq!(
+            tikz::styled(arrow, &tikz::statements(arrow)[0], &tikz::Style::Dashed).unwrap(),
+            arrow.replace("red", "red, dashed")
+        );
+        // (a bracket or a comma of a label's own would end it)
+        let list = "\\begin{enumerate}\n\\item one\n\\item two\n\\end{enumerate}";
+        for (label, want) in [
+            ("(\\arabic*)", "(\\arabic*)"),
+            ("[\\arabic*],", "{[\\arabic*],}"),
+        ] {
+            let out = field(list, "label", label);
+            assert!(out.contains(&format!("[label={want}]\n")), "{out}");
+        }
+    }
+
+    #[test]
     fn options_with_a_last_comment_stay_closed() {
         type Act = fn(&str) -> String;
         let class: Act = |s| field(s, "fontsize", "12pt");
@@ -295,7 +382,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A27: an option or a package after a comment is not known"]
     fn an_option_after_a_comment_is_known() {
         let end = "\n\\begin{document}\nx\n\\end{document}";
         for note in ["", " % paper"] {

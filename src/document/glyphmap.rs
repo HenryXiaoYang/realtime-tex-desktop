@@ -1381,6 +1381,20 @@ mod tests {
     }
 
     #[test]
+    fn backspace_after_a_comment_leaves_it_its_line() {
+        let gone = |src: &str| {
+            let mut s = src.to_string();
+            s.replace_range(deleted("ab cd", src, src.len() - 2, true)?, "");
+            Some(s)
+        };
+        let out = |s: &str| Some(s.to_string());
+        assert_eq!(gone("ab % see \\x\ncd"), out("ab% see \\x\ncd"));
+        assert_eq!(gone("ab\n% a\n  % b\ncd"), out("ab% a\n  % b\ncd"));
+        // (two paragraphs of an item)
+        assert_eq!(gone("ab % a\n\ncd"), out("ab % a\ncd"));
+    }
+
+    #[test]
     fn of_two_formulas_side_by_side_the_one_at_the_caret_goes() {
         assert_eq!(deleted("a m vb", "a $m$ $v$b", 9, true), Some(6..9));
         assert_eq!(deleted("am v b", "a$m$ $v$ b", 1, false), Some(1..4));

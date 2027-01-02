@@ -3,6 +3,7 @@
 use super::{Change, Element, Field, Input, change, field};
 use crate::document::command::find_cmd;
 use crate::document::format::heading_levels;
+use crate::document::scan::group_close;
 use std::ops::Range;
 
 pub(super) const HEADINGS: &[(&str, &str)] = &[
@@ -22,8 +23,12 @@ pub(super) fn heading_fields(src: &str, el: &Element) -> Vec<Field> {
     let short = cmd
         .as_ref()
         .and_then(|c| c.opts.clone())
-        .map(|o| src[o].to_string())
-        .unwrap_or_default();
+        .map_or("", |o| &src[o]);
+    // (without the braces around one with a bracket, which set_heading puts there)
+    let short = match short.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        Some(s) if s.contains(['[', ']']) && group_close(short, 0) == Some(s.len() + 1) => s,
+        _ => short,
+    };
     let mut out = vec![
         field(
             "level",
@@ -63,7 +68,7 @@ pub(super) fn heading_fields(src: &str, el: &Element) -> Vec<Field> {
                 "Short title (for the contents)",
                 Input::Text,
                 true,
-                short,
+                short.into(),
             ),
         );
     }
@@ -97,6 +102,9 @@ pub(super) fn set_heading(src: &str, el: &Element, key: &str, v: &str) -> Option
                 return None;
             }
             let cmd = find_cmd(src, el.range.clone(), h)?;
+            // (a `]` of its own would end it)
+            let braced = format!("{{{v}}}");
+            let v = if v.contains(['[', ']']) { &braced } else { v };
             match (cmd.opts, v.is_empty()) {
                 (Some(o), true) => change(o.start - 1..o.end + 1, ""),
                 (Some(o), false) => change(o, v),
@@ -155,16 +163,24 @@ pub(in crate::document) fn heading_label(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{element_at, set, tests::apply};
+    use super::super::{
+        element_at, set,
+        tests::{apply, value},
+    };
+    use crate::document::caret::heading_title;
 
     #[test]
-    #[ignore = "bug A25: a `]` in a short title ends it, and the rest is printed"]
     fn a_short_title_with_a_bracket_is_whole() {
         for src in ["\\section{Title here}", "\\section[Old]{Title here}"] {
             let el = element_at(src, Some(0..src.len()), 0);
             for (typed, want) in [("A 1 b", "[A 1 b]"), ("A [1] b", "[{A [1] b}]")] {
                 let out = apply(src, set(src, &el, "short", typed).unwrap());
                 assert_eq!(out, format!("\\section{want}{{Title here}}"));
+                // (shown as typed, and the heading is still known for one)
+                let el = element_at(&out, Some(0..out.len()), 0);
+                assert_eq!(value(&out, &el, "short"), typed);
+                let title = heading_title(&out, 0).map(|t| &out[t]);
+                assert_eq!(title, Some("Title here"));
             }
         }
     }

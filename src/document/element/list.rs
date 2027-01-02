@@ -2,7 +2,7 @@
 // number it starts at, and whether it is compact.
 use super::float::env_head;
 use super::{Change, Element, Field, Input, change, field};
-use crate::document::command::{edit_opts, parse_opts, render_opts};
+use crate::document::command::{edit_opts, parse_opts, rewritten};
 
 /// What a list's items can start with, as enumitem takes it and as it prints: numbers, bullets.
 pub const NUMBERS: &[(&str, &str)] = &[
@@ -81,18 +81,20 @@ pub(in crate::document) fn list_as(src: &str, el: &Element, v: &str) -> Option<S
     // bullets is an error, and a bullet in place of the numbers hides them
     let (from, options) = match opts {
         Some(o) if env != v && (env == "enumerate" || v == "enumerate") => {
-            let all = parse_opts(&src[o.clone()]);
-            let kept = |(k, value): &&(String, Option<String>)| {
+            let kept = |(k, value): &(String, Option<String>)| {
                 let short = value.is_none()
                     && (k.len() == 1 || !k.chars().all(|c| c.is_ascii_alphabetic()));
                 let its = ["label", "label*", "start", "ref", "resume", "widest"];
                 !short && !its.contains(&k.as_str())
             };
-            let kept: Vec<_> = all.iter().filter(kept).cloned().collect();
-            let text = match kept.len() {
-                0 => String::new(),
-                n if n == all.len() => src[o.start - 1..=o.end].to_string(),
-                _ => format!("[{}]", render_opts(&kept)),
+            let all = &src[o.clone()];
+            let text = match parse_opts(all).iter().all(kept) {
+                true => all.to_string(),
+                false => rewritten(all, |opts| opts.retain(kept)),
+            };
+            let text = match text.is_empty() {
+                true => text,
+                false => format!("[{text}]"),
             };
             (o.end + 1 - el.range.start, text)
         }
@@ -138,7 +140,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A21: a list's options end at the first bracket of its label"]
     fn a_label_with_a_bracket_is_read_whole() {
         for label in ["(\\alph*)", "{[\\arabic*]}"] {
             let s = format!("\\begin{{enumerate}}[label={label}]\n\\item one\n\\end{{enumerate}}");

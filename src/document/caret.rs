@@ -7,7 +7,7 @@ use super::insert::Place;
 use super::preamble;
 use super::scan::{
     Tok, atom_regions, balanced, comment_start, depth, envs_at, group_close, is_cmd, is_verbatim,
-    min_depth, picture_regions, tokens,
+    min_depth, opts_close, picture_regions, tokens, uncommented,
 };
 use crate::engine::FontDesc;
 use std::collections::HashSet;
@@ -197,6 +197,16 @@ impl CharMap {
                 } else {
                     (off, off + ws)
                 };
+                // a comment keeps its line end, or the line after it would be part of it: the space
+                // before it goes instead, or the blank line after it
+                if back && preamble::commented(src, a) {
+                    if src[a..b].matches('\n').count() > 1 {
+                        return Some(a + 1..b);
+                    }
+                    let end = printed_end(src, a);
+                    let space = src[end..].len() - src[end..].trim_start().len();
+                    return (space > 0).then_some(end..end + space);
+                }
                 // the space that ends a control word (`{\small x`): with it gone the word would
                 // read `\smallx`, so one space stays, or the whole declaration goes
                 if let Some(word) = control_word_before(src, a)
@@ -316,6 +326,36 @@ pub fn sane_deletion(src: &str, r: &Range<usize>, off: usize, back: bool) -> boo
         }
     }
     rest <= 1
+}
+
+/// Where what is printed before `at` ends: `at`, or before the comments that it comes after.
+pub fn printed_end(src: &str, at: usize) -> usize {
+    let mut end = at;
+    while let Some(note) = preamble::comment_at(src, end) {
+        end = src[..note].trim_end().len();
+    }
+    end
+}
+
+/// The text that ends where `gap` of `src` starts and, when there is `more` after it, that text made
+/// one, a space between them and the caret before it. The comments the first ends in keep their
+/// line ends, or what follows would be part of them.
+pub fn joined(src: &str, gap: Range<usize>, more: bool) -> Edit {
+    let end = printed_end(src, gap.start);
+    let notes = &src[end..gap.start];
+    let space = match more && !notes.starts_with(char::is_whitespace) {
+        true => " ",
+        false => "",
+    };
+    let line_end = match more && !notes.is_empty() {
+        true => "\n",
+        false => "",
+    };
+    Edit {
+        range: end..gap.end,
+        text: format!("{space}{notes}{line_end}"),
+        caret: end,
+    }
 }
 
 /// What a Backspace (`back`) or Delete at `off` removes judged by the source alone: the plain
@@ -524,8 +564,9 @@ pub struct Item {
     pub env: String,
     /// The list: `\begin{env}` to the end of `\end{env}`.
     pub list: Range<usize>,
-    /// Start of the item's line (its indent), `\item`, and its text (after `\item` and any
-    /// `[label]`) up to the next item or the list's end, trailing space trimmed.
+    /// Start of the item's line (its indent; the `\item` itself when something is before it there),
+    /// `\item`, and its text (after `\item` and any `[label]`) up to the next item or the list's
+    /// end, trailing space trimmed.
     pub line: usize,
     pub item: usize,
     pub text: Range<usize>,
@@ -534,6 +575,15 @@ pub struct Item {
     pub indent: String,
     /// The list it is nested in, if any.
     pub parent: Option<Range<usize>>,
+}
+
+/// Where the line starts that what is at `at` begins; `at` itself when something is before it there.
+fn line_start(src: &str, at: usize) -> usize {
+    let indent = src[..at].trim_end_matches([' ', '\t']);
+    match indent.is_empty() || indent.ends_with('\n') {
+        true => indent.len(),
+        false => at,
+    }
 }
 
 /// The innermost list item holding `off`.
@@ -605,7 +655,7 @@ pub fn item_at(src: &str, off: usize) -> Option<Item> {
     Some(Item {
         env,
         list: begin..end,
-        line,
+        line: line_start(src, item),
         item,
         text: t..text_end,
         first: count == 1,
@@ -653,32 +703,6 @@ impl Edit {
     }
 }
 
-/// Lists left with no items dropped, along with their line.
-fn drop_empty_lists(text: &str) -> String {
-    let mut t = text.to_string();
-    'again: loop {
-        for env in LISTS {
-            let (b, e) = (format!("\\begin{{{env}}}"), format!("\\end{{{env}}}"));
-            let mut from = 0;
-            while let Some(i) = t[from..].find(&b).map(|i| i + from) {
-                let after = i + b.len();
-                let ws = t[after..].len() - t[after..].trim_start().len();
-                if t[after + ws..].starts_with(&e) {
-                    let line_start = t[..i].trim_end_matches([' ', '\t']).len();
-                    let mut end = after + ws + e.len();
-                    if t[end..].starts_with('\n') {
-                        end += 1;
-                    }
-                    t.replace_range(line_start..end, "");
-                    continue 'again;
-                }
-                from = after;
-            }
-        }
-        return t;
-    }
-}
-
 /// Enter at `off` in list item `it`: a new item; on an empty item, leave the list there.
 pub fn enter_in_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     let indent = &it.indent;
@@ -699,42 +723,65 @@ pub fn enter_in_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
                 Edit::marked(at..at, &format!("\n{indent}\\item {MARK}"))
             }
             Split::Mid(at, close, reopen) => {
-                Edit::marked(at..at, &format!("{close}\n{indent}\\item {reopen}{MARK}"))
+                let rest = format!("{reopen}{}", &src[at..it.text.end]);
+                let item = before_text(format!("\n{indent}\\item "), &rest);
+                Edit::marked(at..at, &format!("{close}{item}{reopen}{MARK}"))
             }
         });
     }
-    // split the list around the empty item: what is left of either half stays a list
-    let (start, li, head, tail) = list_parts(src, it);
-    let env = &it.env;
-    let text = format!("{head}\n{li}\\end{{{env}}}\n\n{MARK}\n\n{li}\\begin{{{env}}}{tail}");
-    Some(Edit::marked(start..it.list.end, &tidy(&text)))
+    Some(split_list(src, it, &MARK.to_string(), "\n\n"))
 }
 
-/// Item `it`'s list split around it: where its `\\begin` line starts, that line's indent, the
-/// list before the item and after its text.
-fn list_parts<'a>(src: &'a str, it: &Item) -> (usize, &'a str, &'a str, &'a str) {
-    let start = src[..it.list.start].rfind('\n').map_or(0, |i| i + 1);
-    let start = if src[start..it.list.start].trim().is_empty() {
-        start
-    } else {
-        it.list.start
+/// `out` in the place of item `it`, out of its list, with `sep` around it: what stands before the
+/// item stays a list, and what comes after it is one with the same options. A half without an item is
+/// no list: LaTeX stops at one. What sets the list before its first item stays with the items left;
+/// comments there stay where they are.
+fn split_list(src: &str, it: &Item, out: &str, sep: &str) -> Edit {
+    let start = line_start(src, it.list.start);
+    let indent = &src[start..it.list.start];
+    let begin = it.list.start + "\\begin{}".len() + it.env.len();
+    let ws = src[begin..].len() - src[begin..].trim_start().len();
+    let opts = Some(begin + ws).filter(|o| src[*o..].starts_with('['));
+    let opts = opts.and_then(|o| opts_close(src, o));
+    let items = opts.map_or(begin, |close| close + 1);
+    let lead = match it.first {
+        true => src[items..it.line].trim_end(),
+        false => "",
     };
-    (
-        start,
-        &src[start..it.list.start],
-        src[start..it.line].trim_end(),
-        &src[it.text.end..it.list.end],
-    )
+    let sets = !it.last && !uncommented(lead).trim().is_empty();
+    let before = match it.first {
+        true if sets => String::new(),
+        true => notes(lead),
+        false => format!(
+            "{}\n{indent}\\end{{{}}}",
+            src[start..it.line].trim_end(),
+            it.env
+        ),
+    };
+    let after = match it.last {
+        true => String::new(),
+        false => format!(
+            "{}{}{}",
+            &src[start..items],
+            if sets { lead } else { "" },
+            &src[it.text.end..it.list.end]
+        ),
+    };
+    let mut parts = vec![before.as_str(), out, &after];
+    parts.retain(|p| !p.is_empty());
+    let mut text = parts.join(sep);
+    // (the text after the list on its last line: not in a comment of the item's, nor one word with it)
+    let rest = src[it.list.end..].split('\n').next().unwrap();
+    if it.last && !rest.trim().is_empty() {
+        text.push('\n');
+    }
+    Edit::marked(start..it.list.end, &text)
 }
 
-/// Paragraph breaks and empty lists cleaned up after an edit that split or joined lists.
-fn tidy(text: &str) -> String {
-    let mut t = drop_empty_lists(text);
-    while t.contains("\n\n\n") {
-        t = t.replace("\n\n\n", "\n\n");
-    }
-    // a list that became empty at an end leaves its paragraph break dangling
-    t.trim_start_matches('\n').trim_end().to_string()
+/// The comments of `tex`, each on a line.
+pub(super) fn notes(tex: &str) -> String {
+    let notes = tex.lines().filter_map(|l| Some(&l[comment_start(l)?..]));
+    notes.collect::<Vec<_>>().join("\n")
 }
 
 /// Tab: item `it` becomes a sub-item of the one before it (joining that one's sub-list if it
@@ -745,16 +792,17 @@ pub fn indent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     }
     let caret = off.saturating_sub(it.text.start);
     let body = format!(
-        "{}\\item {}",
-        it.indent.clone() + "  ",
+        "{}  {} {}",
+        it.indent,
+        src[it.item..it.text.start].trim_end(),
         insert_mark(&src[it.text.clone()], caret)
     );
     let before = src[..it.line].trim_end();
     for env in LISTS {
         let end = format!("\\end{{{env}}}");
-        if before.ends_with(&end) && before.len() >= it.list.start {
-            let at = before.len() - end.len();
-            let line = src[..at].rfind('\n').map_or(0, |i| i + 1);
+        let at = before.len().saturating_sub(end.len());
+        if before.ends_with(&end) && at >= it.list.start && !preamble::commented(src, at) {
+            let line = line_start(src, at);
             return Some(Edit::marked(
                 line..it.text.end,
                 &format!("{body}\n{}\\end{{{env}}}", &src[line..at]),
@@ -774,15 +822,11 @@ pub fn indent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
 /// Shift-Tab: sub-item `it` moves out to the list its list is nested in. None at the top level.
 pub fn outdent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     it.parent.as_ref()?;
-    let env = &it.env;
-    let caret = off.saturating_sub(it.text.start);
     // the sub-list's indent is its parent item's
-    let (start, li, head, tail) = list_parts(src, it);
-    let text = format!(
-        "{head}\n{li}\\end{{{env}}}\n{li}\\item {}\n{li}\\begin{{{env}}}{tail}",
-        insert_mark(&src[it.text.clone()], caret),
-    );
-    Some(Edit::marked(start..it.list.end, &tidy(&text)))
+    let indent = &src[line_start(src, it.list.start)..it.list.start];
+    let item = src[it.item..it.text.start].trim_end();
+    let text = insert_mark(&src[it.text.clone()], off.saturating_sub(it.text.start));
+    Some(split_list(src, it, &format!("{indent}{item} {text}"), "\n"))
 }
 
 /// Backspace at the start of item `it`: join it to the item before; a sub-list's first item
@@ -790,22 +834,13 @@ pub fn outdent_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
 pub fn backspace_item(src: &str, it: &Item, off: usize) -> Option<Edit> {
     if !it.first {
         let prev_end = src[..it.line].trim_end().len();
-        let sep = if it.text.is_empty() { "" } else { " " };
-        return Some(Edit::marked(
-            prev_end..it.text.start,
-            &format!("{MARK}{sep}"),
-        ));
+        return Some(joined(src, prev_end..it.text.start, !it.text.is_empty()));
     }
     if it.parent.is_some() {
         return outdent_item(src, it, off);
     }
-    let env = &it.env;
-    let (start, li, _, tail) = list_parts(src, it);
-    let text = format!(
-        "{MARK}{}\n\n{li}\\begin{{{env}}}{tail}",
-        &src[it.text.clone()]
-    );
-    Some(Edit::marked(start..it.list.end, &tidy(&text)))
+    let text = format!("{MARK}{}", &src[it.text.clone()]);
+    Some(split_list(src, it, &text, "\n\n"))
 }
 
 fn insert_mark(s: &str, at: usize) -> String {
@@ -918,7 +953,7 @@ pub fn group_command(src: &str, open: usize) -> (usize, String) {
 }
 
 /// How many `{…}` arguments `name` takes before the one that holds text (`\textcolor{red}{…}`: one).
-fn extra_arguments(name: &str) -> usize {
+pub(super) fn extra_arguments(name: &str) -> usize {
     match name {
         "textcolor" | "colorbox" | "href" | "parbox" | "raisebox" | "setlength" | "addtolength"
         | "newcommand" | "renewcommand" | "hyperlink" | "hypertarget" | "color" => 1,
@@ -961,12 +996,63 @@ pub fn delete_range(src: &str, lo: usize, hi: usize) -> Edit {
             text.push('\n');
         }
     }
+    if text.is_empty() {
+        return cut(src, lo..hi);
+    }
     Edit {
         range: lo..hi,
         // where the selection began: typing goes on in the formatting there, as in Word
         caret: lo,
         text,
     }
+}
+
+/// Whether `at` is in a listing, where line ends print: one of LaTeX's own, or of a name that the
+/// document gives it.
+fn in_listing(src: &str, at: usize) -> bool {
+    const NAMES: [&str; 3] = [
+        "\\lstnewenvironment",
+        "\\DefineVerbatimEnvironment",
+        "\\newtcblisting",
+    ];
+    envs_at(src, at).iter().any(|env| {
+        let name = env.trim_end_matches('*');
+        let named = |n: &&str| src.contains(&format!("{n}{{{env}}}"));
+        is_verbatim(name) || name == "alltt" || NAMES.iter().any(named)
+    })
+}
+
+/// `r` taken out of `src`. A line of a paragraph that has nothing left goes too, a space in its
+/// place: blank, it would end the paragraph.
+pub fn cut(src: &str, r: Range<usize>) -> Edit {
+    let blank = [' ', '\t'];
+    let above = src[..r.start].trim_end_matches(blank).strip_suffix('\n');
+    let below = src[r.end..].trim_start_matches(blank).strip_prefix('\n');
+    // (beside a blank line, or at an environment's edge, another ends nothing)
+    let goes_on = |line: &str, edge: &str| {
+        let line = line.trim();
+        !line.is_empty() && (!line.starts_with(edge) || glyphmap::has_visible(line))
+    };
+    let (range, text, caret) = match (above, below) {
+        (Some(a), Some(b))
+            if goes_on(a.rsplit('\n').next().unwrap(), "\\begin{")
+                && goes_on(b.split('\n').next().unwrap(), "\\end{")
+                && !in_listing(src, r.start) =>
+        {
+            let glue = apart(&src[..=a.len()], b.trim_start());
+            // (a comment keeps its line end, and so does an `\end`: packages drop what is after it)
+            let keeps = preamble::commented(src, a.len())
+                || a.rsplit('\n').next().unwrap().contains("\\end{");
+            let range = match keeps {
+                true => r.start..src.len() - b.len(),
+                false => a.len()..r.end,
+            };
+            let caret = range.start + glue.len() + usize::from(!keeps);
+            (range, format!("{glue} "), caret)
+        }
+        _ => (r.clone(), String::new(), r.start),
+    };
+    Edit { range, text, caret }
 }
 
 /// The markup in `lo..hi` of `src` whose other half is outside, in order: the `}` of a group opened
@@ -1190,7 +1276,7 @@ pub fn heading_title(block: &str, base: usize) -> Option<Range<usize>> {
         i += 1;
     }
     if block[i..].starts_with('[') {
-        i += block[i..].find(']')? + 1;
+        i = super::scan::opts_close(block, i)? + 1;
     }
     if !block[i..].starts_with('{') {
         return None;
@@ -1241,7 +1327,8 @@ fn shows_text(src: &str, r: Range<usize>) -> bool {
     glyphmap::has_visible(&t)
 }
 
-/// Commands that print nothing where they stand: the space after one was never to be seen.
+/// Commands that print nothing where they stand, or (between keywords) a space of their own: the
+/// space after one was never to be seen.
 const SILENT: &[&str] = &[
     "noindent",
     "indent",
@@ -1283,6 +1370,8 @@ const SILENT: &[&str] = &[
     "LARGE",
     "huge",
     "Huge",
+    "sep",
+    "and",
 ];
 
 /// Where the letters `s` ends in start.
@@ -1320,7 +1409,12 @@ pub fn apart_from(before: &str, start: usize, next: &str) -> &'static str {
             return "{}";
         }
     }
-    if !next.trim_start_matches(blank).starts_with(['[', '*']) {
+    let mut after = next.trim_start_matches(blank);
+    while after.starts_with('%') {
+        after = after.split_once('\n').map_or("", |(_, l)| l);
+        after = after.trim_start_matches(blank);
+    }
+    if !after.starts_with(['[', '*']) {
         return "";
     }
     let Some(end) = looked_past(before) else {
@@ -1334,6 +1428,27 @@ pub fn apart_from(before: &str, start: usize, next: &str) -> &'static str {
         return "{}";
     }
     ""
+}
+
+/// `tex` as it goes in between `before` and `after`: no command before it takes its start for its
+/// own, nor does one it ends in take what comes after.
+pub fn fitted(before: &str, tex: &str, after: &str) -> String {
+    [apart(before, tex), tex, apart(tex, after)].concat()
+}
+
+/// The `apart` that `with` needs in place of `range`, or what comes after it when `with` is empty.
+pub fn apart_instead(src: &str, range: &Range<usize>, with: &str) -> &'static str {
+    let (before, was) = src.split_at(range.start);
+    let next = if with.is_empty() {
+        &src[range.end..]
+    } else {
+        with
+    };
+    // (what was there already is the document's own business)
+    match apart(before, next) {
+        same if same == apart(before, was) => "",
+        glue => glue,
+    }
 }
 
 /// `before` without the spaces, line ends and comments LaTeX looks past for an argument; None when
@@ -1527,7 +1642,11 @@ pub fn enter_in_paragraph(src: &str, block: Range<usize>, off: usize, soft: bool
     let split = split_at(src, block.clone(), off)?;
     if soft && is_prose(&src[block.clone()]) {
         match split {
-            Split::End => return Some(break_edit(block.end, 2)),
+            // (not in a comment it ends with)
+            Split::End => {
+                let at = printed_end(src, block.end);
+                return Some(break_edit(at..at, "", 2));
+            }
             Split::Mid(..) => {
                 if let Some(e) = breaks(src, block.clone(), off, 2) {
                     return Some(e);
@@ -1598,6 +1717,92 @@ pub fn box_spot(src: &str, block: Range<usize>, off: usize) -> usize {
             .iter()
             .all(|(n, ..)| FORMAT.contains(&n.as_str()));
     if prose { off } else { block.end }
+}
+
+/// The nearest place to `off` where text can go: `off` itself, unless it is inside a formula, a
+/// comment or a command (its name, or an argument of it that is not text).
+pub fn text_place(src: &str, off: usize) -> usize {
+    let atoms = atom_regions(src);
+    if let Some(r) = atoms.iter().find(|r| r.start < off && off < r.end) {
+        return r.end;
+    }
+    let from = src[..off].rfind("\n\n").map_or(0, |i| i + 2);
+    let to = src[off..].find("\n\n").map_or(src.len(), |i| off + i);
+    let place = from + out_of_markup(&src[from..to], off - from);
+    // the last text of an environment, or an empty paragraph after it, is on the line before its end
+    let before = src[..place].strip_suffix('\n');
+    before
+        .filter(|_| src[place..].starts_with("\\end{"))
+        .filter(|b| b.ends_with("\n\n") || !b.ends_with('\n'))
+        .filter(|b| !preamble::commented(src, b.len()))
+        .map_or(place, str::len)
+}
+
+/// `text_place` in one paragraph.
+fn out_of_markup(src: &str, at: usize) -> usize {
+    // the markup around it, between the signs it prints
+    let signs = glyphmap::visible_chars(src);
+    let next = signs.partition_point(|(_, r)| r.start < at);
+    let end = signs.get(next).map_or(src.len(), |(_, r)| r.start);
+    let mut i = match next.checked_sub(1).map(|i| &signs[i].1) {
+        Some(sign) if sign.end > at => return sign.start,
+        sign => sign.map_or(0, |r| r.end),
+    };
+    while i < at {
+        let rest = &src[i..];
+        let (stop, place) = if rest.starts_with('%') {
+            (i + rest.find('\n').unwrap_or(rest.len()) + 1, i)
+        } else if rest.starts_with('\\') {
+            let (stop, empty) = command_end(src, i, end);
+            if empty.is_some_and(|e| e.contains(&at)) {
+                return at;
+            }
+            // (text before an item would be of none)
+            let item = rest.starts_with("\\item") && stop == i + "\\item".len();
+            (stop, if item { stop } else { i })
+        } else {
+            (i + rest.chars().next().map_or(1, char::len_utf8), i)
+        };
+        if at < stop {
+            return place;
+        }
+        i = stop;
+    }
+    at
+}
+
+/// Where the command at `at` and the arguments it has before `end`, where the next text starts, are
+/// over; and the spot in an argument of it with nothing in it.
+fn command_end(
+    src: &str,
+    at: usize,
+    end: usize,
+) -> (usize, Option<std::ops::RangeInclusive<usize>>) {
+    let name = src[at + 1..].trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '@');
+    let mut k = src.len() - name.len();
+    if k == at + 1 {
+        return (k + name.chars().next().map_or(0, char::len_utf8), None);
+    }
+    if SILENT.contains(&&src[at + 1..k]) {
+        return (k, None);
+    }
+    k += usize::from(name.starts_with('*'));
+    loop {
+        let open = k + src[k..].len() - src[k..].trim_start_matches([' ', '\t']).len();
+        let close = match src.as_bytes().get(open).filter(|_| open < end) {
+            Some(b'[') => super::scan::opts_close(src, open),
+            Some(b'{') => group_close(src, open),
+            _ => return (k, None),
+        };
+        match close {
+            Some(close) if src[open + 1..close].trim().is_empty() => {
+                return (close + 1, Some(open + 1..=close));
+            }
+            Some(close) if close < end => k = close + 1,
+            // (the text comes in it)
+            _ => return (open + 1, None),
+        }
+    }
 }
 
 /// The end of the word `off` is inside of; `off` itself at a word's edge or outside one.
@@ -1675,9 +1880,17 @@ pub fn line_break(src: &str, block: Range<usize>, off: usize) -> Option<Edit> {
 /// Two line breaks: what Enter writes between paragraphs with no indent, in one paragraph of TeX's.
 pub(super) const GAP: &str = "\\\\\\\\\n";
 
-/// `n` line breaks at `at`, the caret on the line after them.
-fn break_edit(at: usize, n: usize) -> Edit {
-    Edit::marked(at..at, &format!("{}\n{MARK}", "\\\\".repeat(n)))
+/// `n` line breaks at `at`, the caret on the line after them, `rest` after it.
+fn break_edit(at: Range<usize>, rest: &str, n: usize) -> Edit {
+    let breaks = before_text(format!("{}\n", "\\\\".repeat(n)), rest);
+    Edit::marked(at, &format!("{breaks}{MARK}"))
+}
+
+/// `tex`, which ends in a command, as it goes before `rest`: a `[` there, past a comment too, is text
+/// and not its option.
+fn before_text(tex: String, rest: &str) -> String {
+    let apart = apart(&tex, &uncommented(rest));
+    tex + apart
 }
 
 fn breaks(src: &str, block: Range<usize>, off: usize, n: usize) -> Option<Edit> {
@@ -1690,10 +1903,12 @@ fn breaks(src: &str, block: Range<usize>, off: usize, n: usize) -> Option<Edit> 
         Split::Mid(at, _, _) if title.is_some_and(|t| at < t.start || at >= t.end) => None,
         Split::Mid(at, _, _) => {
             let groups = open_groups(&src[block.clone()], block.start, at);
+            // (at a line's end that end is the break's: a second would be a blank line)
+            let end = at + usize::from(src[at..].starts_with('\n'));
             groups
                 .iter()
                 .all(|(name, ..)| FORMAT.contains(&name.as_str()))
-                .then(|| break_edit(at, n))
+                .then(|| break_edit(at..end, &src[end..block.end], n))
         }
         _ => None,
     }
@@ -1720,6 +1935,65 @@ pub fn is_prose(block: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn text_goes_out_of_markup() {
+        // where an edit left the caret, and the text with `|` where it goes
+        for (at, want) in [
+            ("see \\|emph{it}", "see |\\emph{it}"),
+            ("see \\emph|{it}", "see |\\emph{it}"),
+            ("see \\emph{|it}", "see \\emph{|it}"),
+            ("see \\emph{i|t}", "see \\emph{i|t}"),
+            ("see \\textbf{|} it", "see \\textbf{|} it"),
+            ("50\\|% of", "50|\\% of"),
+            ("a \\textcolor{r|ed}{b}", "a |\\textcolor{red}{b}"),
+            (
+                "a \\includegraphics[width=2|cm]{b}",
+                "a |\\includegraphics[width=2cm]{b}",
+            ),
+            ("a \\label{b|} c", "a |\\label{b} c"),
+            ("a \\label{b}| c", "a \\label{b}| c"),
+            ("{\\sma|ll it}", "{|\\small it}"),
+            ("{\\small| it}", "{\\small| it}"),
+            ("In \\LaTeX|. It", "In \\LaTeX|. It"),
+            ("so $\\al|pha$ is", "so $\\alpha$| is"),
+            ("One. % no|te\nTwo.", "One. |% note\nTwo."),
+            ("\\ite|m two", "\\item| two"),
+            ("\\item two\n\\|end{itemize}", "\\item two|\n\\end{itemize}"),
+            (
+                "\\item % two\n\\|end{itemize}",
+                "\\item % two\n|\\end{itemize}",
+            ),
+        ] {
+            let (off, src) = (at.find('|').unwrap(), at.replacen('|', "", 1));
+            let mut got = src.clone();
+            got.insert(text_place(&src, off), '|');
+            assert_eq!(got, want, "{at}");
+        }
+        // wherever an edit was, a letter typed after it changes no command, comment or formula
+        const TEXT: &str = "\\section{Heat}\\label{s}\nOne \\textbf{bold é} $\\alpha$ 50\\% of % \\note\n\\textcolor[rgb]{1,0,0}{a}\\cite{b}.\n\n\\begin{table}[h]\n\\begin{tabular}{l|c}\na & \\LaTeX{} \\\\\n\\end{tabular}\n\\caption{Two}\n\\end{table}\n\n\\begin{itemize}\n\\item {\\small x}\\\\[2pt] y\n\\end{itemize}\n\\[\\frac{a}{b}\\]\n\\includegraphics[width=\\textwidth]{p}";
+        for off in (0..=TEXT.len()).filter(|i| TEXT.is_char_boundary(*i)) {
+            let at = text_place(TEXT, off);
+            let (before, after) = TEXT.split_at(at);
+            let now = [before, &super::fitted(before, "Z", after), after].concat();
+            let markup = |s: &str| {
+                let printed: Vec<_> = glyphmap::visible_chars(s).iter().map(|c| c.0).collect();
+                let atoms = atom_regions(s).into_iter().map(|r| s[r].to_string());
+                (
+                    printed.into_iter().collect::<String>(),
+                    atoms.collect::<Vec<_>>(),
+                )
+            };
+            let (was, is) = (markup(TEXT), markup(&now));
+            assert_eq!(
+                is.0.replacen('Z', "", 1).replace(' ', ""),
+                was.0.replace(' ', ""),
+                "{now}"
+            );
+            assert_eq!(is.0.matches('Z').count(), 1, "{now}");
+            assert_eq!(is.1, was.1, "{now}");
+        }
+    }
+
+    #[test]
     fn a_stop_at_nan_does_not_stop_the_search() {
         let at = |k, x, y| Stop {
             k,
@@ -1735,7 +2009,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::document::scan::{balanced, uncommented};
+    use crate::document::scan::balanced;
 
     #[test]
     fn a_kept_item_is_not_joined_to_the_text_after_it() {
@@ -1883,6 +2157,19 @@ mod tests {
             back,
             "\\begin{itemize}\n  \\item one\n  \\item |two\n\\end{itemize}"
         );
+        // (an item's own label goes with it)
+        let (out, in_) = (
+            src.replace("\\item two", "\\item[2.] two"),
+            LIST.replace("\\item two", "\\item[2.] two"),
+        );
+        for (src, act, want) in [
+            (&out, outdent_item as fn(&str, &Item, usize) -> _, &in_),
+            (&in_, indent_item, &out),
+        ] {
+            let off = src.find("two").unwrap();
+            let e = act(src, &item_at(src, off).unwrap(), off).unwrap();
+            assert_eq!(apply(src, &e).replace('|', ""), **want);
+        }
         // the first item cannot nest
         let it = item_at(LIST, LIST.find("one").unwrap()).unwrap();
         assert!(indent_item(LIST, &it, 0).is_none());
@@ -1896,6 +2183,91 @@ mod tests {
             apply(NESTED, &indent_item(NESTED, &it, off).unwrap()),
             "\\begin{itemize}\n  \\item one\n  \\begin{enumerate}\n    \\item two\n    \\item |three\n  \\end{enumerate}\n\\end{itemize}"
         );
+    }
+
+    #[test]
+    fn items_on_one_line_are_each_their_own() {
+        type Act = fn(&str, &Item, usize) -> Option<Edit>;
+        let sub = "\\item two\\end{itemize}";
+        let (a, b) = ("\\begin{itemize}\\item one", "\\end{itemize}");
+        for (act, src, want) in [
+            (
+                enter_in_item as Act,
+                format!("{a} \\item |two{b}"),
+                format!("{a} \\item\n\\item |two{b}"),
+            ),
+            (
+                indent_item,
+                format!("{a} \\begin{{itemize}}{sub} \\item |three{b}"),
+                format!("{a} \\begin{{itemize}}\\item two  \\item |three\n{b}{b}"),
+            ),
+            (
+                indent_item,
+                format!("{a}\n% {b}\n\\item |two\n{b}"),
+                format!("{a}\n% {b}\n\\begin{{itemize}}\n  \\item |two\n{b}\n{b}"),
+            ),
+            (
+                backspace_item,
+                "\\begin{itemize}\\item |\\item two\\end{itemize}".into(),
+                "|\n\n\\begin{itemize}\\item two\\end{itemize}".into(),
+            ),
+        ] {
+            let off = src.find('|').unwrap();
+            let s = src.replace('|', "");
+            let it = item_at(&s, off).unwrap();
+            assert_eq!(apply(&s, &act(&s, &it, off).unwrap()), want, "{src}");
+        }
+    }
+
+    #[test]
+    fn what_stands_before_the_items_stays_as_the_first_one_leaves() {
+        type Act = fn(&str, &Item, usize) -> Option<Edit>;
+        let list = |lead: &str, items: &str| {
+            format!("\\begin{{itemize}}[a]{lead}\n{items}\n\\end{{itemize}}")
+        };
+        let (one, both) = ("\\item |one", "\\item |one\n\\item two");
+        let (note, set) = ("\n% my list", " % note\n\\setlength{\\itemsep}{0pt}");
+        let sub =
+            |inner: &str| format!("\\begin{{itemize}}\n\\item top\n{inner}\n\\end{{itemize}}");
+        for (act, src, want) in [
+            (
+                backspace_item as Act,
+                list(note, both),
+                format!("% my list\n\n|one\n\n{}", list("", "\\item two")),
+            ),
+            (backspace_item, list(note, one), "% my list\n\n|one".into()),
+            // (a setting is the list's, and goes with the last of it)
+            (
+                backspace_item,
+                list(set, both),
+                format!("|one\n\n{}", list(set, "\\item two")),
+            ),
+            (backspace_item, list(set, one), "% note\n\n|one".into()),
+            (
+                enter_in_item,
+                list(note, "\\item |\n\\item two"),
+                format!("% my list\n\n|\n\n{}", list("", "\\item two")),
+            ),
+            (
+                outdent_item,
+                sub(&list(note, both)),
+                sub(&format!(
+                    "% my list\n\\item |one\n{}",
+                    list("", "\\item two")
+                )),
+            ),
+            // the text after the list stays out of a comment of the item's
+            (
+                backspace_item,
+                format!("{} After.", list("", "\\item |one % b")),
+                "|one % b\n After.".into(),
+            ),
+        ] {
+            let off = src.find('|').unwrap();
+            let s = src.replace('|', "");
+            let it = item_at(&s, off).unwrap();
+            assert_eq!(apply(&s, &act(&s, &it, off).unwrap()), want, "{src}");
+        }
     }
 
     #[test]
@@ -2053,6 +2425,8 @@ mod tests {
             line_break(&s, 0..s.len(), off).map(|e| apply(&s, &e))
         };
         assert_eq!(lb("one |two").unwrap(), "one \\\\\n|two");
+        assert_eq!(lb("one|\ntwo").unwrap(), "one\\\\\n|two");
+        assert_eq!(lb("one| \n  two").unwrap(), "one \\\\\n|  two");
         assert_eq!(lb("|two"), None);
         assert_eq!(lb("\\section{A |B}"), None);
         // nor behind its closing brace, where TeX has no line to end
@@ -2143,6 +2517,8 @@ mod tests {
             soft("Text \\emph{end|}").unwrap(),
             "Text \\emph{end}\\\\\\\\\n|"
         );
+        assert_eq!(soft("one|\ntwo").unwrap(), "one\\\\\\\\\n|two");
+        assert_eq!(soft("one| % a").unwrap(), "one\\\\\\\\\n| % a");
         // before the text, in a heading, in a command's argument: as without it
         assert_eq!(soft("|Plain text.").unwrap(), "|\n\nPlain text.");
         assert_eq!(soft("\\section{Intro|}").unwrap(), "\\section{Intro}\n\n|");
@@ -2171,6 +2547,42 @@ mod tests {
             go(at(" text") + 5),
             "\\begin{itemize}\n  \\item \\textbf{Rapid dev} text\n  \\item |\n\\end{itemize}"
         );
+    }
+
+    #[test]
+    fn a_bracket_after_a_break_is_text() {
+        for (text, item, line) in [
+            (
+                "one |[1] two",
+                "one \n\\item {}|[1] two",
+                "one \\\\\n{}|[1] two",
+            ),
+            (
+                "one|\n[1] two",
+                "one\n\\item {}|\n[1] two",
+                "one\\\\\n{}|[1] two",
+            ),
+            (
+                "one |% a\n[1] two",
+                "one \n\\item {}|% a\n[1] two",
+                "one \\\\\n{}|% a\n[1] two",
+            ),
+            // (one in formatting is not read as an option)
+            (
+                "\\emph{one |[1] two}",
+                "\\emph{one }\n\\item \\emph{|[1] two}",
+                "\\emph{one \\\\\n{}|[1] two}",
+            ),
+        ] {
+            let list = |s: &str| format!("\\begin{{itemize}}\n\\item {s}\n\\end{{itemize}}");
+            let src = list(text);
+            let (off, src) = (src.find('|').unwrap(), src.replace('|', ""));
+            let it = item_at(&src, off).unwrap();
+            let e = enter_in_item(&src, &it, off).unwrap();
+            assert_eq!(apply(&src, &e), list(item), "Enter in {text:?}");
+            let e = line_break(&src, it.text.clone(), off).unwrap();
+            assert_eq!(apply(&src, &e), list(line), "Shift-Enter in {text:?}");
+        }
     }
 
     #[test]
@@ -2271,6 +2683,63 @@ mod tests {
         assert_eq!(del("a |b \\begin{center}x\\end{center} c| d"), "a | d");
         assert!(balanced("\\textbf{a} \\begin{center}b\\end{center}"));
         assert!(!balanced("bo} x \\textbf{y"));
+    }
+
+    #[test]
+    fn a_line_left_with_nothing_goes() {
+        for (src, want) in [
+            ("One.\n|Gone.|\nTwo.", "One. |\nTwo."),
+            ("  One.\n  |Gone.| \n  Two.", "  One. | \n  Two."),
+            ("\\textbf{One.\n|Gone.|\n}", "\\textbf{One. |\n}"),
+            // (the comment would take in what is typed next)
+            ("One. % a\n|Gone.|\nTwo.", "One. % a\n| Two."),
+            ("One.\n|Gone.|\n% a\nTwo.", "One. |\n% a\nTwo."),
+            // at a blank line, and an environment's edge, it ends no paragraph
+            ("One.\n\n|Gone.|\nTwo.", "One.\n\n|\nTwo."),
+            ("One.\n|Gone.|\n\nTwo.", "One.\n|\n\nTwo."),
+            (
+                "\\begin{center}\n|Gone.|\n\\end{center}",
+                "\\begin{center}\n|\n\\end{center}",
+            ),
+        ] {
+            assert_eq!(del(src), want, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_left_with_nothing_keeps_a_line_end_that_counts() {
+        // in a listing each is printed, also in one the paper has its own name for
+        for env in ["lstlisting", "Verbatim*", "comment", "alltt", "python"] {
+            let doc = |code: &str| {
+                format!(
+                    "\\lstnewenvironment{{python}}{{}}{{}}\n\\begin{{{env}}}\n{code}\n\\end{{{env}}}"
+                )
+            };
+            assert_eq!(del(&doc("a();\n|b();|\nc();")), doc("a();\n|\nc();"));
+        }
+        for (src, want) in [
+            // some packages drop what comes after an `\end` on its line, or stop
+            (
+                "\\end{verbatim}\n|Gone.|\nTwo words.",
+                "\\end{verbatim}\n| Two words.",
+            ),
+            (
+                "One \\end{center}\n|Gone.|\nTwo.",
+                "One \\end{center}\n| Two.",
+            ),
+            // an option of a line break or an item is what comes after the empty line too
+            ("One.\\\\\n|Gone.|\n[x] two.", "One.\\\\{} |\n[x] two."),
+            ("One.\\\\\n|Gone.|\n *x two.", "One.\\\\{} |\n *x two."),
+            ("\\item\n|Gone.|\n[x] two", "\\item{} |\n[x] two"),
+            ("\\\\ % a\n|Gone.|\n[x] two.", "\\\\ % a\n{}| [x] two."),
+            (
+                "One.\\\\\n|Gone.|\n% a\n[x] two.",
+                "One.\\\\{} |\n% a\n[x] two.",
+            ),
+            ("One.\\\\\n|Gone.|\nTwo.", "One.\\\\ |\nTwo."),
+        ] {
+            assert_eq!(del(src), want, "{src:?}");
+        }
     }
 
     #[test]
@@ -2408,7 +2877,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A6: an item joined to one that ends in a comment becomes part of the comment"]
     fn an_item_joined_after_a_comment_keeps_its_words() {
         let src = "\\begin{itemize}\n\\item one % note\n\\item two words\n\\end{itemize}";
         let off = src.find("two").unwrap();
@@ -2423,7 +2891,23 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "bug A20: the second half of a split list loses the list's options"]
+    fn a_text_is_joined_after_the_comments_of_the_one_before() {
+        for (src, more, want) in [
+            ("One.\n\nTwo", true, "One.| Two"),
+            ("One. % a\n% b\n\nTwo", true, "One.| % a\n% b\nTwo"),
+            // (the comment takes its line end: the words need a space)
+            ("One.% a\n\nTwo", true, "One.| % a\nTwo"),
+            ("\\url{a.b/%20c}\n\nTwo", true, "\\url{a.b/%20c}| Two"),
+            // nothing to join: what is typed next goes before the comment
+            ("One. % a\n\n", false, "One.| % a"),
+        ] {
+            let end = src.find("\n\n").unwrap();
+            let out = apply(src, &joined(src, end..end + 2, more));
+            assert_eq!(out, want, "{src:?}");
+        }
+    }
+
+    #[test]
     fn a_split_list_keeps_its_options() {
         type Act = fn(&str, &Item, usize) -> Option<Edit>;
         for options in ["", "[label=(\\alph*)]", "[label={[\\arabic*]}]"] {
