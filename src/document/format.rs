@@ -6,7 +6,7 @@
 // which packages it needs.
 use super::caret::{self, item_at, open_groups};
 use super::glyphmap::has_visible;
-use super::scan::{Tok, group_close, opts_close};
+use super::scan::{Tok, envs_at, group_close, opts_close};
 use std::ops::Range;
 
 /// A formatting edit: `range` becomes `text`; the selection after it, and the packages it needs.
@@ -1100,7 +1100,7 @@ pub fn set_color(src: &str, block: Range<usize>, sel: Range<usize>, color: &str)
     })
 }
 
-/// The paragraphs of `blocks` (their source), split at blank lines.
+/// The paragraphs of `blocks` (their source), split at blank lines; an environment is not split.
 fn paragraphs(src: &str, blocks: Range<usize>) -> Vec<&str> {
     let mut out = vec![];
     let mut para_start = None;
@@ -1109,7 +1109,8 @@ fn paragraphs(src: &str, blocks: Range<usize>) -> Vec<&str> {
     let mut off = 0;
     for line in text.split_inclusive('\n') {
         if line.trim().is_empty() {
-            if let Some(s) = para_start.take() {
+            let ends = |s: &mut usize| envs_at(&text[*s..off], off - *s).is_empty();
+            if let Some(s) = para_start.take_if(ends) {
                 out.push(src[blocks.start + s..blocks.start + last_end].trim());
             }
         } else {
@@ -2489,7 +2490,6 @@ c &=& d
     }
 
     #[test]
-    #[ignore = "bug A26: bullets over a quote of two paragraphs cut the quote in two"]
     fn bullets_keep_a_quote_whole() {
         for quote in [
             "\\begin{quote}\nOne.\n\\end{quote}",

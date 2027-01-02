@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Bullets over a quote of several paragraphs keep the quote whole.
 - Quitting with an empty document open no longer waits.
 - Backspace deletes an item's only letter, and a tie at the start of a text.
 - Words no longer vanish from the PDF after a comment: Backspace at the start of a line, an item or
