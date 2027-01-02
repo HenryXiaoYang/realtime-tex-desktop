@@ -359,7 +359,6 @@ impl Doc {
         self.bump([1].into());
         self.blocks.forget();
         self.status.clear();
-        (self.compiling, self.full_since) = (false, None);
         (self.typeset_failed, self.typeset_notice) = (false, None);
         if self.active.is_none() && !self.source_mode && !self.in_blank() {
             self.enter_blank(Place::first(&self.source), false, cx);

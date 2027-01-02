@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Quitting with an empty document open no longer waits.
+- Backspace deletes an item's only letter, and a tie at the start of a text.
 - Words no longer vanish from the PDF after a comment: Backspace at the start of a line, an item or
   a paragraph keeps them out of the comment above, and headings, tables and options that end in a
   comment no longer stop LaTeX.

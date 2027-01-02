@@ -199,7 +199,10 @@ impl Doc {
             }
             engine::Msg::Status(s) => self.status = s,
             // no text, no pages: not an error, but a sheet to start on
-            engine::Msg::Failed if Place::none_yet(&self.source) => self.empty_sheet(window, cx),
+            engine::Msg::Failed if Place::none_yet(&self.source) => {
+                self.no_run_to_come("the document is empty");
+                self.empty_sheet(window, cx);
+            }
             engine::Msg::Taken {
                 revision,
                 background,
@@ -235,12 +238,7 @@ impl Doc {
                         }
                     });
                 }));
-                self.compiling = false;
-                self.awaited = None;
-                self.full_since = None;
-                self.quit_runs = 0;
-                self.quit_without_pdf("LaTeX couldn’t typeset your last change");
-                self.image_pending = None;
+                self.no_run_to_come("LaTeX couldn’t typeset your last change");
                 self.clear_broken_aux();
             }
             engine::Msg::Compiling => {
@@ -361,16 +359,22 @@ impl Doc {
                 self.engine_failed = true;
                 self.notices.push(Notice::EngineStopped(tail));
                 engine::Rtex::shutdown_async(self.rtex.take());
-                self.compiling = false;
-                self.quit_runs = 0;
-                self.quit_without_pdf("the typesetting engine stopped");
+                self.no_run_to_come("the typesetting engine stopped");
                 self.export_ended(false);
-                self.full_since = None;
-                // no typeset is coming: the handles come back
-                self.image_pending = None;
             }
         }
         self.after_msg(rebuild, updates_text, window, cx);
+    }
+
+    /// The run failed or rtex is gone (`why`): nothing waits for its pages any more, a quit, a
+    /// number or a picture's handles.
+    fn no_run_to_come(&mut self, why: &str) {
+        self.compiling = false;
+        self.full_since = None;
+        self.awaited = None;
+        self.image_pending = None;
+        self.quit_runs = 0;
+        self.quit_without_pdf(why);
     }
 
     fn after_msg(
@@ -809,7 +813,6 @@ mod tests {
 
     /// LaTeX makes no page of it, which rtex tells as a failed run.
     #[gpui_kit::test]
-    #[ignore = "bug A23: a failed run of an empty document leaves the quit waiting"]
     fn an_empty_document_does_not_hold_up_the_quit(cx: &mut TestAppContext) {
         let dir = std::env::temp_dir().join(format!("rtd-quit-empty-{}", std::process::id()));
         let (doc, cx) = doc_of(&dir, "", cx);
