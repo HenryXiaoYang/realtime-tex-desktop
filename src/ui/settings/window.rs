@@ -5,6 +5,7 @@ use crate::ui::actions::CloseTab;
 use crate::ui::card::{CARD_RADIUS, bare_split, round_corners};
 use crate::ui::controls::{Button, small_input};
 use crate::ui::dialog::{layers, window_root};
+use crate::ui::keymap;
 use crate::ui::palette;
 use crate::ui::tab::{self, TabExt as _};
 use beui::ActiveTheme as _;
@@ -112,11 +113,13 @@ impl SettingsView {
 
     /// The list made again for another page or search, at the group marked; and the mark moved
     /// where the user scrolls.
-    fn follow(&mut self, page: &Page, places: &[usize], cx: &App) {
+    fn follow(&mut self, page: &Page, places: &[usize], cx: &mut App) {
         let query = self.search.read(cx).text();
         if self.listed.0 != self.page || self.listed.1 != query || self.listed.2 != places {
             self.listed = (self.page, query.to_string(), places.to_vec());
             self.list.reset(places.len());
+            // the row whose key was waited for may be gone (or its window was closed)
+            keymap::stop_recording(cx);
             let at = places.iter().position(|p| Some(*p) == self.group);
             return self.scroll_to_group(at.unwrap_or(0));
         }
@@ -330,6 +333,8 @@ impl Render for SettingsView {
             .flex_col()
             .bg(backdrop)
             .track_focus(&self.focus)
+            // a shortcut waited for is given up by a press elsewhere, as on the search
+            .capture_any_mouse_down(|_, _, cx| keymap::stop_recording(cx))
             // ⌘W closes this window as it closes any
             .on_action(|_: &CloseTab, window, _| window.remove_window())
             .child(
@@ -777,6 +782,59 @@ mod tests {
         click("sc-bold", cx);
         press("backspace", cx);
         assert_eq!(key("bold", cx).as_deref(), Some(""));
+    }
+
+    /// A key waited for and never pressed takes none of those typed elsewhere: in another window,
+    /// in the search, on another page or in Settings opened again.
+    #[gpui_kit::test]
+    fn a_shortcut_left_half_recorded_takes_no_other_keys(cx: &mut TestAppContext) {
+        let (view, cx) = open(cx);
+        let other = cx.cx.add_window(SettingsView::new);
+        let other = &mut VisualTestContext::from_window(other.into(), &cx.cx);
+        draw(other);
+        let written = other.update(|window, cx| {
+            let view = window.root::<SettingsView>().unwrap().unwrap();
+            let field = view.read(cx).search.clone();
+            focus(&field, window, cx);
+            field
+        });
+        let bold = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| AppSettings::get(cx).shortcuts.get("bold").cloned())
+        };
+        let text = |cx: &mut VisualTestContext| written.read_with(cx, |f, _| f.text().to_string());
+        search(&view, "bold", cx);
+        click("sc-bold", cx);
+        other.simulate_input("abc");
+        press("backspace", other);
+        assert_eq!((text(other).as_str(), bold(cx)), ("ab", None));
+        press("ctrl-alt-k", cx);
+        assert_eq!(bold(cx), None, "it is over");
+
+        // back to the search, to look for another
+        let field = view.read_with(cx, |view, _| view.search.clone());
+        cx.update(|window, cx| focus(&field, window, cx));
+        click("sc-bold", cx);
+        cx.simulate_click(point(px(110.0), px(50.0)), Modifiers::default());
+        press("end", cx);
+        cx.simulate_input("er");
+        assert_eq!(field.read_with(cx, |f, _| f.text().to_string()), "bolder");
+
+        search(&view, "bold", cx);
+        click("sc-bold", cx);
+        search(&view, "", cx);
+        show(&view, GENERAL, cx);
+        press("ctrl-alt-k", cx);
+        assert_eq!(bold(cx), None, "another page");
+
+        search(&view, "bold", cx);
+        click("sc-bold", cx);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        let again = cx.cx.add_window(SettingsView::new);
+        let again = &mut VisualTestContext::from_window(again.into(), &cx.cx);
+        draw(again);
+        press("ctrl-alt-k", again);
+        assert_eq!(bold(other), None, "opened again");
     }
 
     /// Tab goes from the search to the pages' names, one stop with the arrow keys inside, and through

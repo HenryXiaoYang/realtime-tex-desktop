@@ -141,7 +141,7 @@ fn shortcut_keys(id: &'static str, cx: &mut App) -> AnyElement {
                 ))
                 .tooltip("Click, then press the new shortcut (⌫ removes it, Escape cancels)")
                 .on_click(move |_, window, cx| {
-                    keymap::record(id, cx);
+                    keymap::record(id, window, cx);
                     window.refresh();
                 }),
         )
