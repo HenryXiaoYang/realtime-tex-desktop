@@ -208,11 +208,8 @@ impl Doc {
     /// The pages made to show `text`: one undo step takes the old text back.
     fn take_disk(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.new_step();
-        if self.code.read(cx).value().as_ref() != text {
-            self.code
-                .update(cx, |s, cx| s.set_value(text.clone(), window, cx));
-        }
         self.replace(0..self.source.len(), &text, cx);
+        self.give_code(window, cx);
         self.dirty = false;
         self.clear_draft();
         self.conflict = None;

@@ -191,8 +191,6 @@ impl Doc {
                 self.history_error(e);
             } else {
                 self.new_step();
-                self.code
-                    .update(cx, |s, cx| s.set_value(text.to_string(), w, cx));
                 self.replace(0..self.source.len(), text, cx);
                 self.status = "Restored local version".into();
             }

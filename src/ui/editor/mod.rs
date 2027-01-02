@@ -600,6 +600,8 @@ pub struct Doc {
     preamble_seen: Option<String>,
     /// The whole file as source in a code editor: a .tex file's Source mode, any other text file.
     code: Entity<EditorState>,
+    /// The source was edited beside it, and it is to have that too (see `give_code`).
+    code_behind: bool,
     /// A .tex file shown as its source instead of its pages.
     pub reading: Option<std::ops::Range<usize>>,
     pub source_mode: bool,
@@ -674,7 +676,7 @@ pub struct Doc {
     /// When the last edit was made.
     edited_at: Instant,
     _tasks: Vec<Task<()>>,
-    _subs: [Subscription; 7],
+    _subs: [Subscription; 8],
 }
 
 /// A first run this long is taken for one that loops: longer than a cold start needs.
@@ -766,6 +768,9 @@ impl Doc {
                 this.on_code(cx);
             }
         });
+        let code_given = cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+            this.give_code(window, cx)
+        });
         // Source mode: the caret on the pages follows the code editor's cursor
         let code_moves = cx.observe(&code, |this, _, cx| this.follow_code(false, cx));
         let code_flash = code.update(cx, |s, cx| {
@@ -801,7 +806,13 @@ impl Doc {
         let focus = cx.focus_handle().tab_stop(true);
         // the caret's blink stops while nothing shows it; focus (again on reactivating the window)
         // starts it again
-        let pages_focused = cx.on_focus(&focus, window, |this, _, cx| this.restart_blink(cx));
+        let pages_focused = cx.on_focus(&focus, window, |this, window, cx| {
+            // in Source mode nothing is typed on them, however the keys came there
+            if this.source_mode {
+                return this.take_focus(window, cx);
+            }
+            this.restart_blink(cx)
+        });
         let code_focused = cx.on_focus(&code.focus_handle(cx), window, |this, _, cx| {
             this.restart_blink(cx)
         });
@@ -899,6 +910,7 @@ impl Doc {
             preamble_step: false,
             preamble_seen: None,
             code,
+            code_behind: false,
             source_mode: tex && AppSettings::get(cx).open_tex_in == TexView::Source,
             flash: None,
             code_pressed: false,
@@ -940,6 +952,7 @@ impl Doc {
                 sub,
                 keys,
                 code_sub,
+                code_given,
                 code_moves,
                 preamble_sub,
                 pages_focused,

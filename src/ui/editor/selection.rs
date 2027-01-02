@@ -218,7 +218,7 @@ impl Doc {
         self.leave(window, cx);
         self.selected = None;
         self.set_source_mode(true, window, cx);
-        self.code.update(cx, |s, cx| s.set_selected_range(r, cx));
+        self.show_match(r, window, cx);
     }
 
     /// Edit blocks `lo..=hi` together in one box holding all their source.
