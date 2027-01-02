@@ -11,7 +11,7 @@ The maintained source for verifying what a user of Realtime Tex Desktop can see 
 
 ## Driving conventions
 
-- The app's windows have no accessibility tree: target by window points from `$R shot` (multiply small-copy pixels by the printed factor). Native panels (Save/Open) are driven by `ax`/`axclick`.
+- Target buttons, tabs, fields and native panels by name (`ax`/`axclick`, or cua-driver's `name`), and what is on the pages by window points from `$R shot` (multiply small-copy pixels by the printed factor).
 - Settings opens as a separate window titled `''`: `$R windows`, then `$R use <id>`.
 - Re-shoot after every action that changes layout; coordinates are only valid for the screenshot they came from.
 - Start each recipe from a fresh launch unless it says otherwise; `$R stop` between recipes.
@@ -26,10 +26,9 @@ The maintained source for verifying what a user of Realtime Tex Desktop can see 
 ## Features
 
 - [tour.md](tour.md): the first-run spotlight tour.
-- [settings.md](settings.md): Settings window pages, per-theme accent, themes.
-- [colors.md](colors.md): every theme color under Appearance (per theme, accent, export).
-- [pages-editing.md](pages-editing.md): typing and selecting on the pages; the formula, TikZ, picture and table editors.
-- [export.md](export.md): Export PDF through the native Save panel.
+- [settings.md](settings.md): the Settings window: its pages, search, resets and shortcuts.
+- [pages-editing.md](pages-editing.md): typing, selecting and adding blocks on the pages; formulas, TikZ, pictures and tables.
+- [export.md](export.md): Export PDF through the native Save panel, and what each outcome says.
 - [source-mode.md](source-mode.md): the source beside its pages, cursor and clicks linked.
 
-Not yet mapped: Welcome window (src/ui/welcome.rs), terminal panel (src/ui/terminal.rs), About window (src/ui/about.rs), the right sidebar and page setup (src/ui/workspace/inspector.rs, page_setup.rs), table lines dragged on the page (src/ui/editor/table_handles.rs), the disk-conflict banner (src/ui/editor/disk.rs), the pages' right-click menu (src/ui/editor/menu.rs), project panel (files, outline, sideways scroll), find bar, problems/log panels, ribbon Insert tab, TeX setup window.
+Not yet mapped: Welcome window (src/ui/welcome.rs), TeX setup window (src/ui/tex_setup.rs), About window (src/ui/about.rs), terminal (src/ui/terminal.rs), command palette (src/ui/palette.rs), find bar (src/ui/editor/find_bar.rs), spell check (src/ui/editor/spell.rs), the disk-conflict banner (src/ui/editor/disk.rs), and in src/ui/workspace: project panel (files_panel.rs), outline (outline_panel.rs), the right sidebar and page setup (inspector.rs, page_setup.rs), the Table Cells dialog (cells.rs), ribbon tabs (ribbon.rs, insert_tab.rs), search in the project (search.rs), review and comments (review.rs, discussions.rs), Git (git_review.rs), Problems and the log (chrome.rs).
